@@ -71,8 +71,23 @@ export interface SyncResponse {
   outcomes: SyncOperationOutcome[];
 }
 
-/** Outcomes the device must stop retrying on. */
-export function isTerminal(outcome: SyncOperationOutcome): boolean {
+/** An outcome the device must stop retrying on. */
+export type TerminalOutcome = Extract<
+  SyncOperationOutcome,
+  { status: "applied" | "duplicate" | "rejected" }
+>;
+
+/**
+ * Whether the device should stop retrying this operation.
+ *
+ * Declared as a type predicate rather than returning a plain boolean so
+ * callers get narrowing for free: inside the true branch the outcome is known
+ * to carry an entityId (or a rejection reason), and inside the false branch it
+ * is known to be a retryable failure. Without the predicate every consumer has
+ * to re-check `status` purely to satisfy the compiler, which invites someone
+ * to reach for a cast instead.
+ */
+export function isTerminal(outcome: SyncOperationOutcome): outcome is TerminalOutcome {
   return (
     outcome.status === "applied" || outcome.status === "duplicate" || outcome.status === "rejected"
   );

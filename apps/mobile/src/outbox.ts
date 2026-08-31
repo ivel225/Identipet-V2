@@ -1,0 +1,246 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { randomUUID } from "expo-crypto";
+import {
+  DEV_ROLE_HEADER,
+  SYNC_PATH,
+  isTerminal,
+  retryDelayMs,
+  type SyncOperation,
+  type SyncOperationOutcome,
+  type UserRole,
+} from "@identipet/domain";
+
+/**
+ * The offline outbox.
+ *
+ * Field staff capture registrations with no signal. Every capture is written
+ * to durable storage FIRST, then sent when the network allows. The device is
+ * the source of truth until the server confirms.
+ *
+ * Two rules this file exists to enforce:
+ *
+ *   1. `clientOperationId` is generated ONCE, at capture time, and never
+ *      regenerated. Every retry of that capture carries the same id, which is
+ *      what lets the server recognise a replay and refuse to create a second
+ *      record. Regenerating it on retry would defeat the entire mechanism.
+ *
+ *   2. An item is only removed from the queue on a TERMINAL outcome. A network
+ *      failure leaves it queued; it is never silently dropped, because a
+ *      dropped capture is a household that was visited and then lost.
+ */
+
+const STORAGE_KEY = "identipet.outbox.v1";
+
+export type QueueItemStatus = "pending" | "failed" | "rejected" | "done";
+
+export interface QueueItem {
+  operation: SyncOperation;
+  status: QueueItemStatus;
+  attempts: number;
+  /** Earliest time this may be retried, from the shared backoff schedule. */
+  nextAttemptAt: number;
+  lastError?: string;
+  /** Server id, once accepted. */
+  entityId?: string;
+}
+
+export interface OutboxSnapshot {
+  items: QueueItem[];
+  pending: number;
+  failed: number;
+  rejected: number;
+}
+
+// ---------------------------------------------------------------------------
+// Persistence
+// ---------------------------------------------------------------------------
+
+async function read(): Promise<QueueItem[]> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as QueueItem[]) : [];
+  } catch {
+    // Corrupt storage must not brick the app. Start clean rather than crash on
+    // launch — but note this loses queued captures, so it is worth surfacing
+    // if it ever happens in the field.
+    return [];
+  }
+}
+
+async function write(items: QueueItem[]): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+
+export async function snapshot(): Promise<OutboxSnapshot> {
+  const items = await read();
+  return {
+    items,
+    pending: items.filter((i) => i.status === "pending").length,
+    failed: items.filter((i) => i.status === "failed").length,
+    rejected: items.filter((i) => i.status === "rejected").length,
+  };
+}
+
+export async function clearCompleted(): Promise<void> {
+  const items = await read();
+  await write(items.filter((i) => i.status !== "done"));
+}
+
+/** Removes everything. Used on sign-out and device revocation. */
+export async function purge(): Promise<void> {
+  await AsyncStorage.removeItem(STORAGE_KEY);
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+
+type CapturePayload =
+  | { entity: "owner_draft"; payload: Extract<SyncOperation, { entity: "owner_draft" }>["payload"] }
+  | { entity: "pet_draft"; payload: Extract<SyncOperation, { entity: "pet_draft" }>["payload"] };
+
+/**
+ * Records a capture and returns its operation id.
+ *
+ * The id is minted here, once. Callers must not create their own.
+ */
+export async function enqueue(capture: CapturePayload): Promise<string> {
+  const clientOperationId = randomUUID();
+
+  const operation = {
+    clientOperationId,
+    capturedAt: Date.now(),
+    ...capture,
+  } as SyncOperation;
+
+  const items = await read();
+  items.push({ operation, status: "pending", attempts: 0, nextAttemptAt: 0 });
+  await write(items);
+
+  return clientOperationId;
+}
+
+// ---------------------------------------------------------------------------
+// Drain
+// ---------------------------------------------------------------------------
+
+export interface DrainResult {
+  attempted: number;
+  applied: number;
+  duplicate: number;
+  rejected: number;
+  failed: number;
+  /** True when the device could not reach the server at all. */
+  offline: boolean;
+}
+
+const EMPTY_DRAIN: DrainResult = {
+  attempted: 0,
+  applied: 0,
+  duplicate: 0,
+  rejected: 0,
+  failed: 0,
+  offline: false,
+};
+
+/** Server batch limit, mirroring syncRequestSchema. */
+const MAX_BATCH = 50;
+
+export async function drain(options: {
+  baseUrl: string;
+  role: UserRole;
+  timeoutMs?: number;
+}): Promise<DrainResult> {
+  const items = await read();
+  const now = Date.now();
+
+  // Only pending items whose backoff has elapsed. Order is capture order, so a
+  // pet queued after its owner is sent after it.
+  const due = items
+    .filter((i) => (i.status === "pending" || i.status === "failed") && i.nextAttemptAt <= now)
+    .slice(0, MAX_BATCH);
+
+  if (due.length === 0) return EMPTY_DRAIN;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
+
+  let outcomes: SyncOperationOutcome[];
+
+  try {
+    const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${SYNC_PATH}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        [DEV_ROLE_HEADER]: options.role,
+      },
+      body: JSON.stringify({ operations: due.map((i) => i.operation) }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      // The server answered but refused the batch — treat as transient for the
+      // whole batch and back off. Nothing is dropped.
+      await backOffAll(items, due, `Server responded ${response.status}.`);
+      return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length };
+    }
+
+    outcomes = ((await response.json()) as { outcomes: SyncOperationOutcome[] }).outcomes;
+  } catch {
+    await backOffAll(items, due, "Could not reach the server.");
+    return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length, offline: true };
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  const result: DrainResult = { ...EMPTY_DRAIN, attempted: due.length };
+  const byId = new Map(outcomes.map((o) => [o.clientOperationId, o]));
+
+  for (const item of items) {
+    const outcome = byId.get(item.operation.clientOperationId);
+    if (!outcome) continue;
+
+    item.attempts += 1;
+
+    if (isTerminal(outcome)) {
+      if (outcome.status === "rejected") {
+        // Permanent for this payload. Stop retrying and surface it, rather
+        // than looping forever on something that can never succeed.
+        item.status = "rejected";
+        item.lastError = outcome.reason;
+        result.rejected += 1;
+      } else {
+        // applied or duplicate — both mean the server holds the record.
+        item.status = "done";
+        item.entityId = outcome.entityId;
+        delete item.lastError;
+        if (outcome.status === "applied") result.applied += 1;
+        else result.duplicate += 1;
+      }
+    } else {
+      item.status = "failed";
+      item.lastError = outcome.reason;
+      item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, outcome.clientOperationId);
+      result.failed += 1;
+    }
+  }
+
+  await write(items);
+  return result;
+}
+
+async function backOffAll(all: QueueItem[], due: QueueItem[], reason: string): Promise<void> {
+  const dueIds = new Set(due.map((i) => i.operation.clientOperationId));
+
+  for (const item of all) {
+    if (!dueIds.has(item.operation.clientOperationId)) continue;
+    item.attempts += 1;
+    item.status = "failed";
+    item.lastError = reason;
+    item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);
+  }
+
+  await write(all);
+}

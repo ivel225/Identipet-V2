@@ -1,0 +1,139 @@
+import { Text, View } from "react-native";
+import { Banner, Button, Card, CardTitle, Hint, styles } from "../components/ui";
+import { clearCompleted, type QueueItem } from "../outbox";
+import { STATUS_TEXT, type OutboxState } from "../useOutbox";
+import { theme } from "../theme";
+
+/**
+ * The outbox, made visible.
+ *
+ * Field staff need to know whether what they captured actually left the
+ * device. A silent queue is how a day's work disappears without anyone
+ * noticing until an audit.
+ */
+export function QueueScreen({ outbox }: { outbox: OutboxState }) {
+  const { snapshot: snap, status, online, syncing } = outbox;
+
+  const live = snap.items.filter((i) => i.status !== "done");
+  const done = snap.items.filter((i) => i.status === "done");
+
+  return (
+    <View style={{ gap: 16 }}>
+      <Card>
+        <CardTitle>Sync status</CardTitle>
+
+        <Banner
+          tone={
+            status === "online"
+              ? "ok"
+              : status === "offline" || status === "pending"
+                ? "warn"
+                : status === "syncing"
+                  ? "info"
+                  : "bad"
+          }
+          title={STATUS_TEXT[status]}
+        >
+          <Text style={styles.bodyText}>
+            {snap.pending} waiting · {snap.failed} retrying · {snap.rejected} need attention
+          </Text>
+        </Banner>
+
+        <Button
+          label={online ? "Sync now" : "Offline — cannot sync"}
+          onPress={() => void outbox.syncNow()}
+          disabled={!online}
+          busy={syncing}
+        />
+
+        {done.length > 0 ? (
+          <Button
+            label={`Clear ${done.length} sent`}
+            variant="secondary"
+            onPress={async () => {
+              await clearCompleted();
+              await outbox.refresh();
+            }}
+          />
+        ) : null}
+      </Card>
+
+      <Card>
+        <CardTitle>Queue</CardTitle>
+
+        {live.length === 0 && done.length === 0 ? (
+          <Hint>Nothing captured yet. Anything you save offline appears here.</Hint>
+        ) : null}
+
+        {live.map((item) => (
+          <QueueRow key={item.operation.clientOperationId} item={item} />
+        ))}
+
+        {done.length > 0 ? (
+          <>
+            <Text style={rowStyles.sectionLabel}>SENT</Text>
+            {done.map((item) => (
+              <QueueRow key={item.operation.clientOperationId} item={item} />
+            ))}
+          </>
+        ) : null}
+      </Card>
+    </View>
+  );
+}
+
+function QueueRow({ item }: { item: QueueItem }) {
+  const label =
+    item.operation.entity === "owner_draft"
+      ? [item.operation.payload.firstName, item.operation.payload.lastName]
+          .filter(Boolean)
+          .join(" ")
+      : item.operation.payload.name;
+
+  const tone =
+    item.status === "done"
+      ? theme.color.success
+      : item.status === "rejected"
+        ? theme.color.danger
+        : item.status === "failed"
+          ? theme.color.warning
+          : theme.color.textMuted;
+
+  const statusText =
+    item.status === "done"
+      ? "Sent"
+      : item.status === "rejected"
+        ? "Needs attention"
+        : item.status === "failed"
+          ? `Retrying (attempt ${item.attempts})`
+          : "Waiting to send";
+
+  return (
+    <View style={rowStyles.row}>
+      <View style={{ flex: 1 }}>
+        <Text style={rowStyles.name}>{label || "Untitled capture"}</Text>
+        <Text style={[rowStyles.status, { color: tone }]}>{statusText}</Text>
+        {item.lastError ? <Text style={rowStyles.error}>{item.lastError}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
+const rowStyles = {
+  row: {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    paddingVertical: theme.space(3),
+    borderBottomWidth: 1,
+    borderBottomColor: theme.color.border,
+  },
+  name: { fontWeight: "600" as const, color: theme.color.text },
+  status: { fontSize: 12, marginTop: 2 },
+  error: { fontSize: 12, color: theme.color.textSubtle, marginTop: 2 },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: "700" as const,
+    color: theme.color.textSubtle,
+    marginTop: theme.space(4),
+  },
+};
