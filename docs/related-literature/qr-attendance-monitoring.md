@@ -136,7 +136,81 @@ every attempt audited]`.
 
 ---
 
-## 7. Outstanding actions
+## 7. Corroborating source — VERIFIED
+
+One source was located and verified against its actual PDF (retrieved, converted to text, and read in
+full — not judged from an abstract or a search-result snippet). It is safe to cite.
+
+> Maleriado, M. A. C., & Carreon, J. R. (2019). _The Features of Quick Response (QR) Code as an Attendance
+> Monitoring System: Its Acceptability and Implication to Classroom._ The Asian Conference on Education &
+> International Development 2019: Official Conference Proceedings. The International Academic Forum
+> (IAFOR). https://papers.iafor.org/wp-content/uploads/papers/aceid2019/ACEID2019_44683.pdf
+
+**No DOI is printed on the paper.** Do not add one.
+
+**Why this source is unusually well matched to your chapter:** it is Philippine (General Emilio Aguinaldo
+National High School), it evaluates a QR attendance workflow against an ISO 9126-adapted instrument, and
+its per-dimension breakdown lines up closely with the limitations your summarised study reports.
+
+| Dimension (ISO 9126-adapted)   | Teachers | Students | Total    | Interpretation         |
+| ------------------------------ | -------- | -------- | -------- | ---------------------- |
+| Reliability                    | 4.27     | 4.51     | 4.39     | Very Highly Acceptable |
+| Efficiency                     | 4.32     | 4.75     | 4.54     | Very Highly Acceptable |
+| Accuracy                       | 4.43     | 4.60     | 4.52     | Very Highly Acceptable |
+| Usability                      | 4.42     | 4.66     | 4.54     | Very Highly Acceptable |
+| **Security & confidentiality** | **3.92** | **3.98** | **3.95** | **Highly Acceptable**  |
+| **Composite**                  | **4.27** | **4.50** | **4.39** | Very Highly Acceptable |
+
+Design: descriptive, purposive sampling, 20 teacher-users and 36 students (n = 56), first quarter of
+academic year 2018–2019. Scale bands: 4.21–5.00 Very Highly Acceptable; 3.41–4.20 Highly Acceptable.
+
+**The finding that matters most.** Security was the _only_ dimension not rated Very Highly Acceptable, and
+the authors name the cause directly: the program is not protected by an access password. This is a second,
+independent observation of the same pattern your summarised study reports — security is the weak dimension
+of QR attendance systems, and it is weak for structural reasons rather than through poor implementation.
+Two independent sources reporting it turns a single-study observation into a defensible premise.
+
+**A useful secondary detail:** the paper reports that QR generation and scanning work without an internet
+connection. That is a genuine operational advantage of QR over server-dependent capture, and it is worth
+acknowledging rather than glossing over when you argue for a different mechanism.
+
+**Cite with these caveats.** The 20 teachers were drawn from various places in the country while the 36
+students were the researcher's own classes, which invites a self-selection concern worth one clause of
+acknowledgement. The paper is conference proceedings, not a peer-reviewed journal article. It also
+contains a minor internal inconsistency — the introduction writes "2018" where the abstract writes
+"2018–2019"; cite the latter.
+
+> **This is almost certainly NOT the study you summarised — do not merge them.** Your summary lists
+> **user support** as a limitation, which is not among this paper's five dimensions. They are two different
+> studies that happen to converge on the security finding. Cite them separately. Presenting one as the
+> other would be a fabricated citation.
+
+### Search was incomplete — unverified leads
+
+The literature sweep was cut short: 15 of 20 verification agents died on a session usage limit before
+finishing. Candidate titles below surfaced in search but were **never verified**, so they are leads to
+check, **not citations**. Do not put any of them in your chapter until you have opened the actual paper.
+
+- "A Students Attendance System Using QR Code…"
+- "Online Student Attendance System Using QR…"
+- "A Practical QR Code-based Attendance Sys…"
+- "Fraud Mitigation in Attendance Monitorin…"
+- "Implementation of QR Code Attendance Sec…"
+- "Location-aware Event Attendance System u…"
+- "Technology Acceptance of QR Code Recogni…"
+- "From Paper to Pixels: An Investigation o…"
+- "Technology-Assisted Attendance Monitorin…"
+- "Enhancing Attendance Tracking Efficiency…"
+- "Streamlining Attendance Management in Ed…"
+- "Utilizing QR Codes for Smart and Low-cos…"
+
+The fraud-mitigation and location-aware titles are the most promising for the security argument, since
+proxy attendance and geofencing are exactly the mitigations that follow from the bearer-credential
+problem. Re-running the sweep would verify these.
+
+---
+
+## 8. Outstanding actions
 
 - [ ] Recover the full citation and complete the table in §1
 - [ ] Extract sample size, instrument, and any numeric results; upgrade §4a to §4b if available
