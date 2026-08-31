@@ -1,0 +1,137 @@
+/**
+ * Domain types mirroring the SQL schema in supabase/migrations/.
+ *
+ * These are hand-written for now. Once the local Supabase stack is running,
+ * `supabase gen types typescript` will produce the authoritative Database type
+ * and these should be re-expressed in terms of it rather than duplicated.
+ */
+
+export type UserRole = "administrator" | "veterinary_staff" | "field_personnel";
+
+export type Capability =
+  | "manage_users"
+  | "manage_tags"
+  | "manage_vaccinations"
+  | "edit_verified_records"
+  | "view_exact_location"
+  | "view_aggregate_map"
+  | "export_reports"
+  | "view_audit_log";
+
+export type PetSpecies = "dog" | "cat" | "other";
+export type PetSex = "male" | "female" | "unknown";
+export type RegistrationStatus = "draft" | "pending" | "verified" | "rejected";
+export type LocationSource = "device_gps" | "manual_pin" | "address_lookup";
+export type TagStatus = "issued" | "active" | "replaced" | "revoked";
+
+export type ScanResult =
+  "known" | "unknown" | "inactive" | "unauthorized" | "malformed" | "rate_limited";
+
+export type SyncStatus = "pending" | "processing" | "applied" | "conflict" | "failed";
+
+export interface Profile {
+  id: string;
+  displayName: string;
+  role: UserRole;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface Barangay {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface Owner {
+  id: string;
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  fullName: string;
+  contactNumber: string | null;
+  email: string | null;
+  addressLine: string | null;
+  barangayId: string | null;
+  barangayName: string | null;
+  /**
+   * Whether a household point exists at all. This is safe to expose to any
+   * staff member. The coordinates themselves are NOT part of this type —
+   * they come from the `get_household_location` RPC, which re-checks
+   * entitlement per call. See migration 004.
+   */
+  hasHouseholdLocation: boolean;
+  locationSource: LocationSource | null;
+  locationVerifiedAt: string | null;
+  registrationStatus: RegistrationStatus;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  archivedAt: string | null;
+}
+
+/** Precise coordinates. Only ever obtained through the entitlement-checked RPC. */
+export interface HouseholdLocation {
+  longitude: number;
+  latitude: number;
+  accuracyM: number | null;
+}
+
+export interface Pet {
+  id: string;
+  ownerId: string;
+  name: string;
+  species: PetSpecies;
+  breed: string | null;
+  sex: PetSex;
+  color: string | null;
+  /** Age is derived from this, never stored. */
+  birthDate: string | null;
+  distinguishingMarks: string | null;
+  photoPath: string | null;
+  registrationStatus: RegistrationStatus;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  archivedAt: string | null;
+}
+
+export interface NfcTag {
+  id: string;
+  petId: string;
+  status: TagStatus;
+  issuedAt: string;
+  verifiedAt: string | null;
+  revokedAt: string | null;
+  revokedReason: string | null;
+  replacedTagId: string | null;
+}
+
+export interface VaccinationRecord {
+  id: string;
+  petId: string;
+  vaccineName: string;
+  dateAdministered: string;
+  nextDueDate: string | null;
+  dose: string | null;
+  manufacturer: string | null;
+  batchLot: string | null;
+  administeredBy: string | null;
+  facility: string | null;
+  notes: string | null;
+  correctedFromId: string | null;
+  correctionReason: string | null;
+  archivedAt: string | null;
+}
+
+export interface ScanEvent {
+  id: string;
+  occurredAt: string;
+  petId: string | null;
+  actorId: string | null;
+  result: ScanResult;
+  source: "online" | "offline_queued";
+}
+
+/** Vaccination currency, derived rather than stored. */
+export type VaccinationStanding = "current" | "due_soon" | "overdue" | "none";
