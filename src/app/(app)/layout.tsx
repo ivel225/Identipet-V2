@@ -32,7 +32,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-full flex-col">
       <header className="border-border-base bg-surface-raised sticky top-0 z-30 border-b">
-        <div className="flex items-center gap-3 px-4 py-2.5">
+        {/*
+          flex-wrap is load-bearing, not cosmetic. At 375px the logo, overflow
+          menu, role select and Switch button together need ~392px and pushed
+          the whole document into horizontal scroll. Wrapping to a second row
+          is the correct answer on a narrow screen.
+        */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
           <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
             <span
               aria-hidden="true"
@@ -58,7 +64,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           */}
           {secondaryItems.length > 0 ? (
             <details className="relative ml-auto sm:ml-0 lg:hidden">
-              <summary className="border-border-strong cursor-pointer list-none rounded-lg border px-2.5 py-1.5 text-xs font-medium">
+              <summary className="border-border-strong flex min-h-11 cursor-pointer list-none items-center rounded-lg border px-3 text-xs font-medium">
                 More
               </summary>
               <ul className="border-border-base bg-surface-raised absolute right-0 z-40 mt-1 min-w-44 rounded-lg border py-1 shadow-lg">
@@ -66,7 +72,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   <li key={item.href}>
                     <Link
                       href={item.href}
-                      className="hover:bg-surface-sunken block px-3 py-2 text-sm"
+                      className="hover:bg-surface-sunken flex min-h-11 items-center px-3 text-sm"
                     >
                       {item.label}
                     </Link>

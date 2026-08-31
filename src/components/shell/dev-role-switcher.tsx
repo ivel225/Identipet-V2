@@ -19,7 +19,7 @@ export function DevRoleSwitcher({ current }: { current: UserRole }) {
         id="dev-role"
         name="role"
         defaultValue={current}
-        className="border-border-strong bg-surface-raised text-text rounded-lg border px-2 py-1.5 text-xs"
+        className="border-border-strong bg-surface-raised text-text min-h-11 rounded-lg border px-2 text-xs"
       >
         {VALID_ROLES.map((role) => (
           <option key={role} value={role}>
@@ -29,7 +29,7 @@ export function DevRoleSwitcher({ current }: { current: UserRole }) {
       </select>
       <button
         type="submit"
-        className="border-border-strong bg-surface-raised hover:bg-surface-sunken rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+        className="border-border-strong bg-surface-raised hover:bg-surface-sunken min-h-11 rounded-lg border px-3 text-xs font-medium"
       >
         Switch
       </button>

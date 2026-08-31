@@ -71,30 +71,45 @@ export default async function DashboardPage() {
           <Card>
             <ul className="space-y-2 text-sm">
               <li>
-                <Link href="/scan" className="text-primary hover:underline">
+                <Link
+                  href="/scan"
+                  className="text-primary flex min-h-11 items-center hover:underline"
+                >
                   Identify a pet by collar tag
                 </Link>
               </li>
               <li>
-                <Link href="/pets" className="text-primary hover:underline">
+                <Link
+                  href="/pets"
+                  className="text-primary flex min-h-11 items-center hover:underline"
+                >
                   Browse registered pets
                 </Link>
               </li>
               <li>
-                <Link href="/owners" className="text-primary hover:underline">
+                <Link
+                  href="/owners"
+                  className="text-primary flex min-h-11 items-center hover:underline"
+                >
                   Browse owners and households
                 </Link>
               </li>
               {can(viewer, "view_aggregate_map") ? (
                 <li>
-                  <Link href="/map" className="text-primary hover:underline">
+                  <Link
+                    href="/map"
+                    className="text-primary flex min-h-11 items-center hover:underline"
+                  >
                     Open the household map
                   </Link>
                 </li>
               ) : null}
               {can(viewer, "export_reports") ? (
                 <li>
-                  <Link href="/reports" className="text-primary hover:underline">
+                  <Link
+                    href="/reports"
+                    className="text-primary flex min-h-11 items-center hover:underline"
+                  >
                     Export a CSV report
                   </Link>
                 </li>

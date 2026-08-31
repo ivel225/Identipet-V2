@@ -116,8 +116,10 @@ export function ButtonLink({
   children: ReactNode;
   variant?: "primary" | "secondary";
 }) {
+  // min-h-11 (44px) is the one-handed field-use target, comfortably above the
+  // WCAG 2.2 AA 2.5.8 minimum of 24px.
   const base =
-    "inline-flex items-center justify-center rounded-lg px-3.5 py-2 text-sm font-medium transition-colors";
+    "inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-medium transition-colors";
   const styles =
     variant === "primary"
       ? "bg-primary text-primary-fg hover:bg-primary-hover"
