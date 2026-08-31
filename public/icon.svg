@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="IdentiPet">
+  <rect width="512" height="512" rx="112" fill="#0F766E" />
+  <g fill="#FFFFFF">
+    <ellipse cx="146" cy="196" rx="40" ry="50" transform="rotate(-18 146 196)" />
+    <ellipse cx="222" cy="158" rx="42" ry="54" />
+    <ellipse cx="304" cy="158" rx="42" ry="54" />
+    <ellipse cx="380" cy="196" rx="40" ry="50" transform="rotate(18 380 196)" />
+    <path d="M263 250c56 0 108 40 120 92 9 39-19 76-59 76-23 0-42-11-61-11s-38 11-61 11c-40 0-68-37-59-76 12-52 64-92 120-92z" transform="translate(-7 0)" />
+  </g>
+</svg>

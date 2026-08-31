@@ -9,14 +9,14 @@
 
 ## 1. Citation
 
-| Field | Value |
-|---|---|
-| Author(s) | `[REQUIRED]` |
-| Year | `[REQUIRED]` |
-| Title | `[REQUIRED — full title as printed]` |
-| Venue | `[REQUIRED — journal, conference, or degree-granting institution]` |
-| DOI / URL | `[REQUIRED]` |
-| Type | `[REQUIRED — journal article / conference paper / undergraduate thesis]` |
+| Field     | Value                                                                    |
+| --------- | ------------------------------------------------------------------------ |
+| Author(s) | `[REQUIRED]`                                                             |
+| Year      | `[REQUIRED]`                                                             |
+| Title     | `[REQUIRED — full title as printed]`                                     |
+| Venue     | `[REQUIRED — journal, conference, or degree-granting institution]`       |
+| DOI / URL | `[REQUIRED]`                                                             |
+| Type      | `[REQUIRED — journal article / conference paper / undergraduate thesis]` |
 
 **Why this matters:** a related study cited without verifiable bibliographic detail is the single most
 common reason an RRL chapter gets sent back in revision. If you cannot locate the original source, this
@@ -55,8 +55,8 @@ identified three areas requiring further development:
 > weight in your chapter: sample size and respondent composition; the evaluation instrument used (SUS,
 > ISO 25010, TAM, or a researcher-made questionnaire); numeric usability or satisfaction scores; measured
 > time-per-student or time-per-class savings; accuracy or error rates; and the deployment scale and
-> duration. Without at least some of these, this source can support a *claim of direction* but not a
-> *claim of magnitude* — so avoid writing sentences like "significantly reduced" or "improved by X%".
+> duration. Without at least some of these, this source can support a _claim of direction_ but not a
+> _claim of magnitude_ — so avoid writing sentences like "significantly reduced" or "improved by X%".
 
 ---
 
@@ -89,9 +89,9 @@ Two registers are offered. Use one; do not paste both.
 
 ## 5. Synthesis — relevance to a scan-based identification system
 
-> *This section assumes the parent study is IdentiPet, the NFC/QR pet identification system for a City
+> _This section assumes the parent study is IdentiPet, the NFC/QR pet identification system for a City
 > Veterinary Office. If the parent study is something else, delete this section — the entry above stands
-> on its own.*
+> on its own._
 
 The relevance of this study is **structural rather than topical**. It concerns students, not animals, but
 it is an instance of the same problem class: replacing a manual, paper-mediated identification-and-record
@@ -106,7 +106,7 @@ premise underlying tag-based pet identification, and it is useful to have it evi
 assumed.
 
 **On the security limitation.** The study's security finding is the most directly transferable, and it
-generalises beyond QR specifically. An attendance QR code is a *bearer credential* — anything that can
+generalises beyond QR specifically. An attendance QR code is a _bearer credential_ — anything that can
 present the code is treated as the legitimate holder, which is precisely why QR attendance systems are
 vulnerable to screenshot sharing and proxy attendance. The same failure mode threatens any tag-based
 identification scheme. It is the reason a well-designed successor system stores only an opaque,
@@ -131,8 +131,8 @@ Stated conservatively, and defensible from the summary alone:
 > visually reproducible code functions as a bearer credential and can be shared, photographed, or replayed
 > by a party who is not present. Prior studies identify this weakness without resolving it. The present
 > study addresses the gap by `[state your contribution — e.g. adopting a hardware-bound tag whose payload
-> is a random opaque token carrying no identifying data, resolved server-side under rate limiting with
-> every attempt audited]`.
+is a random opaque token carrying no identifying data, resolved server-side under rate limiting with
+every attempt audited]`.
 
 ---
 
@@ -142,4 +142,4 @@ Stated conservatively, and defensible from the summary alone:
 - [ ] Extract sample size, instrument, and any numeric results; upgrade §4a to §4b if available
 - [ ] Confirm whether the study is peer-reviewed or an unpublished thesis — this affects how much weight it can carry
 - [ ] Decide whether §5 applies, or retarget it to the actual parent study
-- [ ] Add corroborating sources so this claim does not rest on a single citation *(search in progress)*
+- [ ] Add corroborating sources so this claim does not rest on a single citation _(search in progress)_

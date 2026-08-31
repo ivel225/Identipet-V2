@@ -35,6 +35,17 @@ yarn-error.log*
 # ...except the secret-free template, which must be tracked.
 !.env.example
 
+# test artifacts
+/playwright-report/
+/test-results/
+/blob-report/
+/playwright/.cache/
+/coverage/
+
+# supabase local stack
+/supabase/.temp/
+/supabase/.branches/
+
 # vercel
 .vercel
 
