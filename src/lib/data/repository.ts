@@ -1,4 +1,5 @@
-import { BARANGAYS, OWNERS, PETS, PROFILES, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
+import { BARANGAYS, PROFILES, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
+import { store } from "./store";
 import type {
   Barangay,
   NfcTag,
@@ -56,7 +57,7 @@ export interface OwnerFilters {
 export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   const search = filters.search?.trim().toLowerCase();
 
-  const matched = OWNERS.filter((o) => {
+  const matched = store().owners.filter((o) => {
     if (o.archivedAt) return false;
     if (filters.barangayId && o.barangayId !== filters.barangayId) return false;
     if (filters.status && o.registrationStatus !== filters.status) return false;
@@ -76,7 +77,7 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
 }
 
 export async function getOwner(id: string): Promise<Owner | null> {
-  return OWNERS.find((o) => o.id === id && !o.archivedAt) ?? null;
+  return store().owners.find((o) => o.id === id && !o.archivedAt) ?? null;
 }
 
 /**
@@ -96,7 +97,7 @@ export async function findPossibleDuplicateOwners(
 
   if (first.length < 2 || last.length < 2) return [];
 
-  return OWNERS.filter(
+  return store().owners.filter(
     (o) =>
       o.id !== excludeId &&
       !o.archivedAt &&
@@ -119,7 +120,7 @@ export interface PetFilters {
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const search = filters.search?.trim().toLowerCase();
 
-  const matched = PETS.filter((p) => {
+  const matched = store().pets.filter((p) => {
     if (p.archivedAt) return false;
     if (filters.ownerId && p.ownerId !== filters.ownerId) return false;
     if (filters.species && p.species !== filters.species) return false;
@@ -140,7 +141,7 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
 }
 
 export async function getPet(id: string): Promise<Pet | null> {
-  return PETS.find((p) => p.id === id && !p.archivedAt) ?? null;
+  return store().pets.find((p) => p.id === id && !p.archivedAt) ?? null;
 }
 
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
@@ -184,8 +185,8 @@ export interface DashboardCounts {
 }
 
 export async function getDashboardCounts(): Promise<DashboardCounts> {
-  const live = PETS.filter((p) => !p.archivedAt);
-  const liveOwners = OWNERS.filter((o) => !o.archivedAt);
+  const live = store().pets.filter((p) => !p.archivedAt);
+  const liveOwners = store().owners.filter((o) => !o.archivedAt);
 
   const today = SCAN_EVENTS.filter((s) => s.occurredAt.startsWith("2026-08-31")).length;
 

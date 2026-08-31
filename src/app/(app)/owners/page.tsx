@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Card, PageHeader, RegistrationBadge } from "@/components/ui/primitives";
+import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui/primitives";
 import { EmptyState, NoResultsState } from "@/components/ui/states";
 import { listOwners } from "@/lib/data/repository";
 
@@ -14,7 +14,11 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
 
   return (
     <>
-      <PageHeader title="Owners" description="Registered households in the pilot area." />
+      <PageHeader
+        title="Owners"
+        description="Registered households in the pilot area."
+        actions={<ButtonLink href="/owners/new">Register owner</ButtonLink>}
+      />
 
       <form role="search" className="mb-4 flex gap-2">
         <label htmlFor="owner-search" className="sr-only">

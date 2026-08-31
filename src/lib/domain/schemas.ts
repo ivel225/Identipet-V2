@@ -1,0 +1,118 @@
+import { z } from "zod";
+
+/**
+ * Shared validation, used by BOTH the client form and the Server Action.
+ *
+ * The client copy exists for fast feedback; the server copy is the one that
+ * decides. Never assume a value reached the action through your form — a
+ * Server Action is a public endpoint, so everything is re-validated there.
+ *
+ * Constraints mirror the CHECK constraints in supabase/migrations/, which are
+ * the final authority. Where they disagree, the database wins and this file
+ * is the bug.
+ */
+
+const trimmed = (max: number) => z.string().trim().max(max, `Must be ${max} characters or fewer`);
+
+const requiredText = (label: string, max: number) => trimmed(max).min(1, `${label} is required`);
+
+/** Optional free text: empty string and whitespace both become null. */
+const optionalText = (max: number) =>
+  trimmed(max)
+    .transform((v) => (v.length === 0 ? null : v))
+    .nullable();
+
+/**
+ * Philippine mobile and landline shapes, kept permissive on purpose.
+ *
+ * Over-strict phone validation is a classic way to lock out legitimate
+ * records; the database CHECK is the same permissive pattern.
+ */
+const contactNumber = trimmed(20)
+  .refine((v) => v.length === 0 || /^[0-9+][0-9 ()+-]{6,19}$/.test(v), {
+    message: "Enter a valid contact number, e.g. +63 917 555 0101",
+  })
+  .transform((v) => (v.length === 0 ? null : v))
+  .nullable();
+
+const email = trimmed(160)
+  .refine((v) => v.length === 0 || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), {
+    message: "Enter a valid email address",
+  })
+  .transform((v) => (v.length === 0 ? null : v))
+  .nullable();
+
+const optionalUuid = z
+  .string()
+  .trim()
+  .transform((v) => (v.length === 0 ? null : v))
+  .nullable()
+  .refine((v) => v === null || z.uuid().safeParse(v).success, {
+    message: "Select a valid option",
+  });
+
+/** A birth date that is either blank or a real, non-future calendar date. */
+const birthDate = z
+  .string()
+  .trim()
+  .transform((v) => (v.length === 0 ? null : v))
+  .nullable()
+  .refine(
+    (v) => {
+      if (v === null) return true;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+      const parsed = new Date(`${v}T00:00:00Z`);
+      if (Number.isNaN(parsed.getTime())) return false;
+      // Guard against 2026-02-31 style inputs that Date silently rolls over.
+      if (parsed.toISOString().slice(0, 10) !== v) return false;
+      return parsed.getTime() <= Date.now();
+    },
+    { message: "Enter a real date that is not in the future" },
+  );
+
+export const ownerInputSchema = z.object({
+  firstName: requiredText("First name", 80),
+  middleName: optionalText(80),
+  lastName: requiredText("Last name", 80),
+  contactNumber,
+  email,
+  addressLine: optionalText(200),
+  barangayId: optionalUuid,
+});
+
+export type OwnerInput = z.infer<typeof ownerInputSchema>;
+
+export const petInputSchema = z.object({
+  ownerId: z.uuid("Select the owner this pet belongs to"),
+  name: requiredText("Pet name", 80),
+  species: z.enum(["dog", "cat", "other"], { message: "Select a species" }),
+  breed: optionalText(80),
+  sex: z.enum(["male", "female", "unknown"]),
+  color: optionalText(80),
+  birthDate,
+  distinguishingMarks: optionalText(2000),
+});
+
+export type PetInput = z.infer<typeof petInputSchema>;
+
+/**
+ * Shape returned by every Server Action to its form.
+ *
+ * `fieldErrors` is keyed by field name so the form can place each message
+ * beside its input rather than dumping a list at the top.
+ */
+export interface FormState {
+  status: "idle" | "success" | "error";
+  message?: string;
+  fieldErrors?: Record<string, string[]>;
+  /** Set on a version conflict so the UI can offer a comparison. */
+  conflict?: { yourVersion: number; currentVersion: number };
+}
+
+export const IDLE_FORM_STATE: FormState = { status: "idle" };
+
+/** Zod 4 replaces the deprecated `error.flatten()` with `z.flattenError()`. */
+export function fieldErrorsFrom(error: z.ZodError): Record<string, string[]> {
+  const flattened = z.flattenError(error);
+  return flattened.fieldErrors as Record<string, string[]>;
+}

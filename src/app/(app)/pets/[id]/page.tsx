@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  ButtonLink,
   Card,
   Field,
   PageHeader,
@@ -39,6 +40,13 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
       <PageHeader
         title={pet.name}
         description={owner ? `Owned by ${owner.fullName}` : "Owner record unavailable"}
+        actions={
+          pet.registrationStatus !== "verified" || can(viewer, "edit_verified_records") ? (
+            <ButtonLink href={`/pets/${pet.id}/edit`} variant="secondary">
+              Edit
+            </ButtonLink>
+          ) : null
+        }
       />
 
       <div className="mb-4 flex flex-wrap gap-2">

@@ -1,5 +1,11 @@
 import Link from "next/link";
-import { Card, PageHeader, RegistrationBadge, VaccinationBadge } from "@/components/ui/primitives";
+import {
+  ButtonLink,
+  Card,
+  PageHeader,
+  RegistrationBadge,
+  VaccinationBadge,
+} from "@/components/ui/primitives";
 import { EmptyState, NoResultsState } from "@/components/ui/states";
 import { getOwner, listPets, listVaccinationsForPet } from "@/lib/data/repository";
 import { formatAge, vaccinationStanding } from "@/lib/domain/derive";
@@ -35,7 +41,11 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
 
   return (
     <>
-      <PageHeader title="Pets" description="Registered animals in the pilot area." />
+      <PageHeader
+        title="Pets"
+        description="Registered animals in the pilot area."
+        actions={<ButtonLink href="/pets/new">Register pet</ButtonLink>}
+      />
 
       <form role="search" className="mb-4 flex flex-wrap gap-2">
         <label htmlFor="pet-search" className="sr-only">

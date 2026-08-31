@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  ButtonLink,
   Card,
   Field,
   PageHeader,
@@ -39,9 +40,25 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
 
   const maySeeExactLocation = can(viewer, "view_exact_location");
 
+  // Verified records need the amend capability; drafts and pending do not.
+  const canAmend = owner.registrationStatus !== "verified" || can(viewer, "edit_verified_records");
+
   return (
     <>
-      <PageHeader title={owner.fullName} description="Owner and household record" />
+      <PageHeader
+        title={owner.fullName}
+        description="Owner and household record"
+        actions={
+          <>
+            {canAmend ? (
+              <ButtonLink href={`/owners/${owner.id}/edit`} variant="secondary">
+                Edit
+              </ButtonLink>
+            ) : null}
+            <ButtonLink href={`/pets/new?ownerId=${owner.id}`}>Add pet</ButtonLink>
+          </>
+        }
+      />
 
       {duplicates.length > 0 ? (
         <div

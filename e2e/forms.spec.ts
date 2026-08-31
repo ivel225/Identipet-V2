@@ -1,0 +1,173 @@
+import { test, expect, type Page } from "@playwright/test";
+
+type Role = "administrator" | "veterinary_staff" | "field_personnel";
+
+async function viewAs(page: Page, role: Role) {
+  await page
+    .context()
+    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+}
+
+/**
+ * Records created here live in the dev server's in-memory store, shared by all
+ * tests in the run. Names are therefore made unique per test so parallel specs
+ * cannot collide or make each other's search assertions flaky.
+ */
+function unique(prefix: string, testInfo: { testId: string }) {
+  return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-8)}`;
+}
+
+test.describe("owner registration", () => {
+  test("creates an owner and lands on its record", async ({ page }, testInfo) => {
+    const last = unique("Testowner", testInfo);
+
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Rosario");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByLabel("Contact number").fill("+63 917 555 0199");
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+  });
+
+  test("rejects a missing required field and says which one", async ({ page }) => {
+    await page.goto("/owners/new");
+    // Last name deliberately blank.
+    await page.getByLabel("First name").fill("Rosario");
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    // .first() because Next renders its own role="alert" route announcer.
+    await expect(page.getByRole("alert").first()).toContainText("Check the highlighted fields");
+    await expect(page.getByText("Last name is required")).toBeVisible();
+    // Still on the form, nothing created.
+    await expect(page).toHaveURL(/\/owners\/new$/);
+  });
+
+  test("rejects a malformed contact number and email", async ({ page }) => {
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Rosario");
+    await page.getByLabel("Last name").fill("Cruz");
+    await page.getByLabel("Contact number").fill("abc");
+    await page.getByLabel("Email").fill("not-an-email");
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(
+      page.getByText("Enter a valid contact number, e.g. +63 917 555 0101"),
+    ).toBeVisible();
+    await expect(page.getByText("Enter a valid email address")).toBeVisible();
+  });
+
+  test("field personnel create drafts, not verified records", async ({ page }, testInfo) => {
+    await viewAs(page, "field_personnel");
+    const last = unique("Fielddraft", testInfo);
+
+    await page.goto("/owners/new");
+    await expect(page.getByText(/saved as a draft/)).toBeVisible();
+
+    await page.getByLabel("First name").fill("Benigno");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+    await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+  });
+});
+
+test.describe("pet registration", () => {
+  test("creates a pet against an existing owner", async ({ page }, testInfo) => {
+    const name = unique("Testpet", testInfo);
+
+    await page.goto("/pets/new");
+    await page.getByLabel("Owner").selectOption({ index: 1 });
+    await page.getByLabel("Pet name").fill(name);
+    await page.getByLabel("Species").selectOption("dog");
+    await page.getByLabel("Breed").fill("Aspin");
+    await page.getByRole("button", { name: "Create pet" }).click();
+
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+    await expect(page).toHaveURL(/\/pets\/[0-9a-f-]{36}$/);
+  });
+
+  test("refuses a future birth date", async ({ page }) => {
+    await page.goto("/pets/new");
+    await page.getByLabel("Owner").selectOption({ index: 1 });
+    await page.getByLabel("Pet name").fill("Timelord");
+    await page.getByLabel("Species").selectOption("cat");
+    await page.getByLabel("Birth date").fill("2099-01-01");
+    await page.getByRole("button", { name: "Create pet" }).click();
+
+    await expect(page.getByText("Enter a real date that is not in the future")).toBeVisible();
+  });
+
+  test("requires a species", async ({ page }) => {
+    await page.goto("/pets/new");
+    await page.getByLabel("Owner").selectOption({ index: 1 });
+    await page.getByLabel("Pet name").fill("Nameless");
+    await page.getByRole("button", { name: "Create pet" }).click();
+
+    // Target the error element, not the identically-worded placeholder option.
+    await expect(page.locator("#species-error")).toHaveText("Select a species");
+  });
+});
+
+test.describe("verified records are protected", () => {
+  // Bantay is seeded as verified.
+  const VERIFIED_PET = "/pets/d0000000-0000-4000-8000-000000000001/edit";
+
+  test("field personnel cannot open the edit form for a verified record", async ({ page }) => {
+    await viewAs(page, "field_personnel");
+    await page.goto(VERIFIED_PET);
+    await expect(page.getByRole("heading", { name: "You do not have access" })).toBeVisible();
+  });
+
+  test("veterinary staff can", async ({ page }) => {
+    await viewAs(page, "veterinary_staff");
+    await page.goto(VERIFIED_PET);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Edit Bantay");
+  });
+
+  test("field personnel are not offered an Edit control on a verified record", async ({ page }) => {
+    await viewAs(page, "field_personnel");
+    await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
+    await expect(page.getByRole("link", { name: "Edit" })).toHaveCount(0);
+  });
+});
+
+test.describe("optimistic concurrency", () => {
+  test("a stale save is refused instead of overwriting", async ({ page, context }, testInfo) => {
+    const last = unique("Conflict", testInfo);
+
+    // Create a record to fight over.
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Concurrent");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+    const url = page.url();
+
+    // Two people open the same record at the same version.
+    await page.goto(`${url}/edit`);
+    const second = await context.newPage();
+    await second.goto(`${url}/edit`);
+
+    // The first save succeeds and bumps the version. Assert on the URL, not the
+    // heading: "Edit <name>" and "<name>" both contain the name, so a heading
+    // check cannot tell a successful save from a form that failed to submit.
+    await second.getByLabel("Street address").fill("First writer wins");
+    await second.getByRole("button", { name: "Save changes" }).click();
+    await expect(second).toHaveURL(url);
+
+    // The second save is now stale. It must be REFUSED, not merged.
+    await page.getByLabel("Street address").fill("Second writer must not clobber");
+    await page.getByRole("button", { name: "Save changes" }).click();
+
+    await expect(page.getByText("This record changed while you were editing")).toBeVisible();
+    await expect(page.getByText(/it is now version/)).toBeVisible();
+
+    // And the first writer's value survived.
+    await second.reload();
+    await expect(second.getByText("First writer wins")).toBeVisible();
+    await second.close();
+  });
+});
