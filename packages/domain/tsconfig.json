@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    // DOM is included ONLY for the WebCrypto globals used by tag-token.ts
+    // (crypto.getRandomValues / crypto.randomUUID), which exist on every
+    // target: Node, browsers, and React Native once the standard polyfill is
+    // installed. Do not take it as licence to use document or window here.
+    "lib": ["ES2022", "DOM"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "types": []
+  },
+  "include": ["src/**/*.ts"]
+}

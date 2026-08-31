@@ -1,0 +1,325 @@
+import type {
+  Barangay,
+  NfcTag,
+  Owner,
+  Pet,
+  Profile,
+  ScanEvent,
+  VaccinationRecord,
+} from "@identipet/domain";
+
+/**
+ * Deterministic local fixtures.
+ *
+ * Every person here is invented. No real names, numbers, addresses or email
+ * addresses appear anywhere in this file, per the project's no-real-personal-
+ * data rule. Phone numbers use the reserved 555 range and emails use the
+ * reserved example.test domain so nothing can route to a real recipient.
+ *
+ * This module exists only until the local Supabase stack is running. The same
+ * shapes come back from the database, so screens built against it do not
+ * change when the data source is swapped.
+ */
+
+export const BARANGAYS: Barangay[] = [
+  { id: "b1000000-0000-4000-8000-000000000001", code: "BGY-01", name: "Barangay Malinaw" },
+  { id: "b1000000-0000-4000-8000-000000000002", code: "BGY-02", name: "Barangay Sampaguita" },
+  { id: "b1000000-0000-4000-8000-000000000003", code: "BGY-03", name: "Barangay Tanglaw" },
+  { id: "b1000000-0000-4000-8000-000000000004", code: "BGY-04", name: "Barangay Bagong Silang" },
+];
+
+export const PROFILES: Profile[] = [
+  {
+    id: "a0000000-0000-4000-8000-000000000001",
+    displayName: "Ana Reyes",
+    role: "administrator",
+    active: true,
+    createdAt: "2026-01-12T02:00:00Z",
+  },
+  {
+    id: "a0000000-0000-4000-8000-000000000002",
+    displayName: "Dr. Miguel Santos",
+    role: "veterinary_staff",
+    active: true,
+    createdAt: "2026-01-14T02:00:00Z",
+  },
+  {
+    id: "a0000000-0000-4000-8000-000000000003",
+    displayName: "Jonas Delacruz",
+    role: "field_personnel",
+    active: true,
+    createdAt: "2026-02-02T02:00:00Z",
+  },
+];
+
+function owner(
+  n: number,
+  first: string,
+  middle: string | null,
+  last: string,
+  barangayIndex: number,
+  overrides: Partial<Owner> = {},
+): Owner {
+  const barangay = BARANGAYS[barangayIndex]!;
+  const full = [first, middle, last].filter(Boolean).join(" ");
+
+  return {
+    id: `c0000000-0000-4000-8000-00000000000${n}`,
+    firstName: first,
+    middleName: middle,
+    lastName: last,
+    fullName: full,
+    contactNumber: `+63 917 555 0${100 + n}`,
+    email: `owner${n}@example.test`,
+    addressLine: `${10 + n} Mabini Street`,
+    barangayId: barangay.id,
+    barangayName: barangay.name,
+    hasHouseholdLocation: true,
+    locationSource: "device_gps",
+    locationVerifiedAt: "2026-06-01T03:00:00Z",
+    registrationStatus: "verified",
+    createdAt: "2026-03-01T02:30:00Z",
+    updatedAt: "2026-06-01T03:00:00Z",
+    version: 3,
+    archivedAt: null,
+    ...overrides,
+  };
+}
+
+export const OWNERS: Owner[] = [
+  owner(1, "Carmela", "B.", "Aquino", 0),
+  owner(2, "Rodrigo", null, "Villanueva", 1),
+  owner(3, "Liwayway", "P.", "Mercado", 0, {
+    registrationStatus: "pending",
+    hasHouseholdLocation: false,
+    locationSource: null,
+    locationVerifiedAt: null,
+  }),
+  owner(4, "Teodoro", "M.", "Bautista", 2),
+  owner(5, "Imelda", null, "Ocampo", 3, {
+    registrationStatus: "draft",
+    hasHouseholdLocation: true,
+    locationSource: "manual_pin",
+    locationVerifiedAt: null,
+  }),
+  // Deliberate near-duplicate of #1, to exercise the duplicate-warning path.
+  owner(6, "Carmela", null, "Aquino", 0, {
+    registrationStatus: "pending",
+    hasHouseholdLocation: false,
+    locationSource: null,
+    locationVerifiedAt: null,
+  }),
+];
+
+function pet(
+  n: number,
+  ownerIndex: number,
+  name: string,
+  species: Pet["species"],
+  breed: string,
+  sex: Pet["sex"],
+  color: string,
+  birthDate: string | null,
+  marks: string | null,
+  overrides: Partial<Pet> = {},
+): Pet {
+  return {
+    id: `d0000000-0000-4000-8000-00000000000${n}`,
+    ownerId: OWNERS[ownerIndex]!.id,
+    name,
+    species,
+    breed,
+    sex,
+    color,
+    birthDate,
+    distinguishingMarks: marks,
+    photoPath: null,
+    registrationStatus: "verified",
+    createdAt: "2026-03-01T02:40:00Z",
+    updatedAt: "2026-06-01T03:10:00Z",
+    version: 2,
+    archivedAt: null,
+    ...overrides,
+  };
+}
+
+export const PETS: Pet[] = [
+  pet(1, 0, "Bantay", "dog", "Aspin", "male", "Brown and white", "2022-04-18", "Notched left ear"),
+  pet(2, 0, "Muning", "cat", "Puspin", "female", "Orange tabby", "2023-09-02", "White chest patch"),
+  pet(3, 1, "Rocky", "dog", "Labrador Retriever", "male", "Black", "2020-01-30", null),
+  pet(4, 1, "Luna", "dog", "Aspin", "female", "Grey", "2024-06-11", "Curled tail"),
+  pet(5, 2, "Chichay", "cat", "Puspin", "female", "Calico", null, "Missing tip of tail", {
+    registrationStatus: "pending",
+  }),
+  pet(6, 3, "Tisoy", "dog", "Shih Tzu", "male", "Cream", "2021-11-05", null),
+  pet(7, 3, "Kitty", "cat", "Persian", "female", "White", "2019-03-22", "Heterochromia"),
+  pet(8, 4, "Bruno", "dog", "Aspin", "male", "Tan", "2025-02-14", "Scar above right eye", {
+    registrationStatus: "draft",
+  }),
+];
+
+export const TAGS: NfcTag[] = [
+  {
+    id: "e0000000-0000-4000-8000-000000000001",
+    petId: PETS[0]!.id,
+    status: "active",
+    issuedAt: "2026-03-02T01:00:00Z",
+    verifiedAt: "2026-03-02T01:02:00Z",
+    revokedAt: null,
+    revokedReason: null,
+    replacedTagId: null,
+  },
+  {
+    id: "e0000000-0000-4000-8000-000000000002",
+    petId: PETS[2]!.id,
+    status: "active",
+    issuedAt: "2026-03-05T01:00:00Z",
+    verifiedAt: "2026-03-05T01:01:00Z",
+    revokedAt: null,
+    revokedReason: null,
+    replacedTagId: null,
+  },
+  // A replaced tag, so tag history has something real to show.
+  {
+    id: "e0000000-0000-4000-8000-000000000003",
+    petId: PETS[5]!.id,
+    status: "replaced",
+    issuedAt: "2026-03-08T01:00:00Z",
+    verifiedAt: "2026-03-08T01:01:00Z",
+    revokedAt: "2026-07-01T05:00:00Z",
+    revokedReason: "Collar lost; replacement tag issued.",
+    replacedTagId: null,
+  },
+  {
+    id: "e0000000-0000-4000-8000-000000000004",
+    petId: PETS[5]!.id,
+    status: "active",
+    issuedAt: "2026-07-01T05:05:00Z",
+    verifiedAt: "2026-07-01T05:06:00Z",
+    revokedAt: null,
+    revokedReason: null,
+    replacedTagId: "e0000000-0000-4000-8000-000000000003",
+  },
+];
+
+export const VACCINATIONS: VaccinationRecord[] = [
+  {
+    id: "f0000000-0000-4000-8000-000000000001",
+    petId: PETS[0]!.id,
+    vaccineName: "Anti-Rabies",
+    dateAdministered: "2026-05-10",
+    nextDueDate: "2027-05-10",
+    dose: "1 mL",
+    manufacturer: "Placeholder Biologics",
+    batchLot: "LOT-0001",
+    administeredBy: "Dr. Miguel Santos",
+    facility: "City Veterinary Office",
+    notes: null,
+    correctedFromId: null,
+    correctionReason: null,
+    archivedAt: null,
+  },
+  {
+    id: "f0000000-0000-4000-8000-000000000002",
+    petId: PETS[0]!.id,
+    vaccineName: "5-in-1 (DHLPP)",
+    dateAdministered: "2026-05-10",
+    nextDueDate: "2026-09-10",
+    dose: "1 mL",
+    manufacturer: "Placeholder Biologics",
+    batchLot: "LOT-0002",
+    administeredBy: "Dr. Miguel Santos",
+    facility: "City Veterinary Office",
+    notes: null,
+    correctedFromId: null,
+    correctionReason: null,
+    archivedAt: null,
+  },
+  {
+    id: "f0000000-0000-4000-8000-000000000003",
+    petId: PETS[2]!.id,
+    vaccineName: "Anti-Rabies",
+    dateAdministered: "2025-04-02",
+    nextDueDate: "2026-04-02", // deliberately overdue
+    dose: "1 mL",
+    manufacturer: "Placeholder Biologics",
+    batchLot: "LOT-0003",
+    administeredBy: "Dr. Miguel Santos",
+    facility: "City Veterinary Office",
+    notes: null,
+    correctedFromId: null,
+    correctionReason: null,
+    archivedAt: null,
+  },
+  {
+    id: "f0000000-0000-4000-8000-000000000004",
+    petId: PETS[1]!.id,
+    vaccineName: "Anti-Rabies",
+    dateAdministered: "2026-08-01",
+    nextDueDate: "2027-08-01",
+    dose: "0.5 mL",
+    manufacturer: "Placeholder Biologics",
+    batchLot: "LOT-0004",
+    administeredBy: "Dr. Miguel Santos",
+    facility: "City Veterinary Office",
+    notes: null,
+    correctedFromId: null,
+    correctionReason: null,
+    archivedAt: null,
+  },
+];
+
+/**
+ * DEV ONLY — plaintext tokens mapped to fixture tags.
+ *
+ * This map exists solely because there is no server-side resolver yet. In the
+ * real system a plaintext token is NEVER stored: the database holds only a
+ * SHA-256 of it, the resolver hashes the scanned value and compares. Delete
+ * this map the moment `resolve_tag` is wired up (Chunk 6).
+ *
+ * Use these with the manual-entry fallback on the scan screen to exercise each
+ * outcome without physical hardware:
+ *   a1b2… → known (Bantay)      0f1e… → known, overdue vaccination (Rocky)
+ *   1122… → inactive (replaced) ffee… → known (Tisoy, replacement tag)
+ */
+export const DEV_TOKENS: Record<string, string> = {
+  a1b2c3d4e5f60718293a4b5c6d7e8f90: "e0000000-0000-4000-8000-000000000001",
+  "0f1e2d3c4b5a69788796a5b4c3d2e1f0": "e0000000-0000-4000-8000-000000000002",
+  "11223344556677889900aabbccddeeff": "e0000000-0000-4000-8000-000000000003",
+  ffeeddccbbaa00998877665544332211: "e0000000-0000-4000-8000-000000000004",
+};
+
+export const SCAN_EVENTS: ScanEvent[] = [
+  {
+    id: "1",
+    occurredAt: "2026-08-30T01:15:00Z",
+    petId: PETS[0]!.id,
+    actorId: PROFILES[2]!.id,
+    result: "known",
+    source: "online",
+  },
+  {
+    id: "2",
+    occurredAt: "2026-08-30T01:22:00Z",
+    petId: null,
+    actorId: PROFILES[2]!.id,
+    result: "unknown",
+    source: "online",
+  },
+  {
+    id: "3",
+    occurredAt: "2026-08-30T02:04:00Z",
+    petId: PETS[5]!.id,
+    actorId: PROFILES[1]!.id,
+    result: "inactive",
+    source: "online",
+  },
+  {
+    id: "4",
+    occurredAt: "2026-08-31T00:40:00Z",
+    petId: PETS[2]!.id,
+    actorId: PROFILES[1]!.id,
+    result: "known",
+    source: "offline_queued",
+  },
+];
