@@ -171,6 +171,17 @@ Public lost/found marketplace · pet-owner portal · payments · appointments ·
 
 ---
 
-## 4. Current blocker
+## 4. Progress log
+
+| Chunk | Status | Evidence |
+|---|---|---|
+| Pre-flight | ✅ Done | Findings table in §0. Project relocated out of the Claude config dir. |
+| 0 — Environment | 🟡 Partial | pnpm 11.24.0 installed and on PATH (via `npm i -g pnpm`; `corepack enable` needs admin). **Docker Desktop still missing — blocks the rest.** |
+| 1 — Repo scaffold | 🟡 Core done | Next.js 16.3.3 / React 19.2.8 / Tailwind 4.3.3 / TypeScript 5.9.3 `strict: true`. `pnpm lint` exit 0, `pnpm typecheck` exit 0, `pnpm build` exit 0, dev server HTTP 200 on `http://localhost:3000`. `.env.example` tracked, `.env*` ignored. 2 commits. **Remaining: Vitest + Testing Library, Playwright, Prettier, PWA manifest + service worker skeleton.** |
+| 2 onward | ⛔ Blocked | Requires Docker. |
+
+Note: `typecheck` runs `next typegen && tsc --noEmit` — Next 16 emits `LayoutProps`/`PageProps` into `.next/types`, so bare `tsc` fails on a clean tree.
+
+## 5. Current blocker
 
 **Chunk 0 cannot complete until Docker Desktop is installed and running.** Everything from Chunk 2 onward depends on the local Supabase stack. Chunk 1 (repo scaffold) can proceed in parallel with the Docker install.
