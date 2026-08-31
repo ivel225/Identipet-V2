@@ -58,4 +58,36 @@ export async function getViewer(): Promise<SessionViewer | null> {
   };
 }
 
+/**
+ * Like getViewer(), but returns null when NO explicit role cookie is present.
+ *
+ * getViewer() falls back to "administrator" so a developer opening the app for
+ * the first time sees something useful. That default is a UI convenience and
+ * must never be used to authenticate a request: applied to an API caller it
+ * silently serves an unauthenticated client as an administrator.
+ *
+ * That is not hypothetical — /api/scan/resolve was built on getViewer() and
+ * returned 200 with full administrator data to a request carrying no
+ * credential at all. Use this function for anything that has to decide whether
+ * a caller is authenticated.
+ */
+export async function getExplicitViewer(): Promise<SessionViewer | null> {
+  if (!DEV_SESSION_ENABLED) return null;
+
+  const store = await cookies();
+  const raw = store.get(DEV_ROLE_COOKIE)?.value;
+  if (!isUserRole(raw)) return null;
+
+  const profile = PROFILES.find((p) => p.role === raw);
+  if (!profile) return null;
+
+  return {
+    profile,
+    role: profile.role,
+    active: profile.active,
+    grants: {},
+    isDevSession: true,
+  };
+}
+
 export { DEV_ROLE_COOKIE, VALID_ROLES };

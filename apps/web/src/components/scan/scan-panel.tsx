@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
 import { Badge, Card, VaccinationBadge } from "@/components/ui/primitives";
-import { formatTagPayload, TAG_PAYLOAD_PREFIX } from "@identipet/domain";
+import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
 type NfcSupport = "checking" | "supported" | "unsupported";
 
@@ -120,12 +120,8 @@ export function ScanPanel() {
       event.preventDefault();
       const trimmed = manualToken.trim();
       if (!trimmed) return;
-      // Accept either a bare token or a full payload, so a QR scan or a typed
-      // code both work.
-      const payload = trimmed.startsWith(TAG_PAYLOAD_PREFIX)
-        ? trimmed
-        : `${TAG_PAYLOAD_PREFIX}${trimmed.toLowerCase()}`;
-      void resolve(payload);
+      // Shared normaliser: accepts a bare typed code or a full scanned payload.
+      void resolve(toTagPayload(trimmed));
     },
     [manualToken, resolve],
   );

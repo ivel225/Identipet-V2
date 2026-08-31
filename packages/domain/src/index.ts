@@ -19,3 +19,4 @@ export * from "./capabilities";
 export * from "./derive";
 export * from "./tag-token";
 export * from "./schemas";
+export * from "./scan-contract";

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
+  ActivityIndicator,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -10,48 +11,30 @@ import {
   View,
 } from "react-native";
 
-// The whole point of the monorepo: these are the SAME rules the web app runs.
-// Not a copy, not a re-implementation — the identical module.
-import {
-  PARSE_FAILURE_MESSAGES,
-  ROLE_LABELS,
-  TAG_PAYLOAD_PREFIX,
-  can,
-  capabilitiesFor,
-  parseTagPayload,
-  type UserRole,
-} from "@identipet/domain";
+// The same rules the web app runs — not a copy.
+import { ROLE_LABELS, STANDING_LABELS, type UserRole } from "@identipet/domain";
 
+import { DEFAULT_API_URL, resolveTag, type ScanRequestOutcome } from "./src/api";
 import { theme } from "./src/theme";
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
 
-type LookupState =
-  { kind: "idle" } | { kind: "invalid"; message: string } | { kind: "valid"; token: string };
-
 export default function App() {
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_API_URL);
   const [role, setRole] = useState<UserRole>("field_personnel");
   const [code, setCode] = useState("");
-  const [lookup, setLookup] = useState<LookupState>({ kind: "idle" });
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<ScanRequestOutcome | null>(null);
 
-  const viewer = useMemo(() => ({ role, active: true }), [role]);
-  const capabilities = useMemo(() => capabilitiesFor(viewer), [viewer]);
-
-  function check() {
-    const trimmed = code.trim();
-    if (!trimmed) return;
-
-    const payload = trimmed.startsWith(TAG_PAYLOAD_PREFIX)
-      ? trimmed
-      : `${TAG_PAYLOAD_PREFIX}${trimmed.toLowerCase()}`;
-
-    const result = parseTagPayload(payload);
-
-    setLookup(
-      result.ok
-        ? { kind: "valid", token: result.token }
-        : { kind: "invalid", message: PARSE_FAILURE_MESSAGES[result.reason] },
-    );
+  async function lookUp() {
+    if (!code.trim() || busy) return;
+    setBusy(true);
+    setOutcome(null);
+    try {
+      setOutcome(await resolveTag(code, { baseUrl, role }));
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -63,22 +46,19 @@ export default function App() {
         <Text style={styles.headerSub}>City Veterinary Office</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         <View style={styles.banner}>
           <Text style={styles.bannerTitle}>Early build</Text>
           <Text style={styles.bannerText}>
-            Tag codes are validated on-device using the shared rules. Resolving a code to a pet
-            needs the server, which is not connected yet. NFC tapping requires a development build —
-            it cannot work in Expo Go.
+            Tag codes resolve against the running web server. NFC tapping needs a development build
+            and cannot work in Expo Go, so enter the code printed on the tag for now.
           </Text>
         </View>
 
-        {/* ---------------- Tag code check ---------------- */}
+        {/* ---------------- Scan ---------------- */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Check a tag code</Text>
-          <Text style={styles.cardHint}>
-            Type the code printed on the collar tag, or scan its QR code.
-          </Text>
+          <Text style={styles.cardTitle}>Identify a pet</Text>
+          <Text style={styles.cardHint}>Enter the code on the collar tag, or scan its QR.</Text>
 
           <TextInput
             value={code}
@@ -89,45 +69,54 @@ export default function App() {
             autoCorrect={false}
             style={styles.input}
             accessibilityLabel="Tag code"
+            onSubmitEditing={lookUp}
+            returnKeyType="search"
           />
 
           <Pressable
-            onPress={check}
-            disabled={!code.trim()}
+            onPress={lookUp}
+            disabled={!code.trim() || busy}
             style={({ pressed }) => [
               styles.button,
-              !code.trim() && styles.buttonDisabled,
+              (!code.trim() || busy) && styles.buttonDisabled,
               pressed && styles.buttonPressed,
             ]}
             accessibilityRole="button"
           >
-            <Text style={styles.buttonLabel}>Check code</Text>
+            {busy ? (
+              <ActivityIndicator color={theme.color.primaryFg} />
+            ) : (
+              <Text style={styles.buttonLabel}>Look up</Text>
+            )}
           </Pressable>
 
-          {lookup.kind === "valid" ? (
-            <View style={[styles.result, styles.resultOk]}>
-              <Text style={styles.resultTitle}>Valid IdentiPet tag</Text>
-              <Text style={styles.resultText}>
-                The code is well-formed. It carries no owner, contact or medical information — only
-                an opaque token that the server resolves.
-              </Text>
-              <Text style={styles.token}>{lookup.token}</Text>
-            </View>
-          ) : null}
-
-          {lookup.kind === "invalid" ? (
-            <View style={[styles.result, styles.resultBad]}>
-              <Text style={styles.resultTitle}>Not a usable tag code</Text>
-              <Text style={styles.resultText}>{lookup.message}</Text>
-            </View>
-          ) : null}
+          <Outcome outcome={outcome} />
         </View>
 
-        {/* ---------------- Shared permission matrix ---------------- */}
+        {/* ---------------- Connection ---------------- */}
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Server</Text>
+          <Text style={styles.cardHint}>
+            A phone cannot reach your laptop on localhost. Use the laptop&rsquo;s address on this
+            Wi-Fi network, e.g. http://192.168.1.20:3000
+          </Text>
+          <TextInput
+            value={baseUrl}
+            onChangeText={setBaseUrl}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            style={styles.input}
+            accessibilityLabel="Server address"
+          />
+        </View>
+
+        {/* ---------------- Role ---------------- */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Signed in as</Text>
           <Text style={styles.cardHint}>
-            Development role switcher. Real sign-in is not wired up yet.
+            Development role switcher. Real sign-in is not wired up yet — this only changes which
+            fields the server is willing to return.
           </Text>
 
           <View style={styles.roleRow}>
@@ -148,33 +137,123 @@ export default function App() {
               );
             })}
           </View>
-
-          <Text style={styles.subheading}>Capabilities</Text>
-          {capabilities.length === 0 ? (
-            <Text style={styles.cardHint}>
-              None by default. Exact household location is earned per household through a valid
-              scan, never granted by role.
-            </Text>
-          ) : (
-            capabilities.map((c) => (
-              <Text key={c} style={styles.capability}>
-                • {c.replace(/_/g, " ")}
-              </Text>
-            ))
-          )}
-
-          <Text style={styles.subheading}>Can view exact household location</Text>
-          <Text style={styles.capability}>
-            {can(viewer, "view_exact_location") ? "Yes, by capability" : "No — requires a scan"}
-          </Text>
         </View>
 
         <Text style={styles.footnote}>
-          Permission rules and tag format come from @identipet/domain, the same package the web app
-          uses. Neither app owns its own copy.
+          Resolution runs on the server through the same code path the web app uses. Owner contact
+          details are omitted from the response entirely for Field Personnel — not sent and hidden.
         </Text>
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
+  if (!outcome) return null;
+
+  if (outcome.kind === "offline") {
+    return (
+      <Result tone="warn" title="Cannot reach the server">
+        <Text style={styles.resultText}>{outcome.message}</Text>
+      </Result>
+    );
+  }
+
+  if (outcome.kind === "server_error") {
+    return (
+      <Result tone="bad" title="Server error">
+        <Text style={styles.resultText}>{outcome.message}</Text>
+      </Result>
+    );
+  }
+
+  const r = outcome.resolution;
+
+  switch (r.result) {
+    case "known":
+      return (
+        <Result tone="ok" title={r.pet.name}>
+          <Text style={styles.resultText}>
+            {[r.pet.species, r.pet.breed, r.pet.color].filter(Boolean).join(" · ")}
+          </Text>
+          <Text style={styles.badge}>
+            Vaccination: {STANDING_LABELS[r.pet.vaccinationStanding]}
+          </Text>
+          {r.pet.distinguishingMarks ? (
+            <Text style={styles.resultText}>Markings: {r.pet.distinguishingMarks}</Text>
+          ) : null}
+
+          {r.pet.owner ? (
+            <View style={styles.ownerBlock}>
+              <Text style={styles.ownerName}>{r.pet.owner.fullName}</Text>
+              <Text style={styles.resultText}>
+                {[r.pet.owner.contactNumber, r.pet.owner.barangayName].filter(Boolean).join(" · ")}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.ownerNote}>
+              Owner contact details are not included for your role.
+            </Text>
+          )}
+        </Result>
+      );
+
+    case "unknown":
+      return (
+        <Result tone="warn" title="Tag not recognised">
+          <Text style={styles.resultText}>
+            This tag is readable but is not registered in IdentiPet.
+          </Text>
+        </Result>
+      );
+
+    case "inactive":
+      return (
+        <Result tone="warn" title="Tag is no longer active">
+          <Text style={styles.resultText}>{r.detail}</Text>
+        </Result>
+      );
+
+    case "malformed":
+      return (
+        <Result tone="bad" title="Unreadable tag">
+          <Text style={styles.resultText}>{r.detail}</Text>
+        </Result>
+      );
+
+    case "unauthorized":
+      return (
+        <Result tone="bad" title="Not permitted">
+          <Text style={styles.resultText}>Your account is not permitted to resolve tags.</Text>
+        </Result>
+      );
+
+    case "rate_limited":
+      return (
+        <Result tone="bad" title="Too many scans">
+          <Text style={styles.resultText}>Wait {r.retryAfterSeconds} seconds and try again.</Text>
+        </Result>
+      );
+  }
+}
+
+function Result({
+  tone,
+  title,
+  children,
+}: {
+  tone: "ok" | "warn" | "bad";
+  title: string;
+  children: React.ReactNode;
+}) {
+  const toneStyle =
+    tone === "ok" ? styles.resultOk : tone === "warn" ? styles.resultWarn : styles.resultBad;
+
+  return (
+    <View style={[styles.result, toneStyle]} accessibilityLiveRegion="polite">
+      <Text style={styles.resultTitle}>{title}</Text>
+      {children}
+    </View>
   );
 }
 
@@ -210,14 +289,6 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 15, fontWeight: "700", color: theme.color.text },
   cardHint: { fontSize: 13, color: theme.color.textMuted, marginTop: 4, lineHeight: 18 },
-  subheading: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: theme.color.textSubtle,
-    textTransform: "uppercase",
-    marginTop: theme.space(4),
-    marginBottom: theme.space(1),
-  },
 
   input: {
     borderColor: theme.color.borderStrong,
@@ -227,7 +298,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space(3),
     marginTop: theme.space(3),
     color: theme.color.text,
-    fontFamily: "monospace",
   },
 
   button: {
@@ -247,12 +317,30 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.md,
     borderWidth: 1,
     padding: theme.space(3),
+    gap: 4,
   },
   resultOk: { backgroundColor: theme.color.successSoft, borderColor: theme.color.success },
+  resultWarn: { backgroundColor: theme.color.warningSoft, borderColor: theme.color.warning },
   resultBad: { backgroundColor: theme.color.dangerSoft, borderColor: theme.color.danger },
-  resultTitle: { fontWeight: "700", marginBottom: 2, color: theme.color.text },
-  resultText: { fontSize: 13, lineHeight: 18, color: theme.color.textMuted },
-  token: { fontFamily: "monospace", fontSize: 12, marginTop: 6, color: theme.color.text },
+  resultTitle: { fontWeight: "700", fontSize: 16, color: theme.color.text },
+  resultText: { fontSize: 13, lineHeight: 19, color: theme.color.textMuted },
+  badge: { fontSize: 13, fontWeight: "600", color: theme.color.text },
+
+  ownerBlock: {
+    marginTop: theme.space(2),
+    paddingTop: theme.space(2),
+    borderTopWidth: 1,
+    borderTopColor: theme.color.border,
+  },
+  ownerName: { fontWeight: "600", color: theme.color.text },
+  ownerNote: {
+    marginTop: theme.space(2),
+    paddingTop: theme.space(2),
+    borderTopWidth: 1,
+    borderTopColor: theme.color.border,
+    fontSize: 12,
+    color: theme.color.textSubtle,
+  },
 
   roleRow: {
     flexDirection: "row",
@@ -271,8 +359,6 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: theme.color.primary, borderColor: theme.color.primary },
   chipLabel: { fontSize: 13, color: theme.color.textMuted },
   chipLabelActive: { color: theme.color.primaryFg, fontWeight: "600" },
-
-  capability: { fontSize: 13, color: theme.color.text, lineHeight: 20 },
 
   footnote: { fontSize: 12, color: theme.color.textSubtle, lineHeight: 17 },
 });

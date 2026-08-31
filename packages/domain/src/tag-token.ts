@@ -38,6 +38,24 @@ export function formatTagPayload(token: string): string {
   return `${TAG_PAYLOAD_PREFIX}${token}`;
 }
 
+/**
+ * Normalises whatever a human or scanner produced into a canonical payload.
+ *
+ * Accepts a full `identipet:v1:<token>` string (what an NDEF tag or QR code
+ * carries) or a bare token (what someone types from the code printed on the
+ * tag). Lives here rather than in each client because otherwise every caller
+ * grows its own slightly different version, and the web app, the mobile app
+ * and the server end up disagreeing about what counts as a valid input.
+ *
+ * This only reshapes the string. Validity is still decided by parseTagPayload.
+ */
+export function toTagPayload(input: string): string {
+  const trimmed = input.trim();
+  return trimmed.toLowerCase().startsWith(TAG_PAYLOAD_PREFIX)
+    ? trimmed
+    : `${TAG_PAYLOAD_PREFIX}${trimmed.toLowerCase()}`;
+}
+
 export function parseTagPayload(input: unknown): TagPayloadParseResult {
   if (typeof input !== "string") {
     return {
