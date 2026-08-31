@@ -20,3 +20,4 @@ export * from "./derive";
 export * from "./tag-token";
 export * from "./schemas";
 export * from "./scan-contract";
+export * from "./sync-contract";

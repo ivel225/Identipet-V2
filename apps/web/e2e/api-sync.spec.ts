@@ -1,0 +1,277 @@
+import { test, expect, type APIRequestContext } from "@playwright/test";
+
+/**
+ * Offline sync endpoint.
+ *
+ * The acceptance criterion these exist for is "zero duplicate mutations during
+ * retry/reconnect tests". A retry is not an edge case here — a phone on a bad
+ * network cannot distinguish a lost request from a lost response, so it MUST
+ * resend, and the server must absorb that without creating a second record.
+ */
+
+const PATH = "/api/sync";
+const ROLE_HEADER = "x-identipet-dev-role";
+const FIELD = { [ROLE_HEADER]: "field_personnel" };
+
+/** Distinct per test so parallel specs cannot see each other's records. */
+function unique(testInfo: { testId: string }, prefix = "Sync") {
+  return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-10)}`;
+}
+
+function ownerOperation(clientOperationId: string, lastName: string) {
+  return {
+    clientOperationId,
+    entity: "owner_draft" as const,
+    capturedAt: 1_756_000_000_000,
+    payload: {
+      firstName: "Queued",
+      middleName: "",
+      lastName,
+      contactNumber: "+63 917 555 0123",
+      email: "",
+      addressLine: "12 Offline Street",
+      barangayId: "",
+    },
+  };
+}
+
+/**
+ * Counts live owner records matching `needle`.
+ *
+ * Reads the count the owners page reports ("N owners matching …") rather than
+ * counting occurrences of the name in the HTML — the search term is also
+ * echoed into the input's value and the result heading, so a naive substring
+ * count is inflated and would have made these tests pass for the wrong reason.
+ */
+async function countOwnersNamed(request: APIRequestContext, needle: string): Promise<number> {
+  const response = await request.get(`/owners?q=${encodeURIComponent(needle)}`);
+  const html = await response.text();
+
+  // React separates adjacent expressions with <!-- --> markers, so the count
+  // text is not contiguous in the raw markup. Strip comments and tags first.
+  const text = html
+    .replace(/<!--.*?-->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+
+  const match = text.match(/(\d+) owners? matching/);
+  if (match) return Number(match[1]);
+
+  // No count line is rendered when nothing matched; the empty state shows instead.
+  if (text.includes("No matches")) return 0;
+
+  throw new Error(
+    `Could not determine owner count for "${needle}". Page text: ${text.slice(0, 300)}`,
+  );
+}
+
+test.describe("POST /api/sync", () => {
+  test("applies a queued owner draft", async ({ request }, testInfo) => {
+    const lastName = unique(testInfo);
+    const opId = crypto.randomUUID();
+
+    const response = await request.post(PATH, {
+      headers: FIELD,
+      data: { operations: [ownerOperation(opId, lastName)] },
+    });
+
+    expect(response.status()).toBe(200);
+    const { outcomes } = await response.json();
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0].status).toBe("applied");
+    expect(outcomes[0].clientOperationId).toBe(opId);
+    expect(outcomes[0].entityId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  test("a queued capture arrives as a DRAFT, never verified", async ({ request }, testInfo) => {
+    const lastName = unique(testInfo);
+    const opId = crypto.randomUUID();
+
+    const created = await request.post(PATH, {
+      headers: FIELD,
+      data: { operations: [ownerOperation(opId, lastName)] },
+    });
+    const { outcomes } = await created.json();
+
+    // A phone submission must not be able to skip human review.
+    const page = await request.get(`/owners/${outcomes[0].entityId}`);
+    const html = await page.text();
+    expect(html).toContain("Draft");
+    expect(html).not.toContain(">Verified<");
+  });
+
+  test("REPLAYING the same operation id creates nothing and returns the same record", async ({
+    request,
+  }, testInfo) => {
+    const lastName = unique(testInfo);
+    const opId = crypto.randomUUID();
+    const body = { operations: [ownerOperation(opId, lastName)] };
+
+    const first = await request.post(PATH, { headers: FIELD, data: body });
+    const firstOutcome = (await first.json()).outcomes[0];
+    expect(firstOutcome.status).toBe("applied");
+
+    // The device never got the reply and resends the identical operation.
+    const second = await request.post(PATH, { headers: FIELD, data: body });
+    const secondOutcome = (await second.json()).outcomes[0];
+
+    expect(secondOutcome.status).toBe("duplicate");
+    // Crucially, it reports the ORIGINAL record, so the device can mark the
+    // queue item done rather than retrying forever.
+    expect(secondOutcome.entityId).toBe(firstOutcome.entityId);
+
+    expect(await countOwnersNamed(request, lastName)).toBe(1);
+  });
+
+  test("survives many concurrent replays without duplicating", async ({ request }, testInfo) => {
+    const lastName = unique(testInfo);
+    const opId = crypto.randomUUID();
+    const body = { operations: [ownerOperation(opId, lastName)] };
+
+    // Reconnect storm: the same operation fired ten times at once.
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () => request.post(PATH, { headers: FIELD, data: body })),
+    );
+
+    const statuses = await Promise.all(
+      responses.map(async (r) => (await r.json()).outcomes[0].status),
+    );
+
+    // Exactly one may claim to have applied it; the rest are duplicates.
+    expect(statuses.filter((s) => s === "applied")).toHaveLength(1);
+    expect(statuses.filter((s) => s === "duplicate")).toHaveLength(9);
+
+    // The assertion the acceptance criterion actually cares about.
+    expect(await countOwnersNamed(request, lastName)).toBe(1);
+  });
+
+  test("distinct operation ids DO create distinct records", async ({ request }, testInfo) => {
+    // The idempotency guard must not over-reach and swallow genuine captures.
+    const lastName = unique(testInfo);
+
+    await request.post(PATH, {
+      headers: FIELD,
+      data: {
+        operations: [
+          ownerOperation(crypto.randomUUID(), lastName),
+          ownerOperation(crypto.randomUUID(), lastName),
+        ],
+      },
+    });
+
+    expect(await countOwnersNamed(request, lastName)).toBe(2);
+  });
+
+  test("applies an owner and a pet queued together, in order", async ({ request }, testInfo) => {
+    const lastName = unique(testInfo);
+    const petName = `${lastName}Pet`;
+    const ownerOpId = crypto.randomUUID();
+
+    const ownerResponse = await request.post(PATH, {
+      headers: FIELD,
+      data: { operations: [ownerOperation(ownerOpId, lastName)] },
+    });
+    const ownerId = (await ownerResponse.json()).outcomes[0].entityId;
+
+    const petResponse = await request.post(PATH, {
+      headers: FIELD,
+      data: {
+        operations: [
+          {
+            clientOperationId: crypto.randomUUID(),
+            entity: "pet_draft",
+            capturedAt: 1_756_000_000_001,
+            payload: {
+              ownerId,
+              name: petName,
+              species: "dog",
+              breed: "Aspin",
+              sex: "unknown",
+              color: "",
+              birthDate: "",
+              distinguishingMarks: "",
+            },
+          },
+        ],
+      },
+    });
+
+    const outcome = (await petResponse.json()).outcomes[0];
+    expect(outcome.status).toBe("applied");
+  });
+
+  test("rejects a pet whose owner does not exist, rather than retrying forever", async ({
+    request,
+  }) => {
+    const response = await request.post(PATH, {
+      headers: FIELD,
+      data: {
+        operations: [
+          {
+            clientOperationId: crypto.randomUUID(),
+            entity: "pet_draft",
+            capturedAt: 1_756_000_000_002,
+            payload: {
+              ownerId: "00000000-0000-4000-8000-000000000000",
+              name: "Orphan",
+              species: "cat",
+              breed: "",
+              sex: "unknown",
+              color: "",
+              birthDate: "",
+              distinguishingMarks: "",
+            },
+          },
+        ],
+      },
+    });
+
+    const outcome = (await response.json()).outcomes[0];
+    // "rejected", not "failed": retrying this exact payload can never succeed,
+    // so the device must stop and surface it instead of looping.
+    expect(outcome.status).toBe("rejected");
+    expect(outcome.reason).toContain("owner");
+  });
+
+  test("re-validates the payload server-side", async ({ request }) => {
+    const response = await request.post(PATH, {
+      headers: FIELD,
+      data: {
+        operations: [
+          {
+            clientOperationId: crypto.randomUUID(),
+            entity: "owner_draft",
+            capturedAt: 1_756_000_000_003,
+            // Last name missing — the device should have caught it, but the
+            // endpoint is public and must not trust that.
+            payload: { firstName: "NoSurname", middleName: "", lastName: "" },
+          },
+        ],
+      },
+    });
+
+    expect(response.status()).toBe(400);
+  });
+
+  test("refuses a request with no credential", async ({ request }, testInfo) => {
+    const response = await request.post(PATH, {
+      data: { operations: [ownerOperation(crypto.randomUUID(), unique(testInfo))] },
+    });
+    expect(response.status()).toBe(401);
+  });
+
+  test("rejects an empty or oversized batch", async ({ request }, testInfo) => {
+    const empty = await request.post(PATH, { headers: FIELD, data: { operations: [] } });
+    expect(empty.status()).toBe(400);
+
+    const huge = await request.post(PATH, {
+      headers: FIELD,
+      data: {
+        operations: Array.from({ length: 51 }, () =>
+          ownerOperation(crypto.randomUUID(), unique(testInfo)),
+        ),
+      },
+    });
+    expect(huge.status()).toBe(400);
+  });
+});

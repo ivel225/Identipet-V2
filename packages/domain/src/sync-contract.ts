@@ -1,0 +1,101 @@
+import { z } from "zod";
+import { ownerInputSchema, petInputSchema } from "./schemas";
+
+/**
+ * The offline sync contract.
+ *
+ * Field staff capture registrations with no signal and the device sends them
+ * later. Everything here exists to make that safe, and the whole design turns
+ * on one rule:
+ *
+ *   A retry must never create a second record.
+ *
+ * That is not a nicety. A phone on a bad network cannot tell "the request
+ * never arrived" from "the reply never came back", so it MUST retry, and it
+ * will sometimes retry a request the server already applied. This version of
+ * Next.js makes it sharper still: with experimental.useOffline it re-sends a
+ * failed Server Action automatically, with no application code involved.
+ *
+ * The defence is `clientOperationId` — generated on the device BEFORE the
+ * first attempt and reused for every retry of that same intent. The server
+ * stores it and, on seeing it again, returns the original outcome instead of
+ * doing the work twice. This mirrors the UNIQUE constraint on
+ * sync_operations.client_operation_id in migration 003.
+ */
+
+export const SYNC_PATH = "/api/sync";
+
+/** What kinds of work the first release may queue offline. */
+export const syncEntitySchema = z.enum(["owner_draft", "pet_draft"]);
+export type SyncEntity = z.infer<typeof syncEntitySchema>;
+
+export const syncOperationSchema = z.discriminatedUnion("entity", [
+  z.object({
+    clientOperationId: z.uuid(),
+    entity: z.literal("owner_draft"),
+    /** Milliseconds since epoch, set on the device when the draft was captured. */
+    capturedAt: z.number().int().nonnegative(),
+    payload: ownerInputSchema,
+  }),
+  z.object({
+    clientOperationId: z.uuid(),
+    entity: z.literal("pet_draft"),
+    capturedAt: z.number().int().nonnegative(),
+    payload: petInputSchema,
+  }),
+]);
+
+export type SyncOperation = z.infer<typeof syncOperationSchema>;
+
+export const syncRequestSchema = z.object({
+  // Bounded so one device cannot post an unbounded batch.
+  operations: z.array(syncOperationSchema).min(1).max(50),
+});
+
+export type SyncRequest = z.infer<typeof syncRequestSchema>;
+
+export type SyncOperationOutcome =
+  /** Applied for the first time. */
+  | { clientOperationId: string; status: "applied"; entityId: string }
+  /**
+   * Already applied by an earlier attempt. NOT an error — the correct answer
+   * to a retry, carrying the same entityId the first attempt produced.
+   */
+  | { clientOperationId: string; status: "duplicate"; entityId: string }
+  /** The payload failed server-side validation; retrying will not help. */
+  | { clientOperationId: string; status: "rejected"; reason: string }
+  /** Something transient went wrong; the device should retry this one. */
+  | { clientOperationId: string; status: "failed"; reason: string };
+
+export interface SyncResponse {
+  outcomes: SyncOperationOutcome[];
+}
+
+/** Outcomes the device must stop retrying on. */
+export function isTerminal(outcome: SyncOperationOutcome): boolean {
+  return (
+    outcome.status === "applied" || outcome.status === "duplicate" || outcome.status === "rejected"
+  );
+}
+
+/**
+ * Backoff for a failed operation, in milliseconds.
+ *
+ * Exponential with a ceiling, plus deterministic jitter derived from the
+ * operation id. Jitter matters because a whole barangay's worth of phones
+ * regaining signal at once would otherwise retry in lockstep and hammer the
+ * server in synchronised waves.
+ */
+export function retryDelayMs(attempt: number, clientOperationId: string): number {
+  const base = Math.min(1000 * 2 ** Math.max(0, attempt), 60_000);
+  // Derive 0..999ms of jitter from the id so it is stable across restarts
+  // rather than random — the same operation always waits the same extra time.
+  let hash = 0;
+  for (let i = 0; i < clientOperationId.length; i++) {
+    hash = (hash * 31 + clientOperationId.charCodeAt(i)) | 0;
+  }
+  return base + Math.abs(hash % 1000);
+}
+
+/** How the device reports its queue to the user. */
+export type SyncStatusLabel = "online" | "offline" | "pending" | "syncing" | "conflict" | "failed";
