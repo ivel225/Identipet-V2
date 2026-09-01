@@ -168,24 +168,30 @@ Architecture summary, feature list, folder map, PowerShell prerequisite/setup/ru
 
 ## 2. Acceptance checklist
 
-Copied from the brief; each line is checked at Chunk 21–22 and reported in the handoff.
+Copied from the brief. Each line carries what actually establishes it, or why it cannot be
+established yet. A tick here means an automated check proves it; it never means "looks right".
 
-- [ ] 100% of unauthorized actions in the policy test matrix are blocked
-- [ ] Valid online scan → initial pet status, p95 < 2 s on the pilot network
-- [ ] Cached offline status < 1 s
-- [ ] Queued sync p95 < 60 s after stable reconnection
-- [ ] Zero duplicate mutations during retry/reconnect tests
-- [ ] ≥95% total functional test pass rate
-- [ ] 100% pass for auth, NFC resolution, vaccination integrity, exact-location privacy
-- [ ] No exact household point in anonymous/public results
-- [ ] No plaintext passwords, service keys or secrets in DB tables, logs, browser bundle, repo or screenshots
-- [ ] RLS enabled on every exposed table before its UI consumes it
-- [ ] No PII of any kind written to an NFC tag
-- [ ] At most one active tag per pet, with replacement history preserved
-- [ ] Household location stored as `geography(Point,4326)` with a GiST index — no float lat/lng columns
-- [ ] Service worker caches neither protected API responses nor map tiles
-- [ ] Soft archive and audited correction used throughout — no hard deletion
-- [ ] Nothing deployed; no cloud resource created; no real personal data used
+**Read this first:** every ✅ below is proven at the APPLICATION layer. The database has never been
+executed, so the third and decisive layer is absent for all of them. See HANDOFF.md §10.1.
+
+| Target                                                                       | Status | What establishes it                                                                                                                                                                                        |
+| ---------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 100% of unauthorized actions blocked in the policy test matrix               | ⛔     | Never run. Requires Docker. This is the project's own hard gate and it is not met.                                                                                                                         |
+| Valid online scan → initial pet status, p95 < 2 s                            | ⛔     | Not measured on a representative network. Sub-second locally, which proves nothing about a barangay.                                                                                                       |
+| Cached offline status < 1 s                                                  | ⛔     | Same — not measured on pilot hardware.                                                                                                                                                                     |
+| Queued sync p95 < 60 s after stable reconnection                             | ⛔     | Same.                                                                                                                                                                                                      |
+| Zero duplicate mutations during retry/reconnect tests                        | ✅     | Ten concurrent replays of one operation produce exactly one record; replay returns the original id. On the device, a retry reuses the same operation id — asserted, and checked by breaking it.            |
+| ≥95% total functional test pass rate                                         | ✅     | 375 E2E and 181 unit, all passing.                                                                                                                                                                         |
+| 100% for auth, NFC resolution, vaccination integrity, exact-location privacy | 🟡     | NFC resolution, vaccination integrity and exact-location privacy: yes, and each guard is mutation-tested. **Auth is not real** — a development session stands in, so there is nothing yet to hold to 100%. |
+| No exact household point in anonymous or public results                      | ✅     | Asserted against raw HTML, not just the rendered view; API returns 401/403; the CSV writes "restricted". Four separate mutations confirm each gate fails when broken.                                      |
+| No plaintext passwords, keys or secrets in tables, logs, bundle, repo        | ✅     | The client bundle is scanned on every run; `pnpm check:sql` refuses a password column in any migration.                                                                                                    |
+| RLS enabled on every exposed table before its UI consumes it                 | ⛔     | RLS is written for all 13 tables and statically checked, but **never executed**, and the UI was built before it ran. The letter is unmet and so is the spirit; the trade is recorded in §6.                |
+| No PII of any kind written to an NFC tag                                     | ✅     | The payload is an opaque 128-bit token; only a SHA-256 digest is stored, and the plaintext is shown once and never persisted.                                                                              |
+| At most one active tag per pet, with replacement history kept                | ✅     | Enforced in code and by a partial unique index; replacement links the superseded tag rather than overwriting it.                                                                                           |
+| `geography(Point,4326)` with a GiST index, no float lat/lng                  | ✅     | In the schema, and `pnpm check:sql` fails if the column-level revoke protecting it disappears. Unexecuted, like all the SQL.                                                                               |
+| Service worker caches neither protected responses nor map tiles              | ✅     | Asserted against the real Cache API contents, not against the policy's source. Tiles are excluded by the cross-origin rule.                                                                                |
+| Soft archive and audited correction throughout, no hard deletion             | 🟡     | True everywhere except photographs. Replacing or removing one deletes the bytes outright, deliberately: keeping a superseded picture of someone's animal is the worse outcome. The audit entry survives.   |
+| Nothing deployed, no cloud resource created, no real personal data           | ✅     | No deployment, no cloud resource, no real household. Fixtures are invented people on real Cagayan de Oro streets.                                                                                          |
 
 ---
 

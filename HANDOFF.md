@@ -701,16 +701,19 @@ so it stays visible.
 
 ## 11. Unverified items
 
-| Item                                     | Status                                                    |
-| ---------------------------------------- | --------------------------------------------------------- |
-| All six migrations                       | ⛔ Never executed                                         |
-| RLS policy matrix                        | ⛔ Never executed — the project's own hard gate           |
-| Physical NTAG215 read/write              | ⛔ No hardware test performed                             |
-| Web NFC on a real Android device         | ⛔ Not verified                                           |
-| Mobile NFC                               | ⛔ Not built — needs a custom dev build                   |
-| Supabase Auth                            | ⛔ Not integrated                                         |
-| Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage |
-| Performance targets on the pilot network | ⛔ Not measured — no representative network available     |
+| Item                                     | Status                                                                                 |
+| ---------------------------------------- | -------------------------------------------------------------------------------------- |
+| All six migrations                       | ⛔ Never executed                                                                      |
+| RLS policy matrix                        | ⛔ Never executed — the project's own hard gate                                        |
+| Physical NTAG215 read/write              | ⛔ No hardware test performed                                                          |
+| Web NFC on a real Android device         | ⛔ Not verified                                                                        |
+| Mobile NFC                               | ⛔ Not built — needs a custom dev build                                                |
+| Supabase Auth                            | ⛔ Not integrated                                                                      |
+| Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage                              |
+| Performance targets on the pilot network | ⛔ Not measured — no representative network available                                  |
+| Barangay boundary geometry               | ⛔ Not loaded — pilot-area validation fails closed, so it is not running               |
+| Mobile screens                           | ⛔ No automated coverage — the outbox and photo queue underneath them are tested       |
+| Mobile capture on a real device          | ⛔ Camera, gallery and GPS exercised only through the simulator's own permission stubs |
 
 ---
 
@@ -725,23 +728,43 @@ Ordered. Do not skip.
        executed at least once.
 2. [ ] **Run the RLS policy test matrix.** Every unauthorised action in the brief must be blocked at
        the database. Target: 100%.
-3. [ ] Replace the development session with Supabase Auth; delete `lib/session/viewer.ts` and the role
-       switcher entirely.
+3. [ ] **Remove the development session entirely.** Three files, and all three must go together —
+       leaving any one of them is a way in: - `src/lib/session/viewer.ts` (the role and profile cookies, and `viewerFromDevHeader`) - `src/proxy.ts`, which mints a default role cookie on first visit - the role switcher in the header
+       `getApiViewer()` is the single place every API route resolves its caller, so replacing its
+       body with a real Supabase session is the whole change on the route side.
 4. [ ] Point `lib/data/repository.ts` at Supabase; delete the in-memory store, the dev token map and
        the fixtures.
-5. [ ] Delete the `x-identipet-dev-role` header path from `/api/scan/resolve` and `/api/sync`.
-6. [ ] Confirm the CSV coordinate redaction still holds when the source is the entitlement-checked RPC.
-7. [ ] Verify no `NEXT_PUBLIC_*` variable contains a secret, and that no service key appears in the
+5. [ ] Delete the `x-identipet-dev-role` header path. It now lives in ONE place —
+       `viewerFromDevHeader` in `src/lib/session/viewer.ts` — rather than being copied per route.
+6. [ ] **Move photo storage to a PRIVATE Supabase Storage bucket.** Replace
+       `src/lib/photos/store.ts`; callers go through `putPhoto`/`getPhoto` and nothing else touches
+       the map, so nothing else should need to change. Then confirm, against the deployed build: - the bucket is not public, and no object is reachable without going through
+       `/api/photos/[id]`, which re-checks the caller on every request - `sanitiseImage` still runs BEFORE anything is written. A photo taken at a household carries
+       its GPS in EXIF, and storing the bytes unmodified would hand exact locations to anyone
+       permitted to view a picture — a far weaker bar than `view_exact_location` - re-run `node apps/web/scripts/mutation-check.mjs photo-exif-strip` against the new adapter
+7. [ ] Confirm the CSV coordinate redaction still holds when the source is the entitlement-checked RPC.
+8. [ ] Invoke `get_household_location` as **POST** `/rpc/`, not GET. It is VOLATILE because it
+       records the access; PostgREST runs GET in a read-only transaction and will reject it.
+9. [ ] Verify no `NEXT_PUBLIC_*` variable contains a secret, and that no service key appears in the
        client bundle. An automated check exists; re-run it against the production build.
-8. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting is
-       used — `headers()` is not emitted by a static export, and neither are Route Handlers or Server
-       Actions.
-9. [ ] Serve over HTTPS. Web NFC and service workers both require a secure context.
-10. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware.
-11. [ ] Measure the acceptance targets on the real pilot network, not a laptop.
-12. [ ] Agree a backup and restore procedure, and rehearse a restore.
-13. [ ] Agree a data-retention and deletion policy with the City Veterinary Office before any real
-        owner data is entered.
-14. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
+10. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
+        is used — `headers()` is not emitted by a static export, and neither are Route Handlers or
+        Server Actions.
+11. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
+        context, so four separate features fail quietly without it.
+12. [ ] Load real barangay boundary geometry for Cagayan de Oro. Until then
+        `is_within_pilot_area()` returns false for every point and pilot-area validation is not
+        running — deliberately failing closed, but not running.
+13. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware.
+14. [ ] Build the mobile app as a custom dev build and exercise capture, photographs and location on
+        a real device. Expo Go cannot reach NFC, and none of the mobile screens has automated
+        coverage.
+15. [ ] Measure the acceptance targets on the real pilot network, not a laptop.
+16. [ ] Agree a backup and restore procedure, and rehearse a restore.
+17. [ ] Agree a data-retention and deletion policy with the City Veterinary Office before any real
+        owner data is entered. Photographs need their own answer: replacing one deletes the previous
+        bytes outright, which is the only hard delete in the system.
+18. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
+        Three separate consents exist — household location, photographs, and registration itself.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
