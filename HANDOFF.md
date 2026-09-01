@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 377 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 387 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -587,6 +587,30 @@ helper.
 `lib/session/viewer.ts` reads an unsigned cookie to decide which seeded staff member you are viewing
 as. It refuses to operate outside development. It grants nothing — but nothing else grants anything
 either, because RLS is not running.
+
+**The application had no Content Security Policy.** `next.config.ts` set one on
+`/sw.js` and nothing else, so the pages holding household names, contact
+numbers, photographs and exact coordinates had no script restriction at all.
+
+`src/proxy.ts` now mints a nonce per request and attaches a policy. It has to
+live there rather than in `next.config.ts`, because that file's headers are
+static and a fixed nonce is not a nonce — it is a password an attacker can read
+off the page they are attacking. Next stamps the nonce onto its own inline
+scripts by reading it back off the request header, which is why the proxy sets
+it on both request and response.
+
+`style-src` allows inline styles and `script-src` does not. That asymmetry is
+deliberate: MapLibre writes style attributes as it draws and `next/font` injects
+a style block, so locking styles would break the map for no meaningful gain — a
+style injection cannot exfiltrate a contact number, and a script injection can.
+
+The only external origin permitted is the map tile host. Photographs, fonts and
+every API response are same-origin by design, and a test asserts that the policy
+names exactly one external origin, so adding a second is a deliberate act.
+
+Verified in a real browser, not just by reading the header: zero
+`securitypolicyviolation` events, the map renders, and the offline suite — which
+registers the service worker and inspects the Cache API — passes under it.
 
 **Two API routes served an anonymous caller as an administrator, and the whole
 suite missed it.** Found by probing the running server, not by any test.

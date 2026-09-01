@@ -53,3 +53,65 @@ test("no service-role key or secret leaks into the client bundle", async ({ page
   expect(haystack).not.toContain("service_role");
   expect(haystack).not.toContain("SUPABASE_DB_URL");
 });
+
+/**
+ * The Content Security Policy.
+ *
+ * `next.config.ts` carried a CSP for `/sw.js` and nothing else, so the
+ * application itself — a staff tool holding household names, contact numbers,
+ * photographs and exact coordinates — had no script restriction at all. One
+ * injected script could read every one of those and post them anywhere.
+ *
+ * These assert the shape of the policy rather than its exact text, so
+ * tightening it does not fail them and weakening it does.
+ */
+test.describe("content security policy", () => {
+  async function csp(page: import("@playwright/test").Page) {
+    const response = await page.request.get("/");
+    return response.headers()["content-security-policy"] ?? "";
+  }
+
+  test("is present on a page, not only on the service worker", async ({ page }) => {
+    expect(await csp(page)).not.toBe("");
+  });
+
+  test("locks scripts to a per-request nonce", async ({ page }) => {
+    const policy = await csp(page);
+
+    expect(policy).toContain("'strict-dynamic'");
+    expect(policy).toMatch(/script-src[^;]*'nonce-[A-Za-z0-9+/=_-]{16,}'/);
+    // 'unsafe-inline' in script-src would defeat the nonce entirely — browsers
+    // ignore it when a nonce is present, but writing it signals the opposite
+    // intent to whoever reads this next.
+    expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  });
+
+  test("mints a different nonce on every request", async ({ page }) => {
+    const first = (await csp(page)).match(/'nonce-([^']+)'/)?.[1];
+    const second = (await csp(page)).match(/'nonce-([^']+)'/)?.[1];
+
+    expect(first).toBeTruthy();
+    // A fixed nonce is not a nonce; it is a password an attacker can read off
+    // the page they are attacking.
+    expect(second).not.toBe(first);
+  });
+
+  test("allows exactly one external origin, the map tiles", async ({ page }) => {
+    const policy = await csp(page);
+    const origins = [...policy.matchAll(/https?:\/\/[^\s;]+/g)].map((m) => m[0]);
+
+    // Photographs, fonts and every API response are same-origin by design.
+    expect([...new Set(origins)]).toEqual(["https://tiles.openfreemap.org"]);
+  });
+
+  test("forbids objects, framing and base-tag hijacking", async ({ page }) => {
+    const policy = await csp(page);
+
+    expect(policy).toContain("object-src 'none'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    // Without base-uri, an injected <base> silently redirects every relative
+    // URL on the page, including the API calls.
+    expect(policy).toContain("base-uri 'self'");
+    expect(policy).toContain("form-action 'self'");
+  });
+});

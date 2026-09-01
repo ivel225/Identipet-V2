@@ -288,5 +288,20 @@
     ],
     "spec": "e2e/app.spec.ts",
     "grep": "no credential"
+  },
+  {
+    "id": "csp-script-nonce",
+    "guard": "Scripts are locked to a per-request nonce",
+    "why": "This is a staff tool holding household names, contact numbers, photographs and exact coordinates. Allowing inline script would let one injection read all of it and post it anywhere; the CSP is the only thing standing between an injected string and that.",
+    "file": "src/proxy.ts",
+    "edits": [
+      {
+        "find": "    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? \" 'unsafe-eval'\" : \"\"}`,",
+        "replace": "    `script-src 'self' 'unsafe-inline'`, /* MUTANT: nonce dropped */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/smoke.spec.ts",
+    "grep": "content security policy"
   }
 ]
