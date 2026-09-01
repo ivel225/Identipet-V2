@@ -1,0 +1,177 @@
+/**
+ * Mutation check for the guards that must never fail silently.
+ *
+ * A passing test suite proves nothing on its own. Three of this project's
+ * self-lockout tests were green while asserting against a static warning
+ * paragraph rather than the server's refusal — they would have passed with the
+ * guards deleted. That was found by accident, via an unrelated flake.
+ *
+ * This script finds that class of defect on purpose. For each entry in
+ * `mutations.json` it breaks one guard, runs the tests that claim to cover it,
+ * and restores the file. A guard whose tests still pass while it is broken is
+ * not covered, whatever the green tick says.
+ *
+ *   node scripts/mutation-check.mjs            # all mutations
+ *   node scripts/mutation-check.mjs scan-auth  # one, by id
+ *
+ * KILLED   = tests failed while the guard was broken. The guard is covered.
+ * SURVIVED = tests passed while the guard was broken. The coverage is fake.
+ *
+ * This is a diagnostic, not part of `verify`: it deliberately writes broken
+ * code to disk, so it must never run concurrently with anything else touching
+ * the tree. Every mutation is restored in a finally block, and the script
+ * checks the tree is clean before it exits.
+ */
+
+import { execFileSync, execSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+const manifest = JSON.parse(readFileSync(join(here, "mutations.json"), "utf8"));
+
+/**
+ * The tree as it stands BEFORE any mutation.
+ *
+ * The restore check compares against this, not against HEAD: uncommitted work
+ * in progress is normal and is not evidence that a mutation leaked. Comparing
+ * to HEAD reported a false "not restored" on every run with a dirty tree,
+ * which is the fastest way to teach someone to ignore the warning.
+ */
+function treeState() {
+  return execSync("git status --porcelain --untracked-files=no -- .", {
+    cwd: root,
+    encoding: "utf8",
+  }).trim();
+}
+
+const baseline = treeState();
+
+const only = process.argv[2];
+const selected = only ? manifest.filter((m) => m.id === only) : manifest;
+
+if (selected.length === 0) {
+  console.error(
+    `No mutation matches "${only}". Known ids: ${manifest.map((m) => m.id).join(", ")}`,
+  );
+  process.exit(2);
+}
+
+/**
+ * Each mutation leaves the in-memory store in whatever state the broken run
+ * produced — one of them genuinely demotes the seeded administrator. Restart
+ * between runs so no mutation can influence the next one's verdict.
+ */
+function stopServer() {
+  try {
+    const out = execSync("netstat -ano", { encoding: "utf8" });
+    const pids = new Set(
+      out
+        .split("\n")
+        .filter((l) => l.includes(":3000") && l.includes("LISTENING"))
+        .map((l) => l.trim().split(/\s+/).pop())
+        .filter((p) => p && p !== "0"),
+    );
+    for (const pid of pids) {
+      try {
+        execSync(`taskkill /PID ${pid} /F`, { stdio: "ignore" });
+      } catch {
+        /* already gone */
+      }
+    }
+  } catch {
+    /* netstat unavailable; the test run will start its own server */
+  }
+}
+
+function apply(mutation, source) {
+  let next = source;
+  for (const edit of mutation.edits) {
+    const found = next.split(edit.find).length - 1;
+    if (found !== edit.occurrences) {
+      return {
+        error: `expected ${edit.occurrences} occurrence(s) of \`${edit.find.slice(0, 48)}…\`, found ${found}. The code moved; update mutations.json.`,
+      };
+    }
+    next = next.split(edit.find).join(edit.replace);
+  }
+  return { source: next };
+}
+
+function run(mutation) {
+  const file = join(root, mutation.file);
+  const original = readFileSync(file, "utf8");
+
+  const mutated = apply(mutation, original);
+  if (mutated.error) return { ...mutation, verdict: "STALE", detail: mutated.error };
+
+  try {
+    writeFileSync(file, mutated.source);
+
+    /*
+      A mutation that does not compile makes the tests fail for the wrong
+      reason, and "KILLED" would then mean nothing. Typecheck first: a broken
+      mutation is a defect in this manifest, not evidence about the guard.
+    */
+    try {
+      execFileSync("npx", ["tsc", "--noEmit"], { cwd: root, stdio: "pipe", shell: true });
+    } catch {
+      return {
+        ...mutation,
+        verdict: "BROKEN",
+        detail:
+          "the mutated source does not typecheck, so any test failure would be meaningless. Fix the mutation.",
+      };
+    }
+
+    stopServer();
+
+    const args = ["playwright", "test", mutation.spec, "--project=chromium", "--reporter=line"];
+    if (mutation.grep) args.push("-g", mutation.grep);
+
+    try {
+      execFileSync("npx", args, { cwd: root, stdio: "pipe", shell: true });
+      return { ...mutation, verdict: "SURVIVED", detail: "tests passed with the guard broken" };
+    } catch {
+      return { ...mutation, verdict: "KILLED", detail: "tests failed with the guard broken" };
+    }
+  } finally {
+    writeFileSync(file, original);
+  }
+}
+
+const results = [];
+for (const mutation of selected) {
+  process.stdout.write(`- ${mutation.id} ... `);
+  const result = run(mutation);
+  results.push(result);
+  process.stdout.write(`${result.verdict}\n`);
+}
+
+stopServer();
+
+console.log("\n-------------------------------------------------------------");
+for (const r of results) {
+  const mark = r.verdict === "KILLED" ? "[ok]" : r.verdict === "SURVIVED" ? "[XX]" : "[??]";
+  console.log(`${mark} ${r.verdict.padEnd(9)} ${r.id}`);
+  console.log(`          ${r.guard}`);
+  if (r.verdict !== "KILLED") console.log(`          -> ${r.detail}`);
+}
+
+if (treeState() !== baseline) {
+  console.error("");
+  console.error("The working tree does not match its pre-run state.");
+  console.error("A mutation may not have been restored. Inspect and revert before continuing:");
+  console.error(treeState());
+  process.exit(3);
+}
+
+const bad = results.filter((r) => r.verdict !== "KILLED");
+console.log(
+  bad.length === 0
+    ? `\nAll ${results.length} guards are genuinely covered.`
+    : `\n${bad.length} of ${results.length} guards are NOT covered by the tests that claim to.`,
+);
+process.exit(bad.length === 0 ? 0 : 1);

@@ -1,0 +1,255 @@
+/**
+ * Static invariant checks for migrations that have never been executed.
+ *
+ * This is a LINT, not a substitute for running the policies. It cannot tell
+ * you whether a policy expression is CORRECT — only that structural rules the
+ * project committed to are not silently missing. The RLS policy matrix still
+ * has to be executed against a real database before anyone trusts it; see
+ * HANDOFF.md section 10.1.
+ *
+ *   node supabase/check-migrations.mjs             # check the migrations
+ *   node supabase/check-migrations.mjs --self-test # prove the checks can fail
+ *
+ * The self-test exists because two of these rules were written wrong and
+ * passed anyway — a regex whose escapes collapsed inside a template literal,
+ * and comment-stripping that did nothing on CRLF files. A check that cannot
+ * fail is not a check. `--self-test` feeds each rule a deliberately broken
+ * schema and asserts the rule notices, and fails if any rule has no such case.
+ */
+
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dir = join(dirname(fileURLToPath(import.meta.url)), "migrations");
+
+/**
+ * Normalise CRLF before stripping line comments. These files do not agree on
+ * line endings, and JS `.` does not match a carriage return, so on a CRLF line
+ * the comment pattern matches nothing and the comment survives — which made
+ * this checker read prose ABOUT security definer functions as if it were one.
+ */
+function stripComments(sql) {
+  return sql
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/--.*$/, ""))
+    .join("\n");
+}
+
+/** Tables meant to deny everything. Empty; adding to it requires a reason. */
+const DELIBERATELY_DENY_ALL = new Set();
+
+const RULES = [
+  {
+    id: "rls-enabled",
+    describe: "every table created has RLS enabled",
+    run(code, fail) {
+      const created = [
+        ...code.matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?(public\.\w+)/gi),
+      ].map((m) => m[1].toLowerCase());
+      const enabled = new Set(
+        [...code.matchAll(/alter\s+table\s+(public\.\w+)\s+enable\s+row\s+level\s+security/gi)].map(
+          (m) => m[1].toLowerCase(),
+        ),
+      );
+      for (const table of created) {
+        if (!enabled.has(table)) fail(`${table} is created but never has RLS enabled`);
+      }
+      return { tables: created.length };
+    },
+  },
+  {
+    id: "policy-present",
+    describe: "every RLS-enabled table has at least one policy",
+    run(code, fail) {
+      const enabled = [
+        ...code.matchAll(/alter\s+table\s+(public\.\w+)\s+enable\s+row\s+level\s+security/gi),
+      ].map((m) => m[1].toLowerCase());
+      const withPolicy = new Set(
+        [...code.matchAll(/create\s+policy\s+\w+\s+on\s+(public\.\w+)/gi)].map((m) =>
+          m[1].toLowerCase(),
+        ),
+      );
+      for (const table of enabled) {
+        if (!withPolicy.has(table) && !DELIBERATELY_DENY_ALL.has(table)) {
+          fail(
+            `${table} has RLS enabled but no policy. If denying everything is intended, add it to DELIBERATELY_DENY_ALL with a reason.`,
+          );
+        }
+      }
+    },
+  },
+  {
+    id: "definer-search-path",
+    describe: "every SECURITY DEFINER function pins search_path",
+    run(code, fail) {
+      const total = (code.match(/security\s+definer/gi) ?? []).length;
+      const pinned = [...code.matchAll(/security\s+definer([\s\S]{0,200}?)as\s+\$\$/gi)].filter(
+        (m) => /set\s+search_path\s*=/i.test(m[1]),
+      ).length;
+      if (pinned !== total) {
+        fail(`${total} SECURITY DEFINER function(s), only ${pinned} pin search_path`);
+      }
+    },
+  },
+  {
+    id: "postgis-qualified",
+    describe: "PostGIS calls are schema-qualified",
+    run(code, fail) {
+      for (const m of code.matchAll(/(\w*\.)?\b(st_[a-z_0-9]+)\s*\(/gi)) {
+        if (!m[1]) fail(`unqualified PostGIS call ${m[2]}() — needs an extensions. prefix`);
+      }
+    },
+  },
+  {
+    id: "column-revoke",
+    describe: "sensitive location columns are revoked at the column level",
+    // No regex. This pattern needs backslashes, and every attempt to write it
+    // as one produced a check that was quietly wrong about a revoke sitting in
+    // plain sight. String scanning has no escaping layer to get wrong.
+    run(code, fail) {
+      const flat = code.replace(/\s+/g, " ").toLowerCase();
+      for (const column of ["household_location", "location_accuracy_m"]) {
+        const revoked = flat
+          .split("revoke select (")
+          .slice(1)
+          .some((tail) => {
+            const close = tail.indexOf(")");
+            if (close === -1) return false;
+            const columns = tail
+              .slice(0, close)
+              .split(",")
+              .map((c) => c.trim());
+            const target = tail.slice(close + 1).trimStart();
+            return columns.includes(column) && target.startsWith("on public.owners");
+          });
+        if (!revoked) fail(`owners.${column} is never revoked at the column level`);
+      }
+    },
+  },
+  {
+    id: "tag-hash-only",
+    describe: "nfc_tags stores a hash, never a plaintext token",
+    run(code, fail) {
+      const table = code.match(/create\s+table\s+public\.nfc_tags\s*\(([\s\S]*?)\n\);/i);
+      if (!table) return fail("could not find the nfc_tags definition to check");
+      if (/^\s*token\s/im.test(table[1])) {
+        fail("nfc_tags has a plaintext token column; only a hash may be stored");
+      }
+    },
+  },
+  {
+    id: "no-password-column",
+    describe: "no password column anywhere",
+    run(code, fail) {
+      if (/^\s*(password|password_hash|passwd)\s/im.test(code)) {
+        fail("a password column is defined; credentials belong to auth.users");
+      }
+    },
+  },
+];
+
+function check(code) {
+  const violations = [];
+  let stats = {};
+  for (const rule of RULES) {
+    const result = rule.run(code, (detail) => violations.push({ rule: rule.id, detail }));
+    if (result) stats = { ...stats, ...result };
+  }
+  return { violations, stats };
+}
+
+if (process.argv.includes("--self-test")) {
+  const BASE = [
+    "create table public.thing (id uuid primary key);",
+    "alter table public.thing enable row level security;",
+    "create policy thing_read on public.thing for select to authenticated using (true);",
+    "create table public.nfc_tags (",
+    "  id uuid primary key,",
+    "  token_hash bytea not null",
+    ");",
+    "alter table public.nfc_tags enable row level security;",
+    "create policy tags_read on public.nfc_tags for select to authenticated using (true);",
+    "create table public.owners (id uuid primary key);",
+    "alter table public.owners enable row level security;",
+    "create policy owners_read on public.owners for select to authenticated using (true);",
+    "revoke select (household_location, location_accuracy_m) on public.owners from authenticated;",
+    "create function public.f() returns boolean language sql security definer",
+    "set search_path = public, pg_temp as $$ select extensions.ST_X(null) is null $$;",
+  ].join("\n");
+
+  const cases = [
+    ["rls-enabled", BASE + "\ncreate table public.leaky (id uuid primary key);"],
+    [
+      "policy-present",
+      BASE +
+        "\ncreate table public.silent (id uuid);\nalter table public.silent enable row level security;",
+    ],
+    [
+      "definer-search-path",
+      BASE +
+        "\ncreate function public.g() returns int language sql security definer as $$ select 1 $$;",
+    ],
+    ["postgis-qualified", BASE.replace("extensions.ST_X", "ST_X")],
+    ["column-revoke", BASE.replace("revoke select (household_location,", "revoke select (")],
+    ["tag-hash-only", BASE.replace("  token_hash bytea not null", "  token text not null")],
+    ["no-password-column", BASE + "\ncreate table public.bad (\n  password text\n);"],
+  ];
+
+  let failures = 0;
+
+  const clean = check(BASE);
+  if (clean.violations.length > 0) {
+    failures += 1;
+    console.error("[self-test] FAILED   the baseline schema should be clean but reported:");
+    for (const v of clean.violations) {
+      console.error(`                       [${v.rule}] ${v.detail}`);
+    }
+  } else {
+    console.log("[self-test] ok       baseline schema is clean");
+  }
+
+  for (const [id, broken] of cases) {
+    const caught = check(broken).violations.some((v) => v.rule === id);
+    console.log(`[self-test] ${caught ? "ok      " : "FAILED  "} ${id} detects its violation`);
+    if (!caught) failures += 1;
+  }
+
+  // A rule with no case would sit here passing forever without ever proving it
+  // can fail. That is the exact defect this file exists to prevent.
+  for (const rule of RULES.filter((r) => !cases.some(([id]) => id === r.id))) {
+    console.error(`[self-test] FAILED   ${rule.id} has no self-test case`);
+    failures += 1;
+  }
+
+  console.log(
+    failures === 0
+      ? `\nAll ${RULES.length} rules can fail. The checks are real.`
+      : `\n${failures} self-test failure(s).`,
+  );
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+const files = readdirSync(dir)
+  .filter((f) => f.endsWith(".sql"))
+  .sort();
+const source = stripComments(files.map((f) => readFileSync(join(dir, f), "utf8")).join("\n"));
+const { violations, stats } = check(source);
+
+console.log(
+  `Checked ${files.length} migration(s), ${stats.tables} table(s), against ${RULES.length} rules.\n`,
+);
+
+if (violations.length === 0) {
+  console.log("All structural invariants hold.");
+  console.log(
+    "\nThis says nothing about whether the policy EXPRESSIONS are correct.\n" +
+      "They have never been executed. See HANDOFF.md section 10.1.",
+  );
+  process.exit(0);
+}
+
+for (const v of violations) console.error(`[${v.rule}] ${v.detail}`);
+console.error(`\n${violations.length} violation(s).`);
+process.exit(1);

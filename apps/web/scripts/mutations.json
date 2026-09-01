@@ -1,0 +1,127 @@
+[
+  {
+    "id": "scan-auth",
+    "guard": "/api/scan/resolve must fail closed for an unauthenticated caller",
+    "why": "getViewer() defaults to administrator when no cookie is set. Substituting it here once returned HTTP 200 with full administrator data to anonymous callers. This mutation reintroduces exactly that bug.",
+    "file": "src/app/api/scan/resolve/route.ts",
+    "spec": "e2e/api-scan.spec.ts",
+    "edits": [
+      {
+        "find": "import { getExplicitViewer } from \"@/lib/session/viewer\";",
+        "replace": "import { getViewer } from \"@/lib/session/viewer\";",
+        "occurrences": 1
+      },
+      {
+        "find": "toScanViewer(await getExplicitViewer())",
+        "replace": "toScanViewer(await getViewer())",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "sync-auth",
+    "guard": "/api/sync must fail closed for an unauthenticated caller",
+    "why": "Same defaulting hazard as scan-auth, on the endpoint that writes.",
+    "file": "src/app/api/sync/route.ts",
+    "spec": "e2e/api-sync.spec.ts",
+    "edits": [
+      {
+        "find": "import { getExplicitViewer } from \"@/lib/session/viewer\";",
+        "replace": "import { getViewer } from \"@/lib/session/viewer\";",
+        "occurrences": 1
+      },
+      {
+        "find": "toScanViewer(await getExplicitViewer())",
+        "replace": "toScanViewer(await getViewer())",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "reports-capability",
+    "guard": "CSV export requires export_reports",
+    "why": "Reports carry every household in the pilot. Hiding the nav link is not authorization.",
+    "file": "src/app/api/reports/[kind]/route.ts",
+    "spec": "e2e/reports.spec.ts",
+    "edits": [
+      {
+        "find": "if (!can(viewer, \"export_reports\")) {",
+        "replace": "if (false /* MUTANT */) {",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "reports-coordinates",
+    "guard": "Exported CSVs omit coordinates without view_exact_location",
+    "why": "The brief treats exact address and coordinates as sensitive. A CSV leaks them permanently and off-system.",
+    "file": "src/app/api/reports/[kind]/route.ts",
+    "spec": "e2e/users.spec.ts",
+    "edits": [
+      {
+        "find": "const includeCoordinates = can(viewer, \"view_exact_location\");",
+        "replace": "const includeCoordinates = true; /* MUTANT */",
+        "occurrences": 1
+      }
+    ],
+    "grep": "export access alone"
+  },
+  {
+    "id": "map-capability",
+    "guard": "The household map endpoint requires view_aggregate_map",
+    "why": "The map is the densest disclosure of household locations in the product.",
+    "file": "src/app/api/map/households/route.ts",
+    "spec": "e2e/api-map.spec.ts",
+    "edits": [
+      {
+        "find": "if (!can(viewer, \"view_aggregate_map\")) {",
+        "replace": "if (false /* MUTANT */) {",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "map-exact-location",
+    "guard": "Map points require view_exact_location, separately from map access",
+    "why": "Seeing that a map exists and seeing precise points are distinct entitlements.",
+    "file": "src/app/api/map/households/route.ts",
+    "spec": "e2e/users.spec.ts",
+    "edits": [
+      {
+        "find": "if (!can(viewer, \"view_exact_location\")) {",
+        "replace": "if (false /* MUTANT */) {",
+        "occurrences": 1
+      }
+    ],
+    "grep": "map access alone"
+  },
+  {
+    "id": "location-entitlement",
+    "guard": "Exact coordinates need the capability, or a recent scan of that household's pet",
+    "why": "This is the whole earned-access model. If it collapses to 'anyone signed in', field personnel silently gain permanent access to every address.",
+    "file": "src/lib/location/access.ts",
+    "spec": "e2e/location.spec.ts",
+    "edits": [
+      {
+        "find": "if (can({ role: viewer.role, active: viewer.active }, \"view_exact_location\")) return true;",
+        "replace": "if (viewer.active) return true; /* MUTANT: capability collapses to 'signed in' */",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "self-lockout",
+    "guard": "An administrator cannot demote, deactivate, or de-permission themselves",
+    "why": "With one administrator, any of these locks the office out with no path back that does not involve editing the database by hand. These three tests were vacuous until they were mutation-tested.",
+    "file": "src/app/actions/users.ts",
+    "spec": "e2e/users.spec.ts",
+    "grep": "self-lockout",
+    "edits": [
+      {
+        "find": "profileId === allowed.viewer.profile.id",
+        "replace": "false /* MUTANT */",
+        "occurrences": 3
+      }
+    ]
+  }
+]

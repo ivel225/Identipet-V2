@@ -195,3 +195,91 @@ test.describe("permission exceptions take effect", () => {
     await expect(card(page, FIELD).getByTestId("capability-exception")).toHaveCount(0);
   });
 });
+
+/**
+ * Enforcement of the INTERMEDIATE capability states.
+ *
+ * No seeded role holds `view_aggregate_map` without `view_exact_location`, or
+ * `export_reports` without `view_exact_location`. So every test of those
+ * endpoints used a role that failed every gate at once, and each gate masked
+ * the others: deleting any single one changed no test's outcome. A mutation
+ * sweep (`node scripts/mutation-check.mjs`) found three such guards passing
+ * while broken.
+ *
+ * The capability model exists precisely so these in-between states are
+ * reachable. These tests construct them and assert the behaviour each gate is
+ * individually responsible for.
+ *
+ * They live here, in the serial single-project spec, because they mutate
+ * global staff state — the same reason the rest of this file does.
+ */
+test.describe("capability exceptions are enforced at the boundary they name", () => {
+  async function grant(page: Page, name: string, capability: string, reason: string) {
+    await page.goto("/users");
+    const target = card(page, name);
+    await target.getByRole("button", { name: "Permission exception" }).click();
+    await target.getByLabel("Permission").selectOption(capability);
+    await target.getByLabel("Reason").fill(reason);
+    await target.getByRole("button", { name: "Save exception" }).click();
+    await expect(page.getByText(new RegExp(`now holds ${capability}`))).toBeVisible();
+  }
+
+  async function clearExceptions(page: Page, name: string) {
+    await page.goto("/users");
+    const target = card(page, name);
+    const remove = target.getByRole("button", { name: "Remove exception" });
+
+    // Wait on the count actually dropping rather than on a timer: the row is
+    // removed by a server round trip, and a fixed sleep would either be dead
+    // time or a race depending on the machine.
+    for (let n = await remove.count(); n > 0; n = await remove.count()) {
+      await remove.first().click();
+      await expect(remove).toHaveCount(n - 1);
+    }
+    await expect(target.getByTestId("capability-exception")).toHaveCount(0);
+  }
+
+  test("map access alone does not reveal exact points", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await grant(page, FIELD, "view_aggregate_map", "Reviewing coverage gaps during the pilot.");
+
+    try {
+      await viewAs(page, "field_personnel");
+      const response = await page.request.get(
+        "/api/map/households?west=120.9&south=14.5&east=121.1&north=14.7",
+      );
+
+      // Still refused — but by the SECOND gate now, and the message says so.
+      // Exact points are a separate entitlement from seeing the map exists.
+      expect(response.status()).toBe(403);
+      expect((await response.json()).message).toContain("exact household locations");
+    } finally {
+      await viewAs(page, "administrator");
+      await clearExceptions(page, FIELD);
+    }
+  });
+
+  test("export access alone does not reveal coordinates", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await grant(page, FIELD, "export_reports", "Compiling the weekly count for the city office.");
+
+    try {
+      await viewAs(page, "field_personnel");
+      const response = await page.request.get("/api/reports/owners");
+      expect(response.status()).toBe(200);
+
+      const csv = await response.text();
+
+      // The columns stay, so the file shape does not depend on who asked —
+      // but the values are withheld rather than filled in.
+      expect(csv).toContain("longitude");
+      expect(csv).toContain("restricted");
+      // A CSV leaves the system permanently. Assert on the raw bytes.
+      expect(csv).not.toMatch(/12[01]\.\d{3}/);
+      expect(csv).not.toMatch(/1[45]\.\d{3}/);
+    } finally {
+      await viewAs(page, "administrator");
+      await clearExceptions(page, FIELD);
+    }
+  });
+});

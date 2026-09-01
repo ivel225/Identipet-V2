@@ -73,7 +73,7 @@ Archive behaviour worth knowing before the pilot, because it is deliberate rathe
 - Archived records stay reachable by direct URL and return 200, not 404. A 404 would make them
   unrestorable, which would defeat the point of archiving instead of deleting.
 
-**Test counts as of this handoff:** 94 unit, 284 end-to-end. Most E2E specs run on both a desktop
+**Test counts as of this handoff:** 94 unit, 286 end-to-end. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
 projects racing on a single shared server is not a meaningful second data point. `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
 
@@ -191,6 +191,27 @@ Unit tests only:
 ```powershell
 pnpm run test
 ```
+
+**Check that the security guards are actually covered.** Green tests are not evidence on their own —
+three of this project's self-lockout tests passed for a long time while asserting against a static
+warning paragraph rather than the server's refusal, and would have passed with the guards deleted.
+This harness breaks one guard at a time, runs the tests that claim to cover it, and restores the
+file:
+
+```powershell
+node apps\web\scripts\mutation-check.mjs
+```
+
+`KILLED` means the tests failed while the guard was broken — the guard is genuinely covered.
+`SURVIVED` means they passed, so that coverage is fake and the test needs rewriting, not the code.
+`BROKEN` means the mutated source did not typecheck, so its verdict would have been meaningless —
+that is a defect in `scripts/mutations.json`, not a finding about the guard.
+
+It is deliberately **not** part of `pnpm verify`: it writes broken code to disk, so nothing else may
+touch the tree while it runs. Every mutation is restored in a `finally` block and the script refuses
+to exit quietly if the working tree is left dirty. Each guard costs a full production rebuild, so
+the whole sweep takes several minutes; pass an id (`node apps\web\scripts\mutation-check.mjs
+scan-auth`) to run just one.
 
 **Reset the local data.** There is no database yet, so all state is in the dev server's memory.
 Restarting the server restores the seeded fixtures:
@@ -310,6 +331,51 @@ usual alternative but is a cloud service, which this project's constraints exclu
 
 ---
 
+## 9b. What the tests were actually proving
+
+Every guard listed below was mutation-tested: the guard was broken on purpose and the tests that
+claim to cover it were re-run. A guard is only reported as covered if those tests **failed** while
+it was broken.
+
+| Guard                                                      | Verdict |
+| ---------------------------------------------------------- | ------- |
+| `/api/scan/resolve` fails closed for an anonymous caller   | covered |
+| `/api/sync` fails closed for an anonymous caller           | covered |
+| CSV export requires `export_reports`                       | covered |
+| CSV export omits coordinates without `view_exact_location` | covered |
+| Map endpoint requires `view_aggregate_map`                 | covered |
+| Map points require `view_exact_location`, separately       | covered |
+| Exact coordinates need the capability or a recent scan     | covered |
+| An administrator cannot lock themselves out                | covered |
+
+Four of these eight were **not** covered when the sweep first ran, and every test involved was
+green at the time. Two causes, both worth knowing about before writing more tests here:
+
+1. **Assertions that matched the wrong element.** The three self-lockout tests matched a static
+   warning paragraph rather than the server's refusal, and would have passed with the guards
+   deleted. See section 10.7.
+2. **Gates that mask each other.** The map endpoint has two 403 gates, and the only role ever tested
+   — Field Personnel — failed both, so deleting either changed no outcome. The same shape hid the
+   CSV coordinate redaction: no seeded role holds `export_reports` without `view_exact_location`, so
+   the redaction branch was never executed by any test.
+
+   The fix was not more assertions on the same roles. It was constructing the in-between states the
+   capability model exists to express — a Field person granted `view_aggregate_map` alone, and one
+   granted `export_reports` alone — and asserting the behaviour each gate is individually
+   responsible for. Those tests are in `users.spec.ts`, which is serial because it mutates global
+   staff state.
+
+Re-run the sweep after touching any of these paths:
+
+```powershell
+node apps\web\scripts\mutation-check.mjs
+```
+
+**This does not cover the database.** Every guard above is application-level. RLS is the layer that
+actually protects the data and it has still never executed — section 10.1.
+
+---
+
 ## 10. Known limitations
 
 **Read this section as the caveat on everything above.**
@@ -329,8 +395,33 @@ Consequently:
   written carefully and tested, but a mirror is not the thing. Until the policies execute, treat every
   security property in this document as _asserted_, not _proven_.
 
-The application's own layers are genuinely tested — 224 E2E tests including raw-HTML assertions that
-coordinates never reach an unauthorised viewer. But those test the second layer. The third is absent.
+The application's own layers are genuinely tested — 286 E2E tests including raw-HTML assertions that
+coordinates never reach an unauthorised viewer, and a mutation sweep proving those tests fail when
+the guards are broken (section 9b). But those test the second layer. The third is absent.
+
+**What can be checked without a database, and is.** `pnpm check:sql` runs a static lint over the
+migrations for structural rules the project committed to: RLS enabled on every table created, at
+least one policy per RLS-enabled table, `search_path` pinned on every `SECURITY DEFINER` function,
+PostGIS calls schema-qualified (`search_path` is pinned to `public, pg_temp`, which excludes
+`extensions`, so an unqualified `ST_*` call would resolve in psql and fail inside a definer
+function), the sensitive location columns revoked at column level, no plaintext tag token column,
+and no password column anywhere. All seven hold.
+
+That lint says nothing about whether any policy EXPRESSION is right — only that these structures are
+not silently missing. It runs its own `--self-test` first, feeding each rule a deliberately broken
+schema, because two of its rules were originally written wrong and passed anyway.
+
+**One defect it found by reading, not running.** `get_household_location` was marked `STABLE` while
+its comment claimed it recorded that the coordinates had been viewed. A `STABLE` function cannot
+write, so the read was untracked while the code said otherwise. It is now `VOLATILE` and records
+both successful and refused reads — the basis for entitlement, never the coordinates themselves.
+Consequence for callers: PostgREST runs `GET /rpc/` in a read-only transaction, so it must be
+invoked as **POST** `/rpc/get_household_location`.
+
+The TypeScript mirror deliberately does **not** log this. Its only caller is a page render, where
+prefetches and re-renders would inflate the trail with reads that never reached a person. If that
+logging is wanted before the database lands, it belongs at a request boundary, not in the read
+helper.
 
 ### 10.2 There is no authentication
 

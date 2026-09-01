@@ -14,7 +14,8 @@
     "test:e2e": "pnpm --filter @identipet/web test:e2e",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "check:sql": "node supabase/check-migrations.mjs --self-test && node supabase/check-migrations.mjs",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm test && pnpm build"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

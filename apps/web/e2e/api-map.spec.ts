@@ -45,6 +45,13 @@ test.describe("refusals", () => {
     const response = await page.request.get(`${PATH}?${BOX}`);
 
     expect(response.status()).toBe(403);
+
+    // WHICH refusal, not just that there was one. The endpoint has two 403
+    // gates — map access and exact-location access — and field personnel fail
+    // both, so asserting only the status lets either gate be deleted without
+    // a test noticing. Mutation-checked: see scripts/mutations.json.
+    expect((await response.json()).message).toContain("access to the household map");
+
     // And nothing leaks in the refusal body.
     expect(await response.text()).not.toContain("120.98");
   });

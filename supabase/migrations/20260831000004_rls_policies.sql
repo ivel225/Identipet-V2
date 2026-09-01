@@ -97,17 +97,62 @@ comment on function public.can_view_exact_location is
 
 -- The ONLY sanctioned read path for precise coordinates. Returns nothing at
 -- all when the caller is not entitled, and records that the value was viewed.
+--
+-- VOLATILE, not STABLE, and deliberately so: it writes an access record, and a
+-- STABLE function cannot. An earlier revision was marked STABLE and its comment
+-- claimed the logging that its volatility class forbade — the read was
+-- untracked while the code said otherwise.
+--
+-- The consequence for callers: PostgREST runs GET /rpc/ in a read-only
+-- transaction, so this must be invoked as POST /rpc/get_household_location.
+-- A GET will fail rather than quietly skip the logging.
 create or replace function public.get_household_location(p_owner_id uuid)
 returns table (longitude double precision, latitude double precision, accuracy_m numeric)
 language plpgsql
-stable
+volatile
 security definer
 set search_path = public, pg_temp
 as $$
+declare
+  v_found boolean;
 begin
   if not public.can_view_exact_location(p_owner_id) then
     -- Return an empty set rather than raising: callers must not be able to
     -- distinguish "not allowed" from "no location on file" by error message.
+    --
+    -- Refusals are recorded too. A pattern of them against many households is
+    -- the signal worth having, and it is invisible if only successes are kept.
+    perform public.record_audit(
+      'location.view_refused',
+      'owners',
+      p_owner_id,
+      'Caller is not entitled to this household''s exact location.'
+    );
+    return;
+  end if;
+
+  select exists (
+    select 1 from public.owners o
+    where o.id = p_owner_id and o.household_location is not null
+  ) into v_found;
+
+  -- Note what happened and on what basis — never the coordinates themselves.
+  -- An audit trail that quotes the sensitive value it is guarding turns every
+  -- lookup into a second, permanent copy of it.
+  perform public.record_audit(
+    'location.viewed',
+    'owners',
+    p_owner_id,
+    case
+      when public.has_capability('view_exact_location')
+        then 'Held view_exact_location outright.'
+      else 'Earned by a recent scan of this household''s pet.'
+    end,
+    null,
+    jsonb_build_object('location_on_file', v_found)
+  );
+
+  if not v_found then
     return;
   end if;
 
