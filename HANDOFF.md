@@ -54,12 +54,15 @@ See §10.
 | Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                        |
 | CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                              |
 | Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                             |
+| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                   |
+| Accessibility          | ✅ 18 states audited against WCAG 2.1 AA on both viewports                                     |
 | Mobile app             | 🟡 Scan, capture, queue. **No NFC** — see §8                                                   |
 | Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                               |
 | Database               | ⛔ **Migrations written, never executed.** See §10                                             |
 
-**Test counts as of this handoff:** 94 unit, 224 end-to-end (each E2E runs on both a desktop and a
-Pixel 7 profile). `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
+**Test counts as of this handoff:** 94 unit, 268 end-to-end. Most E2E specs run on both a desktop
+and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
+projects racing on a single shared server is not a meaningful second data point. `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
 
 ---
 
@@ -335,9 +338,23 @@ in before going out; still a real constraint.
 
 `photoPath` exists on pets; private storage, validation, thumbnails and signed access are not.
 
-### 10.6 Other
+### 10.6 The accessibility audit covers the machine-checkable subset only
 
-- No user management writes (roles and activation are read-only).
+axe catches roughly a third of WCAG issues. The 18 audited states are clean at
+WCAG 2.1 AA, which is worth having — it found and fixed two serious defects — but
+keyboard order, focus management, screen-reader phrasing and whether an error
+message actually helps have not been checked by a person.
+
+### 10.7 One unexplained test flake
+
+A single intermittent end-to-end failure was observed before the locator and
+project-isolation fixes in staff administration, and its identity was not
+captured. Several consecutive full-suite runs have been clean since. That is
+absence of evidence rather than proof, so treat an occasional red run as
+something to investigate rather than to re-run past.
+
+### 10.8 Other
+
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
 - Barangay boundary validation is written in SQL but unexecuted, so pilot-area checks are not enforced.
 - `vite-tsconfig-paths` emits a deprecation warning on every Vitest run; kept because this Next
