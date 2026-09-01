@@ -49,3 +49,12 @@ yarn-error.log*
 
 # graphify knowledge-graph output (tool artifact, regenerated on demand)
 graphify-out/
+
+# Local agent-tooling state (claude-flow, swarm router, memory store).
+# Machine-local scratch, not project source.
+.claude-flow/
+.swarm/
+claude-flow.config.json
+data/memory/
+.claude/proven-config.json
+.claude/.proven-config-version

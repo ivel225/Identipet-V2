@@ -1,0 +1,393 @@
+# IdentiPet — Handoff
+
+**Status: localhost pilot build. Nothing is deployed. Nothing may be deployed without approval.**
+
+Read [§10 Known limitations](#10-known-limitations) before anything else. One item there
+determines how much of this document you can trust.
+
+---
+
+## 1. Architecture summary
+
+A pnpm workspace with three packages:
+
+| Package           | What it is                                                                    |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `apps/web`        | Next.js 16 (App Router, React 19, TypeScript strict, Tailwind 4). The system. |
+| `apps/mobile`     | Expo 57 / React Native 0.86. Field scanning and offline capture.              |
+| `packages/domain` | Shared types, Zod schemas, permission matrix, tag format, wire contracts.     |
+
+`packages/domain` is the reason the two apps cannot drift. The permission matrix, the tag payload
+format, the scan response shape and the sync contract are defined once and compiled by both. It ships
+as TypeScript source; both bundlers transpile it, so there is no build step to forget.
+
+**Privileged work happens on the server.** Tag resolution, sync application, map bounds queries and
+CSV export are Route Handlers or Server Actions. The browser never holds a service key and never
+decides an entitlement. Authorization is re-checked inside every Server Action, not merely on the page
+that renders the form — a Server Action is a callable endpoint.
+
+**The intended three-layer authorization model:**
+
+1. Navigation omits links the viewer cannot use — a courtesy.
+2. The route and the action refuse the request — so a direct URL gets a clear refusal.
+3. Row Level Security refuses the _data_, regardless of how it was asked for.
+
+Layer 3 is the one that actually protects anything. **Layer 3 is written but has never executed.**
+See §10.
+
+---
+
+## 2. Implemented features
+
+| Area                   | State                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states |
+| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency               |
+| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                       |
+| Vaccinations           | ✅ Record, and audited correction that preserves the original                                  |
+| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored             |
+| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                 |
+| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                         |
+| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                            |
+| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                             |
+| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                    |
+| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                        |
+| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                              |
+| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                             |
+| Mobile app             | 🟡 Scan, capture, queue. **No NFC** — see §8                                                   |
+| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                               |
+| Database               | ⛔ **Migrations written, never executed.** See §10                                             |
+
+**Test counts as of this handoff:** 94 unit, 224 end-to-end (each E2E runs on both a desktop and a
+Pixel 7 profile). `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
+
+---
+
+## 3. Folder map
+
+```
+IdentiPet/
+├── apps/
+│   ├── web/
+│   │   ├── e2e/                     12 Playwright specs
+│   │   ├── public/
+│   │   │   ├── sw.js                service worker (deny-first cache policy)
+│   │   │   └── maplibre/            GENERATED — worker copied from node_modules
+│   │   ├── scripts/
+│   │   │   └── copy-maplibre-worker.mjs
+│   │   ├── src/
+│   │   │   ├── app/
+│   │   │   │   ├── (app)/           the authenticated shell and its routes
+│   │   │   │   ├── actions/         Server Actions (owners, pets, vaccinations, tags, location)
+│   │   │   │   ├── api/             Route Handlers (scan, sync, map, reports)
+│   │   │   │   └── offline/         standalone offline fallback
+│   │   │   ├── components/
+│   │   │   └── lib/
+│   │   │       ├── audit/           append-only trail, value redaction
+│   │   │       ├── data/            store + repository  ← the swap point for Supabase
+│   │   │       ├── location/        exact-location entitlement
+│   │   │       ├── reports/         CSV generation
+│   │   │       ├── scan/            single tag-resolution implementation
+│   │   │       ├── session/         DEV session — replaced by real auth
+│   │   │       ├── sync/            idempotent apply
+│   │   │       └── tags/            token hashing (server-only)
+│   │   └── tests/unit/
+│   └── mobile/
+│       └── src/
+│           ├── api.ts               HTTP client
+│           ├── outbox.ts            durable queue + drain
+│           ├── useOutbox.ts         connectivity + auto-sync
+│           └── screens/             Scan, Capture, Queue
+├── packages/domain/src/             types, schemas, capabilities, contracts
+├── supabase/migrations/             4 files — NEVER EXECUTED
+├── docs/related-literature/
+├── PLAN.md                          chunk plan + progress log
+└── HANDOFF.md                       this file
+```
+
+**`apps/web/src/lib/data/repository.ts` is the swap point.** Every screen reads through it. When the
+database is running, that file's bodies become Supabase queries and no screen changes.
+
+---
+
+## 4. Prerequisites
+
+| Requirement    | Version used here | Notes                                          |
+| -------------- | ----------------- | ---------------------------------------------- |
+| Node.js        | 20+               |                                                |
+| pnpm           | 11.24.0           | `corepack enable` or `npm i -g pnpm`           |
+| Docker Desktop | 29.7.2 installed  | **Engine cannot start — WSL missing.** See §10 |
+| WSL2           | **NOT INSTALLED** | Required by Docker Desktop                     |
+| Supabase CLI   | not installed     | Blocked behind a working engine                |
+| Android Studio | not installed     | Only needed for mobile NFC (§8)                |
+
+### Unblocking the database
+
+Both Windows features (`VirtualMachinePlatform`, `Microsoft-Windows-Subsystem-Linux`) are already
+enabled and a hypervisor is present. Only the WSL kernel package is missing. In an **Administrator**
+PowerShell:
+
+```powershell
+wsl --install --no-distribution
+```
+
+Reboot, start Docker Desktop, confirm with `docker info`, then follow §5.
+
+---
+
+## 5. Setup, run and test — Windows PowerShell
+
+```powershell
+cd $env:USERPROFILE\Documents\IdentiPet
+pnpm install
+```
+
+```powershell
+Copy-Item apps\web\.env.example apps\web\.env.local
+```
+
+Run the web app:
+
+```powershell
+pnpm run dev
+```
+
+Run the mobile app (separate terminal, web app must be running):
+
+```powershell
+pnpm run dev:mobile
+```
+
+Run everything that gates a commit:
+
+```powershell
+pnpm run verify
+```
+
+Run the end-to-end suite (builds and starts a production server itself):
+
+```powershell
+pnpm run test:e2e
+```
+
+Unit tests only:
+
+```powershell
+pnpm run test
+```
+
+**Reset the local data.** There is no database yet, so all state is in the dev server's memory.
+Restarting the server restores the seeded fixtures:
+
+```powershell
+Get-Process -Name node -ErrorAction SilentlyContinue | Stop-Process -Force
+```
+
+---
+
+## 6. Local URLs
+
+| URL                           | What                                  |
+| ----------------------------- | ------------------------------------- |
+| http://localhost:3000         | Dashboard                             |
+| http://localhost:3000/scan    | Tag scanning                          |
+| http://localhost:3000/owners  | Owner register                        |
+| http://localhost:3000/pets    | Pet register                          |
+| http://localhost:3000/map     | Household map                         |
+| http://localhost:3000/reports | CSV exports                           |
+| http://localhost:3000/audit   | Scan and audit log                    |
+| http://localhost:3000/offline | Offline fallback (renders standalone) |
+
+**Once the database is running** (not yet reachable): Supabase API `http://127.0.0.1:54321`,
+Studio `http://127.0.0.1:54323`, Postgres `postgresql://…@127.0.0.1:54322/postgres`.
+
+---
+
+## 7. Seeded roles
+
+**There are no accounts and no passwords, because there is no authentication.** The header carries a
+role switcher; it sets an unsigned cookie and grants nothing. Three seeded staff records exist:
+
+| Display name      | Role             | Holds                                                     |
+| ----------------- | ---------------- | --------------------------------------------------------- |
+| Ana Reyes         | Administrator    | Everything                                                |
+| Dr. Miguel Santos | Veterinary Staff | Tags, vaccinations, amend verified, exact location, map   |
+| Jonas Delacruz    | Field Personnel  | Nothing by default; earns exact location via a valid scan |
+
+When Supabase Auth is wired up, seed passwords go in `.env.local` (git-ignored) and are never
+committed, printed, or included in a screenshot.
+
+### Test tag codes
+
+Visible on the scan screen while running on fixtures. The real system stores only a hash and never a
+plaintext code; these exist solely because there is no database yet.
+
+| Code                               | Expected outcome                   |
+| ---------------------------------- | ---------------------------------- |
+| `a1b2c3d4e5f60718293a4b5c6d7e8f90` | Known — Bantay                     |
+| `0f1e2d3c4b5a69788796a5b4c3d2e1f0` | Known — Rocky, vaccination overdue |
+| `11223344556677889900aabbccddeeff` | Inactive — replaced tag            |
+| `00000000000000000000000000000000` | Unknown                            |
+| `not-a-valid-tag-code`             | Malformed                          |
+
+---
+
+## 8. NFC physical-test checklist — **NOT YET PERFORMED**
+
+**No NFC operation has been verified against physical hardware.** Every scan path in this build was
+exercised through typed codes and automated tests. The parsing, error handling and resolution logic
+are tested; the hardware read/write is not.
+
+Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, and HTTPS
+(`next dev --experimental-https` — Web NFC refuses to run in an insecure context, so a plain
+`http://192.168.x.x` address will silently offer no NFC at all).
+
+- [ ] Chrome for Android reports NFC as supported (the unsupported banner does not appear)
+- [ ] Pressing "Start NFC scan" prompts for permission
+- [ ] Denying permission shows the permission-denied state, not a crash
+- [ ] Writing an issued payload to a blank NTAG215 succeeds
+- [ ] Scanning that tag back verifies it and moves it `issued` → `active`
+- [ ] Scanning a registered tag opens the correct pet
+- [ ] Scanning an unregistered tag reports "unknown", offering a draft
+- [ ] Scanning a replaced tag reports "inactive", not "unknown"
+- [ ] Scanning a tag written with corrupt data reports "unreadable"
+- [ ] A tag written by another system reports "not issued by IdentiPet"
+- [ ] Scanning with no signal queues the event and resolves after reconnect
+- [ ] Field Personnel see no owner contact details in the scan result
+- [ ] Time from tap to visible pet status is under 2 seconds on the pilot network
+- [ ] Desktop and iOS show the unsupported message with the code-entry fallback
+
+**Mobile app NFC additionally requires a custom development build.** Expo Go cannot do NFC — it ships
+a fixed set of native modules and `react-native-nfc-manager` is not among them. A local build needs
+Android Studio, the Android SDK and JDK 17 (~8–12 GB, first compile 10–20 minutes). EAS Build is the
+usual alternative but is a cloud service, which this project's constraints exclude.
+
+---
+
+## 9. Map and offline test checklists
+
+### Map
+
+- [x] Loads households on first paint without interaction — _automated_
+- [x] Refuses a request with no bounding box — _automated_
+- [x] Field Personnel refused at both page and endpoint — _automated_
+- [x] Popup carries no contact number, email or address — _automated_
+- [x] Coordinates are longitude-first — _automated_
+- [x] Filters by barangay, species, status, vaccination — _automated_
+- [ ] Clusters split correctly when zooming in — **manual**
+- [ ] Directions link opens Google Maps at the right household — **manual**
+- [ ] Readable outdoors in sunlight on a phone — **manual**
+
+### Offline
+
+- [x] Service worker served as JavaScript, never cached, CSP-locked — _automated_
+- [x] API responses are never cached — _automated_
+- [x] Nothing cross-origin is cached (this is how map tiles are excluded) — _automated_
+- [x] Static assets are cached — _automated_
+- [x] Purging clears everything — _automated_
+- [x] Banner appears on disconnect and clears on reconnect — _automated_
+- [x] Replaying a queued operation creates no second record — _automated_
+- [x] Ten concurrent replays produce exactly one record — _automated_
+- [ ] Capture five households in airplane mode, reconnect, confirm five arrive — **manual**
+- [ ] Kill the app mid-queue, reopen, confirm the queue survived — **manual**
+- [ ] Queued work syncs within 60 seconds of stable reconnection — **manual**
+
+---
+
+## 10. Known limitations
+
+**Read this section as the caveat on everything above.**
+
+### 10.1 The database has never run — the largest risk in the project
+
+Four migrations exist in `supabase/migrations/`. **Not one line has been executed.** No
+`supabase db reset` has run, because Docker's engine cannot start without WSL.
+
+Consequently:
+
+- The SQL is **unverified**. Syntax, constraints, triggers and RLS policies are all unproven.
+- **The Chunk 9 policy test matrix has never run.** The project's own plan names it an absolute gate
+  before any feature UI. That gate was not met — feature work proceeded past it deliberately, because
+  the alternative was no progress at all, but the debt is real.
+- Every access rule enforced today is enforced in **TypeScript that mirrors the SQL**. The mirror is
+  written carefully and tested, but a mirror is not the thing. Until the policies execute, treat every
+  security property in this document as _asserted_, not _proven_.
+
+The application's own layers are genuinely tested — 224 E2E tests including raw-HTML assertions that
+coordinates never reach an unauthorised viewer. But those test the second layer. The third is absent.
+
+### 10.2 There is no authentication
+
+`lib/session/viewer.ts` reads an unsigned cookie to decide which seeded staff member you are viewing
+as. It refuses to operate outside development. It grants nothing — but nothing else grants anything
+either, because RLS is not running.
+
+### 10.3 Data does not persist
+
+All state lives in the dev server's memory. Restarting loses everything.
+
+### 10.4 Offline caching is runtime, not precache
+
+A route works offline only after being visited online once. Acceptable for a pilot where staff sign
+in before going out; still a real constraint.
+
+### 10.5 Photo upload is not built
+
+`photoPath` exists on pets; private storage, validation, thumbnails and signed access are not.
+
+### 10.6 Other
+
+- No user management writes (roles and activation are read-only).
+- No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
+- Barangay boundary validation is written in SQL but unexecuted, so pilot-area checks are not enforced.
+- `vite-tsconfig-paths` emits a deprecation warning on every Vitest run; kept because this Next
+  version's own testing guide still prescribes it.
+
+---
+
+## 11. Unverified items
+
+| Item                                     | Status                                                |
+| ---------------------------------------- | ----------------------------------------------------- |
+| All four migrations                      | ⛔ Never executed                                     |
+| RLS policy matrix                        | ⛔ Never executed — the project's own hard gate       |
+| Physical NTAG215 read/write              | ⛔ No hardware test performed                         |
+| Web NFC on a real Android device         | ⛔ Not verified                                       |
+| Mobile NFC                               | ⛔ Not built — needs a custom dev build               |
+| Supabase Auth                            | ⛔ Not integrated                                     |
+| Private photo storage                    | ⛔ Not built                                          |
+| Performance targets on the pilot network | ⛔ Not measured — no representative network available |
+
+---
+
+## 12. Deployment checklist — **DO NOT RUN UNTIL APPROVED**
+
+**Nothing here has been executed. Do not execute any of it without written approval from the pilot
+owner. This application is not ready to deploy, and §10.1 is the reason.**
+
+Ordered. Do not skip.
+
+1. [ ] **Run the migrations locally and fix what breaks.** Nothing below matters until the SQL has
+       executed at least once.
+2. [ ] **Run the RLS policy test matrix.** Every unauthorised action in the brief must be blocked at
+       the database. Target: 100%.
+3. [ ] Replace the development session with Supabase Auth; delete `lib/session/viewer.ts` and the role
+       switcher entirely.
+4. [ ] Point `lib/data/repository.ts` at Supabase; delete the in-memory store, the dev token map and
+       the fixtures.
+5. [ ] Delete the `x-identipet-dev-role` header path from `/api/scan/resolve` and `/api/sync`.
+6. [ ] Confirm the CSV coordinate redaction still holds when the source is the entitlement-checked RPC.
+7. [ ] Verify no `NEXT_PUBLIC_*` variable contains a secret, and that no service key appears in the
+       client bundle. An automated check exists; re-run it against the production build.
+8. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting is
+       used — `headers()` is not emitted by a static export, and neither are Route Handlers or Server
+       Actions.
+9. [ ] Serve over HTTPS. Web NFC and service workers both require a secure context.
+10. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware.
+11. [ ] Measure the acceptance targets on the real pilot network, not a laptop.
+12. [ ] Agree a backup and restore procedure, and rehearse a restore.
+13. [ ] Agree a data-retention and deletion policy with the City Veterinary Office before any real
+        owner data is entered.
+14. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
+
+**Until every box above is ticked, this build is for localhost evaluation only.**
