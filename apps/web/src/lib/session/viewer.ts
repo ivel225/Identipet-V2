@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { store } from "@/lib/data/store";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
+import { DEV_ROLE_HEADER } from "@identipet/domain";
 import type { Viewer } from "@identipet/domain";
 import type { Capability, Profile, UserRole } from "@identipet/domain";
 
@@ -137,6 +138,52 @@ export async function getExplicitViewer(): Promise<SessionViewer | null> {
     grants: grantsFor(profile.id),
     isDevSession: true,
   };
+}
+
+/**
+ * The dev session, from the `x-identipet-dev-role` header instead of a cookie.
+ *
+ * API callers — the mobile outbox, and the end-to-end tests — have no cookie
+ * jar, so they name the role in a header. This exists so every route resolves
+ * that the SAME way.
+ *
+ * It was previously copied into each route by hand, and every copy returned a
+ * bare id-and-role with **no grants**, meaning a permission exception that
+ * changed what someone could do in the browser had no effect on the API. Two
+ * routes then wrote their own subtly different version of the same idea.
+ *
+ * Like the cookie, this grants nothing. It selects which seeded person the
+ * request is attributed to. It is gated on DEV_SESSION_ENABLED and disappears
+ * with the rest of the dev session when Supabase Auth lands.
+ */
+export function viewerFromDevHeader(headerValue: string | null): SessionViewer | null {
+  if (!DEV_SESSION_ENABLED) return null;
+  if (!isUserRole(headerValue ?? undefined)) return null;
+
+  const profile = store().profiles.find((p) => p.role === headerValue);
+  if (!profile) return null;
+
+  return {
+    profile,
+    role: profile.role,
+    active: profile.active,
+    grants: grantsFor(profile.id),
+    isDevSession: true,
+  };
+}
+
+/**
+ * The viewer for an API request: an explicit cookie, else the dev header.
+ *
+ * Never getViewer() — that falls back to administrator when nothing is set,
+ * which on an API route serves an unauthenticated caller as an admin. That is
+ * not hypothetical; it shipped once on the scan endpoint and returned 200 with
+ * full administrator data to a request carrying no credential at all.
+ */
+export async function getApiViewer(request: {
+  headers: { get(name: string): string | null };
+}): Promise<SessionViewer | null> {
+  return (await getExplicitViewer()) ?? viewerFromDevHeader(request.headers.get(DEV_ROLE_HEADER));
 }
 
 export { DEV_ROLE_COOKIE, DEV_PROFILE_COOKIE, VALID_ROLES };

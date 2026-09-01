@@ -1,9 +1,8 @@
-import { PROFILES } from "@/lib/data/fixtures";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
 import { applyBatch } from "@/lib/sync/apply";
-import { getExplicitViewer } from "@/lib/session/viewer";
-import { DEV_ROLE_HEADER, syncRequestSchema, type UserRole } from "@identipet/domain";
+import { getApiViewer } from "@/lib/session/viewer";
+import { syncRequestSchema } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -20,18 +19,6 @@ import type { NextRequest } from "next/server";
  * when no cookie is present, which would let an unauthenticated caller write
  * records.
  */
-
-const VALID_ROLES: readonly UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
-
-function devViewerFromHeader(request: NextRequest): ScanViewer | null {
-  const raw = request.headers.get(DEV_ROLE_HEADER);
-  if (!raw || !(VALID_ROLES as readonly string[]).includes(raw)) return null;
-
-  const profile = PROFILES.find((x) => x.role === raw);
-  if (!profile) return null;
-
-  return { id: profile.id, role: profile.role, active: true };
-}
 
 export async function POST(request: NextRequest) {
   if (!DEV_SESSION_ENABLED) {
@@ -65,8 +52,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const viewer: ScanViewer | null =
-    toScanViewer(await getExplicitViewer()) ?? devViewerFromHeader(request);
+  const viewer: ScanViewer | null = toScanViewer(await getApiViewer(request));
 
   if (!viewer) {
     return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });

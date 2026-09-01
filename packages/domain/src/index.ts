@@ -19,6 +19,7 @@ export * from "./capabilities";
 export * from "./derive";
 export * from "./vaccines";
 export * from "./similarity";
+export * from "./image-sanitise";
 export * from "./tag-token";
 export * from "./schemas";
 export * from "./scan-contract";

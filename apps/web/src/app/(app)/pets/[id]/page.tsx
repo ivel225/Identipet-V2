@@ -19,6 +19,7 @@ import { can } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { TagSection } from "@/components/tags/tag-section";
+import { PetPhoto } from "@/components/pets/pet-photo";
 import { VaccinationSection } from "@/components/vaccinations/vaccination-section";
 import { getViewer } from "@/lib/session/viewer";
 
@@ -84,6 +85,13 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
               </Field>
             </dl>
           </Card>
+
+          <PetPhoto
+            petId={pet.id}
+            photoId={pet.photoPath}
+            petName={pet.name}
+            canEdit={can(viewer, "edit_verified_records")}
+          />
         </section>
 
         <TagSection petId={pet.id} tags={tags} canManage={mayManageTags} />

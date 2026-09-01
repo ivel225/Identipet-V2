@@ -163,6 +163,60 @@ test.describe("WCAG 2.1 AA — states reached by interacting", () => {
       .slice(2, 7)}`;
   }
 
+  /** A pet with a photograph, built here so no other spec's fixture is touched. */
+  async function makePetWithPhoto(request: APIRequestContext, lastName: string): Promise<string> {
+    const ownerRef = crypto.randomUUID();
+    const res = await request.post("/api/sync", {
+      headers: { "x-identipet-dev-role": "administrator" },
+      data: {
+        operations: [
+          {
+            clientOperationId: ownerRef,
+            entity: "owner_draft",
+            capturedAt: 1_756_000_000_000,
+            payload: {
+              firstName: "Axe",
+              middleName: "",
+              lastName,
+              contactNumber: "",
+              email: "",
+              addressLine: "",
+              barangayId: "",
+            },
+          },
+          {
+            clientOperationId: crypto.randomUUID(),
+            entity: "pet_draft",
+            capturedAt: 1_756_000_000_001,
+            ownerClientOperationId: ownerRef,
+            payload: {
+              name: `${lastName}Dog`,
+              species: "dog",
+              breed: "",
+              sex: "unknown",
+              color: "",
+              birthDate: "",
+              distinguishingMarks: "",
+            },
+          },
+        ],
+      },
+    });
+    const petId = (await res.json()).outcomes[1].entityId as string;
+
+    // A minimal valid JPEG. The bytes only have to survive the sanitiser.
+    const jpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xdb, 0x00, 0x05, 0x00, 0x01, 0x02, 0xff, 0xc0, 0x00, 0x08, 0x08, 0x00,
+      0x10, 0x00, 0x10, 0x01, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xaa,
+      0xff, 0xd9,
+    ]);
+    await request.post(`/api/pets/${petId}/photo`, {
+      headers: { "x-identipet-dev-role": "administrator", "content-type": "image/jpeg" },
+      data: jpeg,
+    });
+    return petId;
+  }
+
   test("the vaccine picker's free-text branch", async ({ page }) => {
     // Choosing "Other" reveals a second labelled input next to the select.
     // Two controls for one concept is where a missing label usually appears.
@@ -183,6 +237,20 @@ test.describe("WCAG 2.1 AA — states reached by interacting", () => {
     await page.goto(`/owners/${ownerId}`);
     await page.getByRole("button", { name: "Archive this owner" }).click();
     await expect(page.getByLabel("Reason")).toBeVisible();
+
+    const { violations } = await audit(page);
+    expect(violations, describe(violations)).toEqual([]);
+  });
+
+  test("a pet record showing a photograph", async ({ page, request }, testInfo) => {
+    // The image needs an alt text that says what it is, and the upload control
+    // is a styled <label> wrapping a visually-hidden input — a pattern that is
+    // easy to build so that a keyboard user can never reach it.
+    const petId = await makePetWithPhoto(request, label(testInfo));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/pets/${petId}`);
+    await expect(page.getByRole("img", { name: /photographed for identification/ })).toBeVisible();
 
     const { violations } = await audit(page);
     expect(violations, describe(violations)).toEqual([]);

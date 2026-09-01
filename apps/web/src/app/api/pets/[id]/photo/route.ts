@@ -1,0 +1,176 @@
+import { store } from "@/lib/data/store";
+import { actorFrom, record } from "@/lib/audit/record";
+import { deletePhoto, putPhoto } from "@/lib/photos/store";
+import { getApiViewer } from "@/lib/session/viewer";
+import { can, MAX_IMAGE_BYTES, sanitiseImage } from "@identipet/domain";
+import type { NextRequest } from "next/server";
+
+/**
+ * POST /api/pets/[id]/photo — attach an identification photograph.
+ *
+ * Four things happen here in a deliberate order.
+ *
+ * 1. **Authenticate explicitly.** `getExplicitViewer`, never `getViewer` —
+ *    the latter falls back to administrator when no cookie is present, which
+ *    on an API route serves an anonymous caller as an admin. That is not
+ *    hypothetical; it shipped once on the scan endpoint.
+ *
+ * 2. **Require `edit_verified_records`.** A photograph is how an animal is
+ *    identified when its collar is gone, so replacing one is as consequential
+ *    as amending any other verified field. Field Personnel capture photos
+ *    through the sync queue, where they land as drafts for review.
+ *
+ * 3. **Read the bytes, then decide what they are from the bytes.** Neither the
+ *    filename nor the Content-Type is trusted: both come from the caller.
+ *
+ * 4. **Strip metadata before storing.** A photo taken at the household carries
+ *    the household's GPS in its EXIF. This project revokes exact location at
+ *    the column level and gates it behind a capability or an earned scan;
+ *    storing the coordinates inside a picture anyone may view would route
+ *    round all of that at once. Stripping on the way IN rather than on the way
+ *    out matters — bytes on disk that still contain the coordinates are one
+ *    misconfigured route away from being served.
+ */
+export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const { id: petId } = await context.params;
+  const viewer = await getApiViewer(request);
+
+  if (!viewer || !viewer.active) {
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  if (!can(viewer, "edit_verified_records")) {
+    return Response.json(
+      { error: "forbidden", message: "You do not have permission to change pet photographs." },
+      { status: 403 },
+    );
+  }
+
+  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
+  if (!pet) {
+    return Response.json(
+      { error: "not_found", message: "That animal was not found." },
+      { status: 404 },
+    );
+  }
+
+  // Refuse an oversized body before reading it into memory. Content-Length is
+  // caller-supplied so this is a cheap early exit, not the real limit — the
+  // real one is enforced against the bytes actually read.
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > MAX_IMAGE_BYTES * 2) {
+    return Response.json(
+      { error: "too_large", message: "That file is too large." },
+      { status: 413 },
+    );
+  }
+
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await request.arrayBuffer());
+  } catch {
+    return Response.json(
+      { error: "unreadable", message: "The upload could not be read." },
+      { status: 400 },
+    );
+  }
+
+  const result = sanitiseImage(bytes);
+  if (!result.ok) {
+    return Response.json({ error: "rejected", message: result.reason }, { status: 400 });
+  }
+
+  // Replacing a photo forgets the old bytes. This is the only hard delete in
+  // the project: everything else is soft-archived because the audit trail
+  // references it, but keeping a superseded photograph of someone's animal is
+  // the worse outcome. The audit entry recording the change survives.
+  const previous = pet.photoPath;
+  if (previous) deletePhoto(previous);
+
+  const stored = putPhoto({
+    petId,
+    format: result.format,
+    bytes: result.bytes,
+    uploadedBy: viewer.profile.id,
+  });
+
+  pet.photoPath = stored.id;
+  pet.updatedAt = stored.uploadedAt;
+  pet.version += 1;
+
+  record({
+    actor: actorFrom(viewer),
+    action: "pet.updated",
+    entityTable: "pets",
+    entityId: petId,
+    reason: previous ? "Identification photograph replaced." : "Identification photograph added.",
+    // The photo id is not sensitive on its own — it is unguessable and reveals
+    // nothing without passing the fetch route's own check.
+    changes: [{ field: "photoPath", before: previous, after: stored.id }],
+  });
+
+  return Response.json(
+    {
+      photoId: stored.id,
+      format: stored.format,
+      byteLength: stored.byteLength,
+      // Useful confirmation for the person uploading: it says the metadata was
+      // there and is now gone, rather than leaving them to trust that it was.
+      metadataSegmentsRemoved: result.strippedSegments,
+    },
+    { status: 201, headers: { "cache-control": "no-store" } },
+  );
+}
+
+/**
+ * DELETE /api/pets/[id]/photo — remove the photograph.
+ *
+ * Same capability as replacing one. The record of the removal stays in the
+ * audit trail; the bytes do not.
+ */
+export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const { id: petId } = await context.params;
+  const viewer = await getApiViewer(request);
+
+  if (!viewer || !viewer.active) {
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  if (!can(viewer, "edit_verified_records")) {
+    return Response.json(
+      { error: "forbidden", message: "You do not have permission to change pet photographs." },
+      { status: 403 },
+    );
+  }
+
+  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
+  if (!pet) {
+    return Response.json(
+      { error: "not_found", message: "That animal was not found." },
+      { status: 404 },
+    );
+  }
+  if (!pet.photoPath) {
+    return Response.json(
+      { error: "no_photo", message: "That animal has no photograph." },
+      { status: 404 },
+    );
+  }
+
+  const previous = pet.photoPath;
+  deletePhoto(previous);
+  pet.photoPath = null;
+  pet.updatedAt = new Date().toISOString();
+  pet.version += 1;
+
+  record({
+    actor: actorFrom(viewer),
+    action: "pet.updated",
+    entityTable: "pets",
+    entityId: petId,
+    reason: "Identification photograph removed.",
+    changes: [{ field: "photoPath", before: previous, after: null }],
+  });
+
+  return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}

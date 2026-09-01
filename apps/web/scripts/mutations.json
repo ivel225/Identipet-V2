@@ -2,18 +2,13 @@
   {
     "id": "scan-auth",
     "guard": "/api/scan/resolve must fail closed for an unauthenticated caller",
-    "why": "getViewer() defaults to administrator when no cookie is set. Substituting it here once returned HTTP 200 with full administrator data to anonymous callers. This mutation reintroduces exactly that bug.",
-    "file": "src/app/api/scan/resolve/route.ts",
+    "why": "getViewer() defaults to administrator when no cookie is set. Routing an API request through it serves an anonymous caller as an admin \u2014 which shipped once on the scan endpoint and returned 200 with full administrator data. getApiViewer() is now the single place this can go wrong.",
+    "file": "src/lib/session/viewer.ts",
     "spec": "e2e/api-scan.spec.ts",
     "edits": [
       {
-        "find": "import { getExplicitViewer } from \"@/lib/session/viewer\";",
-        "replace": "import { getViewer } from \"@/lib/session/viewer\";",
-        "occurrences": 1
-      },
-      {
-        "find": "toScanViewer(await getExplicitViewer())",
-        "replace": "toScanViewer(await getViewer())",
+        "find": "  return (await getExplicitViewer()) ?? viewerFromDevHeader(request.headers.get(DEV_ROLE_HEADER));",
+        "replace": "  return (await getViewer()) ?? viewerFromDevHeader(request.headers.get(DEV_ROLE_HEADER)); /* MUTANT: fails open to administrator */",
         "occurrences": 1
       }
     ]
@@ -21,18 +16,13 @@
   {
     "id": "sync-auth",
     "guard": "/api/sync must fail closed for an unauthenticated caller",
-    "why": "Same defaulting hazard as scan-auth, on the endpoint that writes.",
-    "file": "src/app/api/sync/route.ts",
+    "why": "getViewer() defaults to administrator when no cookie is set. Routing an API request through it serves an anonymous caller as an admin \u2014 which shipped once on the scan endpoint and returned 200 with full administrator data. getApiViewer() is now the single place this can go wrong.",
+    "file": "src/lib/session/viewer.ts",
     "spec": "e2e/api-sync.spec.ts",
     "edits": [
       {
-        "find": "import { getExplicitViewer } from \"@/lib/session/viewer\";",
-        "replace": "import { getViewer } from \"@/lib/session/viewer\";",
-        "occurrences": 1
-      },
-      {
-        "find": "toScanViewer(await getExplicitViewer())",
-        "replace": "toScanViewer(await getViewer())",
+        "find": "  return (await getExplicitViewer()) ?? viewerFromDevHeader(request.headers.get(DEV_ROLE_HEADER));",
+        "replace": "  return (await getViewer()) ?? viewerFromDevHeader(request.headers.get(DEV_ROLE_HEADER)); /* MUTANT: fails open to administrator */",
         "occurrences": 1
       }
     ]
@@ -198,5 +188,50 @@
     ],
     "spec": "e2e/api-sync.spec.ts",
     "grep": "never reach the audit trail"
+  },
+  {
+    "id": "photo-exif-strip",
+    "guard": "A stored photograph does not carry the household's coordinates",
+    "why": "A phone writes GPS into EXIF unasked. Exact location is revoked at the column level, gated behind a capability or an earned scan, and kept out of the audit trail \u2014 and a photo any active staff member may view would undo all of it at once.",
+    "file": "../../packages/domain/src/image-sanitise.ts",
+    "edits": [
+      {
+        "find": "    const isApp = marker >= 0xe0 && marker <= 0xef;",
+        "replace": "    const isApp = false; /* MUTANT: APP segments kept */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/photos.spec.ts",
+    "grep": "coordinates do not survive"
+  },
+  {
+    "id": "photo-upload-capability",
+    "guard": "Changing a photograph requires edit_verified_records",
+    "why": "A photograph is how an animal is identified once its collar is gone, so replacing one is as consequential as amending any other verified field.",
+    "file": "src/app/api/pets/[id]/photo/route.ts",
+    "edits": [
+      {
+        "find": "  if (!can(viewer, \"edit_verified_records\")) {\n    return Response.json(\n      { error: \"forbidden\", message: \"You do not have permission to change pet photographs.\" },\n      { status: 403 },\n    );\n  }\n\n  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);\n  if (!pet) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // Refuse an oversized body",
+        "replace": "  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);\n  if (!pet) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // MUTANT: capability check removed\n  // Refuse an oversized body",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/photos.spec.ts",
+    "grep": "who may change a photograph"
+  },
+  {
+    "id": "photo-view-auth",
+    "guard": "A photograph is never served to an unauthenticated caller",
+    "why": "There is no signed URL by design. If the per-request check goes, every photo id becomes a public link that keeps working after the person holding it is deactivated.",
+    "file": "src/app/api/photos/[id]/route.ts",
+    "edits": [
+      {
+        "find": "  if (!viewer || !viewer.active) {\n    return Response.json({ error: \"unauthorized\" }, { status: 401 });\n  }",
+        "replace": "  /* MUTANT: viewer check removed */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/photos.spec.ts",
+    "grep": "who may view one"
   }
 ]

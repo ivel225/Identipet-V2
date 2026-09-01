@@ -39,28 +39,29 @@ See §10.
 
 ## 2. Implemented features
 
-| Area                   | State                                                                                          |
-| ---------------------- | ---------------------------------------------------------------------------------------------- |
-| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states |
-| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency               |
-| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                       |
-| Vaccinations           | ✅ Record, and audited correction that preserves the original                                  |
-| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                      |
-| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored             |
-| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                 |
-| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                         |
-| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                            |
-| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                             |
-| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                    |
-| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                        |
-| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                              |
-| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                             |
-| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                   |
-| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere             |
-| Accessibility          | ✅ 18 states audited against WCAG 2.1 AA on both viewports                                     |
-| Mobile app             | 🟡 Scan, capture, queue. **No NFC** — see §8                                                   |
-| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                               |
-| Database               | ⛔ **Migrations written, never executed.** See §10                                             |
+| Area                   | State                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states         |
+| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                       |
+| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                               |
+| Vaccinations           | ✅ Record, and audited correction that preserves the original                                          |
+| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                              |
+| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                     |
+| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                         |
+| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                                 |
+| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                    |
+| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                     |
+| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                            |
+| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                |
+| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                      |
+| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                     |
+| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                           |
+| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                     |
+| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                             |
+| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting |
+| Mobile app             | 🟡 Scan, capture, queue. **No NFC** — see §8                                                           |
+| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                       |
+| Database               | ⛔ **Migrations written, never executed.** See §10                                                     |
 
 Archive behaviour worth knowing before the pilot, because it is deliberate rather than incidental:
 
@@ -85,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 145 unit, 335 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 160 unit, 371 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -532,9 +533,40 @@ All state lives in the dev server's memory. Restarting loses everything.
 A route works offline only after being visited online once. Acceptable for a pilot where staff sign
 in before going out; still a real constraint.
 
-### 10.5 Photo upload is not built
+### 10.5 Photographs are stored in memory, and there are no thumbnails
 
-`photoPath` exists on pets; private storage, validation, thumbnails and signed access are not.
+Upload, validation, private serving and metadata stripping are built and tested. Two gaps remain.
+
+The bytes live on `globalThis`, like the rest of the data, and vanish when the server restarts.
+Migrating to Supabase Storage replaces `src/lib/photos/store.ts` and nothing else, provided callers
+keep going through `putPhoto`/`getPhoto` — which is why the underlying map is not exported.
+
+There are no thumbnails. One image per animal, capped at 8 MB, served to a signed-in staff member;
+resizing would need an image codec this project deliberately does not carry.
+
+**The part worth reading before touching any of it.** A photo taken at the household carries the
+household's GPS in its EXIF, written there by the phone without anyone choosing to. This project
+revokes exact location at the column level, gates it behind a capability or an earned scan, and
+keeps it out of the audit trail — and a picture with the coordinates still inside it, viewable by
+any active staff member, undoes all of that at once.
+
+So metadata is stripped **on the way in**, not on the way out: bytes on disk that still contain the
+coordinates are one misconfigured route away from being served. JPEG loses every APP segment and
+comment, not an EXIF-only allowlist, because GPS has turned up in APP0, APP13 and XMP as well and
+enumerating today's offenders leaks on the next phone model. PNG keeps only the chunks needed to
+render. A format the sanitiser cannot parse is refused, because a format it cannot parse is one
+whose metadata it cannot promise to have removed.
+
+The format is decided by the file's leading bytes. The filename and Content-Type are supplied by
+whoever is uploading, and neither survives contact with a renamed file.
+
+Photo ids are 128-bit random and unrelated to the pet, so a leaked id reveals nothing and the ids
+cannot be walked. There is no signed URL: the check runs on every request, because a link that works
+for whoever holds it keeps working long after the person was deactivated.
+
+Replacing or removing a photograph is the **only hard delete in the project**. Everything else is
+soft-archived because the audit trail references it; keeping a superseded photograph of someone's
+animal is the one case where retention is the worse outcome. The audit entry survives.
 
 ### 10.6 The accessibility audit covers the machine-checkable subset only
 
@@ -585,16 +617,16 @@ so it stays visible.
 
 ## 11. Unverified items
 
-| Item                                     | Status                                                |
-| ---------------------------------------- | ----------------------------------------------------- |
-| All six migrations                       | ⛔ Never executed                                     |
-| RLS policy matrix                        | ⛔ Never executed — the project's own hard gate       |
-| Physical NTAG215 read/write              | ⛔ No hardware test performed                         |
-| Web NFC on a real Android device         | ⛔ Not verified                                       |
-| Mobile NFC                               | ⛔ Not built — needs a custom dev build               |
-| Supabase Auth                            | ⛔ Not integrated                                     |
-| Private photo storage                    | ⛔ Not built                                          |
-| Performance targets on the pilot network | ⛔ Not measured — no representative network available |
+| Item                                     | Status                                                    |
+| ---------------------------------------- | --------------------------------------------------------- |
+| All six migrations                       | ⛔ Never executed                                         |
+| RLS policy matrix                        | ⛔ Never executed — the project's own hard gate           |
+| Physical NTAG215 read/write              | ⛔ No hardware test performed                             |
+| Web NFC on a real Android device         | ⛔ Not verified                                           |
+| Mobile NFC                               | ⛔ Not built — needs a custom dev build                   |
+| Supabase Auth                            | ⛔ Not integrated                                         |
+| Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage |
+| Performance targets on the pilot network | ⛔ Not measured — no representative network available     |
 
 ---
 

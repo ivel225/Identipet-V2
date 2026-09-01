@@ -1,10 +1,8 @@
 import { z } from "zod";
-import { PROFILES } from "@/lib/data/fixtures";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 import { resolveScan, toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
-import { getExplicitViewer } from "@/lib/session/viewer";
+import { getApiViewer } from "@/lib/session/viewer";
 import type { NextRequest } from "next/server";
-import { DEV_ROLE_HEADER, type UserRole } from "@identipet/domain";
 
 /**
  * POST /api/scan/resolve — tag resolution for non-browser clients.
@@ -30,21 +28,6 @@ const bodySchema = z.object({
   // posting a megabyte of text at the parser.
   payload: z.string().max(512),
 });
-
-const VALID_ROLES: readonly UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
-
-function devViewerFromHeader(request: NextRequest): ScanViewer | null {
-  const raw = request.headers.get(DEV_ROLE_HEADER);
-  if (!raw) return null;
-  if (!(VALID_ROLES as readonly string[]).includes(raw)) return null;
-
-  // Attribute to the seeded profile for that role, so scans and syncs from the
-  // mobile client are still traceable to someone.
-  const profile = PROFILES.find((x) => x.role === raw);
-  if (!profile) return null;
-
-  return { id: profile.id, role: profile.role, active: true };
-}
 
 export async function POST(request: NextRequest) {
   if (!DEV_SESSION_ENABLED) {
@@ -80,8 +63,7 @@ export async function POST(request: NextRequest) {
   // getExplicitViewer(), NOT getViewer(): the latter defaults to administrator
   // when no cookie is set, which would serve every unauthenticated caller as
   // an admin. This endpoint must fail closed.
-  const viewer: ScanViewer | null =
-    toScanViewer(await getExplicitViewer()) ?? devViewerFromHeader(request);
+  const viewer: ScanViewer | null = toScanViewer(await getApiViewer(request));
 
   if (!viewer) {
     return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });
