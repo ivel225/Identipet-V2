@@ -78,10 +78,15 @@ function createStore(): MutableStore {
       OWNERS.filter((o) => o.hasHouseholdLocation).map((o, i) => [
         o.id,
         {
-          // Seeded points scattered around the pilot area. Invented, not real
-          // addresses. Longitude first.
-          longitude: 120.98 + i * 0.004,
-          latitude: 14.6 + i * 0.003,
+          // Scattered across Cagayan de Oro City, the pilot area. These are
+          // invented households placed on real ground, not real addresses.
+          //
+          // Longitude FIRST, and the two are far enough apart here that a
+          // transposition is obvious: CDO sits near 124.6E, 8.5N, so swapping
+          // them puts every household in the Philippine Sea rather than a few
+          // streets away.
+          longitude: 124.63 + i * 0.004,
+          latitude: 8.47 + i * 0.003,
           accuracyM: 12 + i,
           source: o.locationSource ?? "manual_pin",
           consentAt: "2026-06-01T03:00:00Z",

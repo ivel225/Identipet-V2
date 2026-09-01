@@ -60,7 +60,7 @@ test.describe("what the file contains", () => {
     expect(csv).toContain("owner_id,full_name");
     expect(csv).toContain("Carmela B. Aquino");
     // Administrators hold view_exact_location.
-    expect(csv).toContain("120.98");
+    expect(csv).toContain("124.63");
     expect(csv).not.toContain("restricted");
   });
 
@@ -200,8 +200,8 @@ test.describe("the audit trail records changes", () => {
 
     // Capture, then CHANGE. The update path is the one that carries a "before"
     // value, so it is where a leak would actually show up.
-    await recordLocation("121.011111", "14.611111");
-    await recordLocation("121.055555", "14.655555");
+    await recordLocation("124.611111", "8.511111");
+    await recordLocation("124.655555", "8.555555");
 
     const response = await page.goto("/audit");
     const html = (await response?.text()) ?? "";
@@ -211,9 +211,9 @@ test.describe("the audit trail records changes", () => {
     // values would route around that gate entirely.
     expect(html).toContain("Location changed");
     // Neither the new values nor the ones they replaced.
-    expect(html).not.toContain("121.055555");
-    expect(html).not.toContain("14.655555");
-    expect(html).not.toContain("121.011111");
-    expect(html).not.toContain("14.611111");
+    expect(html).not.toContain("124.655555");
+    expect(html).not.toContain("8.555555");
+    expect(html).not.toContain("124.611111");
+    expect(html).not.toContain("8.511111");
   });
 });

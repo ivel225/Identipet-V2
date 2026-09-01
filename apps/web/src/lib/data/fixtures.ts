@@ -22,10 +22,17 @@ import type {
  */
 
 export const BARANGAYS: Barangay[] = [
-  { id: "b1000000-0000-4000-8000-000000000001", code: "BGY-01", name: "Barangay Malinaw" },
-  { id: "b1000000-0000-4000-8000-000000000002", code: "BGY-02", name: "Barangay Sampaguita" },
-  { id: "b1000000-0000-4000-8000-000000000003", code: "BGY-03", name: "Barangay Tanglaw" },
-  { id: "b1000000-0000-4000-8000-000000000004", code: "BGY-04", name: "Barangay Bagong Silang" },
+  // Real barangays of Cagayan de Oro City, the pilot area. The HOUSEHOLDS
+  // below are invented; the barangays are not, so that filters, reports and
+  // the map are exercised against the names staff will actually see.
+  { id: "b1000000-0000-4000-8000-000000000001", code: "CDO-CARMEN", name: "Barangay Carmen" },
+  { id: "b1000000-0000-4000-8000-000000000002", code: "CDO-LAPASAN", name: "Barangay Lapasan" },
+  {
+    id: "b1000000-0000-4000-8000-000000000003",
+    code: "CDO-MACASANDIG",
+    name: "Barangay Macasandig",
+  },
+  { id: "b1000000-0000-4000-8000-000000000004", code: "CDO-KAUSWAGAN", name: "Barangay Kauswagan" },
 ];
 
 export const PROFILES: Profile[] = [
@@ -73,6 +80,16 @@ export const PROFILES: Profile[] = [
   },
 ];
 
+/** Streets in Cagayan de Oro City. Used only to make fixture addresses plausible. */
+export const CDO_STREETS = [
+  "Corrales Avenue",
+  "Velez Street",
+  "Hayes Street",
+  "Capistrano Street",
+  "Tiano Brothers Street",
+  "Yacapin Street",
+];
+
 function owner(
   n: number,
   first: string,
@@ -92,7 +109,10 @@ function owner(
     fullName: full,
     contactNumber: `+63 917 555 0${100 + n}`,
     email: `owner${n}@example.test`,
-    addressLine: `${10 + n} Mabini Street`,
+    // Real Cagayan de Oro streets, so an address never reads as belonging to
+    // some other city while its barangay says otherwise. The house numbers and
+    // the households themselves are invented.
+    addressLine: `${10 + n} ${CDO_STREETS[n % CDO_STREETS.length]}`,
     barangayId: barangay.id,
     barangayName: barangay.name,
     hasHouseholdLocation: true,

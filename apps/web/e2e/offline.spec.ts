@@ -81,9 +81,7 @@ test.describe("caching policy", () => {
 
     // Exercise a protected endpoint through the controlled page.
     await page.evaluate(() =>
-      fetch("/api/map/households?west=120.9&south=14.5&east=121.1&north=14.7").then((r) =>
-        r.text(),
-      ),
+      fetch("/api/map/households?west=124.5&south=8.4&east=124.8&north=8.6").then((r) => r.text()),
     );
 
     const urls = await cachedUrls(page);

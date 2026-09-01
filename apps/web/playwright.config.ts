@@ -41,7 +41,15 @@ export default defineConfig({
       // concurrently races: one project removes the exception another just
       // granted. It tests server-side guards rather than layout, so one
       // project is the right amount of coverage.
-      testIgnore: ["**/users.spec.ts"],
+      //
+      // duplicates.spec creates households on purpose similar to each other.
+      // Run on both profiles, each project creates a TWIN of every household
+      // the other made — same base name, different random suffix — and those
+      // twins are similar enough to flag each other, so "an unrelated
+      // household is left alone" fails against a warning that is technically
+      // correct. It asserts a server-side similarity score and a line of text,
+      // not layout.
+      testIgnore: ["**/users.spec.ts", "**/duplicates.spec.ts"],
     },
   ],
   webServer: {

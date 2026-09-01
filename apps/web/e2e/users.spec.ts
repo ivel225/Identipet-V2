@@ -278,7 +278,7 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
     try {
       await viewAsSpare(page);
       const response = await page.request.get(
-        "/api/map/households?west=120.9&south=14.5&east=121.1&north=14.7",
+        "/api/map/households?west=124.5&south=8.4&east=124.8&north=8.6",
       );
 
       // Still refused — but by the SECOND gate now, and the message says so.
@@ -312,8 +312,8 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
       expect(csv).toContain("longitude");
       expect(csv).toContain("restricted");
       // A CSV leaves the system permanently. Assert on the raw bytes.
-      expect(csv).not.toMatch(/12[01]\.\d{3}/);
-      expect(csv).not.toMatch(/1[45]\.\d{3}/);
+      expect(csv).not.toMatch(/124\.\d{3}/);
+      expect(csv).not.toMatch(/8\.\d{3}/);
     } finally {
       await backToAdmin(page);
       await clearExceptions(page, SPARE_FIELD);

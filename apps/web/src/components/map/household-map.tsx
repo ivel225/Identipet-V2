@@ -32,8 +32,8 @@ import type { Barangay } from "@identipet/domain";
 const STYLE_URL =
   process.env.NEXT_PUBLIC_MAP_STYLE_URL ?? "https://tiles.openfreemap.org/styles/liberty";
 const CENTER: [number, number] = [
-  Number(process.env.NEXT_PUBLIC_PILOT_CENTER_LNG ?? 120.9842),
-  Number(process.env.NEXT_PUBLIC_PILOT_CENTER_LAT ?? 14.5995),
+  Number(process.env.NEXT_PUBLIC_PILOT_CENTER_LNG ?? 124.6459),
+  Number(process.env.NEXT_PUBLIC_PILOT_CENTER_LAT ?? 8.4772),
 ];
 const ZOOM = Number(process.env.NEXT_PUBLIC_PILOT_DEFAULT_ZOOM ?? 13);
 

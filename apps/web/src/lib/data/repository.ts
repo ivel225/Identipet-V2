@@ -1,3 +1,4 @@
+import { canonicalName, rankByNameSimilarity } from "@identipet/domain";
 import { BARANGAYS } from "./fixtures";
 import { store } from "./store";
 import type {
@@ -88,29 +89,37 @@ export async function getOwner(id: string): Promise<Owner | null> {
 }
 
 /**
- * Owners whose canonical name closely matches a candidate.
+ * Owners whose canonical name closely matches a candidate, most similar first.
  *
- * Backs the duplicate warning on owner creation. The real implementation will
- * use the pg_trgm index created in migration 002; this approximation is
- * intentionally crude but directionally identical.
+ * Backs the duplicate warning. This used to compare first and last name for
+ * exact equality, which caught only the case nobody makes — retyping a name
+ * perfectly — and missed every case people do make: a typo, a transposed pair,
+ * a hyphenated surname, an accent typed or not typed.
+ *
+ * It now runs the same trigram similarity PostgreSQL's `pg_trgm` computes, so
+ * that moving this to a `similarity()` query against the GIN index from
+ * migration 002 flags the same households rather than a different set.
+ *
+ * Archived owners are excluded. Restoring one is a deliberate act, and warning
+ * about a record that does not appear in any list would be unactionable.
  */
 export async function findPossibleDuplicateOwners(
   firstName: string,
   lastName: string,
   excludeId?: string,
-): Promise<Owner[]> {
-  const first = firstName.trim().toLowerCase();
-  const last = lastName.trim().toLowerCase();
+): Promise<DuplicateOwnerMatch[]> {
+  const candidates = store().owners.filter((o) => o.id !== excludeId && !o.archivedAt);
 
-  if (first.length < 2 || last.length < 2) return [];
+  return rankByNameSimilarity(canonicalName(firstName, lastName), candidates, (o) =>
+    canonicalName(o.firstName, o.lastName),
+  ).map(({ item, score, exact }) => ({ owner: item, score, exact }));
+}
 
-  return store().owners.filter(
-    (o) =>
-      o.id !== excludeId &&
-      !o.archivedAt &&
-      o.firstName.toLowerCase() === first &&
-      o.lastName.toLowerCase() === last,
-  );
+export interface DuplicateOwnerMatch {
+  owner: Owner;
+  /** 0 to 1. Exactly 1 for an exact match on the canonical name. */
+  score: number;
+  exact: boolean;
 }
 
 // ---------------------------------------------------------------------------

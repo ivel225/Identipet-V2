@@ -74,7 +74,20 @@ Archive behaviour worth knowing before the pilot, because it is deliberate rathe
 - Archived records stay reachable by direct URL and return 200, not 404. A 404 would make them
   unrestorable, which would defeat the point of archiving instead of deleting.
 
-**Test counts as of this handoff:** 115 unit, 296 end-to-end. Most E2E specs run on both a desktop
+**Pilot area: Cagayan de Oro City, Misamis Oriental.** The map centres on the city
+(124.6459 E, 8.4772 N — longitude first, as everywhere in this project) and the seeded barangays are
+real ones: Carmen, Lapasan, Macasandig and Kauswagan. Cagayan de Oro has 80 barangays; these four are
+the pilot scope, and adding the rest is an insert rather than a schema change. The **households** are
+invented; only the geography is real.
+
+Barangay boundary geometry has **not** been imported, so `is_within_pilot_area()` returns false for
+every point and pilot-area validation is effectively off. That is deliberate — the function refuses
+to accept everything just because no polygon is loaded — but it means a household can currently be
+registered at coordinates outside the city with no complaint.
+
+**Test counts as of this handoff:** 145 unit, 303 end-to-end. `duplicates.spec.ts` and
+`users.spec.ts` run on one device project only; both mutate or create global state that the other
+project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
 projects racing on a single shared server is not a meaningful second data point. `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
 
@@ -116,7 +129,7 @@ IdentiPet/
 │           ├── useOutbox.ts         connectivity + auto-sync
 │           └── screens/             Scan, Capture, Queue
 ├── packages/domain/src/             types, schemas, capabilities, contracts
-├── supabase/migrations/             5 files — NEVER EXECUTED
+├── supabase/migrations/             6 files — NEVER EXECUTED
 ├── supabase/check-migrations.mjs    static invariant lint + self-test (pnpm check:sql)
 ├── docs/related-literature/
 ├── PLAN.md                          chunk plan + progress log
@@ -186,6 +199,17 @@ Run the end-to-end suite (builds and starts a production server itself):
 
 ```powershell
 pnpm run test:e2e
+```
+
+**Stop `pnpm run dev` before running the suite.** `reuseExistingServer` is on outside CI, so a dev
+server already listening on port 3000 is reused instead of the production build the suite intends to
+test — and its in-memory store still holds whatever the previous session seeded. That produced two
+misleading runs here: one with 20 failures against stale fixture coordinates, and one that quietly
+ran a different number of tests. Neither was a real regression. If a result looks strange, check
+what is on port 3000 first:
+
+```powershell
+Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue
 ```
 
 Unit tests only:
@@ -409,7 +433,7 @@ actually protects the data and it has still never executed — section 10.1.
 
 ### 10.1 The database has never run — the largest risk in the project
 
-Five migrations exist in `supabase/migrations/`. **Not one line has been executed.** No
+Six migrations exist in `supabase/migrations/`. **Not one line has been executed.** No
 `supabase db reset` has run, because Docker's engine cannot start without WSL.
 
 Consequently:
@@ -520,7 +544,7 @@ so it stays visible.
 
 | Item                                     | Status                                                |
 | ---------------------------------------- | ----------------------------------------------------- |
-| All five migrations                      | ⛔ Never executed                                     |
+| All six migrations                       | ⛔ Never executed                                     |
 | RLS policy matrix                        | ⛔ Never executed — the project's own hard gate       |
 | Physical NTAG215 read/write              | ⛔ No hardware test performed                         |
 | Web NFC on a real Android device         | ⛔ Not verified                                       |

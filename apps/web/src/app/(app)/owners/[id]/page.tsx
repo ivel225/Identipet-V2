@@ -79,14 +79,21 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
         >
           <p className="font-medium">Possible duplicate record</p>
           <p className="mt-0.5">
-            {duplicates.length} other {duplicates.length === 1 ? "owner shares" : "owners share"}{" "}
-            this name:{" "}
-            {duplicates.map((d, i) => (
+            {/*
+              "Similar", not "shares this name". The check is trigram-based, so
+              a match may be a near-miss rather than an identical string, and
+              telling staff the names are the same when they visibly are not
+              makes the warning look broken.
+            */}
+            {duplicates.length} other{" "}
+            {duplicates.length === 1 ? "household looks similar" : "households look similar"}:{" "}
+            {duplicates.map(({ owner: d, exact }, i) => (
               <span key={d.id}>
                 {i > 0 ? ", " : ""}
                 <Link href={`/owners/${d.id}`} className="underline">
                   {d.fullName}
                 </Link>
+                {exact ? " (identical name)" : ""}
               </span>
             ))}
             . Confirm these are different households before adding new records.

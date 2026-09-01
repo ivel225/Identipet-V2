@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { CDO_STREETS } from "../src/lib/data/fixtures";
 
 /**
  * The household map data endpoint.
@@ -9,7 +10,8 @@ import { test, expect, type Page } from "@playwright/test";
 
 const PATH = "/api/map/households";
 // A box comfortably containing the seeded pilot points.
-const BOX = "west=120.9&south=14.5&east=121.1&north=14.7";
+// A bounding box around Cagayan de Oro City, the pilot area.
+const BOX = "west=124.5&south=8.4&east=124.8&north=8.6";
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
   await page
@@ -30,13 +32,13 @@ test.describe("refusals", () => {
 
   test("a partial bounding box is rejected", async ({ page }) => {
     await viewAs(page, "administrator");
-    const response = await page.request.get(`${PATH}?west=120.9&south=14.5`);
+    const response = await page.request.get(`${PATH}?west=124.5&south=8.4`);
     expect(response.status()).toBe(400);
   });
 
   test("an inverted bounding box is rejected", async ({ page }) => {
     await viewAs(page, "administrator");
-    const response = await page.request.get(`${PATH}?west=120.9&south=14.7&east=121.1&north=14.5`);
+    const response = await page.request.get(`${PATH}?west=124.5&south=8.6&east=124.8&north=8.4`);
     expect(response.status()).toBe(400);
   });
 
@@ -53,7 +55,7 @@ test.describe("refusals", () => {
     expect((await response.json()).message).toContain("access to the household map");
 
     // And nothing leaks in the refusal body.
-    expect(await response.text()).not.toContain("120.98");
+    expect(await response.text()).not.toContain("124.63");
   });
 
   test("the map page itself refuses field personnel", async ({ page }) => {
@@ -76,7 +78,7 @@ test.describe("authorised responses", () => {
     expect(body.features.length).toBeGreaterThan(0);
 
     const [lon, lat] = body.features[0].geometry.coordinates;
-    // Pilot area: longitude ~121, latitude ~14.6. If these were transposed the
+    // Pilot area: longitude ~124.6, latitude ~8.5. If these were transposed the
     // latitude would exceed 90 and the point would land in the Arabian Sea.
     expect(lon).toBeGreaterThan(100);
     expect(lat).toBeLessThan(90);
@@ -91,7 +93,13 @@ test.describe("authorised responses", () => {
     // where entitlement is checked again.
     expect(raw).not.toContain("555 0101");
     expect(raw).not.toContain("@example.test");
-    expect(raw).not.toContain("Mabini Street");
+
+    // Every street the fixtures use, imported rather than written out. This
+    // assertion previously named a street the fixtures had stopped using, so
+    // it passed by asserting the absence of a string that existed nowhere.
+    for (const street of CDO_STREETS) {
+      expect(raw, `the map response must not carry the household address`).not.toContain(street);
+    }
 
     const props = (await response.json()).features[0].properties;
     expect(props).toHaveProperty("ownerName");
