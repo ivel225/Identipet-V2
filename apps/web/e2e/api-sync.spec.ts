@@ -283,3 +283,193 @@ test.describe("POST /api/sync", () => {
     expect(huge.status()).toBe(400);
   });
 });
+
+/**
+ * Linking an animal to a household captured in the same trip.
+ *
+ * Offline, a household has no server id until the sync response arrives, so an
+ * animal captured minutes later in the same visit has nothing to point at.
+ * Before `ownerClientOperationId` existed, field staff could register a
+ * household offline but none of its animals — which is the situation offline
+ * mode exists for.
+ */
+test.describe("a pet captured offline, before its owner has a server id", () => {
+  const ADMIN = { "x-identipet-dev-role": "administrator" };
+
+  function ownerOp(clientOperationId: string, lastName: string) {
+    return {
+      clientOperationId,
+      entity: "owner_draft" as const,
+      capturedAt: 1_756_000_000_000,
+      payload: {
+        firstName: "Field",
+        middleName: "",
+        lastName,
+        contactNumber: "",
+        email: "",
+        addressLine: "",
+        barangayId: "",
+      },
+    };
+  }
+
+  function petOp(clientOperationId: string, name: string, extra: Record<string, unknown>) {
+    return {
+      clientOperationId,
+      entity: "pet_draft" as const,
+      capturedAt: 1_756_000_000_001,
+      payload: {
+        name,
+        species: "dog",
+        breed: "",
+        sex: "unknown",
+        color: "",
+        birthDate: "",
+        distinguishingMarks: "",
+      },
+      ...extra,
+    };
+  }
+
+  function label(testInfo: { testId: string }) {
+    return `Link${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-5)}${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+  }
+
+  test("resolves against an owner created earlier in the same batch", async ({
+    request,
+  }, testInfo) => {
+    const name = label(testInfo);
+    const ownerRef = crypto.randomUUID();
+
+    const response = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: {
+        operations: [
+          ownerOp(ownerRef, name),
+          petOp(crypto.randomUUID(), `${name}Dog`, { ownerClientOperationId: ownerRef }),
+        ],
+      },
+    });
+
+    expect(response.status()).toBe(200);
+    const { outcomes } = await response.json();
+    expect(outcomes.map((o: { status: string }) => o.status)).toEqual(["applied", "applied"]);
+
+    // The animal is attached to the household that was created moments earlier
+    // in the same request, not to some other record with a similar name.
+    const petPage = await request.get(`/pets/${outcomes[1].entityId}`, { headers: ADMIN });
+    expect(petPage.status()).toBe(200);
+    expect(await petPage.text()).toContain(`Field ${name}`);
+  });
+
+  test("resolves against an owner from a previous batch, days later", async ({
+    request,
+  }, testInfo) => {
+    const name = label(testInfo);
+    const ownerRef = crypto.randomUUID();
+
+    // Trip one: the household syncs.
+    await request.post("/api/sync", {
+      headers: ADMIN,
+      data: { operations: [ownerOp(ownerRef, name)] },
+    });
+
+    // Trip two: the animals, from a device that has been offline since.
+    const second = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: {
+        operations: [
+          petOp(crypto.randomUUID(), `${name}Cat`, { ownerClientOperationId: ownerRef }),
+        ],
+      },
+    });
+
+    expect((await second.json()).outcomes[0].status).toBe("applied");
+  });
+
+  test("replaying the pair creates nothing and keeps the same link", async ({
+    request,
+  }, testInfo) => {
+    const name = label(testInfo);
+    const ownerRef = crypto.randomUUID();
+    const petRef = crypto.randomUUID();
+    const body = {
+      operations: [
+        ownerOp(ownerRef, name),
+        petOp(petRef, `${name}Dog`, { ownerClientOperationId: ownerRef }),
+      ],
+    };
+
+    const first = await request.post("/api/sync", { headers: ADMIN, data: body });
+    const replay = await request.post("/api/sync", { headers: ADMIN, data: body });
+
+    const a = (await first.json()).outcomes;
+    const b = (await replay.json()).outcomes;
+
+    expect(b.map((o: { status: string }) => o.status)).toEqual(["duplicate", "duplicate"]);
+    // Same ids, so the retry did not create a second household and a second
+    // animal pointing at it.
+    expect(b.map((o: { entityId: string }) => o.entityId)).toEqual(
+      a.map((o: { entityId: string }) => o.entityId),
+    );
+  });
+
+  test("is refused when the referenced household never arrived", async ({ request }, testInfo) => {
+    const response = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: {
+        operations: [
+          petOp(crypto.randomUUID(), `${label(testInfo)}Orphan`, {
+            ownerClientOperationId: crypto.randomUUID(),
+          }),
+        ],
+      },
+    });
+
+    const outcome = (await response.json()).outcomes[0];
+    expect(outcome.status).toBe("rejected");
+    // The message has to say what to do, not just that it failed — the person
+    // reading it is holding a phone in a barangay, not a debugger.
+    expect(outcome.reason).toContain("same batch");
+  });
+
+  test("refuses an operation carrying both an id and a reference", async ({
+    request,
+  }, testInfo) => {
+    const response = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: {
+        operations: [
+          petOp(crypto.randomUUID(), `${label(testInfo)}Both`, {
+            ownerClientOperationId: crypto.randomUUID(),
+            payload: {
+              ownerId: "c0000000-0000-4000-8000-000000000001",
+              name: "Ambiguous",
+              species: "dog",
+              breed: "",
+              sex: "unknown",
+              color: "",
+              birthDate: "",
+              distinguishingMarks: "",
+            },
+          }),
+        ],
+      },
+    });
+
+    // Ambiguity is refused at the contract, not resolved by a precedence rule
+    // nobody would remember.
+    expect(response.status()).toBe(400);
+  });
+
+  test("refuses an operation carrying neither", async ({ request }, testInfo) => {
+    const response = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: { operations: [petOp(crypto.randomUUID(), `${label(testInfo)}Neither`, {})] },
+    });
+
+    expect(response.status()).toBe(400);
+  });
+});

@@ -99,7 +99,18 @@ export async function purge(): Promise<void> {
 
 type CapturePayload =
   | { entity: "owner_draft"; payload: Extract<SyncOperation, { entity: "owner_draft" }>["payload"] }
-  | { entity: "pet_draft"; payload: Extract<SyncOperation, { entity: "pet_draft" }>["payload"] };
+  | {
+      entity: "pet_draft";
+      /*
+        The operation that creates this animal's household, when that household
+        was captured offline and has no server id yet. The server resolves it
+        against the operation ledger. Omit it for an animal being added to a
+        household that already exists, and give payload.ownerId instead — the
+        contract refuses both or neither.
+      */
+      ownerClientOperationId?: string;
+      payload: Extract<SyncOperation, { entity: "pet_draft" }>["payload"];
+    };
 
 /**
  * Records a capture and returns its operation id.

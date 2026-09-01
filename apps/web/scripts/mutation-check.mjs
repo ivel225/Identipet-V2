@@ -86,6 +86,15 @@ function stopServer() {
   }
 }
 
+/**
+ * Match against LF-normalised source.
+ *
+ * These files do not agree on line endings, so a multi-line `find` written with
+ * 
+ silently matches nothing in a CRLF file and the mutation is reported
+ * STALE. The mutated text is written with LF; that only affects the throwaway
+ * intermediate, since the restore writes the untouched original back verbatim.
+ */
 function apply(mutation, source) {
   let next = source;
   for (const edit of mutation.edits) {
@@ -104,7 +113,7 @@ function run(mutation) {
   const file = join(root, mutation.file);
   const original = readFileSync(file, "utf8");
 
-  const mutated = apply(mutation, original);
+  const mutated = apply(mutation, original.replace(/\r\n/g, "\n"));
   if (mutated.error) return { ...mutation, verdict: "STALE", detail: mutated.error };
 
   try {

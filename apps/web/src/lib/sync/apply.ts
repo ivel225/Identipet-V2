@@ -102,7 +102,36 @@ export function applyOperation(
 
     // pet_draft
     const input = operation.payload;
-    const owner = store().owners.find((o) => o.id === input.ownerId && !o.archivedAt);
+
+    /*
+      Resolve the owner, which offline may not have existed when the animal was
+      captured.
+
+      `ownerClientOperationId` names the owner_draft that creates the
+      household. It resolves against the operation ledger, so it works both for
+      an owner_draft earlier in this same batch and for one applied days ago —
+      the ledger is the same record that makes replays idempotent, so a device
+      that syncs the household, loses signal, and sends the animals a week
+      later still links them correctly.
+    */
+    const ownerId = operation.ownerClientOperationId
+      ? ledger().get(operation.ownerClientOperationId)?.entityId
+      : input.ownerId;
+
+    if (!ownerId) {
+      // The referenced operation has not been applied here. Retrying this
+      // identical payload will not change that: either the owner_draft was
+      // never sent, or it was rejected. Sending them in one batch, in capture
+      // order, is what makes this work.
+      return {
+        clientOperationId,
+        status: "rejected",
+        reason:
+          "The household this animal belongs to has not reached the server. Send the household registration in the same batch, before the animal.",
+      };
+    }
+
+    const owner = store().owners.find((o) => o.id === ownerId && !o.archivedAt);
     if (!owner) {
       // Permanent for this payload: the referenced owner does not exist, so
       // retrying the identical operation will never succeed.
@@ -115,7 +144,7 @@ export function applyOperation(
 
     const pet: Pet = {
       id: newId(),
-      ownerId: input.ownerId,
+      ownerId,
       name: input.name,
       species: input.species,
       breed: input.breed,

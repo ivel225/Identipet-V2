@@ -29,21 +29,57 @@ export const SYNC_PATH = "/api/sync";
 export const syncEntitySchema = z.enum(["owner_draft", "pet_draft"]);
 export type SyncEntity = z.infer<typeof syncEntitySchema>;
 
-export const syncOperationSchema = z.discriminatedUnion("entity", [
-  z.object({
-    clientOperationId: z.uuid(),
-    entity: z.literal("owner_draft"),
-    /** Milliseconds since epoch, set on the device when the draft was captured. */
-    capturedAt: z.number().int().nonnegative(),
-    payload: ownerInputSchema,
-  }),
-  z.object({
-    clientOperationId: z.uuid(),
-    entity: z.literal("pet_draft"),
-    capturedAt: z.number().int().nonnegative(),
-    payload: petInputSchema,
-  }),
-]);
+export const syncOperationSchema = z
+  .discriminatedUnion("entity", [
+    z.object({
+      clientOperationId: z.uuid(),
+      entity: z.literal("owner_draft"),
+      /** Milliseconds since epoch, set on the device when the draft was captured. */
+      capturedAt: z.number().int().nonnegative(),
+      payload: ownerInputSchema,
+    }),
+    z.object({
+      clientOperationId: z.uuid(),
+      entity: z.literal("pet_draft"),
+      capturedAt: z.number().int().nonnegative(),
+      /*
+      Offline, a pet's owner may not have a server id yet.
+
+      A household captured in the field gets its id only when the sync response
+      comes back, so an animal captured minutes later in the same visit has
+      nothing to point at. Requiring `payload.ownerId` meant field staff could
+      register a household offline but none of its animals — the exact
+      situation the offline mode exists for.
+
+      `ownerClientOperationId` names the owner_draft operation that creates the
+      household instead. The server resolves it against the operations it has
+      already recorded, so it works whether that owner_draft is earlier in this
+      same batch or was applied in a batch days ago. `payload.ownerId` stays the
+      path for an owner that already exists.
+
+      Exactly one of the two must be supplied, checked below rather than left
+      to the server to discover.
+    */
+      ownerClientOperationId: z.uuid().optional(),
+      payload: petInputSchema.partial({ ownerId: true }),
+    }),
+  ])
+  .superRefine((operation, ctx) => {
+    if (operation.entity !== "pet_draft") return;
+
+    const hasId = Boolean(operation.payload.ownerId);
+    const hasRef = Boolean(operation.ownerClientOperationId);
+
+    if (hasId === hasRef) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["ownerClientOperationId"],
+        message: hasId
+          ? "Give either an owner id or the operation that creates the owner, not both."
+          : "A pet needs either an owner id or the operation that creates its owner.",
+      });
+    }
+  });
 
 export type SyncOperation = z.infer<typeof syncOperationSchema>;
 

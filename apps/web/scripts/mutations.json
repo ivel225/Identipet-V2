@@ -153,5 +153,20 @@
     ],
     "spec": "e2e/vaccinations.spec.ts",
     "grep": "never overwritten"
+  },
+  {
+    "id": "sync-owner-ref",
+    "guard": "A pet_draft resolves its owner through the operation ledger",
+    "why": "Offline, a household has no server id until sync returns. If the reference stops resolving, field staff can register a household but none of its animals \u2014 silently, because the pet is simply rejected.",
+    "file": "src/lib/sync/apply.ts",
+    "edits": [
+      {
+        "find": "    const ownerId = operation.ownerClientOperationId\n      ? ledger().get(operation.ownerClientOperationId)?.entityId\n      : input.ownerId;",
+        "replace": "    const ownerId = input.ownerId; /* MUTANT: reference ignored */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/api-sync.spec.ts",
+    "grep": "before its owner has a server id"
   }
 ]

@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { ownerInputSchema, fieldErrorsFrom } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, styles } from "../components/ui";
 import { enqueue } from "../outbox";
+import { PetCaptureScreen } from "./PetCaptureScreen";
 
 const EMPTY = {
   firstName: "",
@@ -31,6 +32,16 @@ export function CaptureScreen({ onCaptured }: { onCaptured: () => void }) {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  /*
+    The household just captured, and the operation that will create it.
+
+    A visit is one household and its animals, so the flow continues straight
+    into recording them rather than returning to a blank form. The animals
+    reference this operation id, because the household will not have a server
+    id until the queue drains — possibly hours from now.
+  */
+  const [household, setHousehold] = useState<{ ref: string; name: string } | null>(null);
+
   function set(key: keyof typeof EMPTY) {
     return (value: string) => {
       setForm((f) => ({ ...f, [key]: value }));
@@ -50,13 +61,29 @@ export function CaptureScreen({ onCaptured }: { onCaptured: () => void }) {
     setErrors({});
     setBusy(true);
     try {
-      await enqueue({ entity: "owner_draft", payload: parsed.data });
+      const ref = await enqueue({ entity: "owner_draft", payload: parsed.data });
+      const name = [parsed.data.firstName, parsed.data.lastName].filter(Boolean).join(" ");
       setForm(EMPTY);
       setSaved(true);
+      setHousehold({ ref, name });
       onCaptured();
     } finally {
       setBusy(false);
     }
+  }
+
+  if (household) {
+    return (
+      <PetCaptureScreen
+        ownerClientOperationId={household.ref}
+        householdName={household.name}
+        onDone={() => {
+          setHousehold(null);
+          setSaved(false);
+          onCaptured();
+        }}
+      />
+    );
   }
 
   return (

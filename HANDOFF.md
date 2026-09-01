@@ -85,7 +85,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 145 unit, 309 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 145 unit, 321 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -396,6 +396,28 @@ green at the time. Two causes, both worth knowing about before writing more test
    granted `export_reports` alone — and asserting the behaviour each gate is individually
    responsible for. Those tests are in `users.spec.ts`, which is serial because it mutates global
    staff state.
+
+### Linking an animal to a household captured offline
+
+Worth knowing before touching `apps/web/src/lib/sync/apply.ts`.
+
+Offline, a household has no server id — it gets one when the sync response
+arrives, possibly hours later. `pet_draft` originally required
+`payload.ownerId`, so an animal captured minutes after its household in the
+same visit had nothing to point at: field staff could register a household
+offline and **none of its animals**, which is the situation offline mode exists
+for. The batching comment in `applyBatch` already claimed a pet could depend on
+an owner earlier in the batch; the contract did not allow it to say so.
+
+A `pet_draft` may now carry `ownerClientOperationId` instead — the id of the
+`owner_draft` operation that creates the household. The server resolves it
+against the operation ledger, which is the same record that makes replays
+idempotent, so it works whether that `owner_draft` is earlier in the same batch
+or was applied days earlier from a device that has been offline since.
+
+Exactly one of `payload.ownerId` and `ownerClientOperationId` must be present.
+Both, or neither, is a 400 from the contract rather than a precedence rule
+nobody would remember.
 
 ### Shared state between specs
 
