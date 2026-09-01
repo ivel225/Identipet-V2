@@ -68,6 +68,12 @@ export interface Owner {
   updatedAt: string;
   version: number;
   archivedAt: string | null;
+  /**
+   * Why the record was archived. Mirrors owners.archive_reason, which the
+   * database CHECK requires whenever archived_at is set — an archived record
+   * with no stated reason is exactly what an audit cannot accept.
+   */
+  archiveReason: string | null;
 }
 
 /**
@@ -104,6 +110,8 @@ export interface Pet {
   updatedAt: string;
   version: number;
   archivedAt: string | null;
+  /** See Owner.archiveReason. */
+  archiveReason: string | null;
 }
 
 export interface NfcTag {
@@ -198,7 +206,11 @@ export type AuditAction =
   | "user.activated"
   | "user.deactivated"
   | "capability.granted"
-  | "capability.revoked";
+  | "capability.revoked"
+  | "owner.archived"
+  | "owner.restored"
+  | "pet.archived"
+  | "pet.restored";
 
 export interface ScanEvent {
   id: string;

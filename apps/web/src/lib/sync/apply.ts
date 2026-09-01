@@ -91,6 +91,7 @@ export function applyOperation(
         updatedAt: now,
         version: 1,
         archivedAt: null,
+        archiveReason: null,
       };
 
       store().owners.push(owner);
@@ -128,6 +129,7 @@ export function applyOperation(
       updatedAt: now,
       version: 1,
       archivedAt: null,
+      archiveReason: null,
     };
 
     store().pets.push(pet);

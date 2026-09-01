@@ -76,8 +76,15 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   return sortByName(matched);
 }
 
+/**
+ * One owner, INCLUDING archived.
+ *
+ * Lists exclude archived records; a direct fetch must not, or an archived
+ * record becomes a 404 that can never be restored. The detail page is
+ * responsible for saying clearly that what you are looking at is archived.
+ */
 export async function getOwner(id: string): Promise<Owner | null> {
-  return store().owners.find((o) => o.id === id && !o.archivedAt) ?? null;
+  return store().owners.find((o) => o.id === id) ?? null;
 }
 
 /**
@@ -140,8 +147,9 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   return sortByName(matched);
 }
 
+/** One pet, INCLUDING archived. See getOwner for why. */
 export async function getPet(id: string): Promise<Pet | null> {
-  return store().pets.find((p) => p.id === id && !p.archivedAt) ?? null;
+  return store().pets.find((p) => p.id === id) ?? null;
 }
 
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {

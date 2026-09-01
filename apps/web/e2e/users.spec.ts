@@ -41,6 +41,22 @@ function submitIn(page: Page, name: string, label: string) {
   return card(page, name).locator("form").getByRole("button", { name: label });
 }
 
+/**
+ * The server's answer, not the form's standing warning.
+ *
+ * Each self-targeting panel also renders a static explanatory paragraph with
+ * the SAME wording, before anything is submitted. A bare getByText matched
+ * that paragraph and passed on its first poll — so these tests went green
+ * whether or not the server action actually refused. The intermittent failure
+ * was the assertion catching BOTH elements once the response landed: a strict
+ * mode violation that was the only visible symptom of a test asserting nothing.
+ *
+ * Only the action result carries role="alert". Assert on that.
+ */
+function refusalIn(page: Page, name: string) {
+  return card(page, name).getByRole("alert");
+}
+
 test.describe("access", () => {
   test("only manage_users reaches the screen", async ({ page }) => {
     await viewAs(page, "veterinary_staff");
@@ -70,7 +86,7 @@ test.describe("self-lockout guards", () => {
     await self.getByLabel("Reason").fill("Attempting to demote myself for testing.");
     await submitIn(page, ADMIN, "Change role").click();
 
-    await expect(page.getByText(/cannot demote yourself/)).toBeVisible();
+    await expect(refusalIn(page, ADMIN)).toHaveText(/cannot demote yourself/);
     // And nothing changed.
     await expect(self).toContainText("Administrator");
   });
@@ -84,7 +100,7 @@ test.describe("self-lockout guards", () => {
     await self.getByLabel("Reason").fill("Attempting to deactivate myself for testing.");
     await submitIn(page, ADMIN, "Deactivate").click();
 
-    await expect(page.getByText(/cannot deactivate your own account/)).toBeVisible();
+    await expect(refusalIn(page, ADMIN)).toHaveText(/cannot deactivate your own account/);
     await expect(self).toContainText("Active");
   });
 
@@ -99,7 +115,7 @@ test.describe("self-lockout guards", () => {
     await self.getByLabel("Reason").fill("Attempting to revoke my own admin rights.");
     await self.getByRole("button", { name: "Save exception" }).click();
 
-    await expect(page.getByText(/cannot revoke your own user-administration/)).toBeVisible();
+    await expect(refusalIn(page, ADMIN)).toHaveText(/cannot revoke your own user-administration/);
   });
 });
 

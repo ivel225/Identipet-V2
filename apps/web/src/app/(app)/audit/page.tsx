@@ -45,6 +45,10 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "user.deactivated": "Account deactivated",
   "capability.granted": "Permission granted",
   "capability.revoked": "Permission revoked",
+  "owner.archived": "Owner archived",
+  "owner.restored": "Owner restored",
+  "pet.archived": "Pet archived",
+  "pet.restored": "Pet restored",
 };
 
 /** Corrections, revocations and exports are the entries an auditor looks for. */
@@ -59,6 +63,8 @@ const NOTABLE: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "user.deactivated",
   "capability.granted",
   "capability.revoked",
+  "owner.archived",
+  "pet.archived",
 ]);
 
 function when(iso: string): string {

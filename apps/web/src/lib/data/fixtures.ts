@@ -82,6 +82,7 @@ function owner(
     updatedAt: "2026-06-01T03:00:00Z",
     version: 3,
     archivedAt: null,
+    archiveReason: null,
     ...overrides,
   };
 }
@@ -139,6 +140,7 @@ function pet(
     updatedAt: "2026-06-01T03:10:00Z",
     version: 2,
     archivedAt: null,
+    archiveReason: null,
     ...overrides,
   };
 }

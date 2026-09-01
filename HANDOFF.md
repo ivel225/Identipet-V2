@@ -55,12 +55,25 @@ See §10.
 | CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                              |
 | Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                             |
 | Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                   |
+| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere             |
 | Accessibility          | ✅ 18 states audited against WCAG 2.1 AA on both viewports                                     |
 | Mobile app             | 🟡 Scan, capture, queue. **No NFC** — see §8                                                   |
 | Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                               |
 | Database               | ⛔ **Migrations written, never executed.** See §10                                             |
 
-**Test counts as of this handoff:** 94 unit, 268 end-to-end. Most E2E specs run on both a desktop
+Archive behaviour worth knowing before the pilot, because it is deliberate rather than incidental:
+
+- A household with live animals **cannot** be archived. Archive or reassign the animals first —
+  otherwise those animals stay findable by scan while their owner has vanished from every list.
+- Archiving an animal **revokes its live collar tag in the same action**, so the tag stops resolving
+  rather than opening a record nobody can find.
+- Restoring an animal does **not** un-revoke that tag. The physical collar may be on a different
+  animal by then, so a new tag has to be issued deliberately.
+- An animal cannot be restored into an archived household.
+- Archived records stay reachable by direct URL and return 200, not 404. A 404 would make them
+  unrestorable, which would defeat the point of archiving instead of deleting.
+
+**Test counts as of this handoff:** 94 unit, 284 end-to-end. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
 projects racing on a single shared server is not a meaningful second data point. `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
 
@@ -345,13 +358,36 @@ WCAG 2.1 AA, which is worth having — it found and fixed two serious defects �
 keyboard order, focus management, screen-reader phrasing and whether an error
 message actually helps have not been checked by a person.
 
-### 10.7 One unexplained test flake
+### 10.7 The intermittent test failure — identified, and what it was hiding
 
-A single intermittent end-to-end failure was observed before the locator and
-project-isolation fixes in staff administration, and its identity was not
-captured. Several consecutive full-suite runs have been clean since. That is
-absence of evidence rather than proof, so treat an occasional red run as
-something to investigate rather than to re-run past.
+This was previously recorded here as unexplained. It has been found, and it was
+not a timing problem.
+
+Each self-targeting panel in staff administration renders a **static** warning
+paragraph — "You cannot deactivate your own account." — as soon as the panel is
+opened, before anything is submitted. The server action returns the _same_
+sentence in a `role="alert"` after refusing. The tests asserted with a bare
+`getByText`, which matched the static paragraph on its first poll and went green
+**whether or not the server had refused anything**. The intermittent red run was
+the assertion occasionally catching both elements once the response landed — a
+strict-mode violation that was the only outward sign that three tests were
+asserting nothing.
+
+Two consequences worth carrying forward:
+
+- The assertions are now scoped to the action's `role="alert"`, and were
+  **mutation-tested**: with the three `profileId === allowed.viewer.profile.id`
+  guards neutralised in `src/app/actions/users.ts`, the tests fail. They did not
+  fail before the fix. The self-lockout guards are now genuinely covered.
+- A flake is worth reading as a symptom, not a scheduling annoyance. This one
+  was the suite's only signal that its highest-stakes tests were vacuous.
+
+A separate, genuine transient remains: an occasional `ECONNRESET` on a POST under
+full parallel load. The sync endpoint was load-probed at 400 requests / 40
+concurrent with zero resets and zero non-200s, so this is socket reuse in the
+harness rather than the app buckling. `playwright.config.ts` allows one local
+retry for it; Playwright reports a retried test as **flaky** rather than passed,
+so it stays visible.
 
 ### 10.8 Other
 

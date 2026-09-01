@@ -88,6 +88,7 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
     updatedAt: now,
     version: 1,
     archivedAt: null,
+    archiveReason: null,
   };
 
   store().owners.push(owner);

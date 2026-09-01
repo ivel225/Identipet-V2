@@ -17,6 +17,7 @@ import {
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { ArchivePanel } from "@/components/archive/archive-panel";
 import { LocationCapture } from "@/components/location/location-capture";
 import { getHouseholdLocation, locationAccessBasis } from "@/lib/location/access";
 import { getViewer } from "@/lib/session/viewer";
@@ -162,6 +163,15 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
           </ul>
         )}
       </section>
+
+      <ArchivePanel
+        kind="owner"
+        id={owner.id}
+        name={owner.fullName}
+        archivedAt={owner.archivedAt}
+        archiveReason={owner.archiveReason}
+        canArchive={can(viewer, "edit_verified_records")}
+      />
     </>
   );
 }

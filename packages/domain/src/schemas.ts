@@ -210,6 +210,24 @@ export const capabilityGrantSchema = z.object({
 
 export type CapabilityGrantInput = z.infer<typeof capabilityGrantSchema>;
 
+/**
+ * Archiving a record.
+ *
+ * Archive, never delete. Audit entries, scan history and vaccination records
+ * all reference these rows; removing one would leave a trail pointing at
+ * nothing, which is worse than keeping a row nobody searches for.
+ *
+ * The reason is mandatory for the same purpose it is on a correction: the
+ * question later is not "was this archived" but "why".
+ */
+export const archiveSchema = z.object({
+  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain why this is being archived, in at least 10 characters",
+  }),
+});
+
+export type ArchiveInput = z.infer<typeof archiveSchema>;
+
 export const roleChangeSchema = z.object({
   profileId: z.uuid(),
   role: z.enum(["administrator", "veterinary_staff", "field_personnel"]),

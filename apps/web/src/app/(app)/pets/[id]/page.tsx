@@ -17,6 +17,7 @@ import {
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { ArchivePanel } from "@/components/archive/archive-panel";
 import { TagSection } from "@/components/tags/tag-section";
 import { VaccinationSection } from "@/components/vaccinations/vaccination-section";
 import { getViewer } from "@/lib/session/viewer";
@@ -102,6 +103,15 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
           </Link>
         </p>
       ) : null}
+
+      <ArchivePanel
+        kind="pet"
+        id={pet.id}
+        name={pet.name}
+        archivedAt={pet.archivedAt}
+        archiveReason={pet.archiveReason}
+        canArchive={can(viewer, "edit_verified_records")}
+      />
     </>
   );
 }

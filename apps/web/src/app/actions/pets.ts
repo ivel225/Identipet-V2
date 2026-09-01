@@ -70,6 +70,7 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
     updatedAt: now,
     version: 1,
     archivedAt: null,
+    archiveReason: null,
   };
 
   store().pets.push(pet);
