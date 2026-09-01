@@ -161,6 +161,7 @@ export const PETS: Pet[] = [
 export const TAGS: NfcTag[] = [
   {
     id: "e0000000-0000-4000-8000-000000000001",
+    tokenHash: "ff25d2389ab7917a77cc0c3546331401054d53cb7b2edeedb7b4e7742bb5286d",
     petId: PETS[0]!.id,
     status: "active",
     issuedAt: "2026-03-02T01:00:00Z",
@@ -171,6 +172,7 @@ export const TAGS: NfcTag[] = [
   },
   {
     id: "e0000000-0000-4000-8000-000000000002",
+    tokenHash: "a1bf4dc2c0cea821798c38e16fcc1667d6f0504afa821b181672035fc5967890",
     petId: PETS[2]!.id,
     status: "active",
     issuedAt: "2026-03-05T01:00:00Z",
@@ -182,6 +184,7 @@ export const TAGS: NfcTag[] = [
   // A replaced tag, so tag history has something real to show.
   {
     id: "e0000000-0000-4000-8000-000000000003",
+    tokenHash: "f05830e0155e5a72c4b2884470d87c4d48a32ab03ace83bb1679d613d0a1676d",
     petId: PETS[5]!.id,
     status: "replaced",
     issuedAt: "2026-03-08T01:00:00Z",
@@ -192,6 +195,7 @@ export const TAGS: NfcTag[] = [
   },
   {
     id: "e0000000-0000-4000-8000-000000000004",
+    tokenHash: "24d198c3f0e84b031928781ce540f34a2d2d54aa4ada0c955257ead99f7da5e4",
     petId: PETS[5]!.id,
     status: "active",
     issuedAt: "2026-07-01T05:05:00Z",

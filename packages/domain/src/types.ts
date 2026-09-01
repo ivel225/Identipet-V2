@@ -99,6 +99,15 @@ export interface Pet {
 export interface NfcTag {
   id: string;
   petId: string;
+  /**
+   * SHA-256 hex of the tag's opaque token.
+   *
+   * The plaintext token exists on the physical tag and, briefly, in the
+   * response to whoever issued it. It is never stored. A database leak
+   * therefore does not let anyone forge a tag - they would have to invert
+   * SHA-256 to recover something they could write.
+   */
+  tokenHash: string;
   status: TagStatus;
   issuedAt: string;
   verifiedAt: string | null;

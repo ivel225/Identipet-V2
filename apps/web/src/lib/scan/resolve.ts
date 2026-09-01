@@ -1,5 +1,6 @@
-import { DEV_TOKENS, OWNERS, PETS, TAGS } from "@/lib/data/fixtures";
 import { listVaccinationsForPet } from "@/lib/data/repository";
+import { store } from "@/lib/data/store";
+import { hashTagToken } from "@/lib/tags/token";
 import { parseTagPayload, toTagPayload, vaccinationStanding } from "@identipet/domain";
 import type { ScanResolution, ScannedPetSummary, UserRole } from "@identipet/domain";
 
@@ -50,15 +51,17 @@ export async function resolveScan(
     return { result: "malformed", detail: parsed.detail };
   }
 
-  // TODO(Chunk 6): hash the token and look it up server-side, under a rate limit.
-  const tagId = DEV_TOKENS[parsed.token];
-  if (!tagId) {
+  // Hash the scanned token and look up by digest. The plaintext is never
+  // stored, so this is the only way a tag can be resolved — and it means a
+  // leaked database yields nothing writable to a blank tag.
+  // TODO(Chunk 6): apply the rate limit once the resolver is an RPC.
+  const tokenHash = hashTagToken(parsed.token);
+  const tag = store().tags.find((t) => t.tokenHash === tokenHash);
+
+  if (!tag) {
     // TODO(Chunk 6): log an `unknown` scan_event.
     return { result: "unknown" };
   }
-
-  const tag = TAGS.find((t) => t.id === tagId);
-  if (!tag) return { result: "unknown" };
 
   if (tag.status === "replaced" || tag.status === "revoked") {
     return {
@@ -70,10 +73,10 @@ export async function resolveScan(
     };
   }
 
-  const pet = PETS.find((p) => p.id === tag.petId);
+  const pet = store().pets.find((p) => p.id === tag.petId);
   if (!pet) return { result: "unknown" };
 
-  const owner = OWNERS.find((o) => o.id === pet.ownerId) ?? null;
+  const owner = store().owners.find((o) => o.id === pet.ownerId) ?? null;
   const standing = vaccinationStanding(await listVaccinationsForPet(pet.id));
 
   const includeOwner = viewer.role !== "field_personnel";

@@ -1,5 +1,5 @@
-import { OWNERS, PETS, VACCINATIONS } from "./fixtures";
-import type { Owner, Pet, VaccinationRecord } from "@identipet/domain";
+import { OWNERS, PETS, TAGS, VACCINATIONS } from "./fixtures";
+import type { NfcTag, Owner, Pet, VaccinationRecord } from "@identipet/domain";
 
 /**
  * TEMPORARY in-memory write store.
@@ -23,6 +23,7 @@ interface MutableStore {
   owners: Owner[];
   pets: Pet[];
   vaccinations: VaccinationRecord[];
+  tags: NfcTag[];
 }
 
 const GLOBAL_KEY = Symbol.for("identipet.devstore");
@@ -34,6 +35,7 @@ function createStore(): MutableStore {
     owners: OWNERS.map((o) => ({ ...o })),
     pets: PETS.map((p) => ({ ...p })),
     vaccinations: VACCINATIONS.map((v) => ({ ...v })),
+    tags: TAGS.map((t) => ({ ...t })),
   };
 }
 

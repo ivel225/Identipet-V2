@@ -1,4 +1,4 @@
-import { BARANGAYS, PROFILES, SCAN_EVENTS, TAGS } from "./fixtures";
+import { BARANGAYS, PROFILES, SCAN_EVENTS } from "./fixtures";
 import { store } from "./store";
 import type {
   Barangay,
@@ -153,12 +153,16 @@ export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
 // ---------------------------------------------------------------------------
 
 export async function listTagsForPet(petId: string): Promise<NfcTag[]> {
-  return TAGS.filter((t) => t.petId === petId).sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+  return store()
+    .tags.filter((t) => t.petId === petId)
+    .sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
 }
 
 export async function getActiveTagForPet(petId: string): Promise<NfcTag | null> {
   return (
-    TAGS.find((t) => t.petId === petId && (t.status === "active" || t.status === "issued")) ?? null
+    store().tags.find(
+      (t) => t.petId === petId && (t.status === "active" || t.status === "issued"),
+    ) ?? null
   );
 }
 
@@ -207,7 +211,7 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
   return {
     owners: liveOwners.length,
     pets: live.length,
-    activeTags: TAGS.filter((t) => t.status === "active").length,
+    activeTags: store().tags.filter((t) => t.status === "active").length,
     pendingVerification:
       liveOwners.filter((o) => o.registrationStatus === "pending").length +
       live.filter((p) => p.registrationStatus === "pending").length,

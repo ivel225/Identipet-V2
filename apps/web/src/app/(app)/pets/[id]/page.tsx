@@ -6,10 +6,8 @@ import {
   Field,
   PageHeader,
   RegistrationBadge,
-  TagBadge,
   VaccinationBadge,
 } from "@/components/ui/primitives";
-import { EmptyState } from "@/components/ui/states";
 import {
   getOwner,
   getPet,
@@ -19,6 +17,7 @@ import {
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { TagSection } from "@/components/tags/tag-section";
 import { VaccinationSection } from "@/components/vaccinations/vaccination-section";
 import { getViewer } from "@/lib/session/viewer";
 
@@ -85,45 +84,7 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
           </Card>
         </section>
 
-        <section aria-labelledby="tags">
-          <h2 id="tags" className="mb-2 text-sm font-semibold">
-            Collar tag history
-          </h2>
-          <Card>
-            {tags.length === 0 ? (
-              <p className="text-text-muted text-sm">
-                No tag has been issued for this pet.
-                {mayManageTags ? " You can issue one from the tag screen." : ""}
-              </p>
-            ) : (
-              <ul className="divide-border-base divide-y text-sm">
-                {tags.map((tag) => (
-                  <li key={tag.id} className="py-2 first:pt-0 last:pb-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <TagBadge status={tag.status} />
-                      <time
-                        dateTime={tag.issuedAt}
-                        className="text-text-subtle text-xs tabular-nums"
-                      >
-                        Issued {tag.issuedAt.slice(0, 10)}
-                      </time>
-                      {tag.replacedTagId ? (
-                        <span className="text-text-subtle text-xs">· replacement</span>
-                      ) : null}
-                    </div>
-                    {tag.revokedReason ? (
-                      <p className="text-text-muted mt-0.5 text-xs">{tag.revokedReason}</p>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="border-border-base text-text-subtle mt-3 border-t pt-3 text-xs">
-              Tag tokens are opaque and stored only as a hash. No owner, contact, address or medical
-              information is ever written to a tag.
-            </p>
-          </Card>
-        </section>
+        <TagSection petId={pet.id} tags={tags} canManage={mayManageTags} />
       </div>
 
       <VaccinationSection
