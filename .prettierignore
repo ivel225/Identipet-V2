@@ -7,3 +7,7 @@ test-results/
 supabase/.temp/
 supabase/.branches/
 next-env.d.ts
+
+# MapLibre worker bundle, copied out of node_modules by
+# apps/web/scripts/copy-maplibre-worker.mjs. A build artefact, not source.
+apps/web/public/maplibre/

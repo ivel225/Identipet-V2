@@ -28,6 +28,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // MapLibre's worker bundle, copied out of node_modules by
+    // scripts/copy-maplibre-worker.mjs. A build artefact, not source — linting
+    // it produced ~1,090 warnings from minified vendor code and drowned out
+    // anything real.
+    "public/maplibre/**",
   ]),
 ]);
 

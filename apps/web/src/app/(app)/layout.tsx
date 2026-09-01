@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { BottomNav, Sidebar } from "@/components/shell/app-nav";
+import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { DevRoleSwitcher } from "@/components/shell/dev-role-switcher";
 import { NAV_ITEMS } from "@/components/shell/navigation";
 import { can, ROLE_LABELS } from "@identipet/domain";
@@ -94,6 +95,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           </p>
         ) : null}
       </header>
+
+      <OfflineBanner />
 
       <div className="flex flex-1">
         <Sidebar items={visibleItems} />

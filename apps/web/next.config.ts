@@ -7,6 +7,19 @@ const nextConfig: NextConfig = {
   // no build step to forget.
   transpilePackages: ["@identipet/domain"],
 
+  experimental: {
+    // Holds a failed navigation, prefetch or Server Action pending during a
+    // connectivity drop and retries it on reconnect, and exposes the
+    // `useOffline` hook. Its connectivity check is more honest than
+    // navigator.onLine, which reports true on Wi-Fi with no upstream — the
+    // pilot network's most common failure.
+    //
+    // Consequence, not a side note: framework-level retry can re-send a
+    // mutation with no application code involved, which is exactly why every
+    // write carries a client_operation_id and the sync endpoint is idempotent.
+    useOffline: true,
+  },
+
   // NOTE FOR STATIC HOSTING (tracked for the Chunk 23 handoff):
   // `headers()` is evaluated by the Next.js server and is NOT emitted by a
   // static export. If this app is ever moved to static hosting, every header
@@ -14,6 +27,20 @@ const nextConfig: NextConfig = {
   // applies to Route Handlers, Server Actions and middleware added later.
   async headers() {
     return [
+      {
+        // The service worker must never itself be cached, or a caching-policy
+        // fix cannot be rolled out to devices already running the old one.
+        source: "/sw.js",
+        headers: [
+          { key: "Content-Type", value: "application/javascript; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          // A service worker has more reach than any page: lock it to
+          // same-origin script so a compromised third party cannot extend it.
+          { key: "Content-Security-Policy", value: "default-src 'self'; script-src 'self'" },
+          // Scope is the whole origin; state that explicitly.
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
       {
         source: "/(.*)",
         headers: [

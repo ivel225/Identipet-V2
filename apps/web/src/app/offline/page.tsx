@@ -1,0 +1,52 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Offline" };
+
+/**
+ * The offline fallback.
+ *
+ * Served by the service worker when a navigation cannot reach the network and
+ * no cached copy of that route exists. It sits OUTSIDE the (app) route group
+ * on purpose: the app shell reads the session and the data store, and neither
+ * is reachable when this page is the only thing available.
+ *
+ * The wording is deliberately specific about what survives. "You are offline"
+ * alone leaves a field officer wondering whether the household they just
+ * recorded is gone.
+ */
+export default function OfflinePage() {
+  return (
+    <main
+      id="main"
+      className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-16"
+    >
+      <div aria-hidden="true" className="text-4xl">
+        📴
+      </div>
+
+      <h1 className="mt-3 text-xl font-semibold">You are offline</h1>
+
+      <p className="text-text-muted mt-2 text-sm leading-relaxed">
+        This screen needs a connection and has not been opened on this device before, so there is no
+        saved copy to show you.
+      </p>
+
+      <div className="border-border-base bg-surface-raised mt-5 rounded-xl border p-4">
+        <h2 className="text-sm font-semibold">What is safe</h2>
+        <ul className="text-text-muted mt-2 space-y-1.5 text-sm">
+          <li>
+            Registrations you captured are stored on this device and will send themselves once you
+            have signal.
+          </li>
+          <li>Screens you have already opened still work while offline.</li>
+          <li>Nothing you entered has been lost.</li>
+        </ul>
+      </div>
+
+      <p className="text-text-subtle mt-5 text-xs">
+        Move somewhere with a signal and this page will recover on its own. You do not need to
+        re-enter anything.
+      </p>
+    </main>
+  );
+}

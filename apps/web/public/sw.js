@@ -1,0 +1,162 @@
+/**
+ * IdentiPet service worker.
+ *
+ * The caching policy is DENY-FIRST. Everything is excluded unless it matches an
+ * explicit allow rule, because the failure mode here is not a stale asset — it
+ * is a household's address sitting in a phone's cache after that phone has been
+ * handed to someone else.
+ *
+ * NEVER CACHED, structurally:
+ *
+ *   * Anything under /api/ — these are per-viewer and permission-dependent. A
+ *     scan result for a veterinary staff member contains an owner's phone
+ *     number; the same URL for field personnel does not. Caching by URL would
+ *     serve one role's response to another.
+ *   * Anything cross-origin — which is how map tiles are excluded. A cached
+ *     basemap is a large, slowly-staling copy of someone else's data, and it is
+ *     not what makes this app useful offline.
+ *   * Any request that is not a GET.
+ *   * Any request carrying an Authorization header.
+ *
+ * WHAT IS CACHED: the app shell (visited routes) and same-origin static assets.
+ *
+ * Known limitation, stated plainly: this is runtime caching, not a precache
+ * manifest. A route works offline only after it has been visited online at
+ * least once. That is acceptable for this pilot — field staff sign in and load
+ * the app before going out — but it is a real constraint, not an oversight.
+ */
+
+const VERSION = "v1";
+const SHELL_CACHE = `identipet-shell-${VERSION}`;
+const ASSET_CACHE = `identipet-assets-${VERSION}`;
+const OFFLINE_URL = "/offline";
+
+/** Caches this worker owns. Anything else found at activate time is deleted. */
+const OWNED_CACHES = [SHELL_CACHE, ASSET_CACHE];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    (async () => {
+      // The offline fallback is the one thing worth fetching up front: it is
+      // what a user sees when they open the app with no connection at all.
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.add(new Request(OFFLINE_URL, { cache: "reload" }));
+      await self.skipWaiting();
+    })(),
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    (async () => {
+      const names = await caches.keys();
+      await Promise.all(
+        names.filter((name) => !OWNED_CACHES.includes(name)).map((name) => caches.delete(name)),
+      );
+      await self.clients.claim();
+    })(),
+  );
+});
+
+/**
+ * The allow-list. Read this as the complete answer to "what may be stored".
+ */
+function isCacheableAsset(url) {
+  return (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname.startsWith("/maplibre/") ||
+    url.pathname === "/manifest.webmanifest" ||
+    url.pathname === "/icon.svg" ||
+    url.pathname === "/icon-maskable.svg" ||
+    url.pathname === "/favicon.ico"
+  );
+}
+
+/** The deny-list, applied before anything else. */
+function mustNeverCache(request, url) {
+  if (request.method !== "GET") return true;
+  // Cross-origin covers map tiles, fonts from third parties, everything else.
+  if (url.origin !== self.location.origin) return true;
+  // Per-viewer, permission-dependent responses.
+  if (url.pathname.startsWith("/api/")) return true;
+  if (request.headers.has("Authorization")) return true;
+  return false;
+}
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+
+  if (mustNeverCache(request, url)) {
+    // Straight to the network, and deliberately no fallback: a failed API call
+    // must surface as a failure so the app can show its offline state, not
+    // silently resolve with something stale.
+    return;
+  }
+
+  // Navigations: network first, then a previously visited copy, then the
+  // offline page. Network-first matters because a staff tool showing
+  // yesterday's vaccination status is worse than showing nothing.
+  if (request.mode === "navigate") {
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(request);
+          const cache = await caches.open(SHELL_CACHE);
+          cache.put(request, response.clone());
+          return response;
+        } catch {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          const offline = await caches.match(OFFLINE_URL);
+          if (offline) return offline;
+          return new Response("Offline", { status: 503, statusText: "Offline" });
+        }
+      })(),
+    );
+    return;
+  }
+
+  if (isCacheableAsset(url)) {
+    // Static assets are content-hashed or versioned, so cache-first is safe and
+    // is what makes a cold offline load fast.
+    event.respondWith(
+      (async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+
+        const response = await fetch(request);
+        if (response.ok) {
+          const cache = await caches.open(ASSET_CACHE);
+          cache.put(request, response.clone());
+        }
+        return response;
+      })(),
+    );
+  }
+});
+
+/**
+ * Purge on demand.
+ *
+ * The app posts this on sign-out and on device revocation. Without it, a
+ * revoked device keeps whatever shell pages it had already visited — which is
+ * exactly the situation revocation exists to prevent.
+ */
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "identipet:purge") return;
+
+  event.waitUntil(
+    (async () => {
+      const names = await caches.keys();
+      await Promise.all(names.map((name) => caches.delete(name)));
+      // Re-seed the offline page so the app still degrades gracefully after a
+      // purge rather than showing the browser's own error page.
+      const cache = await caches.open(SHELL_CACHE);
+      await cache.add(new Request(OFFLINE_URL, { cache: "reload" })).catch(() => {});
+
+      const clients = await self.clients.matchAll();
+      for (const client of clients) client.postMessage({ type: "identipet:purged" });
+    })(),
+  );
+});
