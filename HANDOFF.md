@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 181 unit (160 web, 21 mobile), 375 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 194 unit (173 web, 21 mobile), 377 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -587,6 +587,32 @@ helper.
 `lib/session/viewer.ts` reads an unsigned cookie to decide which seeded staff member you are viewing
 as. It refuses to operate outside development. It grants nothing — but nothing else grants anything
 either, because RLS is not running.
+
+**Two API routes served an anonymous caller as an administrator, and the whole
+suite missed it.** Found by probing the running server, not by any test.
+
+`getViewer()` falls back to administrator when no cookie is set. That is a
+deliberate convenience for a browser and catastrophic on a route.
+`/api/reports/[kind]` and `/api/map/households` both used it, so a request
+carrying **no credential at all** received:
+
+- HTTP 200 and the entire owner register as CSV, including exact coordinates
+- HTTP 200 and every household point on the map
+
+This is the same defect that shipped once on `/api/scan/resolve`, fixed there,
+and then written again twice. The reason nothing caught it either time is that
+every end-to-end test authenticates before it does anything, so the suite had no
+description of a caller with no credential.
+
+Three things changed, and the third matters most:
+
+1. Both routes now use `getApiViewer(request)`.
+2. `app.spec.ts` asserts every API route refuses an anonymous caller, and that
+   the refusal body carries no data. Both are mutation-tested.
+3. `tests/unit/api-routes-fail-closed.test.ts` reads the source of every
+   `route.ts` under `src/app/api` and fails if one calls `getViewer()`, or never
+   resolves a caller at all. Fixing two routes does not stop the third being
+   written; this does.
 
 **A first visit now gets an explicit session, via `src/proxy.ts`.** This is worth knowing because
 its absence caused a real defect that no test caught.

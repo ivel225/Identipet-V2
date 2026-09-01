@@ -248,5 +248,45 @@
     ],
     "spec": "e2e/app.spec.ts",
     "grep": "never loads a page still gets nothing"
+  },
+  {
+    "id": "reports-anonymous",
+    "guard": "The CSV export refuses a caller with no credential",
+    "why": "This route returned 200 with the entire owner register and its exact coordinates to an anonymous request, because it used getViewer(), which falls back to administrator. It is the highest-leverage read in the system: one call, the whole register, and it leaves in a file nobody can revoke.",
+    "file": "src/app/api/reports/[kind]/route.ts",
+    "edits": [
+      {
+        "find": "  const viewer = await getApiViewer(request);",
+        "replace": "  const viewer = await getViewer(); /* MUTANT: fails open to administrator */",
+        "occurrences": 1
+      },
+      {
+        "find": "import { getApiViewer } from \"@/lib/session/viewer\";",
+        "replace": "import { getApiViewer, getViewer } from \"@/lib/session/viewer\";",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/app.spec.ts",
+    "grep": "no credential"
+  },
+  {
+    "id": "map-anonymous",
+    "guard": "The household map refuses a caller with no credential",
+    "why": "Same defect, same cause. Every household point in the pilot, to a request carrying nothing.",
+    "file": "src/app/api/map/households/route.ts",
+    "edits": [
+      {
+        "find": "  const viewer = await getApiViewer(request);",
+        "replace": "  const viewer = await getViewer(); /* MUTANT: fails open to administrator */",
+        "occurrences": 1
+      },
+      {
+        "find": "import { getApiViewer } from \"@/lib/session/viewer\";",
+        "replace": "import { getApiViewer, getViewer } from \"@/lib/session/viewer\";",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/app.spec.ts",
+    "grep": "no credential"
   }
 ]

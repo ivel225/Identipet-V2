@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { store } from "@/lib/data/store";
 import { listVaccinationsForPet } from "@/lib/data/repository";
-import { getViewer } from "@/lib/session/viewer";
+import { getApiViewer } from "@/lib/session/viewer";
 import { can, vaccinationStanding } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 import type { PetSpecies, RegistrationStatus, VaccinationStanding } from "@identipet/domain";
@@ -65,7 +65,14 @@ function withinLongitude(lon: number, west: number, east: number): boolean {
 }
 
 export async function GET(request: NextRequest) {
-  const viewer = await getViewer();
+  /*
+    getApiViewer, never getViewer. The latter falls back to administrator when
+    no cookie is set — a UI convenience that, on an API route, hands the entire
+    register to a caller carrying no credential at all. This route returned 200
+    with every household and its exact coordinates to an anonymous request
+    until that was found by probing it.
+  */
+  const viewer = await getApiViewer(request);
 
   if (!viewer || !viewer.active) {
     return Response.json({ error: "unauthorized" }, { status: 401 });

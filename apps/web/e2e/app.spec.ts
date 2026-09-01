@@ -241,16 +241,58 @@ test.describe("a first visit, with no cookie", () => {
     }
   });
 
-  test("an API client that never loads a page still gets nothing", async ({ request }) => {
-    // The proxy must not mint sessions for /api/*, or an anonymous caller would
-    // be handed an administrator. This is the property getExplicitViewer exists
-    // to protect, asserted against the thing that could quietly undo it.
-    const response = await request.post("/api/sync", {
-      data: { operations: [] },
-    });
-    expect([400, 401]).toContain(response.status());
+  /**
+   * Every API route, with no credential at all.
+   *
+   * Listed one by one rather than looped over a wildcard, so adding a route
+   * means adding a line here and thinking about it.
+   *
+   * This is the check that was missing. `/api/reports/owners` and
+   * `/api/map/households` both returned 200 — the entire owner register, with
+   * exact coordinates, to a request carrying nothing — and no test noticed,
+   * because every other test authenticates before it does anything.
+   */
+  test("no API route answers a caller with no credential", async ({ request }) => {
+    const calls: { name: string; status: number }[] = [
+      {
+        name: "GET /api/reports/owners",
+        status: (await request.get("/api/reports/owners")).status(),
+      },
+      {
+        name: "GET /api/map/households",
+        status: (
+          await request.get("/api/map/households?west=124.5&south=8.4&east=124.8&north=8.6")
+        ).status(),
+      },
+      {
+        name: "GET /api/photos/<id>",
+        status: (await request.get(`/api/photos/${"0".repeat(32)}`)).status(),
+      },
+      {
+        name: "POST /api/scan/resolve",
+        status: (
+          await request.post("/api/scan/resolve", { data: { payload: "identipet:v1:x" } })
+        ).status(),
+      },
+    ];
 
-    const scan = await request.post("/api/scan/resolve", { data: { payload: "identipet:v1:x" } });
-    expect(scan.status()).toBe(401);
+    for (const call of calls) {
+      expect(call.status, `${call.name} must refuse an anonymous caller`).toBe(401);
+    }
+
+    // Sync validates its body first, so either answer proves it did not act.
+    const sync = await request.post("/api/sync", { data: { operations: [] } });
+    expect([400, 401]).toContain(sync.status());
+  });
+
+  test("and none of them leaks data in the refusal", async ({ request }) => {
+    const reports = await request.get("/api/reports/owners");
+    const map = await request.get("/api/map/households?west=124.5&south=8.4&east=124.8&north=8.6");
+
+    // A 401 whose body still carried the register would be no better.
+    for (const body of [await reports.text(), await map.text()]) {
+      expect(body).not.toContain("Carmela");
+      expect(body).not.toContain("124.63");
+    }
   });
 });
