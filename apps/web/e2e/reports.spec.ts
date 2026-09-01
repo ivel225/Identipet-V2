@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { OTHER_VACCINE } from "@identipet/domain";
 
 /**
  * CSV exports and the audit trail.
@@ -125,7 +126,10 @@ test.describe("the audit trail records changes", () => {
 
     await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
     await page.getByRole("button", { name: "Add vaccination" }).click();
-    await page.getByLabel("Vaccine", { exact: false }).first().fill(name);
+    // The Vaccine field is a species-filtered select. A name invented for this
+    // test is not in the catalog, so it goes through the "Other" escape hatch.
+    await page.getByRole("combobox", { name: "Vaccine" }).selectOption(OTHER_VACCINE);
+    await page.getByRole("textbox", { name: "Vaccine name" }).fill(name);
     await page.getByLabel("Date administered").fill("2026-07-05");
     await page.locator("form").getByRole("button", { name: "Add vaccination" }).click();
 

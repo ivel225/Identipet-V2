@@ -123,5 +123,35 @@
         "occurrences": 3
       }
     ]
+  },
+  {
+    "id": "catalog-species-filter",
+    "guard": "The vaccine picker offers only vaccines applicable to the species",
+    "why": "A feline vaccine offered for a dog is a mis-click that produces a record looking perfectly valid forever after \u2014 no later report can detect it.",
+    "file": "../../packages/domain/src/vaccines.ts",
+    "edits": [
+      {
+        "find": "return VACCINE_CATALOG.filter((v) => v.active && v.species.includes(species));",
+        "replace": "return VACCINE_CATALOG.filter((v) => v.active); /* MUTANT: species ignored */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/vaccinations.spec.ts",
+    "grep": "applicable to the animal"
+  },
+  {
+    "id": "catalog-due-override",
+    "guard": "A proposed booster date never overwrites one the clinician typed",
+    "why": "The proposal is a convenience. A convenience that silently discards a clinical decision is a defect, and the record would look deliberate.",
+    "file": "src/components/vaccinations/vaccination-form.tsx",
+    "edits": [
+      {
+        "find": "    if (nextDue !== proposedDue) return;",
+        "replace": "    /* MUTANT: proposal always wins */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/vaccinations.spec.ts",
+    "grep": "never overwritten"
   }
 ]

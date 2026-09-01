@@ -50,6 +50,27 @@ export const PROFILES: Profile[] = [
     active: true,
     createdAt: "2026-02-02T02:00:00Z",
   },
+  {
+    /*
+      A second Field Personnel, existing so that tests which GRANT or REVOKE a
+      capability have someone to do it to.
+
+      The store is global and shared by every parallel test worker and both
+      device projects. A test that granted `view_aggregate_map` to Jonas made
+      the map endpoint answer differently for every other spec asserting that
+      Field Personnel are refused — a race that surfaced as one project failing
+      while the other passed. Mutating a profile nobody else asserts about
+      removes the class of problem rather than serialising around it.
+
+      Reachable only via the identipet_dev_profile cookie; the role switcher
+      still resolves Field Personnel to Jonas.
+    */
+    id: "a0000000-0000-4000-8000-000000000004",
+    displayName: "Lorna Vergara",
+    role: "field_personnel",
+    active: true,
+    createdAt: "2026-02-02T02:05:00Z",
+  },
 ];
 
 function owner(

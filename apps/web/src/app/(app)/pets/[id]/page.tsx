@@ -92,6 +92,7 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
       <VaccinationSection
         petId={pet.id}
         petName={pet.name}
+        species={pet.species}
         records={vaccinationHistory}
         canManage={mayManageVaccinations}
       />

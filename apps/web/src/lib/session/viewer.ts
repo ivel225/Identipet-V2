@@ -24,12 +24,34 @@ import type { Capability, Profile, UserRole } from "@identipet/domain";
 
 const DEV_ROLE_COOKIE = "identipet_dev_role";
 
+/**
+ * Optional: view as one SPECIFIC seeded profile rather than "whoever holds
+ * this role".
+ *
+ * The role cookie resolves to the first profile with that role, so two staff
+ * sharing a role are not separately reachable. Tests that grant or revoke a
+ * capability need a subject nobody else asserts about — without one, a grant
+ * made by a capability test changes what every other spec sees, because the
+ * store is global and shared across parallel workers and both device projects.
+ *
+ * Like the role cookie, this grants nothing. It selects which seeded person
+ * you are looking at; Row Level Security decides what that person may do, and
+ * it evaluates auth.uid(), which no cookie here can produce.
+ */
+const DEV_PROFILE_COOKIE = "identipet_dev_profile";
+
 export { DEV_SESSION_ENABLED };
 
 const VALID_ROLES: readonly UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
 
 function isUserRole(value: string | undefined): value is UserRole {
   return value !== undefined && (VALID_ROLES as readonly string[]).includes(value);
+}
+
+/** A seeded profile by id, or undefined. An unknown id is ignored, not an error. */
+function pickById(value: string | undefined): Profile | undefined {
+  if (!value) return undefined;
+  return store().profiles.find((p) => p.id === value);
 }
 
 export interface SessionViewer extends Viewer {
@@ -64,11 +86,13 @@ export async function getViewer(): Promise<SessionViewer | null> {
   }
 
   const cookieStore = await cookies();
+  const byId = pickById(cookieStore.get(DEV_PROFILE_COOKIE)?.value);
+
   const raw = cookieStore.get(DEV_ROLE_COOKIE)?.value;
   const role: UserRole = isUserRole(raw) ? raw : "administrator";
 
   const profiles = store().profiles;
-  const profile = profiles.find((p) => p.role === role) ?? profiles[0]!;
+  const profile = byId ?? profiles.find((p) => p.role === role) ?? profiles[0]!;
 
   return {
     profile,
@@ -96,10 +120,14 @@ export async function getExplicitViewer(): Promise<SessionViewer | null> {
   if (!DEV_SESSION_ENABLED) return null;
 
   const cookieStore = await cookies();
-  const raw = cookieStore.get(DEV_ROLE_COOKIE)?.value;
-  if (!isUserRole(raw)) return null;
 
-  const profile = store().profiles.find((p) => p.role === raw);
+  // A profile cookie naming a real person is itself an explicit choice.
+  const byId = pickById(cookieStore.get(DEV_PROFILE_COOKIE)?.value);
+
+  const raw = cookieStore.get(DEV_ROLE_COOKIE)?.value;
+  if (!byId && !isUserRole(raw)) return null;
+
+  const profile = byId ?? store().profiles.find((p) => p.role === raw);
   if (!profile) return null;
 
   return {
@@ -111,4 +139,4 @@ export async function getExplicitViewer(): Promise<SessionViewer | null> {
   };
 }
 
-export { DEV_ROLE_COOKIE, VALID_ROLES };
+export { DEV_ROLE_COOKIE, DEV_PROFILE_COOKIE, VALID_ROLES };

@@ -45,6 +45,7 @@ See §10.
 | Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency               |
 | Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                       |
 | Vaccinations           | ✅ Record, and audited correction that preserves the original                                  |
+| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                      |
 | Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored             |
 | Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                 |
 | Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                         |
@@ -73,7 +74,7 @@ Archive behaviour worth knowing before the pilot, because it is deliberate rathe
 - Archived records stay reachable by direct URL and return 200, not 404. A 404 would make them
   unrestorable, which would defeat the point of archiving instead of deleting.
 
-**Test counts as of this handoff:** 94 unit, 286 end-to-end. Most E2E specs run on both a desktop
+**Test counts as of this handoff:** 115 unit, 296 end-to-end. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
 projects racing on a single shared server is not a meaningful second data point. `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
 
@@ -115,7 +116,8 @@ IdentiPet/
 │           ├── useOutbox.ts         connectivity + auto-sync
 │           └── screens/             Scan, Capture, Queue
 ├── packages/domain/src/             types, schemas, capabilities, contracts
-├── supabase/migrations/             4 files — NEVER EXECUTED
+├── supabase/migrations/             5 files — NEVER EXECUTED
+├── supabase/check-migrations.mjs    static invariant lint + self-test (pnpm check:sql)
 ├── docs/related-literature/
 ├── PLAN.md                          chunk plan + progress log
 └── HANDOFF.md                       this file
@@ -243,13 +245,19 @@ Studio `http://127.0.0.1:54323`, Postgres `postgresql://…@127.0.0.1:54322/post
 ## 7. Seeded roles
 
 **There are no accounts and no passwords, because there is no authentication.** The header carries a
-role switcher; it sets an unsigned cookie and grants nothing. Three seeded staff records exist:
+role switcher; it sets an unsigned cookie and grants nothing. Four seeded staff records exist:
 
 | Display name      | Role             | Holds                                                     |
 | ----------------- | ---------------- | --------------------------------------------------------- |
 | Ana Reyes         | Administrator    | Everything                                                |
 | Dr. Miguel Santos | Veterinary Staff | Tags, vaccinations, amend verified, exact location, map   |
 | Jonas Delacruz    | Field Personnel  | Nothing by default; earns exact location via a valid scan |
+| Lorna Vergara     | Field Personnel  | Same defaults — exists so tests have someone to grant to  |
+
+Lorna is not reachable from the role switcher, which resolves Field Personnel to Jonas. Select her
+with the `identipet_dev_profile` cookie set to her profile id. She exists because granting a
+capability to a profile other specs assert about races them through the shared store — see
+section 9b.
 
 When Supabase Auth is wired up, seed passwords go in `.env.local` (git-ignored) and are never
 committed, printed, or included in a screenshot.
@@ -365,6 +373,25 @@ green at the time. Two causes, both worth knowing about before writing more test
    responsible for. Those tests are in `users.spec.ts`, which is serial because it mutates global
    staff state.
 
+### Shared state between specs
+
+The store is a single in-memory object shared by every parallel worker **and** both device
+projects. A test that grants a capability changes what every other spec sees while it runs.
+
+That is not theoretical. Granting `view_aggregate_map` to Jonas Delacruz made `api-map.spec.ts` fail
+on the Pixel profile while passing on desktop, because the map endpoint legitimately answered
+differently for a Field person who now held the capability. Two older tests had the same latent
+problem — one granted `export_reports` to Dr. Santos while `reports.spec.ts` asserts veterinary
+staff receive 403 from that exact endpoint.
+
+The fix is a seeded profile nobody else asserts about: **Lorna Vergara**, a second Field Personnel,
+reachable only through the `identipet_dev_profile` cookie (the role switcher still resolves Field
+Personnel to Jonas). Grant and revoke against her.
+
+**If you write a test that mutates a profile's capabilities, target Lorna.** Serialising around the
+problem does not work — `test.describe.configure({ mode: "serial" })` orders tests within a file,
+not across files or projects.
+
 Re-run the sweep after touching any of these paths:
 
 ```powershell
@@ -382,7 +409,7 @@ actually protects the data and it has still never executed — section 10.1.
 
 ### 10.1 The database has never run — the largest risk in the project
 
-Four migrations exist in `supabase/migrations/`. **Not one line has been executed.** No
+Five migrations exist in `supabase/migrations/`. **Not one line has been executed.** No
 `supabase db reset` has run, because Docker's engine cannot start without WSL.
 
 Consequently:
@@ -493,7 +520,7 @@ so it stays visible.
 
 | Item                                     | Status                                                |
 | ---------------------------------------- | ----------------------------------------------------- |
-| All four migrations                      | ⛔ Never executed                                     |
+| All five migrations                      | ⛔ Never executed                                     |
 | RLS policy matrix                        | ⛔ Never executed — the project's own hard gate       |
 | Physical NTAG215 read/write              | ⛔ No hardware test performed                         |
 | Web NFC on a real Android device         | ⛔ Not verified                                       |

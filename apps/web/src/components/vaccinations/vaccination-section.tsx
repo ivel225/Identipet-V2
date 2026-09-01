@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { Badge, Card } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/states";
 import { VaccinationForm } from "./vaccination-form";
-import type { VaccinationRecord } from "@identipet/domain";
+import type { PetSpecies, VaccinationRecord } from "@identipet/domain";
 
 /**
  * Vaccination history, plus the controls to add and correct.
@@ -22,11 +22,15 @@ import type { VaccinationRecord } from "@identipet/domain";
 export function VaccinationSection({
   petId,
   petName,
+  species,
   records,
   canManage,
 }: {
   petId: string;
   petName: string;
+  /** Drives which vaccines the form offers. A canine-only vaccine must not be
+   *  selectable for a cat: the resulting record looks valid forever after. */
+  species: PetSpecies;
   records: VaccinationRecord[];
   canManage: boolean;
 }) {
@@ -72,7 +76,7 @@ export function VaccinationSection({
 
       {adding ? (
         <Card className="mb-3">
-          <VaccinationForm petId={petId} onDone={closeAdd} />
+          <VaccinationForm petId={petId} species={species} onDone={closeAdd} />
         </Card>
       ) : null}
 
@@ -88,7 +92,12 @@ export function VaccinationSection({
               Cancel
             </button>
           </div>
-          <VaccinationForm petId={petId} correcting={correcting} onDone={closeCorrection} />
+          <VaccinationForm
+            petId={petId}
+            species={species}
+            correcting={correcting}
+            onDone={closeCorrection}
+          />
         </Card>
       ) : null}
 

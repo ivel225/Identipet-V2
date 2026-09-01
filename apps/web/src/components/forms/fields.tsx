@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 
 /**
  * Accessible form primitives.
@@ -75,6 +75,8 @@ export function TextField({
   name,
   label,
   defaultValue,
+  value,
+  onChange,
   required,
   hint,
   errors,
@@ -85,7 +87,11 @@ export function TextField({
   id: string;
   name: string;
   label: string;
+  /** Uncontrolled default. Mutually exclusive with `value`. */
   defaultValue?: string | null;
+  /** Controlled value. Requires `onChange`, or the field is read-only in React. */
+  value?: string;
+  onChange?: (event: ChangeEvent<HTMLInputElement>) => void;
   required?: boolean;
   hint?: string;
   errors?: string[];
@@ -93,13 +99,16 @@ export function TextField({
   placeholder?: string;
   autoComplete?: string;
 }) {
+  // React warns — and the field silently stops accepting input — if both are
+  // passed, so pick one rather than spreading both onto the element.
+  const binding = value === undefined ? { defaultValue: defaultValue ?? "" } : { value, onChange };
   return (
     <Wrapper id={id} label={label} required={required} hint={hint} errors={errors}>
       <input
         id={id}
         name={name}
         type={type}
-        defaultValue={defaultValue ?? ""}
+        {...binding}
         placeholder={placeholder}
         autoComplete={autoComplete}
         required={required}

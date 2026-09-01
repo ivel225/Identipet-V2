@@ -1,9 +1,18 @@
 "use client";
 
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useMemo, useState } from "react";
 import { createVaccination, correctVaccination } from "@/app/actions/vaccinations";
 import { FormMessage, TextAreaField, TextField } from "@/components/forms/fields";
-import { IDLE_FORM_STATE, type FormState, type VaccinationRecord } from "@identipet/domain";
+import {
+  IDLE_FORM_STATE,
+  OTHER_VACCINE,
+  proposeNextDueDate,
+  vaccineByName,
+  vaccinesFor,
+  type FormState,
+  type PetSpecies,
+  type VaccinationRecord,
+} from "@identipet/domain";
 
 /**
  * Records a vaccination, or corrects an existing one.
@@ -15,14 +24,54 @@ import { IDLE_FORM_STATE, type FormState, type VaccinationRecord } from "@identi
  */
 export function VaccinationForm({
   petId,
+  species,
   correcting,
   onDone,
 }: {
   petId: string;
+  species: PetSpecies;
   correcting?: VaccinationRecord;
   onDone?: () => void;
 }) {
   const isCorrection = Boolean(correcting);
+
+  const catalog = useMemo(() => vaccinesFor(species), [species]);
+
+  /*
+    A record being corrected may name a vaccine that is not in the catalog —
+    either recorded free-hand originally, or listed for a different species
+    before the pet's species was itself corrected. Falling back to "Other" with
+    the original text preserved keeps the correction honest; silently blanking
+    it would make the clinician retype what was already known.
+  */
+  const initial = correcting?.vaccineName ?? "";
+  const initialMatch = initial ? vaccineByName(initial) : undefined;
+  const initialInCatalog = initialMatch && catalog.some((v) => v.code === initialMatch.code);
+
+  const [choice, setChoice] = useState<string>(
+    initial ? (initialInCatalog ? initialMatch.code : OTHER_VACCINE) : "",
+  );
+  const [administered, setAdministered] = useState(correcting?.dateAdministered ?? "");
+  const [nextDue, setNextDue] = useState(correcting?.nextDueDate ?? "");
+
+  /*
+    Whether the value currently in "Next due" was put there by us.
+
+    The proposal is a convenience, and a convenience that overwrites a date a
+    clinician typed is a defect. We only ever replace a value we ourselves
+    proposed, so an edit — including deliberately clearing the field — survives
+    any later change of vaccine or date.
+  */
+  const [proposedDue, setProposedDue] = useState<string | null>(correcting ? null : "");
+
+  function repropose(nextChoice: string, nextAdministered: string) {
+    if (nextDue !== proposedDue) return;
+
+    const vaccine = catalog.find((v) => v.code === nextChoice);
+    const value = proposeNextDueDate(nextAdministered, vaccine) ?? "";
+    setProposedDue(value);
+    setNextDue(value);
+  }
 
   const action = correcting ? correctVaccination.bind(null, correcting.id) : createVaccination;
 
@@ -58,14 +107,90 @@ export function VaccinationForm({
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField
-          id={`vaccineName-${correcting?.id ?? "new"}`}
-          name="vaccineName"
-          label="Vaccine"
-          required
-          defaultValue={correcting?.vaccineName}
-          errors={errors.vaccineName}
-        />
+        <div>
+          <label
+            htmlFor={`vaccineChoice-${correcting?.id ?? "new"}`}
+            className="mb-1 block text-sm font-medium"
+          >
+            Vaccine{" "}
+            <span className="text-danger" aria-hidden="true">
+              *
+            </span>
+          </label>
+          <select
+            id={`vaccineChoice-${correcting?.id ?? "new"}`}
+            /*
+              When "Other" is chosen this select stops being the submitted
+              field and the free-text input below takes the name instead. Two
+              inputs sharing a name would submit both values; disabling one
+              would leave a control the clinician cannot change back.
+            */
+            name={choice === OTHER_VACCINE ? "vaccineChoice" : "vaccineName"}
+            required
+            value={choice}
+            onChange={(event) => {
+              setChoice(event.target.value);
+              repropose(event.target.value, administered);
+            }}
+            aria-invalid={errors.vaccineName ? true : undefined}
+            aria-describedby={
+              errors.vaccineName ? `vaccineName-error-${correcting?.id ?? "new"}` : undefined
+            }
+            className="border-border-strong bg-surface-raised text-text min-h-11 w-full rounded-lg border px-3 text-sm"
+          >
+            <option value="" disabled>
+              Select a vaccine
+            </option>
+            {catalog.map((vaccine) => (
+              /*
+                The catalog stores the NAME, not the code, because that is what
+                every existing record and every export already contains.
+              */
+              <option key={vaccine.code} value={vaccine.code}>
+                {vaccine.name}
+              </option>
+            ))}
+            <option value={OTHER_VACCINE}>Other (type the name)</option>
+          </select>
+          {choice !== OTHER_VACCINE && choice !== "" ? (
+            <input
+              type="hidden"
+              name="vaccineName"
+              value={catalog.find((v) => v.code === choice)?.name ?? ""}
+            />
+          ) : null}
+          {choice === OTHER_VACCINE ? (
+            <div className="mt-2">
+              <label
+                htmlFor={`vaccineName-${correcting?.id ?? "new"}`}
+                className="mb-1 block text-sm font-medium"
+              >
+                Vaccine name{" "}
+                <span className="text-danger" aria-hidden="true">
+                  *
+                </span>
+              </label>
+              <input
+                id={`vaccineName-${correcting?.id ?? "new"}`}
+                name="vaccineName"
+                required
+                aria-required
+                defaultValue={initialInCatalog ? "" : initial}
+                placeholder="Exactly what was administered"
+                className="border-border-strong bg-surface-raised text-text min-h-11 w-full rounded-lg border px-3 text-sm"
+              />
+            </div>
+          ) : null}
+
+          {errors.vaccineName ? (
+            <p
+              id={`vaccineName-error-${correcting?.id ?? "new"}`}
+              className="text-danger mt-1 text-xs"
+            >
+              {errors.vaccineName.join(" ")}
+            </p>
+          ) : null}
+        </div>
         <TextField
           id={`dose-${correcting?.id ?? "new"}`}
           name="dose"
@@ -82,7 +207,11 @@ export function VaccinationForm({
           label="Date administered"
           type="date"
           required
-          defaultValue={correcting?.dateAdministered}
+          value={administered}
+          onChange={(event) => {
+            setAdministered(event.target.value);
+            repropose(choice, event.target.value);
+          }}
           errors={errors.dateAdministered}
         />
         <TextField
@@ -90,8 +219,13 @@ export function VaccinationForm({
           name="nextDueDate"
           label="Next due"
           type="date"
-          hint="Leave blank if no booster is scheduled."
-          defaultValue={correcting?.nextDueDate}
+          hint={
+            nextDue && nextDue === proposedDue
+              ? "Proposed from the routine schedule. Change it if the clinic decided otherwise."
+              : "Leave blank if no booster is scheduled."
+          }
+          value={nextDue}
+          onChange={(event) => setNextDue(event.target.value)}
           errors={errors.nextDueDate}
         />
       </div>

@@ -16,13 +16,36 @@ import { test, expect, type Page } from "@playwright/test";
 test.describe.configure({ mode: "serial" });
 
 const ADMIN = "Ana Reyes";
-const VET = "Dr. Miguel Santos";
 const FIELD = "Jonas Delacruz";
+
+/**
+ * A second Field Personnel, existing only to be granted and revoked.
+ *
+ * Every other spec asserts what a Field person may do, against the shared
+ * in-memory store. Granting a capability to Jonas changed those answers for
+ * whichever spec happened to be mid-request in another worker or project.
+ * Lorna is asserted about nowhere else, so the grants below cannot reach them.
+ */
+const SPARE_FIELD = "Lorna Vergara";
+const SPARE_FIELD_ID = "a0000000-0000-4000-8000-000000000004";
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
   await page
     .context()
     .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+}
+
+async function viewAsSpare(page: Page) {
+  await page.context().addCookies([
+    { name: "identipet_dev_role", value: "field_personnel", url: "http://localhost:3000" },
+    { name: "identipet_dev_profile", value: SPARE_FIELD_ID, url: "http://localhost:3000" },
+  ]);
+}
+
+async function backToAdmin(page: Page) {
+  // Clear the profile pin, or the role cookie is ignored and we stay Lorna.
+  await page.context().clearCookies({ name: "identipet_dev_profile" });
+  await viewAs(page, "administrator");
 }
 
 function card(page: Page, name: string) {
@@ -135,38 +158,40 @@ test.describe("reasons are mandatory", () => {
 });
 
 test.describe("permission exceptions take effect", () => {
-  test("granting export_reports lets veterinary staff export", async ({ page }) => {
-    // Veterinary staff do not hold export_reports by default — asserted in
-    // reports.spec.ts. This proves the exception actually changes behaviour
-    // rather than only appearing on screen.
-    await viewAs(page, "veterinary_staff");
+  test("granting export_reports actually changes what the API allows", async ({ page }) => {
+    // Granted to the spare profile, not to Dr. Santos. reports.spec.ts asserts
+    // that veterinary staff receive 403 from this exact endpoint, and it runs
+    // in parallel against the same store — granting the real vet the
+    // capability made that assertion fail depending on timing.
+    await viewAsSpare(page);
     expect((await page.request.get("/api/reports/owners")).status()).toBe(403);
 
-    await viewAs(page, "administrator");
+    await backToAdmin(page);
     await page.goto("/users");
 
-    const vet = card(page, VET);
-    await vet.getByRole("button", { name: "Permission exception" }).click();
-    await vet.getByLabel("Permission").selectOption("export_reports");
-    await vet.getByLabel("Direction").selectOption("true");
-    await vet.getByLabel("Reason").fill("Covering for the administrator during pilot review.");
-    await vet.getByRole("button", { name: "Save exception" }).click();
+    const target = card(page, SPARE_FIELD);
+    await target.getByRole("button", { name: "Permission exception" }).click();
+    await target.getByLabel("Permission").selectOption("export_reports");
+    await target.getByLabel("Direction").selectOption("true");
+    await target.getByLabel("Reason").fill("Covering for the administrator during pilot review.");
+    await target.getByRole("button", { name: "Save exception" }).click();
 
     await expect(page.getByText(/now holds export_reports/)).toBeVisible();
 
-    await viewAs(page, "veterinary_staff");
+    await viewAsSpare(page);
     expect((await page.request.get("/api/reports/owners")).status()).toBe(200);
 
     // Remove it again and the role default returns.
-    await viewAs(page, "administrator");
+    await backToAdmin(page);
     await page.goto("/users");
-    await card(page, VET).getByRole("button", { name: "Remove exception" }).click();
+    await card(page, SPARE_FIELD).getByRole("button", { name: "Remove exception" }).click();
     // The row disappearing IS the confirmation — there is no toast, and the
     // outcome is what matters rather than a message about it.
-    await expect(card(page, VET).getByTestId("capability-exception")).toHaveCount(0);
+    await expect(card(page, SPARE_FIELD).getByTestId("capability-exception")).toHaveCount(0);
 
-    await viewAs(page, "veterinary_staff");
+    await viewAsSpare(page);
     expect((await page.request.get("/api/reports/owners")).status()).toBe(403);
+    await backToAdmin(page);
   });
 
   test("the change is audited with its reason", async ({ page }) => {
@@ -174,7 +199,9 @@ test.describe("permission exceptions take effect", () => {
     await page.goto("/users");
 
     const reason = "Temporary cover while the administrator is on leave.";
-    const field = card(page, FIELD);
+    // The spare profile again: granting view_aggregate_map to Jonas changes
+    // what api-map.spec.ts sees for Field Personnel while it is running.
+    const field = card(page, SPARE_FIELD);
     await field.getByRole("button", { name: "Permission exception" }).click();
     await field.getByLabel("Permission").selectOption("view_aggregate_map");
     await field.getByLabel("Reason").fill(reason);
@@ -191,8 +218,8 @@ test.describe("permission exceptions take effect", () => {
 
     // Clean up so later runs start from the role default.
     await page.goto("/users");
-    await card(page, FIELD).getByRole("button", { name: "Remove exception" }).click();
-    await expect(card(page, FIELD).getByTestId("capability-exception")).toHaveCount(0);
+    await card(page, SPARE_FIELD).getByRole("button", { name: "Remove exception" }).click();
+    await expect(card(page, SPARE_FIELD).getByTestId("capability-exception")).toHaveCount(0);
   });
 });
 
@@ -241,10 +268,15 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
 
   test("map access alone does not reveal exact points", async ({ page }) => {
     await viewAs(page, "administrator");
-    await grant(page, FIELD, "view_aggregate_map", "Reviewing coverage gaps during the pilot.");
+    await grant(
+      page,
+      SPARE_FIELD,
+      "view_aggregate_map",
+      "Reviewing coverage gaps during the pilot.",
+    );
 
     try {
-      await viewAs(page, "field_personnel");
+      await viewAsSpare(page);
       const response = await page.request.get(
         "/api/map/households?west=120.9&south=14.5&east=121.1&north=14.7",
       );
@@ -254,17 +286,22 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
       expect(response.status()).toBe(403);
       expect((await response.json()).message).toContain("exact household locations");
     } finally {
-      await viewAs(page, "administrator");
-      await clearExceptions(page, FIELD);
+      await backToAdmin(page);
+      await clearExceptions(page, SPARE_FIELD);
     }
   });
 
   test("export access alone does not reveal coordinates", async ({ page }) => {
     await viewAs(page, "administrator");
-    await grant(page, FIELD, "export_reports", "Compiling the weekly count for the city office.");
+    await grant(
+      page,
+      SPARE_FIELD,
+      "export_reports",
+      "Compiling the weekly count for the city office.",
+    );
 
     try {
-      await viewAs(page, "field_personnel");
+      await viewAsSpare(page);
       const response = await page.request.get("/api/reports/owners");
       expect(response.status()).toBe(200);
 
@@ -278,8 +315,8 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
       expect(csv).not.toMatch(/12[01]\.\d{3}/);
       expect(csv).not.toMatch(/1[45]\.\d{3}/);
     } finally {
-      await viewAs(page, "administrator");
-      await clearExceptions(page, FIELD);
+      await backToAdmin(page);
+      await clearExceptions(page, SPARE_FIELD);
     }
   });
 });

@@ -1,4 +1,22 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { OTHER_VACCINE } from "@identipet/domain";
+
+/**
+ * Pick a vaccine that is not in the catalog.
+ *
+ * The Vaccine field is a species-filtered select now. Anything outside the
+ * catalog goes through the "Other" escape hatch, which reveals a free-text
+ * input — clinics must be able to record what was actually administered
+ * rather than the nearest listed option.
+ */
+async function fillOtherVaccine(scope: Page | Locator, name: string) {
+  // By role, not by label. getByLabel matches the LABEL's text, which is
+  // "Vaccine *" — the required asterisk is aria-hidden, so it is absent from
+  // the accessible name but present in the label text. An exact getByLabel
+  // therefore matches nothing, and a loose one also matches "Vaccine name".
+  await scope.getByRole("combobox", { name: "Vaccine" }).selectOption(OTHER_VACCINE);
+  await scope.getByRole("textbox", { name: "Vaccine name" }).fill(name);
+}
 
 /**
  * Vaccination records.
@@ -57,7 +75,7 @@ test.describe("recording a vaccination", () => {
     await page.goto(BANTAY);
     await page.getByRole("button", { name: "Add vaccination" }).click();
 
-    await page.getByLabel("Vaccine", { exact: false }).first().fill(vaccine);
+    await fillOtherVaccine(page, vaccine);
     await page.getByLabel("Date administered").fill("2026-08-01");
     await page.getByLabel("Next due").fill("2027-08-01");
     await page.getByLabel("Batch / lot").fill("LOT-TEST-1");
@@ -71,7 +89,7 @@ test.describe("recording a vaccination", () => {
     await page.goto(BANTAY);
     await page.getByRole("button", { name: "Add vaccination" }).click();
 
-    await page.getByLabel("Vaccine", { exact: false }).first().fill("Time Travel Rabies");
+    await fillOtherVaccine(page, "Time Travel Rabies");
     await page.getByLabel("Date administered").fill("2099-01-01");
     await addButton(page).click();
 
@@ -86,7 +104,7 @@ test.describe("recording a vaccination", () => {
     await page.goto(BANTAY);
     await page.getByRole("button", { name: "Add vaccination" }).click();
 
-    await page.getByLabel("Vaccine", { exact: false }).first().fill("Backwards Booster");
+    await fillOtherVaccine(page, "Backwards Booster");
     await page.getByLabel("Date administered").fill("2026-08-01");
     await page.getByLabel("Next due").fill("2026-01-01");
     await addButton(page).click();
@@ -125,7 +143,7 @@ test.describe("corrections preserve history", () => {
 
     await page.goto(BANTAY);
     await page.getByRole("button", { name: "Add vaccination" }).click();
-    await page.getByLabel("Vaccine", { exact: false }).first().fill(original);
+    await fillOtherVaccine(page, original);
     await page.getByLabel("Date administered").fill("2026-07-01");
     await addButton(page).click();
     await expect(record(page, original)).toBeVisible();
@@ -134,7 +152,7 @@ test.describe("corrections preserve history", () => {
     await row.getByRole("button", { name: "Correct" }).click();
 
     const form = page.locator("form").filter({ hasText: "Reason for the correction" });
-    await form.getByLabel("Vaccine", { exact: false }).fill(corrected);
+    await fillOtherVaccine(form, corrected);
     await form.getByLabel("Reason for the correction").fill(reason);
     await form.getByRole("button", { name: "Record correction" }).click();
 
@@ -153,7 +171,7 @@ test.describe("corrections preserve history", () => {
 
     await page.goto(BANTAY);
     await page.getByRole("button", { name: "Add vaccination" }).click();
-    await page.getByLabel("Vaccine", { exact: false }).first().fill(name);
+    await fillOtherVaccine(page, name);
     await page.getByLabel("Date administered").fill("2026-07-02");
     await addButton(page).click();
     await expect(record(page, name)).toBeVisible();
@@ -175,7 +193,7 @@ test.describe("corrections preserve history", () => {
 
     await page.goto(BANTAY);
     await page.getByRole("button", { name: "Add vaccination" }).click();
-    await page.getByLabel("Vaccine", { exact: false }).first().fill(name);
+    await fillOtherVaccine(page, name);
     await page.getByLabel("Date administered").fill("2026-07-03");
     await addButton(page).click();
     await expect(record(page, name)).toBeVisible();
@@ -188,5 +206,109 @@ test.describe("corrections preserve history", () => {
     await form.getByRole("button", { name: "Record correction" }).click();
 
     await expect(page.getByText(/retained for audit/)).toBeVisible();
+  });
+});
+
+/**
+ * The vaccine catalog.
+ *
+ * The register has to be able to answer "how many animals are covered against
+ * rabies". It cannot, if the same vaccine is recorded as "Anti-Rabies",
+ * "anti rabies" and "ARV" in three different rows. The catalog constrains the
+ * common case without removing the ability to record something unusual.
+ */
+test.describe("the vaccine catalog", () => {
+  const MUNING = "/pets/d0000000-0000-4000-8000-000000000002"; // a cat
+
+  async function openAddForm(page: Page, petPath: string) {
+    await viewAs(page, "veterinary_staff");
+    await page.goto(petPath);
+    await page.getByRole("button", { name: "Add vaccination" }).click();
+    return page.getByRole("combobox", { name: "Vaccine" });
+  }
+
+  test("offers only vaccines applicable to the animal's species", async ({ page }) => {
+    const dogField = await openAddForm(page, BANTAY);
+    const dogOptions = await dogField.locator("option").allInnerTexts();
+
+    expect(dogOptions.join(" | ")).toContain("Anti-Rabies");
+    expect(dogOptions.join(" | ")).toContain("DHPPiL");
+    // A feline vaccine offered for a dog is a mis-click that produces a record
+    // looking perfectly valid forever after.
+    expect(dogOptions.join(" | ")).not.toContain("FVRCP");
+    expect(dogOptions.join(" | ")).not.toContain("Feline Leukaemia");
+
+    const catField = await openAddForm(page, MUNING);
+    const catOptions = (await catField.locator("option").allInnerTexts()).join(" | ");
+
+    expect(catOptions).toContain("Anti-Rabies");
+    expect(catOptions).toContain("FVRCP");
+    expect(catOptions).not.toContain("DHPPiL");
+    expect(catOptions).not.toContain("Bordetella");
+  });
+
+  test("proposes the next due date from the routine schedule", async ({ page }) => {
+    const field = await openAddForm(page, BANTAY);
+
+    await page.getByLabel("Date administered", { exact: false }).fill("2026-03-01");
+    await field.selectOption("rabies");
+
+    // Anti-Rabies is a 365-day booster.
+    await expect(page.getByLabel("Next due", { exact: false })).toHaveValue("2027-03-01");
+    await expect(page.getByText("Proposed from the routine schedule")).toBeVisible();
+  });
+
+  test("a date the clinician typed is never overwritten", async ({ page }) => {
+    const field = await openAddForm(page, BANTAY);
+
+    await page.getByLabel("Date administered", { exact: false }).fill("2026-03-01");
+    await field.selectOption("rabies");
+    await expect(page.getByLabel("Next due", { exact: false })).toHaveValue("2027-03-01");
+
+    // The clinic decided on a different date.
+    await page.getByLabel("Next due", { exact: false }).fill("2026-09-01");
+
+    // Changing the vaccine afterwards must not silently discard that decision.
+    await field.selectOption("dhppil");
+    await expect(page.getByLabel("Next due", { exact: false })).toHaveValue("2026-09-01");
+
+    // Nor must changing the administration date.
+    await page.getByLabel("Date administered", { exact: false }).fill("2026-03-05");
+    await expect(page.getByLabel("Next due", { exact: false })).toHaveValue("2026-09-01");
+  });
+
+  test("a catalog vaccine is stored under its catalog name", async ({ page }) => {
+    const field = await openAddForm(page, BANTAY);
+
+    await field.selectOption("rabies");
+    await page.getByLabel("Date administered", { exact: false }).fill("2026-05-04");
+    await addButton(page).click();
+
+    const record = page
+      .getByTestId("vaccination-record")
+      .filter({ visible: true })
+      .filter({ hasText: "Anti-Rabies" })
+      .first();
+    await expect(record).toBeVisible();
+  });
+
+  test("anything not in the list can still be recorded", async ({ page }) => {
+    const field = await openAddForm(page, BANTAY);
+
+    // Refusing this would push staff to pick the nearest listed option, which
+    // is worse than an untidy string: it is a wrong clinical record.
+    await expect(field.locator("option")).toContainText([/Other/]);
+
+    await fillOtherVaccine(page, "Trial serum, batch from the provincial office");
+    await page.getByLabel("Date administered", { exact: false }).fill("2026-05-05");
+    await addButton(page).click();
+
+    await expect(
+      page
+        .getByTestId("vaccination-record")
+        .filter({ visible: true })
+        .filter({ hasText: "Trial serum" })
+        .first(),
+    ).toBeVisible();
   });
 });

@@ -33,6 +33,11 @@ const eslintConfig = defineConfig([
     // it produced ~1,090 warnings from minified vendor code and drowned out
     // anything real.
     "public/maplibre/**",
+    // Playwright's own output. Generated, minified, and only present after a
+    // run — so linting it turns a red build into a lottery decided by whether
+    // anyone ran the E2E suite recently.
+    "playwright-report/**",
+    "test-results/**",
   ]),
 ]);
 
