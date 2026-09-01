@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
 /**
@@ -116,6 +116,87 @@ test.describe("WCAG 2.1 AA — forms in their error state", () => {
     await viewAs(page, "veterinary_staff");
     await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
     await page.getByRole("button", { name: "Add vaccination" }).click();
+
+    const { violations } = await audit(page);
+    expect(violations, describe(violations)).toEqual([]);
+  });
+});
+
+/**
+ * States reached only by interacting.
+ *
+ * A route audit sees a component in its resting state. These panels differ
+ * structurally once opened — new labelled controls, a new heading level, a
+ * status region — and that is exactly where labels and heading order get
+ * broken. Each builds its own record so archiving here cannot disturb the
+ * fixtures other specs assert against.
+ */
+test.describe("WCAG 2.1 AA — states reached by interacting", () => {
+  async function makeOwner(request: APIRequestContext, lastName: string): Promise<string> {
+    const res = await request.post("/api/sync", {
+      headers: { "x-identipet-dev-role": "administrator" },
+      data: {
+        operations: [
+          {
+            clientOperationId: crypto.randomUUID(),
+            entity: "owner_draft",
+            capturedAt: 1_756_000_000_000,
+            payload: {
+              firstName: "Axe",
+              middleName: "",
+              lastName,
+              contactNumber: "",
+              email: "",
+              addressLine: "",
+              barangayId: "",
+            },
+          },
+        ],
+      },
+    });
+    return (await res.json()).outcomes[0].entityId;
+  }
+
+  function label(testInfo: { testId: string }) {
+    return `Axe${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-5)}${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+  }
+
+  test("the vaccine picker's free-text branch", async ({ page }) => {
+    // Choosing "Other" reveals a second labelled input next to the select.
+    // Two controls for one concept is where a missing label usually appears.
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
+    await page.getByRole("button", { name: "Add vaccination" }).click();
+    await page.getByRole("combobox", { name: "Vaccine" }).selectOption("__other__");
+    await expect(page.getByRole("textbox", { name: "Vaccine name" })).toBeVisible();
+
+    const { violations } = await audit(page);
+    expect(violations, describe(violations)).toEqual([]);
+  });
+
+  test("the archive panel, open", async ({ page, request }, testInfo) => {
+    const ownerId = await makeOwner(request, label(testInfo));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Archive this owner" }).click();
+    await expect(page.getByLabel("Reason")).toBeVisible();
+
+    const { violations } = await audit(page);
+    expect(violations, describe(violations)).toEqual([]);
+  });
+
+  test("an archived record", async ({ page, request }, testInfo) => {
+    const ownerId = await makeOwner(request, label(testInfo));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Archive this owner" }).click();
+    await page.getByLabel("Reason").fill("Registered in error during a training session.");
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(page.getByText("This record is archived")).toBeVisible();
 
     const { violations } = await audit(page);
     expect(violations, describe(violations)).toEqual([]);

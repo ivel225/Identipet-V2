@@ -85,7 +85,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 145 unit, 303 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 145 unit, 309 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
