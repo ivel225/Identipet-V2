@@ -1,0 +1,262 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { randomUUID } from "expo-crypto";
+import { File, Paths } from "expo-file-system";
+import * as ImagePicker from "expo-image-picker";
+import { DEV_ROLE_HEADER, sanitiseImage, type UserRole } from "@identipet/domain";
+
+/**
+ * Identification photographs, captured in the field.
+ *
+ * Two things make this more than a file upload.
+ *
+ * **The metadata is stripped on the DEVICE, not just on the server.** A phone
+ * writes the household's GPS into the picture's EXIF without anyone choosing
+ * to. Stripping it only on arrival would leave the coordinates sitting in the
+ * phone's own storage for as long as the queue takes to drain — hours, if
+ * there is no signal, which is the normal case. The same `sanitiseImage` the
+ * server runs is a pure function in `@identipet/domain`, so the device runs it
+ * before the bytes are written anywhere.
+ *
+ * **A photo cannot ride in the sync batch.** That batch is JSON, and base64 of
+ * a photograph would bloat every retry of every other operation queued beside
+ * it. So photos queue separately, keyed to the `pet_draft` operation they
+ * belong to, and upload once that pet has a server id — the same
+ * wait-for-the-owner shape the rest of the offline model uses.
+ */
+
+const STORAGE_KEY = "identipet.photoqueue.v1";
+const PHOTO_DIR = "identipet-photos";
+
+export interface QueuedPhoto {
+  id: string;
+  /** The pet_draft operation this belongs to. It has no server id yet. */
+  petClientOperationId: string;
+  fileUri: string;
+  byteLength: number;
+  status: "pending" | "failed" | "done";
+  attempts: number;
+  nextAttemptAt: number;
+  lastError?: string;
+}
+
+async function read(): Promise<QueuedPhoto[]> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as QueuedPhoto[]) : [];
+  } catch {
+    // A corrupt queue must not brick capture. Losing the queue is bad; being
+    // unable to record the animal in front of you is worse.
+    return [];
+  }
+}
+
+async function write(items: QueuedPhoto[]): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+
+function directory() {
+  return new File(Paths.cache, PHOTO_DIR);
+}
+
+export interface CaptureResult {
+  ok: true;
+  fileUri: string;
+  byteLength: number;
+  /** How many metadata sections were removed. Shown to the person capturing. */
+  strippedSegments: number;
+}
+
+export type CaptureOutcome =
+  CaptureResult | { ok: false; reason: string } | { ok: false; cancelled: true };
+
+/**
+ * Take or choose a photograph, strip its metadata, and store it on the device.
+ *
+ * `exif: false` asks the picker not to hand back the metadata; the sanitiser
+ * then removes it from the bytes regardless, because that option governs what
+ * the picker reports rather than what the file contains.
+ */
+export async function capturePhoto(source: "camera" | "library"): Promise<CaptureOutcome> {
+  const permission =
+    source === "camera"
+      ? await ImagePicker.requestCameraPermissionsAsync()
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+  if (!permission.granted) {
+    return {
+      ok: false,
+      reason:
+        source === "camera"
+          ? "Camera permission was declined. The animal can still be recorded without a photograph."
+          : "Photo library permission was declined.",
+    };
+  }
+
+  const options: ImagePicker.ImagePickerOptions = {
+    mediaTypes: "images",
+    // Compressed on capture. A full-resolution phone photo is several
+    // megabytes, and every one of those has to cross a connection that is
+    // often not there.
+    quality: 0.6,
+    exif: false,
+    allowsEditing: false,
+  };
+
+  const result =
+    source === "camera"
+      ? await ImagePicker.launchCameraAsync(options)
+      : await ImagePicker.launchImageLibraryAsync(options);
+
+  if (result.canceled || !result.assets[0]) return { ok: false, cancelled: true };
+
+  const picked = new File(result.assets[0].uri);
+  const raw = await picked.bytes();
+
+  const sanitised = sanitiseImage(raw);
+  if (!sanitised.ok) return { ok: false, reason: sanitised.reason };
+
+  const dir = directory();
+  if (!dir.exists) new File(Paths.cache, PHOTO_DIR).create({ intermediates: true });
+
+  const target = new File(Paths.cache, PHOTO_DIR, `${randomUUID()}.${sanitised.format}`);
+  target.create({ overwrite: true, intermediates: true });
+  target.write(sanitised.bytes);
+
+  return {
+    ok: true,
+    fileUri: target.uri,
+    byteLength: sanitised.bytes.byteLength,
+    strippedSegments: sanitised.strippedSegments,
+  };
+}
+
+/** Queue a captured photograph against the animal it belongs to. */
+export async function enqueuePhoto(input: {
+  petClientOperationId: string;
+  fileUri: string;
+  byteLength: number;
+}): Promise<void> {
+  const items = await read();
+  items.push({
+    id: randomUUID(),
+    petClientOperationId: input.petClientOperationId,
+    fileUri: input.fileUri,
+    byteLength: input.byteLength,
+    status: "pending",
+    attempts: 0,
+    nextAttemptAt: 0,
+  });
+  await write(items);
+}
+
+export interface PhotoDrainResult {
+  uploaded: number;
+  waiting: number;
+  failed: number;
+}
+
+/**
+ * Upload every queued photograph whose animal now has a server id.
+ *
+ * `resolvePetId` maps a pet_draft's clientOperationId to the id the server
+ * assigned it, which the outbox records when the operation is applied. A photo
+ * whose animal has not synced yet is left alone — not an error, just not its
+ * turn.
+ *
+ * Re-uploading a photograph the server already stored replaces it rather than
+ * adding a second, so a retry after a lost response settles on one picture.
+ * That is why this does not need its own idempotency key.
+ */
+export async function drainPhotos(options: {
+  baseUrl: string;
+  role: UserRole;
+  resolvePetId: (clientOperationId: string) => string | undefined;
+  timeoutMs?: number;
+}): Promise<PhotoDrainResult> {
+  const items = await read();
+  const now = Date.now();
+  const result: PhotoDrainResult = { uploaded: 0, waiting: 0, failed: 0 };
+
+  for (const item of items) {
+    if (item.status === "done") continue;
+    if (item.nextAttemptAt > now) continue;
+
+    const petId = options.resolvePetId(item.petClientOperationId);
+    if (!petId) {
+      result.waiting += 1;
+      continue;
+    }
+
+    const file = new File(item.fileUri);
+    if (!file.exists) {
+      // The cache was cleared out from under us. Nothing to send and nothing
+      // to retry — say so rather than looping on a file that will never exist.
+      item.status = "failed";
+      item.lastError = "The stored photograph is no longer on this device.";
+      result.failed += 1;
+      continue;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30_000);
+
+    try {
+      const response = await fetch(
+        `${options.baseUrl.replace(/\/$/, "")}/api/pets/${petId}/photo`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": file.uri.endsWith(".png") ? "image/png" : "image/jpeg",
+            [DEV_ROLE_HEADER]: options.role,
+          },
+          body: await file.bytes(),
+          signal: controller.signal,
+        },
+      );
+
+      if (response.ok) {
+        item.status = "done";
+        result.uploaded += 1;
+        // The bytes are on the server now. Keeping a second copy of someone's
+        // household on the phone serves nothing.
+        file.delete();
+      } else if (response.status >= 400 && response.status < 500) {
+        // The server refused this file, and will refuse it identically next
+        // time. Retrying forever would hide the reason.
+        item.status = "failed";
+        item.lastError = `The office refused this photograph (${response.status}).`;
+        result.failed += 1;
+      } else {
+        item.attempts += 1;
+        item.nextAttemptAt = now + Math.min(2 ** item.attempts * 1000, 5 * 60_000);
+        item.lastError = `Server responded ${response.status}.`;
+      }
+    } catch {
+      item.attempts += 1;
+      item.nextAttemptAt = now + Math.min(2 ** item.attempts * 1000, 5 * 60_000);
+      item.lastError = "Could not reach the server.";
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  await write(items.filter((i) => i.status !== "done"));
+  return result;
+}
+
+/** How many photographs are still waiting, for the queue screen. */
+export async function pendingPhotoCount(): Promise<number> {
+  return (await read()).filter((i) => i.status !== "done").length;
+}
+
+/**
+ * The pet operations a queued photograph still depends on.
+ *
+ * Passed to `clearCompleted` so tidying the sync queue cannot orphan a picture
+ * that has not uploaded yet.
+ */
+export async function referencedPetOperations(): Promise<Set<string>> {
+  return new Set(
+    (await read()).filter((i) => i.status !== "done").map((i) => i.petClientOperationId),
+  );
+}

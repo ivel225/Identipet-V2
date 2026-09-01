@@ -39,29 +39,29 @@ See §10.
 
 ## 2. Implemented features
 
-| Area                   | State                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states         |
-| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                       |
-| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                               |
-| Vaccinations           | ✅ Record, and audited correction that preserves the original                                          |
-| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                              |
-| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                     |
-| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                         |
-| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                                 |
-| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                    |
-| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                     |
-| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                            |
-| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                |
-| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                      |
-| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                     |
-| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                           |
-| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                     |
-| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                             |
-| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting |
-| Mobile app             | 🟡 Scan, capture, queue. **No NFC** — see §8                                                           |
-| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                       |
-| Database               | ⛔ **Migrations written, never executed.** See §10                                                     |
+| Area                   | State                                                                                                    |
+| ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states           |
+| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                         |
+| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                                 |
+| Vaccinations           | ✅ Record, and audited correction that preserves the original                                            |
+| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                                |
+| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                       |
+| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                           |
+| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                                   |
+| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                      |
+| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                       |
+| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                              |
+| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                  |
+| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                        |
+| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                       |
+| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                             |
+| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                       |
+| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                               |
+| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting   |
+| Mobile app             | 🟡 Scan, then household → animals (with photographs) → location as one visit, queue. **No NFC** — see §8 |
+| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                         |
+| Database               | ⛔ **Migrations written, never executed.** See §10                                                       |
 
 Archive behaviour worth knowing before the pilot, because it is deliberate rather than incidental:
 
@@ -434,6 +434,26 @@ Consent is recorded at `capturedAt` — when the household actually agreed, in t
 field — not when the queue happened to drain. The coordinates never reach the
 audit trail, because `view_audit_log` is a weaker bar than `view_exact_location`
 and logging the values would route straight round the gate protecting them.
+
+**Photographs captured in the field are stripped on the DEVICE, not only on
+arrival.** The same `sanitiseImage` the server runs is a pure function in
+`@identipet/domain`, so `apps/mobile/src/photos.ts` runs it before the bytes are
+written anywhere. Stripping only on arrival would leave the household's
+coordinates sitting in the phone's own storage for as long as the queue takes to
+drain — hours, with no signal, which is the normal case.
+
+A photograph cannot ride in the sync batch: that batch is JSON, and base64 of a
+picture would bloat every retry of every operation queued beside it. Photos
+queue separately in `identipet.photoqueue.v1`, keyed to the `pet_draft`
+operation they belong to, and upload once that animal has a server id — the same
+wait-for-the-record shape the animal itself uses for its household. They drain
+in the same pass, immediately after the operations, so a picture never waits a
+whole cycle behind its animal.
+
+One coupling to know about: `clearCompleted()` takes a set of operation ids to
+keep. A queued photograph reads its animal's server id back out of the sync
+queue, so tidying a sent `pet_draft` away before its photograph uploads would
+orphan the picture. The queue screen passes `referencedPetOperations()`.
 
 **Never write to a seeded record from a test.** This cost three separate
 failures. A location written onto seeded owner `c0000000-…0001` overwrote the

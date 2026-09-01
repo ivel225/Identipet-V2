@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { useNetworkState } from "expo-network";
 import type { SyncStatusLabel, UserRole } from "@identipet/domain";
-import { drain, snapshot, type OutboxSnapshot } from "./outbox";
+import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
+import { drainPhotos, pendingPhotoCount } from "./photos";
 
 /**
  * Drives the outbox and reports its state to the UI.
@@ -22,6 +23,8 @@ export interface OutboxState {
   online: boolean;
   syncing: boolean;
   snapshot: OutboxSnapshot;
+  /** Photographs captured but not yet uploaded. */
+  photosWaiting: number;
   /** Force a drain now, e.g. from a Retry button. */
   syncNow: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -33,6 +36,7 @@ export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxS
   const network = useNetworkState();
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
+  const [photosWaiting, setPhotosWaiting] = useState(0);
 
   // Kept in refs so the polling effect does not re-subscribe every time the
   // user edits the server address or switches role.
@@ -53,6 +57,7 @@ export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxS
 
   const refresh = useCallback(async () => {
     setSnap(await snapshot());
+    setPhotosWaiting(await pendingPhotoCount());
   }, []);
 
   const syncNow = useCallback(async () => {
@@ -63,6 +68,20 @@ export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxS
     setSyncing(true);
     try {
       await drain(optionsRef.current);
+
+      /*
+        Photographs go after the operations, in the same pass.
+
+        A picture is keyed to its pet_draft's operation id, so it can only be
+        sent once that animal has a server id — which the drain above is what
+        produces. Running them in the other order would leave every photograph
+        waiting a whole cycle behind the animal it belongs to.
+      */
+      const applied = await appliedEntityIds();
+      await drainPhotos({
+        ...optionsRef.current,
+        resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+      });
     } finally {
       setSyncing(false);
       await refresh();
@@ -104,7 +123,7 @@ export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxS
             ? "pending"
             : "online";
 
-  return { status, online, syncing, snapshot: snap, syncNow, refresh };
+  return { status, online, syncing, snapshot: snap, photosWaiting, syncNow, refresh };
 }
 
 export const STATUS_TEXT: Record<SyncStatusLabel, string> = {

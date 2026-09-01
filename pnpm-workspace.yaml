@@ -8,3 +8,4 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - expo-location@57.0.15
+  - expo-image-picker@57.0.15

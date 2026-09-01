@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { fieldErrorsFrom, petInputSchema } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, styles } from "../components/ui";
 import { enqueue } from "../outbox";
+import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
 import { LocationCaptureScreen } from "./LocationCaptureScreen";
 
 /**
@@ -85,8 +86,30 @@ export function PetCaptureScreen({
   */
   const [atLocation, setAtLocation] = useState(false);
 
+  /*
+    A photograph for the animal currently being entered.
+
+    Held here until the animal is saved, because it is queued against that
+    animal's operation id — which does not exist until enqueue() mints it.
+  */
+  const [photo, setPhoto] = useState<CaptureResult | null>(null);
+  const [photoProblem, setPhotoProblem] = useState<string | null>(null);
+
   function set<K extends keyof PetFields>(key: K) {
     return (value: PetFields[K]) => setForm((f) => ({ ...f, [key]: value }));
+  }
+
+  async function takePhoto(source: "camera" | "library") {
+    setPhotoProblem(null);
+    const result = await capturePhoto(source);
+
+    if (result.ok) {
+      setPhoto(result);
+      return;
+    }
+    // Cancelling is not a problem worth reporting; declining a permission or
+    // handing over an unreadable file is.
+    if (!("cancelled" in result)) setPhotoProblem(result.reason);
   }
 
   async function save() {
@@ -100,13 +123,27 @@ export function PetCaptureScreen({
     setErrors({});
     setBusy(true);
     try {
-      await enqueue({
+      const petRef = await enqueue({
         entity: "pet_draft",
         ownerClientOperationId,
         payload: parsed.data,
       });
+
+      // The picture is keyed to the operation that creates the animal. It
+      // uploads once that animal has a server id, which is the same
+      // wait-for-the-record shape the animal itself uses for its household.
+      if (photo) {
+        await enqueuePhoto({
+          petClientOperationId: petRef,
+          fileUri: photo.fileUri,
+          byteLength: photo.byteLength,
+        });
+      }
+
       setSaved((names) => [...names, parsed.data.name]);
       setForm(EMPTY);
+      setPhoto(null);
+      setPhotoProblem(null);
     } finally {
       setBusy(false);
     }
@@ -203,6 +240,35 @@ export function PetCaptureScreen({
           hint="What would identify this animal if its collar were lost."
           error={errors.distinguishingMarks?.join(" ")}
         />
+
+        {photo ? (
+          <Banner tone="ok" title="Photograph ready">
+            <Text style={styles.bodyText}>
+              {photo.strippedSegments > 0
+                ? `${photo.strippedSegments} metadata section${photo.strippedSegments === 1 ? "" : "s"} removed on this phone, including any location the camera recorded.`
+                : "The picture carried no embedded metadata."}
+            </Text>
+          </Banner>
+        ) : null}
+
+        {photoProblem ? (
+          <Banner tone="warn" title="No photograph attached">
+            <Text style={styles.bodyText}>{photoProblem}</Text>
+          </Banner>
+        ) : null}
+
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          <Button
+            label={photo ? "Retake photograph" : "Take a photograph"}
+            onPress={() => void takePhoto("camera")}
+            variant="secondary"
+          />
+          <Button
+            label="Choose from gallery"
+            onPress={() => void takePhoto("library")}
+            variant="secondary"
+          />
+        </View>
 
         <Button label="Save animal" onPress={save} busy={busy} />
         <Button

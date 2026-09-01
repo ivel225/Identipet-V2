@@ -1,6 +1,7 @@
 import { Text, View } from "react-native";
 import { Banner, Button, Card, CardTitle, Hint, styles } from "../components/ui";
 import { clearCompleted, type QueueItem } from "../outbox";
+import { referencedPetOperations } from "../photos";
 import { STATUS_TEXT, type OutboxState } from "../useOutbox";
 import { theme } from "../theme";
 
@@ -39,6 +40,13 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           </Text>
         </Banner>
 
+        {outbox.photosWaiting > 0 ? (
+          <Hint>
+            {outbox.photosWaiting} photograph{outbox.photosWaiting === 1 ? "" : "s"} waiting. Each
+            one sends after the animal it belongs to reaches the office.
+          </Hint>
+        ) : null}
+
         <Button
           label={online ? "Sync now" : "Offline — cannot sync"}
           onPress={() => void outbox.syncNow()}
@@ -51,7 +59,11 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
             label={`Clear ${done.length} sent`}
             variant="secondary"
             onPress={async () => {
-              await clearCompleted();
+              // Keep the entries a queued photograph still points at. A picture
+              // is keyed to its animal's operation id and reads the server id
+              // back from this queue, so clearing that row first would leave
+              // the photograph with no way to say which animal it belongs to.
+              await clearCompleted(await referencedPetOperations());
               await outbox.refresh();
             }}
           />

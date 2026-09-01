@@ -83,9 +83,41 @@ export async function snapshot(): Promise<OutboxSnapshot> {
   };
 }
 
-export async function clearCompleted(): Promise<void> {
+/**
+ * The server id a queued operation was given, once it has been applied.
+ *
+ * Photographs queue against a pet_draft's clientOperationId, because the animal
+ * has no server id at the moment the picture is taken. This is how that
+ * reference is resolved when the queue finally drains.
+ *
+ * Returns undefined while the operation is still pending — which is not an
+ * error, just not its turn yet.
+ */
+export async function appliedEntityIds(): Promise<Map<string, string>> {
   const items = await read();
-  await write(items.filter((i) => i.status !== "done"));
+  const map = new Map<string, string>();
+  for (const item of items) {
+    if (item.entityId) map.set(item.operation.clientOperationId, item.entityId);
+  }
+  return map;
+}
+
+/**
+ * Drop finished items from the queue.
+ *
+ * `keepReferenced` holds the clientOperationIds that something else still
+ * needs. A queued photograph is keyed to its pet_draft's operation id and
+ * resolves the server id from this queue, so clearing that entry before the
+ * photograph uploads would orphan the picture with no way to say which animal
+ * it belongs to.
+ */
+export async function clearCompleted(
+  keepReferenced: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const items = await read();
+  await write(
+    items.filter((i) => i.status !== "done" || keepReferenced.has(i.operation.clientOperationId)),
+  );
 }
 
 /** Removes everything. Used on sign-out and device revocation. */

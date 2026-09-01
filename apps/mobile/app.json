@@ -33,6 +33,14 @@
           "isAndroidMotionActivityEnabled": false,
           "isIosBackgroundLocationEnabled": false
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "IdentiPet uses a photograph only to identify a registered animal. Location and other camera metadata are removed on this phone before the picture is stored or sent.",
+          "cameraPermission": "IdentiPet uses the camera to photograph a registered animal for identification. Location and other camera metadata are removed on this phone before the picture is stored or sent.",
+          "microphonePermission": false
+        }
       ]
     ]
   }
