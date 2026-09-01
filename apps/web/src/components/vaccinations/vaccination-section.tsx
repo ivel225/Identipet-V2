@@ -113,7 +113,12 @@ export function VaccinationSection({
           </ul>
 
           {/* Wider screens: the full table. */}
-          <Card className="hidden overflow-x-auto p-0 sm:block">
+          <Card
+            className="hidden overflow-x-auto p-0 sm:block"
+            tabIndex={0}
+            role="region"
+            aria-label={`Vaccination history for ${petName}, scrollable`}
+          >
             <table className="w-full min-w-[40rem] text-sm">
               <caption className="sr-only">
                 Vaccination records for {petName}, most recent first. Corrected records are retained

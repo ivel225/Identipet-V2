@@ -76,11 +76,12 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
               <Field label="Birth date">{pet.birthDate ?? "Unknown"}</Field>
             </dl>
 
-            <div className="border-border-base mt-4 border-t pt-3">
+            {/* Its own <dl>: Field emits <dt>/<dd>, which must be inside one. */}
+            <dl className="border-border-base mt-4 border-t pt-3">
               <Field label="Distinguishing marks">
                 {pet.distinguishingMarks ?? "None recorded"}
               </Field>
-            </div>
+            </dl>
           </Card>
         </section>
 

@@ -1,10 +1,22 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import type { RegistrationStatus, TagStatus, VaccinationStanding } from "@identipet/domain";
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+/**
+ * Surface container.
+ *
+ * Forwards arbitrary div attributes so a Card that scrolls can carry
+ * tabIndex/role/aria-label. A scroll container with no tab stop is unreachable
+ * for a keyboard-only user, which axe flags as `scrollable-region-focusable`.
+ */
+export function Card({
+  children,
+  className = "",
+  ...rest
+}: { children: ReactNode; className?: string } & HTMLAttributes<HTMLDivElement>) {
   return (
     <div
+      {...rest}
       className={`border-border-base bg-surface-raised rounded-xl border p-4 sm:p-5 ${className}`}
     >
       {children}
@@ -132,7 +144,15 @@ export function ButtonLink({
   );
 }
 
-/** Label/value pair used throughout the detail screens. */
+/**
+ * Label/value pair used throughout the detail screens.
+ *
+ * MUST be rendered inside a <dl>. It emits <dt>/<dd>, and orphaned outside a
+ * definition list a screen reader loses the label-to-value relationship
+ * entirely — axe reports it as `dlitem`, WCAG 1.3.1, serious. That is not
+ * hypothetical: one usage on the pet detail page shipped this way and the
+ * accessibility suite is what caught it.
+ */
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>

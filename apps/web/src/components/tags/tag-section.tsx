@@ -73,7 +73,11 @@ export function TagSection({
             Shown once and never again. Only a hash is stored, so this cannot be recovered — if you
             lose it, deactivate the tag and issue another.
           </p>
-          <code className="border-border-base bg-surface-sunken mt-2 block overflow-x-auto rounded-lg border p-3 font-mono text-xs break-all">
+          <code
+            className="border-border-base bg-surface-sunken mt-2 block overflow-x-auto rounded-lg border p-3 font-mono text-xs break-all"
+            tabIndex={0}
+            aria-label="Tag payload to write"
+          >
             {result.payload}
           </code>
           <p className="text-text-subtle mt-2 text-xs">

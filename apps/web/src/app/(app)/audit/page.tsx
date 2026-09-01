@@ -140,7 +140,18 @@ export default async function AuditPage() {
           Scan history
         </h2>
 
-        <Card className="overflow-x-auto p-0">
+        {/*
+          tabIndex + role/label: the table is wider than a phone viewport, so
+          this container scrolls. Without a tab stop a keyboard-only user
+          cannot reach the off-screen columns at all — axe reports it as
+          `scrollable-region-focusable`, WCAG 2.1.1, serious.
+        */}
+        <Card
+          className="overflow-x-auto p-0"
+          tabIndex={0}
+          role="region"
+          aria-label="Scan history, scrollable"
+        >
           <table className="w-full min-w-[36rem] text-sm">
             <caption className="sr-only">Recent scan events, most recent first</caption>
             <thead>
