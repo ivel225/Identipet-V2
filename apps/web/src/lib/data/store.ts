@@ -1,7 +1,9 @@
-import { OWNERS, PETS, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
+import { OWNERS, PETS, PROFILES, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
 import type {
   AuditEvent,
+  CapabilityGrant,
   HouseholdLocation,
+  Profile,
   NfcTag,
   Owner,
   Pet,
@@ -48,6 +50,14 @@ interface MutableStore {
    * module permitted to push here and exposes no update or delete.
    */
   auditEvents: AuditEvent[];
+  /** Staff records. Mutable: roles and activation are administered in-app. */
+  profiles: Profile[];
+  /**
+   * Per-person permission exceptions, in both directions. A revocation is
+   * stored as a record rather than as an absence so "why can this person not
+   * do X" stays answerable.
+   */
+  capabilityGrants: CapabilityGrant[];
 }
 
 const GLOBAL_KEY = Symbol.for("identipet.devstore");
@@ -62,6 +72,8 @@ function createStore(): MutableStore {
     tags: TAGS.map((t) => ({ ...t })),
     scanEvents: SCAN_EVENTS.map((e) => ({ ...e })),
     auditEvents: [],
+    profiles: PROFILES.map((p) => ({ ...p })),
+    capabilityGrants: [],
     householdLocations: new Map(
       OWNERS.filter((o) => o.hasHouseholdLocation).map((o, i) => [
         o.id,

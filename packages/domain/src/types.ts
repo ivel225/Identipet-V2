@@ -193,7 +193,12 @@ export type AuditAction =
   | "tag.deactivated"
   | "location.captured"
   | "location.updated"
-  | "report.exported";
+  | "report.exported"
+  | "user.role_changed"
+  | "user.activated"
+  | "user.deactivated"
+  | "capability.granted"
+  | "capability.revoked";
 
 export interface ScanEvent {
   id: string;
@@ -202,6 +207,29 @@ export interface ScanEvent {
   actorId: string | null;
   result: ScanResult;
   source: "online" | "offline_queued";
+}
+
+/**
+ * An explicit per-person permission exception.
+ *
+ * Mirrors public.profile_capability_grants. Exceptions run in BOTH directions:
+ * `granted: true` adds a capability the role lacks, `granted: false` removes
+ * one the role has. Representing a revocation as a record rather than as an
+ * absence is what makes "why can this person not do X" answerable.
+ *
+ * The reason is mandatory. A permission exception with no stated reason is
+ * indistinguishable from a mistake six months later.
+ */
+export interface CapabilityGrant {
+  id: string;
+  profileId: string;
+  capability: Capability;
+  granted: boolean;
+  reason: string;
+  grantedBy: string;
+  grantedByName: string;
+  createdAt: string;
+  expiresAt: string | null;
 }
 
 /** Vaccination currency, derived rather than stored. */

@@ -173,6 +173,60 @@ export const vaccinationCorrectionSchema = z.object({
 export type VaccinationCorrection = z.infer<typeof vaccinationCorrectionSchema>;
 
 /**
+ * A permission exception, in either direction.
+ *
+ * The reason must be substantive for the same purpose as a vaccination
+ * correction reason: six months later, "why does this person hold
+ * export_reports when their role does not" has to be answerable from the
+ * record alone.
+ */
+export const capabilityGrantSchema = z.object({
+  profileId: z.uuid("Select a staff member"),
+  capability: z.enum([
+    "manage_users",
+    "manage_tags",
+    "manage_vaccinations",
+    "edit_verified_records",
+    "view_exact_location",
+    "view_aggregate_map",
+    "export_reports",
+    "view_audit_log",
+  ]),
+  /** true grants a capability the role lacks; false revokes one it has. */
+  granted: z.boolean(),
+  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain this exception in at least 10 characters",
+  }),
+  /** Blank means indefinite. A dated exception is easier to defend. */
+  expiresAt: z
+    .string()
+    .trim()
+    .transform((v) => (v.length === 0 ? null : v))
+    .nullable()
+    .refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), {
+      message: "Enter a date, or leave blank for no expiry",
+    }),
+});
+
+export type CapabilityGrantInput = z.infer<typeof capabilityGrantSchema>;
+
+export const roleChangeSchema = z.object({
+  profileId: z.uuid(),
+  role: z.enum(["administrator", "veterinary_staff", "field_personnel"]),
+  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain the role change in at least 10 characters",
+  }),
+});
+
+export const activationSchema = z.object({
+  profileId: z.uuid(),
+  active: z.boolean(),
+  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain the change in at least 10 characters",
+  }),
+});
+
+/**
  * A captured household location.
  *
  * Longitude FIRST, latitude second — the same order as PostGIS ST_MakePoint

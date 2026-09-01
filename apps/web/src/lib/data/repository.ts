@@ -1,4 +1,4 @@
-import { BARANGAYS, PROFILES } from "./fixtures";
+import { BARANGAYS } from "./fixtures";
 import { store } from "./store";
 import type {
   Barangay,
@@ -41,7 +41,7 @@ export async function listBarangays(): Promise<Barangay[]> {
 }
 
 export async function listProfiles(): Promise<Profile[]> {
-  return [...PROFILES];
+  return [...store().profiles];
 }
 
 // ---------------------------------------------------------------------------

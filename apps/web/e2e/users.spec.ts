@@ -1,0 +1,181 @@
+import { test, expect, type Page } from "@playwright/test";
+
+/**
+ * Staff administration.
+ *
+ * The self-lockout guards matter more than the feature. With a single
+ * administrator — the realistic state of a pilot — demoting or deactivating
+ * yourself locks the whole office out of user administration with no path back
+ * that does not involve editing the database by hand.
+ *
+ * These tests run SERIALLY. They mutate shared server state that every other
+ * spec's role switching depends on; running them in parallel would let one
+ * test deactivate an account another test is signed in as.
+ */
+
+test.describe.configure({ mode: "serial" });
+
+const ADMIN = "Ana Reyes";
+const VET = "Dr. Miguel Santos";
+const FIELD = "Jonas Delacruz";
+
+async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
+  await page
+    .context()
+    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+}
+
+function card(page: Page, name: string) {
+  return page.getByRole("listitem").filter({ hasText: name }).first();
+}
+
+/**
+ * The submit button inside an opened panel.
+ *
+ * Scoped to the form, never `.last()`. Before the panel renders there is only
+ * ONE button with that label — the toggle — so `.last()` resolves to the
+ * toggle and clicks the panel shut instead of submitting. That raced under
+ * full parallel load and produced an intermittent failure.
+ */
+function submitIn(page: Page, name: string, label: string) {
+  return card(page, name).locator("form").getByRole("button", { name: label });
+}
+
+test.describe("access", () => {
+  test("only manage_users reaches the screen", async ({ page }) => {
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/users");
+    await expect(page.getByRole("heading", { name: "You do not have access" })).toBeVisible();
+  });
+
+  test("administrators see effective permissions, not role defaults", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    await expect(card(page, ADMIN)).toContainText("manage_users");
+    // Field Personnel hold nothing by default, and the screen explains why
+    // rather than showing an unexplained blank.
+    await expect(card(page, FIELD)).toContainText("earn exact-location access");
+  });
+});
+
+test.describe("self-lockout guards", () => {
+  test("an administrator cannot demote themselves", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const self = card(page, ADMIN);
+    await self.getByRole("button", { name: "Change role" }).click();
+    await self.getByLabel("Role").selectOption("field_personnel");
+    await self.getByLabel("Reason").fill("Attempting to demote myself for testing.");
+    await submitIn(page, ADMIN, "Change role").click();
+
+    await expect(page.getByText(/cannot demote yourself/)).toBeVisible();
+    // And nothing changed.
+    await expect(self).toContainText("Administrator");
+  });
+
+  test("an administrator cannot deactivate themselves", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const self = card(page, ADMIN);
+    await self.getByRole("button", { name: "Deactivate" }).click();
+    await self.getByLabel("Reason").fill("Attempting to deactivate myself for testing.");
+    await submitIn(page, ADMIN, "Deactivate").click();
+
+    await expect(page.getByText(/cannot deactivate your own account/)).toBeVisible();
+    await expect(self).toContainText("Active");
+  });
+
+  test("an administrator cannot revoke their own manage_users", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const self = card(page, ADMIN);
+    await self.getByRole("button", { name: "Permission exception" }).click();
+    await self.getByLabel("Permission").selectOption("manage_users");
+    await self.getByLabel("Direction").selectOption("false");
+    await self.getByLabel("Reason").fill("Attempting to revoke my own admin rights.");
+    await self.getByRole("button", { name: "Save exception" }).click();
+
+    await expect(page.getByText(/cannot revoke your own user-administration/)).toBeVisible();
+  });
+});
+
+test.describe("reasons are mandatory", () => {
+  test("a role change without a substantive reason is refused", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const target = card(page, FIELD);
+    await target.getByRole("button", { name: "Change role" }).click();
+    await target.getByLabel("Role").selectOption("veterinary_staff");
+    await target.getByLabel("Reason").fill("why");
+    await submitIn(page, FIELD, "Change role").click();
+
+    await expect(page.getByText(/at least 10 characters/)).toBeVisible();
+  });
+});
+
+test.describe("permission exceptions take effect", () => {
+  test("granting export_reports lets veterinary staff export", async ({ page }) => {
+    // Veterinary staff do not hold export_reports by default — asserted in
+    // reports.spec.ts. This proves the exception actually changes behaviour
+    // rather than only appearing on screen.
+    await viewAs(page, "veterinary_staff");
+    expect((await page.request.get("/api/reports/owners")).status()).toBe(403);
+
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const vet = card(page, VET);
+    await vet.getByRole("button", { name: "Permission exception" }).click();
+    await vet.getByLabel("Permission").selectOption("export_reports");
+    await vet.getByLabel("Direction").selectOption("true");
+    await vet.getByLabel("Reason").fill("Covering for the administrator during pilot review.");
+    await vet.getByRole("button", { name: "Save exception" }).click();
+
+    await expect(page.getByText(/now holds export_reports/)).toBeVisible();
+
+    await viewAs(page, "veterinary_staff");
+    expect((await page.request.get("/api/reports/owners")).status()).toBe(200);
+
+    // Remove it again and the role default returns.
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+    await card(page, VET).getByRole("button", { name: "Remove exception" }).click();
+    // The row disappearing IS the confirmation — there is no toast, and the
+    // outcome is what matters rather than a message about it.
+    await expect(card(page, VET).getByTestId("capability-exception")).toHaveCount(0);
+
+    await viewAs(page, "veterinary_staff");
+    expect((await page.request.get("/api/reports/owners")).status()).toBe(403);
+  });
+
+  test("the change is audited with its reason", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const reason = "Temporary cover while the administrator is on leave.";
+    const field = card(page, FIELD);
+    await field.getByRole("button", { name: "Permission exception" }).click();
+    await field.getByLabel("Permission").selectOption("view_aggregate_map");
+    await field.getByLabel("Reason").fill(reason);
+    await field.getByRole("button", { name: "Save exception" }).click();
+    await expect(page.getByText(/now holds view_aggregate_map/)).toBeVisible();
+
+    await page.goto("/audit");
+    const entry = page
+      .getByTestId("audit-entry")
+      .filter({ hasText: "Permission granted" })
+      .filter({ hasText: reason })
+      .first();
+    await expect(entry).toBeVisible();
+
+    // Clean up so later runs start from the role default.
+    await page.goto("/users");
+    await card(page, FIELD).getByRole("button", { name: "Remove exception" }).click();
+    await expect(card(page, FIELD).getByTestId("capability-exception")).toHaveCount(0);
+  });
+});

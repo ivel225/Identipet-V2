@@ -1,8 +1,10 @@
-import { Badge, Card, PageHeader } from "@/components/ui/primitives";
+import { PageHeader } from "@/components/ui/primitives";
 import { PermissionDeniedState } from "@/components/ui/states";
+import { UserAdmin } from "@/components/users/user-admin";
 import { listProfiles } from "@/lib/data/repository";
-import { ROLE_LABELS } from "@identipet/domain";
+import { store } from "@/lib/data/store";
 import { requireCapability } from "@/lib/session/guard";
+import { getViewer } from "@/lib/session/viewer";
 
 export const metadata = { title: "User Management" };
 
@@ -10,31 +12,25 @@ export default async function UsersPage() {
   const { allowed } = await requireCapability("manage_users");
   if (!allowed) return <PermissionDeniedState what="user management" />;
 
+  const viewer = await getViewer();
+  if (!viewer) return null;
+
   const profiles = await listProfiles();
+  const grants = store().capabilityGrants;
 
   return (
     <>
-      <PageHeader title="User management" description="Staff accounts and their roles." />
+      <PageHeader
+        title="User management"
+        description="Roles, activation, and per-person permission exceptions. Every change is audited."
+      />
 
-      <ul className="space-y-2">
-        {profiles.map((profile) => (
-          <li key={profile.id}>
-            <Card>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-medium">{profile.displayName}</span>
-                <Badge tone="primary">{ROLE_LABELS[profile.role]}</Badge>
-                <Badge tone={profile.active ? "success" : "neutral"}>
-                  {profile.active ? "Active" : "Deactivated"}
-                </Badge>
-              </div>
-            </Card>
-          </li>
-        ))}
-      </ul>
+      <UserAdmin profiles={profiles} grants={grants} currentUserId={viewer.profile.id} />
 
-      <p className="text-text-subtle mt-3 text-xs">
-        Role changes, activation and per-person capability exceptions are built in Chunk 20.
-        Accounts are deactivated, never deleted — audit and scan history reference them.
+      <p className="text-text-subtle mt-4 text-xs">
+        Accounts are deactivated, never deleted — audit and scan history reference them. Exceptions
+        are recorded in both directions, so a withheld permission is a record with a reason rather
+        than an unexplained absence.
       </p>
     </>
   );

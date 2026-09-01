@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
-import { PROFILES } from "@/lib/data/fixtures";
+import { store } from "@/lib/data/store";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 import type { Viewer } from "@identipet/domain";
-import type { Profile, UserRole } from "@identipet/domain";
+import type { Capability, Profile, UserRole } from "@identipet/domain";
 
 /**
  * LOCAL DEVELOPMENT SESSION — TEMPORARY.
@@ -37,23 +37,44 @@ export interface SessionViewer extends Viewer {
   isDevSession: boolean;
 }
 
+/**
+ * Effective per-person permission exceptions.
+ *
+ * Expired grants are ignored rather than deleted: the record stays for the
+ * audit trail, but it stops having effect the moment it lapses. A grant that
+ * kept working past its expiry would make the expiry decorative.
+ */
+function grantsFor(profileId: string): Partial<Record<Capability, boolean>> {
+  const now = Date.now();
+  const result: Partial<Record<Capability, boolean>> = {};
+
+  for (const grant of store().capabilityGrants) {
+    if (grant.profileId !== profileId) continue;
+    if (grant.expiresAt && new Date(`${grant.expiresAt}T23:59:59Z`).getTime() < now) continue;
+    result[grant.capability] = grant.granted;
+  }
+
+  return result;
+}
+
 export async function getViewer(): Promise<SessionViewer | null> {
   if (!DEV_SESSION_ENABLED) {
     // Real session lookup lands here in Chunk 10.
     return null;
   }
 
-  const store = await cookies();
-  const raw = store.get(DEV_ROLE_COOKIE)?.value;
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(DEV_ROLE_COOKIE)?.value;
   const role: UserRole = isUserRole(raw) ? raw : "administrator";
 
-  const profile = PROFILES.find((p) => p.role === role) ?? PROFILES[0]!;
+  const profiles = store().profiles;
+  const profile = profiles.find((p) => p.role === role) ?? profiles[0]!;
 
   return {
     profile,
     role: profile.role,
     active: profile.active,
-    grants: {},
+    grants: grantsFor(profile.id),
     isDevSession: true,
   };
 }
@@ -74,18 +95,18 @@ export async function getViewer(): Promise<SessionViewer | null> {
 export async function getExplicitViewer(): Promise<SessionViewer | null> {
   if (!DEV_SESSION_ENABLED) return null;
 
-  const store = await cookies();
-  const raw = store.get(DEV_ROLE_COOKIE)?.value;
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(DEV_ROLE_COOKIE)?.value;
   if (!isUserRole(raw)) return null;
 
-  const profile = PROFILES.find((p) => p.role === raw);
+  const profile = store().profiles.find((p) => p.role === raw);
   if (!profile) return null;
 
   return {
     profile,
     role: profile.role,
     active: profile.active,
-    grants: {},
+    grants: grantsFor(profile.id),
     isDevSession: true,
   };
 }

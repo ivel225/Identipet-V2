@@ -21,7 +21,17 @@ export default defineConfig({
     // Android field-personnel profile. Note: Web NFC cannot be exercised here —
     // Playwright has no NDEFReader implementation. Physical NFC verification is
     // tracked separately as a hardware checklist (see PLAN.md Chunk 15).
-    { name: "android", use: { ...devices["Pixel 7"] } },
+    {
+      name: "android",
+      use: { ...devices["Pixel 7"] },
+      // users.spec mutates global staff state (roles, activation, permission
+      // exceptions) against a single shared server. `serial` mode orders tests
+      // WITHIN a project but not ACROSS them, so running it on both profiles
+      // concurrently races: one project removes the exception another just
+      // granted. It tests server-side guards rather than layout, so one
+      // project is the right amount of coverage.
+      testIgnore: ["**/users.spec.ts"],
+    },
   ],
   webServer: {
     // Next.js docs recommend E2E against a production build; dev mode is not a

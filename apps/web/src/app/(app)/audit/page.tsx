@@ -40,6 +40,11 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "location.captured": "Location captured",
   "location.updated": "Location changed",
   "report.exported": "Report exported",
+  "user.role_changed": "Role changed",
+  "user.activated": "Account activated",
+  "user.deactivated": "Account deactivated",
+  "capability.granted": "Permission granted",
+  "capability.revoked": "Permission revoked",
 };
 
 /** Corrections, revocations and exports are the entries an auditor looks for. */
@@ -49,6 +54,11 @@ const NOTABLE: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "tag.deactivated",
   "location.updated",
   "report.exported",
+  // Anything that changes who can do what is what an auditor looks for first.
+  "user.role_changed",
+  "user.deactivated",
+  "capability.granted",
+  "capability.revoked",
 ]);
 
 function when(iso: string): string {
