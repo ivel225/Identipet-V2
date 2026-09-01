@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 160 unit, 375 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 181 unit (160 web, 21 mobile), 375 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -434,6 +434,23 @@ Consent is recorded at `capturedAt` — when the household actually agreed, in t
 field — not when the queue happened to drain. The coordinates never reach the
 audit trail, because `view_audit_log` is a weaker bar than `view_exact_location`
 and logging the values would route straight round the gate protecting them.
+
+**The mobile app now has tests, for the two things that can lose someone's
+work.** `pnpm --filter @identipet/mobile test` covers the outbox and the
+photograph queue against in-memory doubles for AsyncStorage, the filesystem and
+the picker.
+
+They assert the rules that were previously enforced only by reading: a capture
+is written before any network call; a failure never removes it; a retry carries
+the SAME operation id, which is what makes the server able to recognise a
+replay; a rejection stops rather than looping forever and hiding its reason; and
+a photograph waits for its animal rather than failing. Both "never dropped"
+guarantees were checked by breaking them — three tests fail in each file when
+the discard is reintroduced.
+
+The screens are still uncovered. Nothing in this repository can drive React
+Native, and a shallow render asserting that a button exists would be worse than
+this stated gap.
 
 **Photographs captured in the field are stripped on the DEVICE, not only on
 arrival.** The same `sanitiseImage` the server runs is a pure function in
