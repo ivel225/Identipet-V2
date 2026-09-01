@@ -6,7 +6,7 @@ import { newId, store, updateWithVersion } from "@/lib/data/store";
 import { can } from "@identipet/domain";
 import { fieldErrorsFrom, petInputSchema, type FormState } from "@identipet/domain";
 import { actorFrom, diffFields, record } from "@/lib/audit/record";
-import { getViewer } from "@/lib/session/viewer";
+import { getExplicitViewer } from "@/lib/session/viewer";
 import type { Pet } from "@identipet/domain";
 
 /** See the note in owners.ts — authorization is re-checked inside the action. */
@@ -25,7 +25,19 @@ function readPetForm(formData: FormData) {
 }
 
 export async function createPet(_prevState: FormState, formData: FormData): Promise<FormState> {
-  const viewer = await getViewer();
+  /*
+    getExplicitViewer, not getViewer.
+
+    A Server Action is a POST endpoint. getViewer() falls back to administrator
+    when no cookie is set — harmless while rendering a page for someone who has
+    just arrived, and not harmless on something that mutates. Two API routes
+    were found serving the whole register to anonymous callers for exactly this
+    reason; actions are the same shape with writes attached.
+
+    A real browser always has the cookie by the time it can submit anything:
+    proxy.ts mints it on the navigation that delivered the form.
+  */
+  const viewer = await getExplicitViewer();
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
   }
@@ -104,7 +116,7 @@ export async function updatePet(
   _prevState: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  const viewer = await getViewer();
+  const viewer = await getExplicitViewer();
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
   }

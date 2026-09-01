@@ -12,7 +12,7 @@ import {
   type OwnerInput,
 } from "@identipet/domain";
 import { actorFrom, diffFields, record } from "@/lib/audit/record";
-import { getViewer } from "@/lib/session/viewer";
+import { getExplicitViewer } from "@/lib/session/viewer";
 import type { Owner } from "@identipet/domain";
 
 /**
@@ -46,7 +46,19 @@ function composeNames(input: OwnerInput) {
 }
 
 export async function createOwner(_prevState: FormState, formData: FormData): Promise<FormState> {
-  const viewer = await getViewer();
+  /*
+    getExplicitViewer, not getViewer.
+
+    A Server Action is a POST endpoint. getViewer() falls back to administrator
+    when no cookie is set — harmless while rendering a page for someone who has
+    just arrived, and not harmless on something that mutates. Two API routes
+    were found serving the whole register to anonymous callers for exactly this
+    reason; actions are the same shape with writes attached.
+
+    A real browser always has the cookie by the time it can submit anything:
+    proxy.ts mints it on the navigation that delivered the form.
+  */
+  const viewer = await getExplicitViewer();
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
   }
@@ -120,7 +132,7 @@ export async function updateOwner(
   _prevState: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  const viewer = await getViewer();
+  const viewer = await getExplicitViewer();
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
   }

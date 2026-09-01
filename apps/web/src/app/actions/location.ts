@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { store } from "@/lib/data/store";
 import { canViewExactLocation } from "@/lib/location/access";
 import { actorFrom, record } from "@/lib/audit/record";
-import { getViewer } from "@/lib/session/viewer";
+import { getExplicitViewer } from "@/lib/session/viewer";
 import { can, fieldErrorsFrom, householdLocationSchema, type FormState } from "@identipet/domain";
 
 /**
@@ -43,7 +43,19 @@ export async function captureHouseholdLocation(
   _prevState: FormState,
   formData: FormData,
 ): Promise<FormState> {
-  const viewer = await getViewer();
+  /*
+    getExplicitViewer, not getViewer.
+
+    A Server Action is a POST endpoint. getViewer() falls back to administrator
+    when no cookie is set — harmless while rendering a page for someone who has
+    just arrived, and not harmless on something that mutates. Two API routes
+    were found serving the whole register to anonymous callers for exactly this
+    reason; actions are the same shape with writes attached.
+
+    A real browser always has the cookie by the time it can submit anything:
+    proxy.ts mints it on the navigation that delivered the form.
+  */
+  const viewer = await getExplicitViewer();
 
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };

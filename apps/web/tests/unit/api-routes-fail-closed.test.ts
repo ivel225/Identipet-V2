@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -27,19 +27,41 @@ import { describe, expect, it } from "vitest";
  */
 
 const API_DIR = join(import.meta.dirname, "../../src/app/api");
+const ACTION_DIR = join(import.meta.dirname, "../../src/app/actions");
 
-function routeFiles(dir: string, out: string[] = []): string[] {
+/**
+ * The role switcher itself. It has no caller to resolve — deciding who you are
+ * is what it does — so it is the one file exempt from both rules below.
+ */
+const EXEMPT = new Set(["dev-session.ts"]);
+
+function filesNamed(dir: string, match: (name: string) => boolean, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
-    if (statSync(full).isDirectory()) routeFiles(full, out);
-    else if (entry === "route.ts") out.push(full);
+    if (statSync(full).isDirectory()) filesNamed(full, match, out);
+    else if (match(entry) && !EXEMPT.has(entry)) out.push(full);
   }
   return out;
 }
 
-const routes = routeFiles(API_DIR).map((path) => ({
+/**
+ * Server Actions are POST endpoints too, and they mutate.
+ *
+ * The same fallback that served the register to anonymous callers would let one
+ * write records. A real browser always has the cookie by the time it can submit
+ * anything, because proxy.ts mints it on the navigation that delivered the
+ * form — so requiring an explicit session costs a real user nothing.
+ */
+const entryPoints = [
+  ...filesNamed(API_DIR, (name) => name === "route.ts"),
+  ...filesNamed(ACTION_DIR, (name) => name.endsWith(".ts")),
+];
+
+const routes = entryPoints.map((path) => ({
   path,
-  name: path.slice(path.indexOf("api")).replace(/\\/g, "/"),
+  // Node's own separator, so this reads the same on either platform without a
+  // hand-escaped character class.
+  name: path.split(sep).slice(-3).join("/"),
   // Comments discuss getViewer by name on purpose, explaining why it is wrong.
   // Only real calls count.
   source: readFileSync(path, "utf8")
@@ -51,11 +73,13 @@ const routes = routeFiles(API_DIR).map((path) => ({
 describe("the route inventory is real", () => {
   it("finds routes, rather than passing over an empty list", () => {
     // Without this, a wrong path would make every assertion below vacuous.
-    expect(routes.length).toBeGreaterThan(3);
+    expect(routes.length).toBeGreaterThan(10);
+    expect(routes.some((r) => r.name.includes("api/"))).toBe(true);
+    expect(routes.some((r) => r.name.includes("actions/"))).toBe(true);
   });
 });
 
-describe("no API route can be reached without a credential", () => {
+describe("no route or action can be reached without a credential", () => {
   it.each(routes.map((r) => [r.name, r] as const))("%s", (_name, route) => {
     expect(
       route.source,

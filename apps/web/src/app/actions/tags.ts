@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { newId, store } from "@/lib/data/store";
 import { hashTagToken } from "@/lib/tags/token";
 import { actorFrom, record as recordAudit } from "@/lib/audit/record";
-import { getViewer } from "@/lib/session/viewer";
+import { getExplicitViewer } from "@/lib/session/viewer";
 import { can, generateTagToken, formatTagPayload } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
@@ -37,7 +37,19 @@ export interface TagActionResult {
 }
 
 async function guard(): Promise<TagActionResult | null> {
-  const viewer = await getViewer();
+  /*
+    getExplicitViewer, not getViewer.
+
+    A Server Action is a POST endpoint. getViewer() falls back to administrator
+    when no cookie is set — harmless while rendering a page for someone who has
+    just arrived, and not harmless on something that mutates. Two API routes
+    were found serving the whole register to anonymous callers for exactly this
+    reason; actions are the same shape with writes attached.
+
+    A real browser always has the cookie by the time it can submit anything:
+    proxy.ts mints it on the navigation that delivered the form.
+  */
+  const viewer = await getExplicitViewer();
 
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
@@ -91,7 +103,7 @@ export async function issueTag(petId: string): Promise<TagActionResult> {
 
   // NOTE: the token itself is never logged — only that a tag was issued.
   recordAudit({
-    actor: actorFrom(await getViewer()),
+    actor: actorFrom(await getExplicitViewer()),
     action: "tag.issued",
     entityTable: "nfc_tags",
     entityId: tag.id,
@@ -137,7 +149,7 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
   tag.verifiedAt = new Date().toISOString();
 
   recordAudit({
-    actor: actorFrom(await getViewer()),
+    actor: actorFrom(await getExplicitViewer()),
     action: "tag.verified",
     entityTable: "nfc_tags",
     entityId: tag.id,
@@ -193,7 +205,7 @@ export async function replaceTag(tagId: string, reason: string): Promise<TagActi
   store().tags.push(replacement);
 
   recordAudit({
-    actor: actorFrom(await getViewer()),
+    actor: actorFrom(await getExplicitViewer()),
     action: "tag.replaced",
     entityTable: "nfc_tags",
     entityId: old.id,
@@ -237,7 +249,7 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
   tag.revokedReason = trimmed;
 
   recordAudit({
-    actor: actorFrom(await getViewer()),
+    actor: actorFrom(await getExplicitViewer()),
     action: "tag.deactivated",
     entityTable: "nfc_tags",
     entityId: tag.id,
