@@ -6,6 +6,7 @@ import {
   MapLibreMap,
   NavigationControl,
   Popup,
+  setWorkerUrl,
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
@@ -38,6 +39,24 @@ const ZOOM = Number(process.env.NEXT_PUBLIC_PILOT_DEFAULT_ZOOM ?? 13);
 
 const SOURCE = "households";
 
+/**
+ * Serve MapLibre's worker ourselves.
+ *
+ * MapLibre 6 starts its worker from `new Worker(new URL('./maplibre-gl-worker.mjs',
+ * import.meta.url))`. Turbopack does not emit that as an asset, so the request
+ * falls through to the Next.js router, returns the HTML 404 page, and the
+ * browser rejects it on MIME type.
+ *
+ * The failure is completely silent from the app's point of view: MapLibre emits
+ * no `error` event, `load` and `idle` never fire, and the map renders a blank
+ * canvas that only populates if the user happens to pan. Worth the comment —
+ * it is not guessable from the symptom.
+ *
+ * scripts/copy-maplibre-worker.mjs places the worker and its shared chunk in
+ * public/maplibre/ during predev and prebuild.
+ */
+setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
+
 export interface MapFilters {
   barangayId: string;
   species: string;
@@ -65,27 +84,37 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
   // rendering, where a render can be discarded and replayed.
   const filtersRef = useRef(filters);
 
-  const refresh = useCallback(async () => {
-    const m = map.current;
+  /**
+   * Fetches the households in view.
+   *
+   * Takes the map explicitly so an event handler can pass the instance that
+   * fired it, rather than depending on the ref being populated.
+   *
+   * State is set FIRST and everything else sits inside the try: callers invoke
+   * this as `void refresh(m)`, so a throw before the fetch would otherwise
+   * leave the component in `idle` for ever with nothing in the console.
+   */
+  const refresh = useCallback(async (target?: MapLibreMap) => {
+    const m = target ?? map.current;
     if (!m) return;
-
-    const b = m.getBounds();
-    const query = new URLSearchParams({
-      west: String(b.getWest()),
-      south: String(b.getSouth()),
-      east: String(b.getEast()),
-      north: String(b.getNorth()),
-    });
-
-    const f = filtersRef.current;
-    if (f.barangayId) query.set("barangayId", f.barangayId);
-    if (f.species) query.set("species", f.species);
-    if (f.status) query.set("status", f.status);
-    if (f.vaccination) query.set("vaccination", f.vaccination);
 
     setLoad({ kind: "loading" });
 
     try {
+      const b = m.getBounds();
+      const query = new URLSearchParams({
+        west: String(b.getWest()),
+        south: String(b.getSouth()),
+        east: String(b.getEast()),
+        north: String(b.getNorth()),
+      });
+
+      const f = filtersRef.current;
+      if (f.barangayId) query.set("barangayId", f.barangayId);
+      if (f.species) query.set("species", f.species);
+      if (f.status) query.set("status", f.status);
+      if (f.vaccination) query.set("vaccination", f.vaccination);
+
       const response = await fetch(`/api/map/households?${query}`);
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { message?: string } | null;
@@ -234,10 +263,10 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
         });
       }
 
-      void refresh();
+      void refresh(m);
     });
 
-    m.on("moveend", () => void refresh());
+    m.on("moveend", () => void refresh(m));
 
     return () => {
       m.remove();
