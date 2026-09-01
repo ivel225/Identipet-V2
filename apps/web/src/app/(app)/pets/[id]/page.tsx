@@ -10,9 +10,16 @@ import {
   VaccinationBadge,
 } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/states";
-import { getOwner, getPet, listTagsForPet, listVaccinationsForPet } from "@/lib/data/repository";
+import {
+  getOwner,
+  getPet,
+  listTagsForPet,
+  listVaccinationHistoryForPet,
+  listVaccinationsForPet,
+} from "@/lib/data/repository";
 import { can } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { VaccinationSection } from "@/components/vaccinations/vaccination-section";
 import { getViewer } from "@/lib/session/viewer";
 
 const SPECIES_LABEL = { dog: "Dog", cat: "Cat", other: "Other" } as const;
@@ -25,10 +32,11 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
   if (!pet) notFound();
   if (!viewer) return null;
 
-  const [owner, tags, vaccinations] = await Promise.all([
+  const [owner, tags, vaccinations, vaccinationHistory] = await Promise.all([
     getOwner(pet.ownerId),
     listTagsForPet(pet.id),
     listVaccinationsForPet(pet.id),
+    listVaccinationHistoryForPet(pet.id),
   ]);
 
   const standing = vaccinationStanding(vaccinations);
@@ -118,61 +126,12 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
         </section>
       </div>
 
-      <section aria-labelledby="vaccinations" className="mt-6">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 id="vaccinations" className="text-sm font-semibold">
-            Vaccination history
-          </h2>
-          {!mayManageVaccinations ? (
-            <span className="text-text-subtle text-xs">View only</span>
-          ) : null}
-        </div>
-
-        {vaccinations.length === 0 ? (
-          <EmptyState
-            title="No vaccination records"
-            description="Nothing has been recorded for this animal yet."
-          />
-        ) : (
-          <Card className="overflow-x-auto p-0">
-            <table className="w-full min-w-[40rem] text-sm">
-              <caption className="sr-only">
-                Vaccination records for {pet.name}, most recent first
-              </caption>
-              <thead>
-                <tr className="border-border-base text-text-subtle border-b text-left text-xs uppercase">
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    Vaccine
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    Administered
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    Next due
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    Batch / lot
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
-                    By
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-border-base divide-y">
-                {vaccinations.map((v) => (
-                  <tr key={v.id}>
-                    <td className="px-4 py-2 font-medium">{v.vaccineName}</td>
-                    <td className="px-4 py-2 tabular-nums">{v.dateAdministered}</td>
-                    <td className="px-4 py-2 tabular-nums">{v.nextDueDate ?? "—"}</td>
-                    <td className="px-4 py-2">{v.batchLot ?? "—"}</td>
-                    <td className="px-4 py-2">{v.administeredBy ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Card>
-        )}
-      </section>
+      <VaccinationSection
+        petId={pet.id}
+        petName={pet.name}
+        records={vaccinationHistory}
+        canManage={mayManageVaccinations}
+      />
 
       {owner ? (
         <p className="mt-6 text-sm">

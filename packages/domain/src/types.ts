@@ -119,9 +119,16 @@ export interface VaccinationRecord {
   administeredBy: string | null;
   facility: string | null;
   notes: string | null;
+  /** Set on the replacement record, pointing back at what it supersedes. */
   correctedFromId: string | null;
   correctionReason: string | null;
   archivedAt: string | null;
+  /**
+   * Why this record was superseded. Mirrors vaccination_records.archive_reason,
+   * which the database CHECK requires whenever archived_at is set — an archived
+   * clinical record with no stated reason is exactly what an audit cannot accept.
+   */
+  archiveReason: string | null;
 }
 
 export interface ScanEvent {

@@ -1,0 +1,194 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { newId, store } from "@/lib/data/store";
+import { getViewer } from "@/lib/session/viewer";
+import {
+  can,
+  fieldErrorsFrom,
+  vaccinationCorrectionSchema,
+  vaccinationInputSchema,
+  type FormState,
+} from "@identipet/domain";
+import type { VaccinationRecord } from "@identipet/domain";
+
+/**
+ * Vaccination records.
+ *
+ * The governing rule, from the project's data policy: soft archive and audited
+ * corrections, never hard deletion and never a silent overwrite.
+ *
+ * So a correction does NOT edit the original row. It archives the original
+ * with a stated reason and writes a NEW record carrying correctedFromId back
+ * to it. The history stays legible: you can see what was recorded, what it was
+ * changed to, and why. Overwriting would destroy exactly the evidence an audit
+ * needs — and for a rabies vaccination that is not a paperwork problem.
+ *
+ * Authorization is re-checked inside every action. A Server Action is a
+ * callable endpoint; rendering the form only for clinical staff is not a
+ * control.
+ */
+
+function readForm(formData: FormData) {
+  return {
+    petId: String(formData.get("petId") ?? ""),
+    vaccineName: String(formData.get("vaccineName") ?? ""),
+    dateAdministered: String(formData.get("dateAdministered") ?? ""),
+    nextDueDate: String(formData.get("nextDueDate") ?? ""),
+    dose: String(formData.get("dose") ?? ""),
+    manufacturer: String(formData.get("manufacturer") ?? ""),
+    batchLot: String(formData.get("batchLot") ?? ""),
+    administeredBy: String(formData.get("administeredBy") ?? ""),
+    facility: String(formData.get("facility") ?? ""),
+    notes: String(formData.get("notes") ?? ""),
+  };
+}
+
+async function guard(): Promise<{ ok: true } | { ok: false; state: FormState }> {
+  const viewer = await getViewer();
+
+  if (!viewer || !viewer.active) {
+    return {
+      ok: false,
+      state: { status: "error", message: "Your session is not active. Sign in again." },
+    };
+  }
+
+  if (!can(viewer, "manage_vaccinations")) {
+    return {
+      ok: false,
+      state: {
+        status: "error",
+        message: "You do not have permission to change vaccination records.",
+      },
+    };
+  }
+
+  return { ok: true };
+}
+
+export async function createVaccination(
+  _prevState: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const allowed = await guard();
+  if (!allowed.ok) return allowed.state;
+
+  const parsed = vaccinationInputSchema.safeParse(readForm(formData));
+  if (!parsed.success) {
+    return {
+      status: "error",
+      message: "Check the highlighted fields.",
+      fieldErrors: fieldErrorsFrom(parsed.error),
+    };
+  }
+
+  const input = parsed.data;
+
+  const pet = store().pets.find((p) => p.id === input.petId && !p.archivedAt);
+  if (!pet) {
+    return { status: "error", message: "That pet record could not be found." };
+  }
+
+  const record: VaccinationRecord = {
+    id: newId(),
+    petId: input.petId,
+    vaccineName: input.vaccineName,
+    // Non-null is guaranteed by the schema's refine; the cast documents that.
+    dateAdministered: input.dateAdministered as string,
+    nextDueDate: input.nextDueDate,
+    dose: input.dose,
+    manufacturer: input.manufacturer,
+    batchLot: input.batchLot,
+    administeredBy: input.administeredBy,
+    facility: input.facility,
+    notes: input.notes,
+    correctedFromId: null,
+    correctionReason: null,
+    archivedAt: null,
+    archiveReason: null,
+  };
+
+  store().vaccinations.push(record);
+
+  revalidatePath(`/pets/${input.petId}`);
+  revalidatePath("/pets");
+
+  return { status: "success", message: `${input.vaccineName} recorded.` };
+}
+
+/**
+ * Corrects an existing record.
+ *
+ * Archives the original and writes a replacement linked back to it. Both rows
+ * survive; nothing is edited in place.
+ */
+export async function correctVaccination(
+  originalId: string,
+  _prevState: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const allowed = await guard();
+  if (!allowed.ok) return allowed.state;
+
+  const reasonParsed = vaccinationCorrectionSchema.safeParse({
+    reason: String(formData.get("reason") ?? ""),
+  });
+
+  const parsed = vaccinationInputSchema.safeParse(readForm(formData));
+
+  if (!reasonParsed.success || !parsed.success) {
+    return {
+      status: "error",
+      message: "Check the highlighted fields.",
+      fieldErrors: {
+        ...(parsed.success ? {} : fieldErrorsFrom(parsed.error)),
+        ...(reasonParsed.success ? {} : fieldErrorsFrom(reasonParsed.error)),
+      },
+    };
+  }
+
+  const records = store().vaccinations;
+  const original = records.find((v) => v.id === originalId);
+
+  if (!original) {
+    return { status: "error", message: "That vaccination record no longer exists." };
+  }
+
+  if (original.archivedAt) {
+    // Correcting a record that was already superseded would fork the history
+    // into two competing chains. Point the user at the current one instead.
+    return {
+      status: "error",
+      message: "This record has already been corrected. Correct the current record instead.",
+    };
+  }
+
+  const input = parsed.data;
+  const now = new Date().toISOString();
+
+  original.archivedAt = now;
+  original.archiveReason = reasonParsed.data.reason;
+
+  records.push({
+    id: newId(),
+    petId: original.petId,
+    vaccineName: input.vaccineName,
+    dateAdministered: input.dateAdministered as string,
+    nextDueDate: input.nextDueDate,
+    dose: input.dose,
+    manufacturer: input.manufacturer,
+    batchLot: input.batchLot,
+    administeredBy: input.administeredBy,
+    facility: input.facility,
+    notes: input.notes,
+    correctedFromId: original.id,
+    correctionReason: reasonParsed.data.reason,
+    archivedAt: null,
+    archiveReason: null,
+  });
+
+  revalidatePath(`/pets/${original.petId}`);
+
+  return { status: "success", message: "Correction recorded. The original is retained." };
+}

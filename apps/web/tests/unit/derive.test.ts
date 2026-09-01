@@ -59,6 +59,7 @@ function record(overrides: Partial<VaccinationRecord>): VaccinationRecord {
     correctedFromId: null,
     correctionReason: null,
     archivedAt: null,
+    archiveReason: null,
     ...overrides,
   };
 }

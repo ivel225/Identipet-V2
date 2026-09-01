@@ -99,6 +99,22 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Scroll padding for the persistent chrome.
+   The app header is sticky at the top and, below lg, the navigation bar is
+   fixed to the bottom. Without this, anything scrolled into view - by browser
+   focus handling, an in-page anchor, or a form jumping to its first error -
+   can be parked underneath them and become untappable. */
+html {
+  scroll-padding-top: 4.5rem;
+  scroll-padding-bottom: 6rem;
+}
+
+@media (min-width: 1024px) {
+  html {
+    scroll-padding-bottom: 1rem;
+  }
+}
+
 body {
   background: var(--surface);
   color: var(--text);

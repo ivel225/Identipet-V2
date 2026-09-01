@@ -1,4 +1,4 @@
-import { BARANGAYS, PROFILES, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
+import { BARANGAYS, PROFILES, SCAN_EVENTS, TAGS } from "./fixtures";
 import { store } from "./store";
 import type {
   Barangay,
@@ -163,9 +163,23 @@ export async function getActiveTagForPet(petId: string): Promise<NfcTag | null> 
 }
 
 export async function listVaccinationsForPet(petId: string): Promise<VaccinationRecord[]> {
-  return VACCINATIONS.filter((v) => v.petId === petId && !v.archivedAt).sort((a, b) =>
-    b.dateAdministered.localeCompare(a.dateAdministered),
-  );
+  return store()
+    .vaccinations.filter((v) => v.petId === petId && !v.archivedAt)
+    .sort((a, b) => b.dateAdministered.localeCompare(a.dateAdministered));
+}
+
+/**
+ * Every vaccination row for a pet, INCLUDING archived ones.
+ *
+ * listVaccinationsForPet returns only the live records, which is what the
+ * clinical summary and vaccination-standing calculation should use. This one
+ * is for the history view, where a corrected record must remain visible
+ * alongside its replacement — hiding it would defeat the point of keeping it.
+ */
+export async function listVaccinationHistoryForPet(petId: string): Promise<VaccinationRecord[]> {
+  return store()
+    .vaccinations.filter((v) => v.petId === petId)
+    .sort((a, b) => b.dateAdministered.localeCompare(a.dateAdministered));
 }
 
 export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {

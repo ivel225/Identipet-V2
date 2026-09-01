@@ -218,6 +218,7 @@ export const VACCINATIONS: VaccinationRecord[] = [
     correctedFromId: null,
     correctionReason: null,
     archivedAt: null,
+    archiveReason: null,
   },
   {
     id: "f0000000-0000-4000-8000-000000000002",
@@ -234,6 +235,7 @@ export const VACCINATIONS: VaccinationRecord[] = [
     correctedFromId: null,
     correctionReason: null,
     archivedAt: null,
+    archiveReason: null,
   },
   {
     id: "f0000000-0000-4000-8000-000000000003",
@@ -250,6 +252,7 @@ export const VACCINATIONS: VaccinationRecord[] = [
     correctedFromId: null,
     correctionReason: null,
     archivedAt: null,
+    archiveReason: null,
   },
   {
     id: "f0000000-0000-4000-8000-000000000004",
@@ -266,6 +269,7 @@ export const VACCINATIONS: VaccinationRecord[] = [
     correctedFromId: null,
     correctionReason: null,
     archivedAt: null,
+    archiveReason: null,
   },
 ];
 

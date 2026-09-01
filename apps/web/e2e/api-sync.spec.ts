@@ -13,9 +13,17 @@ const PATH = "/api/sync";
 const ROLE_HEADER = "x-identipet-dev-role";
 const FIELD = { [ROLE_HEADER]: "field_personnel" };
 
-/** Distinct per test so parallel specs cannot see each other's records. */
+/**
+ * A label unique to this test AND this run.
+ *
+ * testId alone is stable across runs, and the dev server's store is in-memory
+ * and reused between runs (reuseExistingServer), so records from a previous
+ * run survive and make a name match two rows. The random suffix keeps each
+ * run's data distinct.
+ */
 function unique(testInfo: { testId: string }, prefix = "Sync") {
-  return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-10)}`;
+  const run = Math.random().toString(36).slice(2, 8);
+  return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}${run}`;
 }
 
 function ownerOperation(clientOperationId: string, lastName: string) {

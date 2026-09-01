@@ -43,7 +43,12 @@ export function resetSyncLedger(): void {
   (globalThis as GlobalWithLedger)[LEDGER_KEY] = new Map();
 }
 
-export function applyOperation(operation: SyncOperation, viewer: ScanViewer): SyncOperationOutcome {
+export function applyOperation(
+  operation: SyncOperation,
+  // Retained in the signature: actor attribution lands here when the database
+  // is attached and created_by has somewhere to go. Unused until then.
+  _viewer: ScanViewer,
+): SyncOperationOutcome {
   const { clientOperationId } = operation;
 
   // ---- The idempotency check. Everything depends on this happening first. ----

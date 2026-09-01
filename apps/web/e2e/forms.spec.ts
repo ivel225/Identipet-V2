@@ -14,7 +14,10 @@ async function viewAs(page: Page, role: Role) {
  * cannot collide or make each other's search assertions flaky.
  */
 function unique(prefix: string, testInfo: { testId: string }) {
-  return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-8)}`;
+  // Run-unique, not just test-unique: the dev server's in-memory store is
+  // reused between runs, so a stable name would collide with a previous run.
+  const run = Math.random().toString(36).slice(2, 8);
+  return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}${run}`;
 }
 
 test.describe("owner registration", () => {

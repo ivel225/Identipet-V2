@@ -96,6 +96,83 @@ export const petInputSchema = z.object({
 export type PetInput = z.infer<typeof petInputSchema>;
 
 /**
+ * A calendar date that is either blank or real. Optionally bounded to the past.
+ *
+ * Written by hand rather than with z.coerce.date() because "2026-02-31" is
+ * silently rolled over to 2026-03-03 by the Date constructor, and a
+ * vaccination filed against a date the clinic never worked is worse than a
+ * rejected form.
+ */
+const calendarDate = (opts: { allowFuture: boolean; label: string }) =>
+  z
+    .string()
+    .trim()
+    .transform((v) => (v.length === 0 ? null : v))
+    .nullable()
+    .refine(
+      (v) => {
+        if (v === null) return true;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+        const parsed = new Date(`${v}T00:00:00Z`);
+        if (Number.isNaN(parsed.getTime())) return false;
+        // Catches 2026-02-31, which Date rolls over rather than rejecting.
+        if (parsed.toISOString().slice(0, 10) !== v) return false;
+        if (!opts.allowFuture && parsed.getTime() > Date.now()) return false;
+        return true;
+      },
+      {
+        message: opts.allowFuture
+          ? `${opts.label} must be a real date`
+          : `${opts.label} must be a real date that is not in the future`,
+      },
+    );
+
+export const vaccinationInputSchema = z
+  .object({
+    petId: z.uuid("Select the pet this record belongs to"),
+    vaccineName: requiredText("Vaccine", 120),
+    // Administration cannot be in the future: you are recording something that
+    // already happened.
+    dateAdministered: calendarDate({ allowFuture: false, label: "Date administered" }).refine(
+      (v) => v !== null,
+      { message: "Date administered is required" },
+    ),
+    // The next dose is, by definition, in the future.
+    nextDueDate: calendarDate({ allowFuture: true, label: "Next due date" }),
+    dose: optionalText(40),
+    manufacturer: optionalText(120),
+    batchLot: optionalText(80),
+    administeredBy: optionalText(120),
+    facility: optionalText(160),
+    notes: optionalText(2000),
+  })
+  .refine(
+    (v) =>
+      v.nextDueDate === null || v.dateAdministered === null || v.nextDueDate >= v.dateAdministered,
+    {
+      message: "The next dose cannot be due before the dose was given",
+      path: ["nextDueDate"],
+    },
+  );
+
+export type VaccinationInput = z.infer<typeof vaccinationInputSchema>;
+
+/**
+ * A correction to an existing vaccination record.
+ *
+ * Corrections are never silent edits. The reason is mandatory and minimum
+ * length, because "why was this clinical record changed" is the question an
+ * audit actually asks, and a blank or one-character reason answers nothing.
+ */
+export const vaccinationCorrectionSchema = z.object({
+  reason: requiredText("Correction reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain the correction in at least 10 characters",
+  }),
+});
+
+export type VaccinationCorrection = z.infer<typeof vaccinationCorrectionSchema>;
+
+/**
  * Shape returned by every Server Action to its form.
  *
  * `fieldErrors` is keyed by field name so the form can place each message
