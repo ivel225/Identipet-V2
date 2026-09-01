@@ -460,6 +460,33 @@ Personnel to Jonas). Grant and revoke against her.
 problem does not work — `test.describe.configure({ mode: "serial" })` orders tests within a file,
 not across files or projects.
 
+### The other way a test stops meaning anything
+
+Mutation testing proves a guard is covered. It says nothing about an assertion
+that was never pointed at anything real in the first place.
+
+`expect(body).not.toContain("Mabini Street")` reads as a privacy guarantee. It
+stopped being one the moment the fixtures stopped saying "Mabini Street" — the
+assertion still passed, forever, while proving that a string absent from the
+whole codebase was absent from one response. Nothing failed. Nothing could have.
+
+`pnpm check:assertions` looks for that shape across every spec. For each
+`not.toContain("literal")` it asks whether the literal appears anywhere other
+than the assertion itself — in application source, or elsewhere in the same spec
+(which covers a value the test creates at runtime). An attribute assertion is
+grounded on both halves separately, since `data-registration-status="verified"`
+is assembled at render time and never written out whole.
+
+It reports what it could **not** check — regexes and interpolated strings —
+rather than skipping them quietly, because a clean run that silently ignored a
+third of the assertions would mean less than it appears to.
+
+Four literals are allowlisted as legitimately absent, each with a reason. Three
+are secret names that must never reach browser-delivered JavaScript, and one is
+the `text/html` content type that would mean the MapLibre worker is a silent 404.
+Those are regression guards against a value the system must never produce, which
+is the opposite case and a real one.
+
 Re-run the sweep after touching any of these paths:
 
 ```powershell

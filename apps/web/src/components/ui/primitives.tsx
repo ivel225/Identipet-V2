@@ -55,9 +55,14 @@ const TONE_CLASSES: Record<Tone, string> = {
   primary: "bg-primary-soft text-primary border-primary/30",
 };
 
-export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
+export function Badge({
+  tone = "neutral",
+  children,
+  ...rest
+}: { tone?: Tone; children: ReactNode } & HTMLAttributes<HTMLSpanElement>) {
   return (
     <span
+      {...rest}
       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLASSES[tone]}`}
     >
       {children}
@@ -79,8 +84,21 @@ const REGISTRATION_LABEL: Record<RegistrationStatus, string> = {
   rejected: "Rejected",
 };
 
+/**
+ * The registration status badge.
+ *
+ * `data-registration-status` carries the raw status alongside the label so a
+ * test can assert on the value rather than on the rendered markup. A test that
+ * matched `">Verified<"` in raw HTML was checking the badge's exact tag shape,
+ * and would have gone quietly green the first time the element gained an
+ * attribute — which is exactly how a guarantee stops being one.
+ */
 export function RegistrationBadge({ status }: { status: RegistrationStatus }) {
-  return <Badge tone={REGISTRATION_TONE[status]}>{REGISTRATION_LABEL[status]}</Badge>;
+  return (
+    <Badge tone={REGISTRATION_TONE[status]} data-registration-status={status}>
+      {REGISTRATION_LABEL[status]}
+    </Badge>
+  );
 }
 
 const STANDING_TONE: Record<VaccinationStanding, Tone> = {

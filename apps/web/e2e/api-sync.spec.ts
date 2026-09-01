@@ -102,10 +102,16 @@ test.describe("POST /api/sync", () => {
     const { outcomes } = await created.json();
 
     // A phone submission must not be able to skip human review.
+    //
+    // Asserted on the badge's own status attribute, not on raw markup. The
+    // previous version matched the literal ">Verified<", which was really a
+    // check of the element's tag shape — it would have gone quietly green the
+    // first time the badge gained an attribute, while still claiming to prove
+    // that field captures cannot arrive pre-verified.
     const page = await request.get(`/owners/${outcomes[0].entityId}`);
     const html = await page.text();
-    expect(html).toContain("Draft");
-    expect(html).not.toContain(">Verified<");
+    expect(html).toContain('data-registration-status="draft"');
+    expect(html).not.toContain('data-registration-status="verified"');
   });
 
   test("REPLAYING the same operation id creates nothing and returns the same record", async ({
