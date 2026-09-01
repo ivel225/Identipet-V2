@@ -7,6 +7,7 @@ import {
   VaccinationBadge,
 } from "@/components/ui/primitives";
 import { EmptyState, NoResultsState } from "@/components/ui/states";
+import { ChevronRightMark } from "@/components/ui/icons";
 import { getOwner, listPets, listVaccinationsForPet } from "@/lib/data/repository";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
 import type { PetSpecies } from "@identipet/domain";
@@ -99,27 +100,43 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
             {rows.length} {rows.length === 1 ? "pet" : "pets"}
           </p>
 
-          <ul className="space-y-2">
-            {rows.map(({ pet, owner, standing }) => (
-              <li key={pet.id}>
-                <Link href={`/pets/${pet.id}`} className="block rounded-xl">
-                  <Card className="hover:border-border-strong transition-colors">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-medium">{pet.name}</span>
-                      <RegistrationBadge status={pet.registrationStatus} />
-                      <VaccinationBadge standing={standing} />
+          {/* One list, rules between records — see the note in owners/page.tsx. */}
+          <Card className="!p-0" elevation="resting">
+            <ul className="divide-border-base divide-y">
+              {rows.map(({ pet, owner, standing }) => (
+                <li key={pet.id}>
+                  <Link
+                    href={`/pets/${pet.id}`}
+                    className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="group-hover:text-primary font-medium transition-colors">
+                          {pet.name}
+                        </span>
+                        <RegistrationBadge status={pet.registrationStatus} />
+                        <VaccinationBadge standing={standing} />
+                      </div>
+                      <p className="text-text-muted mt-1 truncate text-sm">
+                        {[pet.breed, pet.color, formatAge(pet.birthDate)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                      {owner ? (
+                        <p className="text-text-subtle mt-0.5 truncate text-xs">
+                          Owner: {owner.fullName}
+                        </p>
+                      ) : null}
                     </div>
-                    <p className="text-text-muted mt-1 text-sm">
-                      {[pet.breed, pet.color, formatAge(pet.birthDate)].filter(Boolean).join(" · ")}
-                    </p>
-                    {owner ? (
-                      <p className="text-text-subtle mt-0.5 text-xs">Owner: {owner.fullName}</p>
-                    ) : null}
-                  </Card>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                    <ChevronRightMark
+                      size={16}
+                      className="text-text-subtle group-hover:text-primary shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
         </>
       )}
     </>

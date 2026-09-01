@@ -16,10 +16,12 @@
     "format:check": "prettier --check .",
     "check:sql": "node supabase/check-migrations.mjs --self-test && node supabase/check-migrations.mjs",
     "check:assertions": "node apps/web/scripts/check-negative-assertions.mjs --self-test && node apps/web/scripts/check-negative-assertions.mjs",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:assertions && pnpm test && pnpm build"
+    "check:contrast": "node apps/web/scripts/check-contrast.mjs --self-test && node apps/web/scripts/check-contrast.mjs",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build"
   },
   "devDependencies": {
     "prettier": "^3.9.6",
-    "prettier-plugin-tailwindcss": "^0.8.1"
+    "prettier-plugin-tailwindcss": "^0.8.1",
+    "vitest": "^4.1.11"
   }
 }

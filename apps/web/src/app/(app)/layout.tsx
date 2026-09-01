@@ -4,6 +4,7 @@ import { BottomNav, Sidebar } from "@/components/shell/app-nav";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { DevRoleSwitcher } from "@/components/shell/dev-role-switcher";
 import { NAV_ITEMS } from "@/components/shell/navigation";
+import { TagMark } from "@/components/ui/icons";
 import { can, ROLE_LABELS } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 
@@ -40,12 +41,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           is the correct answer on a narrow screen.
         */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
-          <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <span
-              aria-hidden="true"
-              className="bg-primary text-primary-fg grid h-7 w-7 place-items-center rounded-lg text-sm"
-            >
-              🐾
+          <Link
+            href="/"
+            className="group flex items-center gap-2.5 text-[0.9375rem] font-semibold tracking-tight"
+          >
+            <span className="bg-primary text-primary-fg shadow-resting grid size-8 place-items-center rounded-md">
+              <TagMark size={17} />
             </span>
             IdentiPet
           </Link>

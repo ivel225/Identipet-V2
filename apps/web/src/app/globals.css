@@ -3,70 +3,125 @@
 /* ===========================================================================
    IdentiPet design tokens
 
-   Semantic, not literal: components reference `surface` / `border` / `danger`,
-   never a raw hex. That keeps the dark theme a matter of redefining ~15
-   variables rather than auditing every component.
+   Aesthetic: a precision civic instrument. This is a municipal record system
+   holding household names, contact numbers and exact coordinates, operated by
+   clinic staff at a desk and by field personnel one-handed in daylight. It
+   should read like air-traffic control software — calm, high contrast, the
+   interface disappearing behind the data — not like a product landing page.
 
-   Contrast: text/surface pairs below are chosen to clear WCAG AA (4.5:1) in
-   both themes. Status colours are never the sole carrier of meaning — every
-   status badge also carries a text label.
+   Three rules the tokens below encode:
+
+     1. SEMANTIC, NEVER LITERAL. Components reference `surface` / `border` /
+        `danger`, never a raw colour. The dark theme is then ~20 redefinitions
+        rather than an audit of every component.
+
+     2. NOTHING IS PURE. No #fff, no #000. Every neutral carries the same slate
+        hue, so surfaces sit on one another without the flat, cut-out look that
+        pure white produces against tinted greys.
+
+     3. COLOUR IS NEVER THE ONLY SIGNAL. Every status badge carries a text
+        label as well as a tone, because roughly one in twelve men cannot rely
+        on the colour, and because field staff read this in sunlight.
+
+   Colours are OKLCH: perceptually uniform, so lightening a surface by 0.03 L
+   looks like the same step at every hue. Neutral hue is 250 (slate) and the
+   accent is teal at 185 — one accent, ~0.09 chroma, well under the point where
+   it starts competing with the data.
    =========================================================================== */
 
 :root {
-  --surface: #f8fafc;
-  --surface-raised: #ffffff;
-  --surface-sunken: #f1f5f9;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  /* --- Surfaces: three levels, no more. Depth beyond this is noise. ------- */
+  --surface: oklch(0.976 0.004 250); /* page */
+  --surface-raised: oklch(0.995 0.002 250); /* cards, header — NOT #fff */
+  --surface-sunken: oklch(0.952 0.006 250); /* wells, table headers */
 
-  --text: #0f172a;
-  --text-muted: #475569;
-  --text-subtle: #64748b;
+  --border: oklch(0.905 0.008 250);
+  --border-strong: oklch(0.635 0.017 250);
 
-  --primary: #0f766e;
-  --primary-hover: #115e59;
-  --primary-fg: #ffffff;
-  --primary-soft: #ccfbf1;
+  /* --- Text: three weights of emphasis, all AA against every surface ------ */
+  --text: oklch(0.24 0.024 258); /* off-black, slate-tinted */
+  --text-muted: oklch(0.49 0.022 256); /* secondary prose */
+  --text-subtle: oklch(0.512 0.02 256); /* labels, metadata */
 
-  --success: #15803d;
-  --success-soft: #dcfce7;
-  --warning: #b45309;
-  --warning-soft: #fef3c7;
-  --danger: #b91c1c;
-  --danger-soft: #fee2e2;
-  --info: #1d4ed8;
-  --info-soft: #dbeafe;
+  /* --- One accent ------------------------------------------------------- */
+  --primary: oklch(0.5 0.088 184);
+  --primary-hover: oklch(0.44 0.078 184);
+  --primary-fg: oklch(0.99 0.008 184); /* tinted, not pure white */
+  --primary-soft: oklch(0.945 0.035 184);
 
-  --ring: #0f766e;
+  /* --- Status: approved families. Amber not yellow, rose not pure red. --- */
+  --success: oklch(0.5 0.125 152);
+  --success-soft: oklch(0.955 0.035 152);
+  --warning: oklch(0.5 0.104 70);
+  --warning-soft: oklch(0.955 0.04 80);
+  --danger: oklch(0.51 0.17 25);
+  --danger-soft: oklch(0.955 0.021 25);
+  --info: oklch(0.5 0.15 258);
+  --info-soft: oklch(0.955 0.02 258);
+
+  --ring: oklch(0.5 0.088 184);
+
+  /* --- Elevation ---------------------------------------------------------
+     Tinted toward the neutral hue, never black. An untinted shadow reads as
+     grey haze over a coloured surface; a hue-matched one reads as depth.
+     Two levels only: resting, and lifted (menus, popovers, the map card).   */
+  --shadow-resting:
+    0 1px 2px -1px oklch(0.35 0.03 250 / 0.06), 0 1px 3px oklch(0.35 0.03 250 / 0.05);
+  --shadow-lifted:
+    0 1px 2px -1px oklch(0.35 0.03 250 / 0.05), 0 12px 28px -12px oklch(0.3 0.04 250 / 0.16);
+
+  /* --- Geometry ----------------------------------------------------------
+     A tight radius scale. A records system with 2.5rem corners reads as a toy;
+     square corners read as unfinished. 10px is the working default.          */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* --- Motion ------------------------------------------------------------
+     A spring-shaped curve with no overshoot: fast departure, long settle.
+     Bounce is banned — this tool reports vaccination status, and a control
+     that wobbles reads as unserious.                                         */
+  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --duration-fast: 120ms;
+  --duration-base: 220ms;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --surface: #0b1220;
-    --surface-raised: #111c2e;
-    --surface-sunken: #070d17;
-    --border: #1e293b;
-    --border-strong: #334155;
+    --surface: oklch(0.185 0.018 258);
+    --surface-raised: oklch(0.225 0.021 258);
+    --surface-sunken: oklch(0.155 0.016 258);
 
-    --text: #e2e8f0;
-    --text-muted: #94a3b8;
-    --text-subtle: #64748b;
+    --border: oklch(0.31 0.018 258);
+    --border-strong: oklch(0.545 0.023 258);
 
-    --primary: #2dd4bf;
-    --primary-hover: #5eead4;
-    --primary-fg: #04211f;
-    --primary-soft: #134e4a;
+    --text: oklch(0.94 0.008 250);
+    --text-muted: oklch(0.75 0.015 252);
+    --text-subtle: oklch(0.64 0.016 252);
 
-    --success: #4ade80;
-    --success-soft: #14532d;
-    --warning: #fbbf24;
-    --warning-soft: #451a03;
-    --danger: #f87171;
-    --danger-soft: #450a0a;
-    --info: #60a5fa;
-    --info-soft: #172554;
+    /* Accents need more chroma in the dark to hold the same presence. */
+    --primary: oklch(0.79 0.13 182);
+    --primary-hover: oklch(0.86 0.11 182);
+    --primary-fg: oklch(0.18 0.032 184);
+    --primary-soft: oklch(0.31 0.054 184);
 
-    --ring: #2dd4bf;
+    --success: oklch(0.8 0.15 152);
+    --success-soft: oklch(0.3 0.06 152);
+    --warning: oklch(0.82 0.14 80);
+    --warning-soft: oklch(0.31 0.06 70);
+    --danger: oklch(0.72 0.16 25);
+    --danger-soft: oklch(0.31 0.08 25);
+    --info: oklch(0.76 0.12 258);
+    --info-soft: oklch(0.31 0.07 258);
+
+    --ring: oklch(0.79 0.13 182);
+
+    /* Shadow does almost nothing on a dark surface — separation comes from
+       the border instead, so these stay deliberately faint. */
+    --shadow-resting: 0 1px 2px oklch(0 0 0 / 0.35);
+    --shadow-lifted: 0 16px 32px -16px oklch(0 0 0 / 0.6);
   }
 }
 
@@ -95,18 +150,27 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
 
+  --shadow-resting: var(--shadow-resting);
+  --shadow-lifted: var(--shadow-lifted);
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 /* Scroll padding for the persistent chrome.
    The app header is sticky at the top and, below lg, the navigation bar is
-   fixed to the bottom. Without this, anything scrolled into view - by browser
-   focus handling, an in-page anchor, or a form jumping to its first error -
+   fixed to the bottom. Without this, anything scrolled into view — by browser
+   focus handling, an in-page anchor, or a form jumping to its first error —
    can be parked underneath them and become untappable. */
 html {
-  scroll-padding-top: 4.5rem;
+  scroll-padding-top: 5rem;
   scroll-padding-bottom: 6rem;
+  -webkit-text-size-adjust: 100%;
 }
 
 @media (min-width: 1024px) {
@@ -118,18 +182,62 @@ html {
 body {
   background: var(--surface);
   color: var(--text);
+  /* ss01 gives Geist its single-storey 'a' and straighter terminals, which
+     hold up better at the small sizes this interface runs at. */
+  font-feature-settings: "ss01";
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------------------------------------------------------------------
+   Numerals
+
+   Every figure in this system is either a count, a date, a coordinate or an
+   identifier, and all four are read in columns. Proportional digits make a
+   column of counts jitter as the values change; lining tabular digits do not.
+   --------------------------------------------------------------------------- */
+.tabular-nums,
+table,
+time,
+code,
+.font-mono {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 /* Visible, consistent focus for keyboard users. Never remove without a
    replacement — field staff operate this one-handed on a phone, and clinic
-   staff frequently tab through forms. */
+   staff frequently tab through forms. The offset ring reads on every surface
+   because it is drawn in the accent, not in the neutral. */
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
-/* Respect reduced-motion preferences. */
+/* ---------------------------------------------------------------------------
+   No entrance animation. This is deliberate.
+
+   Content that fades in on arrival was tried and removed. Two reasons, and the
+   second is the one that settles it.
+
+   It is wrong for the job. A field officer opens the owners list dozens of
+   times in a shift. A 200ms stagger is a flourish the first time and an
+   obstacle the fortieth, and this interface is used by people who are already
+   waiting on someone at a door.
+
+   And it made the accessibility audit unreliable. axe samples computed colours
+   at whatever opacity an element happens to be holding, so mid-animation it
+   measured a badge at 1.33:1 and reported a contrast failure that does not
+   exist at rest. An audit that fails intermittently for a reason unrelated to
+   the thing it is auditing gets ignored, and then it is worth nothing.
+
+   Motion here is reserved for FEEDBACK — hover, press, focus — where it tells
+   someone their input registered. Those live on the elements themselves, on
+   the spring curve above.
+   --------------------------------------------------------------------------- */
+
+/* Respect reduced-motion preferences. Everything above degrades to an
+   instant state change rather than to nothing, so no content is lost. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -155,4 +263,6 @@ body {
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lifted);
 }

@@ -1,3 +1,4 @@
+import { OfflineMark } from "@/components/ui/icons";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Offline" };
@@ -18,13 +19,13 @@ export default function OfflinePage() {
   return (
     <main
       id="main"
-      className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-16"
+      className="mx-auto flex min-h-[100dvh] max-w-md flex-col justify-center px-6 py-16"
     >
-      <div aria-hidden="true" className="text-4xl">
-        📴
+      <div className="bg-warning-soft text-warning grid size-12 place-items-center rounded-full">
+        <OfflineMark size={24} />
       </div>
 
-      <h1 className="mt-3 text-xl font-semibold">You are offline</h1>
+      <h1 className="mt-4 text-xl font-semibold tracking-tight">You are offline</h1>
 
       <p className="text-text-muted mt-2 text-sm leading-relaxed">
         This screen needs a connection and has not been opened on this device before, so there is no

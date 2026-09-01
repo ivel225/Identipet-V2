@@ -12,34 +12,73 @@ import type { RegistrationStatus, TagStatus, VaccinationStanding } from "@identi
 export function Card({
   children,
   className = "",
+  elevation = "resting",
   ...rest
-}: { children: ReactNode; className?: string } & HTMLAttributes<HTMLDivElement>) {
+}: {
+  children: ReactNode;
+  className?: string;
+  /**
+   * `flat` for a panel that sits IN the page — most of them. `resting` for one
+   * that should read as a distinct object. `lifted` only where elevation means
+   * something: a popover, a menu, the map.
+   *
+   * Depth is a scarce signal. When every panel is raised, none of them is.
+   */
+  elevation?: "flat" | "resting" | "lifted";
+} & HTMLAttributes<HTMLDivElement>) {
+  const depth = {
+    flat: "",
+    resting: "shadow-resting",
+    lifted: "shadow-lifted",
+  }[elevation];
+
   return (
     <div
       {...rest}
-      className={`border-border-base bg-surface-raised rounded-xl border p-4 sm:p-5 ${className}`}
+      className={`border-border-base bg-surface-raised rounded-md border p-4 sm:p-5 ${depth} ${className}`}
     >
       {children}
     </div>
   );
 }
 
+/**
+ * The page header.
+ *
+ * Three levels of emphasis, readable in three glances: an optional eyebrow
+ * naming the section, the title, and one line of orientation. The title is
+ * tracked tight because Geist at display sizes sets loose by default and looks
+ * unset next to dense tabular data.
+ */
 export function PageHeader({
+  eyebrow,
   title,
   description,
   actions,
 }: {
+  eyebrow?: string;
   title: string;
   description?: string;
   actions?: ReactNode;
 }) {
   return (
-    <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
-        {description ? <p className="text-text-muted mt-1 text-sm">{description}</p> : null}
+    <header className="border-border-base mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b pb-5">
+      <div className="min-w-0">
+        {eyebrow ? (
+          <p className="text-text-subtle mb-1.5 text-[0.6875rem] font-semibold tracking-[0.14em] uppercase">
+            {eyebrow}
+          </p>
+        ) : null}
+        <h1 className="text-2xl leading-[1.15] font-semibold tracking-tight text-balance sm:text-[1.75rem]">
+          {title}
+        </h1>
+        {description ? (
+          <p className="text-text-muted mt-1.5 max-w-[65ch] text-sm leading-relaxed">
+            {description}
+          </p>
+        ) : null}
       </div>
-      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </header>
   );
 }
@@ -48,13 +87,31 @@ type Tone = "neutral" | "success" | "warning" | "danger" | "info" | "primary";
 
 const TONE_CLASSES: Record<Tone, string> = {
   neutral: "bg-surface-sunken text-text-muted border-border-base",
-  success: "bg-success-soft text-success border-success/30",
-  warning: "bg-warning-soft text-warning border-warning/30",
-  danger: "bg-danger-soft text-danger border-danger/30",
-  info: "bg-info-soft text-info border-info/30",
-  primary: "bg-primary-soft text-primary border-primary/30",
+  success: "bg-success-soft text-success border-success/25",
+  warning: "bg-warning-soft text-warning border-warning/25",
+  danger: "bg-danger-soft text-danger border-danger/25",
+  info: "bg-info-soft text-info border-info/25",
+  primary: "bg-primary-soft text-primary border-primary/25",
 };
 
+/** The dot is drawn in the tone's own text colour, so it inherits contrast. */
+const DOT_CLASSES: Record<Tone, string> = {
+  neutral: "bg-text-subtle",
+  success: "bg-success",
+  warning: "bg-warning",
+  danger: "bg-danger",
+  info: "bg-info",
+  primary: "bg-primary",
+};
+
+/**
+ * A status badge.
+ *
+ * The dot is decoration and is hidden from assistive technology: the label
+ * beside it already carries the meaning, and announcing a bullet before every
+ * status would be noise. Colour is never the only signal here — that is why
+ * the label is not optional.
+ */
 export function Badge({
   tone = "neutral",
   children,
@@ -63,8 +120,9 @@ export function Badge({
   return (
     <span
       {...rest}
-      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${TONE_CLASSES[tone]}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-2 text-xs font-medium tracking-[-0.005em] ${TONE_CLASSES[tone]}`}
     >
+      <span aria-hidden="true" className={`size-1.5 rounded-full ${DOT_CLASSES[tone]}`} />
       {children}
     </span>
   );
@@ -148,11 +206,16 @@ export function ButtonLink({
 }) {
   // min-h-11 (44px) is the one-handed field-use target, comfortably above the
   // WCAG 2.2 AA 2.5.8 minimum of 24px.
+  // Transition is scoped to the properties that actually change, on a spring
+  // curve. `transition-all` would animate layout properties too and is one of
+  // the cheapest ways to make an interface feel sluggish on mid-range Android.
   const base =
-    "inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-medium transition-colors";
+    "inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium " +
+    "transition-[background-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] " +
+    "active:scale-[0.985]";
   const styles =
     variant === "primary"
-      ? "bg-primary text-primary-fg hover:bg-primary-hover"
+      ? "bg-primary text-primary-fg shadow-resting hover:bg-primary-hover"
       : "border border-border-strong bg-surface-raised text-text hover:bg-surface-sunken";
 
   return (
@@ -174,8 +237,40 @@ export function ButtonLink({
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <dt className="text-text-subtle text-xs font-medium tracking-wide uppercase">{label}</dt>
-      <dd className="mt-0.5 text-sm">{children ?? "—"}</dd>
+      <dt className="text-text-subtle text-[0.6875rem] font-semibold tracking-[0.12em] uppercase">
+        {label}
+      </dt>
+      <dd className="mt-1 text-sm leading-snug tabular-nums">{children ?? "—"}</dd>
     </div>
+  );
+}
+
+/**
+ * The heading above a panel.
+ *
+ * Set as a micro-label rather than a small bold sentence, so it reads as
+ * apparatus — the name of an instrument — instead of competing with the
+ * content underneath. Matches the column labels in the overview strip, which
+ * is the point: one voice for every label in the system.
+ *
+ * `id` is required because every section it heads is an `aria-labelledby`
+ * target. A panel whose name is only visual is unnavigable by landmark.
+ */
+export function SectionLabel({
+  id,
+  children,
+  as: As = "h2",
+}: {
+  id: string;
+  children: ReactNode;
+  as?: "h2" | "h3";
+}) {
+  return (
+    <As
+      id={id}
+      className="text-text-subtle mb-2.5 text-[0.6875rem] font-semibold tracking-[0.12em] uppercase"
+    >
+      {children}
+    </As>
   );
 }

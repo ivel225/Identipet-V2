@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Badge, ButtonLink, Card, PageHeader } from "@/components/ui/primitives";
+import { Badge, ButtonLink, Card, PageHeader, SectionLabel } from "@/components/ui/primitives";
+import { ChevronRightMark } from "@/components/ui/icons";
 import { getDashboardCounts, listRecentScans } from "@/lib/data/repository";
 import { can, ROLE_LABELS } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
@@ -25,12 +26,37 @@ const SCAN_RESULT_TONE = {
   rate_limited: "danger",
 } as const;
 
-function Stat({ label, value }: { label: string; value: number }) {
+/**
+ * One figure in the overview strip.
+ *
+ * Deliberately NOT a card. Five equal cards in a row is the default dashboard
+ * shape and it reads as five equally important things, which these are not —
+ * they are one continuous instrument panel. Rules between them do the
+ * separating that boxes were doing, at a fraction of the visual weight.
+ *
+ * The figure is set in mono at a size that lets the whole row be read in one
+ * pass, and `tabular-nums` keeps the column from jittering as counts change.
+ */
+function Stat({ label, value, emphasis }: { label: string; value: number; emphasis?: boolean }) {
   return (
-    <Card>
-      <p className="text-text-subtle text-xs font-medium tracking-wide uppercase">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-    </Card>
+    <div className="min-w-0 px-4 py-3.5 first:pl-0 sm:px-5">
+      <p className="text-text-subtle text-[0.6875rem] font-semibold tracking-[0.12em] uppercase">
+        {label}
+      </p>
+      <p
+        className={`mt-1.5 font-mono text-[1.75rem] leading-none tracking-tight tabular-nums ${
+          emphasis && value > 0
+            ? "text-warning"
+            : value === 0
+              ? // Zero is a fact, not a finding. Muting it lets the eye skip
+                // straight to the figures that have something in them.
+                "text-text-subtle"
+              : "text-text"
+        }`}
+      >
+        {value}
+      </p>
+    </div>
   );
 }
 
@@ -54,53 +80,84 @@ export default async function DashboardPage() {
         <h2 id="overview" className="sr-only">
           Overview
         </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <Stat label="Owners" value={counts.owners} />
-          <Stat label="Pets" value={counts.pets} />
-          <Stat label="Active tags" value={counts.activeTags} />
-          <Stat label="Awaiting check" value={counts.pendingVerification} />
-          <Stat label="Scans today" value={counts.scansToday} />
-        </div>
+        <Card className="!p-0" elevation="resting">
+          <div className="divide-border-base grid grid-cols-2 divide-x divide-y sm:grid-cols-3 lg:grid-cols-5 lg:divide-y-0">
+            <Stat label="Owners" value={counts.owners} />
+            <Stat label="Pets" value={counts.pets} />
+            <Stat label="Active tags" value={counts.activeTags} />
+            {/* The only figure that is a call to action rather than a fact:
+                it goes amber the moment there is anything in it. */}
+            <Stat label="Awaiting check" value={counts.pendingVerification} emphasis />
+            <Stat label="Scans today" value={counts.scansToday} />
+          </div>
+        </Card>
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section aria-labelledby="quick-actions">
-          <h2 id="quick-actions" className="mb-2 text-sm font-semibold">
-            Quick actions
-          </h2>
-          <Card>
-            <ul className="space-y-2 text-sm">
+      {/*
+        Asymmetric on purpose. Quick actions is a short fixed list; recent scans
+        is a live feed that benefits from the room. Two equal columns would say
+        they matter equally, and they do not.
+      */}
+      <div className="grid items-start gap-5 lg:grid-cols-12">
+        <section aria-labelledby="quick-actions" className="lg:col-span-5">
+          <SectionLabel id="quick-actions">Quick actions</SectionLabel>
+          <Card className="!p-0" elevation="resting">
+            <ul className="divide-border-base divide-y text-sm">
               <li>
                 <Link
                   href="/scan"
-                  className="text-primary flex min-h-11 items-center hover:underline"
+                  className="group hover:bg-surface-sunken flex min-h-12 items-center gap-3 px-4 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
                 >
-                  Identify a pet by collar tag
+                  <span className="text-text group-hover:text-primary font-medium transition-colors">
+                    Identify a pet by collar tag
+                  </span>
+                  <ChevronRightMark
+                    size={16}
+                    className="text-text-subtle group-hover:text-primary ml-auto shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                  />
                 </Link>
               </li>
               <li>
                 <Link
                   href="/pets"
-                  className="text-primary flex min-h-11 items-center hover:underline"
+                  className="group hover:bg-surface-sunken flex min-h-12 items-center gap-3 px-4 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
                 >
-                  Browse registered pets
+                  <span className="text-text group-hover:text-primary font-medium transition-colors">
+                    Browse registered pets
+                  </span>
+                  <ChevronRightMark
+                    size={16}
+                    className="text-text-subtle group-hover:text-primary ml-auto shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                  />
                 </Link>
               </li>
               <li>
                 <Link
                   href="/owners"
-                  className="text-primary flex min-h-11 items-center hover:underline"
+                  className="group hover:bg-surface-sunken flex min-h-12 items-center gap-3 px-4 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
                 >
-                  Browse owners and households
+                  <span className="text-text group-hover:text-primary font-medium transition-colors">
+                    Browse owners and households
+                  </span>
+                  <ChevronRightMark
+                    size={16}
+                    className="text-text-subtle group-hover:text-primary ml-auto shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                  />
                 </Link>
               </li>
               {can(viewer, "view_aggregate_map") ? (
                 <li>
                   <Link
                     href="/map"
-                    className="text-primary flex min-h-11 items-center hover:underline"
+                    className="group hover:bg-surface-sunken flex min-h-12 items-center gap-3 px-4 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
                   >
-                    Open the household map
+                    <span className="text-text group-hover:text-primary font-medium transition-colors">
+                      Open the household map
+                    </span>
+                    <ChevronRightMark
+                      size={16}
+                      className="text-text-subtle group-hover:text-primary ml-auto shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                    />
                   </Link>
                 </li>
               ) : null}
@@ -108,16 +165,22 @@ export default async function DashboardPage() {
                 <li>
                   <Link
                     href="/reports"
-                    className="text-primary flex min-h-11 items-center hover:underline"
+                    className="group hover:bg-surface-sunken flex min-h-12 items-center gap-3 px-4 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
                   >
-                    Export a CSV report
+                    <span className="text-text group-hover:text-primary font-medium transition-colors">
+                      Export a CSV report
+                    </span>
+                    <ChevronRightMark
+                      size={16}
+                      className="text-text-subtle group-hover:text-primary ml-auto shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                    />
                   </Link>
                 </li>
               ) : null}
             </ul>
 
             {isField ? (
-              <p className="border-border-base text-text-muted mt-3 border-t pt-3 text-xs">
+              <p className="border-border-base text-text-muted border-t px-4 py-3 text-xs leading-relaxed">
                 As Field Personnel you can scan tags, view registration and vaccination status, and
                 capture new registration drafts. Exact household contact details become visible only
                 after a successful scan of that household&rsquo;s pet.
@@ -126,14 +189,12 @@ export default async function DashboardPage() {
           </Card>
         </section>
 
-        <section aria-labelledby="recent-scans">
-          <h2 id="recent-scans" className="mb-2 text-sm font-semibold">
-            Recent scans
-          </h2>
-          <Card>
+        <section aria-labelledby="recent-scans" className="lg:col-span-7">
+          <SectionLabel id="recent-scans">Recent scans</SectionLabel>
+          <Card className="!p-0" elevation="resting">
             <ul className="divide-border-base divide-y text-sm">
               {scans.map((scan) => (
-                <li key={scan.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+                <li key={scan.id} className="flex min-h-12 items-center gap-3 px-4 py-2.5">
                   <Badge tone={SCAN_RESULT_TONE[scan.result]}>
                     {SCAN_RESULT_LABEL[scan.result]}
                   </Badge>

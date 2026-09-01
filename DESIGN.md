@@ -1,0 +1,181 @@
+# Design
+
+> Source of truth for typography, colour, motion, layout and component tokens.
+> **Read this before touching the UI in any subsequent session.**
+> If generated UI contradicts this file, the UI is wrong — not this file.
+
+## Aesthetic direction
+
+**A precision civic instrument.** A municipal record system holding household names, contact
+numbers, photographs and exact coordinates, operated by clinic staff at a desk and by field
+personnel one-handed in daylight. It should read like air-traffic control software — calm, high
+contrast, the interface disappearing behind the data — never like a product landing page.
+
+The test for any change: does it help someone find a record faster, or does it decorate?
+
+## Dials
+
+- DESIGN_VARIANCE: **6** / 10 — asymmetric where it carries meaning, never for its own sake.
+  Lower than the skill's default 8 on purpose: this is a records system, and a broken grid in a
+  vaccination register is a hazard, not a flourish.
+- MOTION_INTENSITY: **3** / 10 — feedback only. See Motion.
+- VISUAL_DENSITY: **5** / 10 — dense in the data, airy around it.
+
+## Type stack
+
+- Display, body and UI: **Geist** (`next/font/google`, variable)
+- Numerals, identifiers, coordinates, timestamps: **Geist Mono**
+- Optical features: `font-feature-settings: "ss01"` on `body` — the single-storey `a` and
+  straighter terminals hold up better at the 12–14px this interface mostly runs at.
+- Tabular lining figures on every numeric surface (`.tabular-nums`, `table`, `time`, `code`,
+  `.font-mono`). Every figure here is a count, a date, a coordinate or an identifier, and all four
+  are read in columns — proportional digits make the column jitter as values change.
+
+Two families, no more. **Banned:** Inter, Roboto, Arial, system-ui, and any serif — this is a
+dashboard.
+
+## Colour tokens
+
+Full definitions in `apps/web/src/app/globals.css`. Neutral hue is **250 (slate)**; the single
+accent is **teal at 184**, ~0.09 chroma.
+
+```css
+--surface: oklch(0.976 0.004 250); /* page                    */
+--surface-raised: oklch(0.995 0.002 250); /* cards, header — NOT #fff */
+--surface-sunken: oklch(0.952 0.006 250); /* wells, table headers    */
+--text: oklch(0.24 0.024 258); /* off-black, slate-tinted */
+--text-muted: oklch(0.49 0.022 256);
+--text-subtle: oklch(0.512 0.02 256); /* AA on all three surfaces */
+--primary: oklch(0.5 0.088 184); /* the one accent          */
+--border: oklch(0.905 0.008 250); /* dividers — decorative   */
+--border-strong: oklch(0.635 0.017 250); /* controls — 3:1, see below */
+```
+
+Three rules the tokens encode:
+
+1. **Semantic, never literal.** Components reference `surface` / `border` / `danger`. The dark
+   theme is ~20 redefinitions, not an audit of every component.
+2. **Nothing is pure.** No `#fff`, no `#000`. Every neutral carries the slate hue.
+3. **Colour is never the only signal.** Every status badge carries a text label as well as a tone.
+
+**Two hard-won constraints:**
+
+- **`--border-strong` must clear 3:1** against `surface-raised`. On an input, the border is the
+  only thing identifying the control (WCAG 1.4.11). `--border` stays light because a divider is
+  not a control.
+- **Every token must be inside the sRGB gamut.** OKLCH can express colours no display can show,
+  and the browser then gamut-maps them to something lighter. Two badges were certified at 4.9:1 and
+  rendered at 4.2:1 for exactly this reason. `pnpm check:contrast --fit` prints in-gamut
+  replacements.
+
+**Banned:** purple→blue gradients, pure `#000`/`#FFF`, a second accent, untinted shadows.
+
+## Shadows
+
+Two levels, tinted toward the neutral hue. Depth is a scarce signal — when every panel is raised,
+none of them is.
+
+```css
+--shadow-resting: 0 1px 2px -1px oklch(0.35 0.03 250 / 0.06), 0 1px 3px oklch(0.35 0.03 250 / 0.05);
+--shadow-lifted:
+  0 1px 2px -1px oklch(0.35 0.03 250 / 0.05), 0 12px 28px -12px oklch(0.3 0.04 250 / 0.16);
+```
+
+`<Card elevation="flat" | "resting" | "lifted" />`. `lifted` only where elevation means something:
+a popover, a menu, the map.
+
+## Motion
+
+**Feedback only. There is no entrance animation, and adding one is a regression.**
+
+Two reasons, and the second settles it. A field officer opens the owners list dozens of times in a
+shift — a 200ms stagger is a flourish the first time and an obstacle the fortieth. And it made the
+accessibility audit unreliable: axe samples computed colour at whatever opacity an element is
+holding, so mid-animation it measured a badge at 1.33:1 and reported 42 contrast failures that do
+not exist at rest.
+
+- Spring curve: `cubic-bezier(0.16, 1, 0.3, 1)` — fast departure, long settle, **no overshoot**
+- Durations: `120ms` fast, `220ms` base
+- Only `transform` and `opacity`. Never `width` / `height`, never `transition-all`
+- Press feedback: `active:scale-[0.985]`
+- `prefers-reduced-motion` collapses everything to an instant state change
+- **Banned:** bounce, elastic, linear easing on UI motion, perpetual loops
+
+No animation library. Every transition here is CSS on the element that owns it.
+
+## Layout
+
+- Shell: fixed `15rem` sidebar at `lg`, bottom bar below. Content column is the working surface.
+- Reading width: `max-w-[65ch]` on all prose
+- Radius scale: `4 / 6 / 10 / 14px`. **10px is the working default.** 2.5rem corners read as a toy
+  in a records system; square corners read as unfinished.
+- Full-height sections: `min-h-[100dvh]`, never `h-screen`
+- Mobile collapses to one column with `px-4`
+
+**Record lists are one container with `divide-y` rows — never one card per record.** A register is
+a single list; boxing every row says the opposite and makes the eye step over six borders to read
+a column of names. Applies to owners, pets, scans, audit entries, queue items.
+
+**The dashboard overview is a ruled strip, not five cards.** Five equal cards say five equally
+important things, which these are not — they are one instrument panel.
+
+## Component inventory
+
+Custom only. No shadcn, no component library.
+
+- `ui/primitives.tsx` — `Card`, `PageHeader`, `SectionLabel`, `Badge`, `ButtonLink`, `Field`,
+  and the status badges (`RegistrationBadge`, `VaccinationBadge`, `TagBadge`)
+- `ui/states.tsx` — `EmptyState`, `NoResultsState`, `PermissionDeniedState`, `ErrorState`,
+  `OfflineState`. Every list and detail screen must handle all of them; a blank screen is never an
+  acceptable answer to "there is nothing here".
+- `ui/icons.tsx` — seven hand-drawn glyphs, 24×24, stroke 1.5, `currentColor`, `aria-hidden`
+
+**Micro-label treatment** (`SectionLabel`, `Field` labels, strip labels) is one voice:
+`text-[0.6875rem] font-semibold tracking-[0.12em] uppercase text-text-subtle`.
+
+## Project-specific bans
+
+- **No emojis.** Seven were replaced with `ui/icons.tsx`; they rendered differently on every
+  platform, sat at a different baseline in every browser, and could not take the text colour.
+- No `h-screen` — geolocation, camera, NFC and service workers all already depend on getting the
+  viewport right on iOS
+- No generic data. Fixtures are invented households on **real Cagayan de Oro streets** (Corrales
+  Avenue, Velez Street, Hayes Street) in **real barangays** (Carmen, Lapasan, Macasandig,
+  Kauswagan). Never "Acme", never "John Doe".
+- No card inside a card
+
+## Brand voice
+
+Direct, plain, slightly formal — a public-sector record, not a product. Say what happened and what
+to do about it.
+
+- "Archived. The record is retained and still referenced by its history." — not "Success!"
+- "This household still has 1 registered animal. Archive or reassign it first."
+- "Step outside, wait a moment, and try again." — the reader is at a doorstep, not a debugger
+- Button labels are specific verbs: "Record a vaccination", "Issue a tag" — never "Submit"
+- **Banned:** elevate, seamless, unleash, next-gen, revolutionary
+
+## Accessibility floor
+
+Not aspirational — enforced by two automated checks and a browser audit.
+
+- WCAG 2.1 AA (4.5:1) on all text; 3:1 on control boundaries
+- `pnpm check:contrast` computes every declared token pair from the stylesheet, in both themes,
+  and flags out-of-gamut tokens. Self-tested against the WCAG `#767676` reference.
+- 22 rendered states audited with axe on desktop and Pixel 7, including four reachable only by
+  interacting
+- Focus-visible ring on every interactive element, drawn in the accent so it reads on any surface
+- 44px minimum touch targets
+- Status is never carried by colour alone
+
+## Constraint that outranks aesthetics
+
+**387 end-to-end tests assert on accessible names, roles and testids.** A visual change must not
+alter them. Restyle freely; renaming a button or dropping a `data-testid` is a breaking change.
+
+## Last updated
+
+2026-09-02 — Established the design system. Moved the palette to OKLCH with gamut checking, added
+an elevation and radius scale, replaced seven emojis with a drawn icon set, converted the owners
+and pets registers and the dashboard overview from card grids to ruled rows, removed entrance
+animation, and added `pnpm check:contrast`.

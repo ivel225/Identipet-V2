@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { ButtonLink, Card } from "./primitives";
+import { AlertMark, EmptyTrayMark, LockMark, OfflineMark, SearchMark } from "./icons";
+import type { ComponentType, SVGProps } from "react";
 
 /**
  * The shared non-happy-path states.
@@ -9,31 +11,48 @@ import { ButtonLink, Card } from "./primitives";
  * not see this", or "the network is gone".
  */
 
+/**
+ * The shared frame for every non-happy-path state.
+ *
+ * The glyph sits in a tinted disc rather than floating loose, so the block has
+ * a centre of gravity and does not read as a stray character. It is drawn in
+ * the tone's own colour, which is also carried by the border — but the title
+ * always says what happened in words, because colour alone is not a message.
+ */
 function Shell({
-  icon,
+  icon: Glyph,
   title,
   children,
   tone = "neutral",
 }: {
-  icon: string;
+  icon: ComponentType<SVGProps<SVGSVGElement> & { size?: number }>;
   title: string;
   children?: ReactNode;
   tone?: "neutral" | "danger" | "warning";
 }) {
   const ring =
     tone === "danger"
-      ? "border-danger/40"
+      ? "border-danger/35"
       : tone === "warning"
-        ? "border-warning/40"
+        ? "border-warning/35"
         : "border-border-base";
 
+  const disc =
+    tone === "danger"
+      ? "bg-danger-soft text-danger"
+      : tone === "warning"
+        ? "bg-warning-soft text-warning"
+        : "bg-surface-sunken text-text-subtle";
+
   return (
-    <Card className={`text-center ${ring}`}>
-      <div aria-hidden="true" className="text-3xl">
-        {icon}
+    <Card className={`px-6 py-10 text-center ${ring}`}>
+      <div className={`mx-auto grid size-11 place-items-center rounded-full ${disc}`}>
+        <Glyph size={22} />
       </div>
-      <h2 className="mt-2 text-base font-semibold">{title}</h2>
-      <div className="text-text-muted mx-auto mt-1 max-w-prose text-sm">{children}</div>
+      <h2 className="mt-4 text-base font-semibold tracking-tight">{title}</h2>
+      <div className="text-text-muted mx-auto mt-1.5 max-w-[52ch] text-sm leading-relaxed">
+        {children}
+      </div>
     </Card>
   );
 }
@@ -48,7 +67,7 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <Shell icon="📭" title={title}>
+    <Shell icon={EmptyTrayMark} title={title}>
       {description ? <p>{description}</p> : null}
       {action ? <div className="mt-3 flex justify-center">{action}</div> : null}
     </Shell>
@@ -57,7 +76,7 @@ export function EmptyState({
 
 export function NoResultsState({ query }: { query?: string }) {
   return (
-    <Shell icon="🔍" title="No matches">
+    <Shell icon={SearchMark} title="No matches">
       <p>
         {query ? (
           <>
@@ -74,7 +93,7 @@ export function NoResultsState({ query }: { query?: string }) {
 
 export function PermissionDeniedState({ what = "this page" }: { what?: string }) {
   return (
-    <Shell icon="🔒" title="You do not have access" tone="warning">
+    <Shell icon={LockMark} title="You do not have access" tone="warning">
       <p>
         Your account does not have permission to view {what}. If you believe this is wrong, ask an
         administrator to review your role.
@@ -96,7 +115,7 @@ export function ErrorState({
   description?: ReactNode;
 }) {
   return (
-    <Shell icon="⚠️" title={title} tone="danger">
+    <Shell icon={AlertMark} title={title} tone="danger">
       <p>{description}</p>
     </Shell>
   );
@@ -104,7 +123,7 @@ export function ErrorState({
 
 export function OfflineState() {
   return (
-    <Shell icon="📴" title="You are offline" tone="warning">
+    <Shell icon={OfflineMark} title="You are offline" tone="warning">
       <p>
         This screen needs a connection. Anything you have already saved is queued and will sync
         automatically once you are back online.
@@ -113,17 +132,38 @@ export function OfflineState() {
   );
 }
 
-/** Skeleton rows for list loading states. */
+/**
+ * Placeholder rows while a register loads.
+ *
+ * Shaped like the list it stands in for — one bordered container, ruled rows,
+ * a title bar and a shorter detail bar — rather than a stack of grey blocks.
+ * A skeleton that does not match what arrives produces a visible jump at the
+ * moment the content lands, which is worse than showing nothing: it reads as
+ * the layout breaking rather than as loading finishing.
+ *
+ * The bars are deliberately uneven. Records have names of different lengths,
+ * and a column of identical bars looks like a progress indicator instead of
+ * like the shape of the thing being fetched.
+ */
 export function ListSkeleton({ rows = 5 }: { rows?: number }) {
+  const widths = ["w-40", "w-52", "w-32", "w-48", "w-36"];
+
   return (
-    <div aria-busy="true" aria-live="polite" className="space-y-2">
-      <span className="sr-only">Loading…</span>
-      {Array.from({ length: rows }, (_, i) => (
-        <div
-          key={i}
-          className="border-border-base bg-surface-sunken h-16 animate-pulse rounded-xl border"
-        />
-      ))}
-    </div>
+    <Card className="!p-0" elevation="resting">
+      <div aria-busy="true" aria-live="polite" className="divide-border-base divide-y">
+        <span className="sr-only">Loading…</span>
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex items-center gap-4 px-4 py-3.5">
+            <div className="min-w-0 flex-1 space-y-2">
+              <div
+                className={`bg-surface-sunken h-3.5 animate-pulse rounded-xs ${widths[i % widths.length]}`}
+              />
+              <div className="bg-surface-sunken h-3 w-64 max-w-full animate-pulse rounded-xs" />
+            </div>
+            <div className="bg-surface-sunken size-3.5 shrink-0 animate-pulse rounded-xs" />
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }

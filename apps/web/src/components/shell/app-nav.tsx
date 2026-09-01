@@ -17,9 +17,9 @@ export function Sidebar({ items }: { items: NavItem[] }) {
   return (
     <nav
       aria-label="Main"
-      className="border-border-base bg-surface-raised hidden w-60 shrink-0 border-r lg:block"
+      className="border-border-base bg-surface-raised hidden w-[15rem] shrink-0 border-r lg:block"
     >
-      <ul className="sticky top-0 space-y-1 p-3">
+      <ul className="sticky top-0 space-y-0.5 p-3">
         {items.map((item) => {
           const active = isActive(pathname, item.href);
           return (
@@ -27,13 +27,34 @@ export function Sidebar({ items }: { items: NavItem[] }) {
               <Link
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                /*
+                  The active item is a filled bar, not tinted text. Tinted text
+                  alone loses at a glance against five other rows of the same
+                  weight, and this is read peripherally while someone is
+                  already reading something else on the page.
+
+                  A 2px rail on the left edge does the locating; the fill does
+                  the rest. Both, because either alone is easy to miss on a
+                  laptop screen in a lit clinic.
+                */
+                className={`group relative flex min-h-10 items-center gap-3 rounded-md py-2 pr-3 pl-3.5 text-sm font-medium transition-[background-color,color] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                   active
                     ? "bg-primary-soft text-primary"
                     : "text-text-muted hover:bg-surface-sunken hover:text-text"
                 }`}
               >
-                <Icon name={item.icon} className="h-5 w-5 shrink-0" />
+                <span
+                  aria-hidden="true"
+                  className={`bg-primary absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded-full transition-opacity duration-150 ${
+                    active ? "opacity-100" : "opacity-0"
+                  }`}
+                />
+                <Icon
+                  name={item.icon}
+                  className={`h-[18px] w-[18px] shrink-0 transition-opacity ${
+                    active ? "opacity-100" : "opacity-70 group-hover:opacity-100"
+                  }`}
+                />
                 {item.label}
               </Link>
             </li>
