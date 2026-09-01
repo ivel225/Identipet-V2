@@ -30,8 +30,48 @@ export type { ScanResolution, ScannedPetSummary };
  */
 
 export interface ScanViewer {
+  /** Profile id of the person scanning. Needed to attribute the scan_event. */
+  id: string;
   role: UserRole;
   active: boolean;
+}
+
+/**
+ * Narrows a full session to just what scan resolution needs.
+ *
+ * Keeps the resolver independent of the session shape, so replacing the dev
+ * session with a real Supabase one touches this function and nothing else.
+ */
+export function toScanViewer(
+  session: { profile: { id: string }; role: UserRole; active: boolean } | null,
+): ScanViewer | null {
+  if (!session) return null;
+  return { id: session.profile.id, role: session.role, active: session.active };
+}
+
+/**
+ * Records the outcome of a scan.
+ *
+ * EVERY outcome is logged, not just the successful ones. Repeated `unknown`
+ * results from one device is precisely the signal worth having - it is what a
+ * stack of cloned or counterfeit tags looks like from the server side. It also
+ * feeds the rule that lets Field Personnel see an exact household location
+ * only after a valid scan of that household's pet.
+ */
+function recordScan(input: {
+  actorId: string | null;
+  petId: string | null;
+  result: ScanResolution["result"];
+}): void {
+  const events = store().scanEvents;
+  events.push({
+    id: String(events.length + 1),
+    occurredAt: new Date().toISOString(),
+    petId: input.petId,
+    actorId: input.actorId,
+    result: input.result,
+    source: "online",
+  });
 }
 
 export async function resolveScan(
@@ -39,6 +79,7 @@ export async function resolveScan(
   viewer: ScanViewer | null,
 ): Promise<ScanResolution> {
   if (!viewer || !viewer.active) {
+    recordScan({ actorId: viewer?.id ?? null, petId: null, result: "unauthorized" });
     return { result: "unauthorized" };
   }
 
@@ -47,7 +88,7 @@ export async function resolveScan(
   // identically rather than depending on a well-behaved client.
   const parsed = parseTagPayload(toTagPayload(payload));
   if (!parsed.ok) {
-    // TODO(Chunk 6): log a `malformed` scan_event.
+    recordScan({ actorId: viewer.id, petId: null, result: "malformed" });
     return { result: "malformed", detail: parsed.detail };
   }
 
@@ -59,11 +100,12 @@ export async function resolveScan(
   const tag = store().tags.find((t) => t.tokenHash === tokenHash);
 
   if (!tag) {
-    // TODO(Chunk 6): log an `unknown` scan_event.
+    recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
     return { result: "unknown" };
   }
 
   if (tag.status === "replaced" || tag.status === "revoked") {
+    recordScan({ actorId: viewer.id, petId: tag.petId, result: "inactive" });
     return {
       result: "inactive",
       detail:
@@ -74,7 +116,12 @@ export async function resolveScan(
   }
 
   const pet = store().pets.find((p) => p.id === tag.petId);
-  if (!pet) return { result: "unknown" };
+  if (!pet) {
+    recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
+    return { result: "unknown" };
+  }
+
+  recordScan({ actorId: viewer.id, petId: pet.id, result: "known" });
 
   const owner = store().owners.find((o) => o.id === pet.ownerId) ?? null;
   const standing = vaccinationStanding(await listVaccinationsForPet(pet.id));

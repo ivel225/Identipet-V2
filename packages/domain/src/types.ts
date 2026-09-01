@@ -70,11 +70,21 @@ export interface Owner {
   archivedAt: string | null;
 }
 
-/** Precise coordinates. Only ever obtained through the entitlement-checked RPC. */
+/**
+ * Precise coordinates. Only ever obtained through the entitlement-checked RPC.
+ *
+ * Deliberately NOT part of the Owner type: a general owner read must not be
+ * able to carry these by accident. Fetching them is a separate, separately
+ * authorised call, mirroring the column-level revoke in migration 004.
+ */
 export interface HouseholdLocation {
   longitude: number;
   latitude: number;
   accuracyM: number | null;
+  source: LocationSource;
+  /** When the household agreed. The database refuses a point without this. */
+  consentAt: string;
+  verifiedAt: string | null;
 }
 
 export interface Pet {

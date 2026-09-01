@@ -173,6 +173,52 @@ export const vaccinationCorrectionSchema = z.object({
 export type VaccinationCorrection = z.infer<typeof vaccinationCorrectionSchema>;
 
 /**
+ * A captured household location.
+ *
+ * Longitude FIRST, latitude second — the same order as PostGIS ST_MakePoint
+ * and GeoJSON, and the opposite of how people say it out loud. Transposition
+ * is the classic bug here: swapped coordinates for a Philippine barangay land
+ * in the Arabian Sea, which is obvious on a map and invisible in a database
+ * column. The ranges below catch the common case where a latitude ends up in
+ * the longitude slot only if it exceeds 90, so the boundary check is what
+ * actually protects against it.
+ */
+export const householdLocationSchema = z.object({
+  longitude: z
+    .number()
+    .min(-180, "Longitude must be between -180 and 180")
+    .max(180, "Longitude must be between -180 and 180"),
+  latitude: z
+    .number()
+    .min(-90, "Latitude must be between -90 and 90")
+    .max(90, "Latitude must be between -90 and 90"),
+  /**
+   * Reported accuracy radius in metres.
+   *
+   * Kept because a fix good to 2000m is not a household location, and staff
+   * reviewing a registration need to see that rather than trusting a pin.
+   */
+  accuracyM: z
+    .number()
+    .nonnegative("Accuracy cannot be negative")
+    .max(100_000, "That accuracy reading is implausible")
+    .nullable(),
+  source: z.enum(["device_gps", "manual_pin"], { message: "Select how the location was captured" }),
+  /**
+   * Whether the household consented to their location being recorded.
+   *
+   * Not a checkbox for form's sake: the database refuses a household_location
+   * with no location_consent_at, so a capture without consent cannot be
+   * stored at all.
+   */
+  consentGiven: z.literal(true, {
+    message: "The household must agree before their location is recorded",
+  }),
+});
+
+export type HouseholdLocationInput = z.infer<typeof householdLocationSchema>;
+
+/**
  * Shape returned by every Server Action to its form.
  *
  * `fieldErrors` is keyed by field name so the form can place each message

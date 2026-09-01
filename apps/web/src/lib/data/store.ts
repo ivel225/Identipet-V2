@@ -1,5 +1,12 @@
-import { OWNERS, PETS, TAGS, VACCINATIONS } from "./fixtures";
-import type { NfcTag, Owner, Pet, VaccinationRecord } from "@identipet/domain";
+import { OWNERS, PETS, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
+import type {
+  HouseholdLocation,
+  NfcTag,
+  Owner,
+  Pet,
+  ScanEvent,
+  VaccinationRecord,
+} from "@identipet/domain";
 
 /**
  * TEMPORARY in-memory write store.
@@ -24,6 +31,17 @@ interface MutableStore {
   pets: Pet[];
   vaccinations: VaccinationRecord[];
   tags: NfcTag[];
+  /**
+   * Precise household coordinates, keyed by owner id.
+   *
+   * Held SEPARATELY from the owner records on purpose. In the database these
+   * are a column whose SELECT privilege is revoked, reachable only through an
+   * entitlement-checked function; keeping them out of the Owner object here
+   * reproduces that shape, so no ordinary owner read can leak them and no
+   * future `select *` quietly starts returning coordinates.
+   */
+  householdLocations: Map<string, HouseholdLocation>;
+  scanEvents: ScanEvent[];
 }
 
 const GLOBAL_KEY = Symbol.for("identipet.devstore");
@@ -36,6 +54,22 @@ function createStore(): MutableStore {
     pets: PETS.map((p) => ({ ...p })),
     vaccinations: VACCINATIONS.map((v) => ({ ...v })),
     tags: TAGS.map((t) => ({ ...t })),
+    scanEvents: SCAN_EVENTS.map((e) => ({ ...e })),
+    householdLocations: new Map(
+      OWNERS.filter((o) => o.hasHouseholdLocation).map((o, i) => [
+        o.id,
+        {
+          // Seeded points scattered around the pilot area. Invented, not real
+          // addresses. Longitude first.
+          longitude: 120.98 + i * 0.004,
+          latitude: 14.6 + i * 0.003,
+          accuracyM: 12 + i,
+          source: o.locationSource ?? "manual_pin",
+          consentAt: "2026-06-01T03:00:00Z",
+          verifiedAt: o.locationVerifiedAt,
+        },
+      ]),
+    ),
   };
 }
 

@@ -17,6 +17,8 @@ import {
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { LocationCapture } from "@/components/location/location-capture";
+import { getHouseholdLocation, locationAccessBasis } from "@/lib/location/access";
 import { getViewer } from "@/lib/session/viewer";
 
 export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id]">) {
@@ -38,7 +40,16 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
     })),
   );
 
-  const maySeeExactLocation = can(viewer, "view_exact_location");
+  // Coordinates come from the entitlement-checked read, never from the owner
+  // record itself — the same separation the database enforces with a
+  // column-level revoke.
+  const locationViewer = {
+    id: viewer.profile.id,
+    role: viewer.role,
+    active: viewer.active,
+  };
+  const householdLocation = getHouseholdLocation(owner.id, locationViewer);
+  const accessBasis = locationAccessBasis(owner.id, locationViewer);
 
   // Verified records need the amend capability; drafts and pending do not.
   const canAmend = owner.registrationStatus !== "verified" || can(viewer, "edit_verified_records");
@@ -105,35 +116,11 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
             Registered household location
           </h2>
           <Card>
-            {!owner.hasHouseholdLocation ? (
-              <p className="text-text-muted text-sm">
-                No household location has been captured for this owner yet.
-              </p>
-            ) : maySeeExactLocation ? (
-              <>
-                <dl className="grid grid-cols-2 gap-4">
-                  <Field label="Source">{owner.locationSource ?? "—"}</Field>
-                  <Field label="Verified">
-                    {owner.locationVerifiedAt
-                      ? new Date(owner.locationVerifiedAt).toISOString().slice(0, 10)
-                      : "Not verified"}
-                  </Field>
-                </dl>
-                <p className="border-border-base text-text-muted mt-3 border-t pt-3 text-xs">
-                  Precise coordinates load separately through an entitlement-checked request and are
-                  not part of this page&rsquo;s data. Map view arrives in Chunk 17.
-                </p>
-              </>
-            ) : (
-              <div className="text-sm">
-                <p className="text-warning font-medium">Exact location hidden</p>
-                <p className="text-text-muted mt-1">
-                  A household location is on file, but your role cannot view precise coordinates.
-                  Field Personnel gain temporary access after a successful scan of this
-                  household&rsquo;s pet.
-                </p>
-              </div>
-            )}
+            <LocationCapture
+              ownerId={owner.id}
+              existing={householdLocation}
+              accessBasis={accessBasis}
+            />
           </Card>
         </section>
       </div>

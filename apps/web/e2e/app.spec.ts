@@ -118,18 +118,10 @@ test.describe("authorization is enforced server-side, not by hiding links", () =
     await expect(page.getByRole("heading", { name: "You do not have access" })).toBeVisible();
   });
 
-  test("exact household location is hidden from field personnel", async ({ page }) => {
-    await viewAs(page, "field_personnel");
-    await page.goto("/owners/c0000000-0000-4000-8000-000000000001");
-    await expect(page.getByText("Exact location hidden")).toBeVisible();
-  });
-
-  test("administrators are told the location exists and how it is sourced", async ({ page }) => {
-    await viewAs(page, "administrator");
-    await page.goto("/owners/c0000000-0000-4000-8000-000000000001");
-    await expect(page.getByText("Exact location hidden")).toHaveCount(0);
-    await expect(page.getByText("Source", { exact: true })).toBeVisible();
-  });
+  // Exact-household-location gating moved to location.spec.ts, which asserts
+  // it on the raw HTML (the coordinates must be absent, not merely hidden) and
+  // uses a petless household so a scan in a neighbouring test cannot unlock it.
+  // The assertions that lived here were weaker and order-dependent.
 });
 
 test.describe("navigation reachability", () => {

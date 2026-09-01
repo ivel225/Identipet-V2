@@ -1,5 +1,6 @@
+import { PROFILES } from "@/lib/data/fixtures";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
-import type { ScanViewer } from "@/lib/scan/resolve";
+import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
 import { applyBatch } from "@/lib/sync/apply";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import { DEV_ROLE_HEADER, syncRequestSchema, type UserRole } from "@identipet/domain";
@@ -25,7 +26,11 @@ const VALID_ROLES: readonly UserRole[] = ["administrator", "veterinary_staff", "
 function devViewerFromHeader(request: NextRequest): ScanViewer | null {
   const raw = request.headers.get(DEV_ROLE_HEADER);
   if (!raw || !(VALID_ROLES as readonly string[]).includes(raw)) return null;
-  return { role: raw as UserRole, active: true };
+
+  const profile = PROFILES.find((x) => x.role === raw);
+  if (!profile) return null;
+
+  return { id: profile.id, role: profile.role, active: true };
 }
 
 export async function POST(request: NextRequest) {
@@ -60,7 +65,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const viewer: ScanViewer | null = (await getExplicitViewer()) ?? devViewerFromHeader(request);
+  const viewer: ScanViewer | null =
+    toScanViewer(await getExplicitViewer()) ?? devViewerFromHeader(request);
 
   if (!viewer) {
     return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });

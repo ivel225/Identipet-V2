@@ -14,5 +14,8 @@ export type { ScanResolution, ScannedPetSummary } from "@/lib/scan/resolve";
  */
 export async function resolveTagPayload(payload: string): Promise<ScanResolution> {
   const viewer = await getViewer();
-  return resolveScan(payload, viewer);
+  return resolveScan(
+    payload,
+    viewer ? { id: viewer.profile.id, role: viewer.role, active: viewer.active } : null,
+  );
 }

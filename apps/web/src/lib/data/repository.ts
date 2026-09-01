@@ -1,4 +1,4 @@
-import { BARANGAYS, PROFILES, SCAN_EVENTS } from "./fixtures";
+import { BARANGAYS, PROFILES } from "./fixtures";
 import { store } from "./store";
 import type {
   Barangay,
@@ -187,7 +187,9 @@ export async function listVaccinationHistoryForPet(petId: string): Promise<Vacci
 }
 
 export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
-  return [...SCAN_EVENTS].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, limit);
+  return [...store().scanEvents]
+    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+    .slice(0, limit);
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +208,8 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
   const live = store().pets.filter((p) => !p.archivedAt);
   const liveOwners = store().owners.filter((o) => !o.archivedAt);
 
-  const today = SCAN_EVENTS.filter((s) => s.occurredAt.startsWith("2026-08-31")).length;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const today = store().scanEvents.filter((s) => s.occurredAt.startsWith(todayIso)).length;
 
   return {
     owners: liveOwners.length,
