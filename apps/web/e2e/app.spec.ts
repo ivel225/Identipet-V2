@@ -207,3 +207,50 @@ test.describe("tag scanning", () => {
     await expect(page.getByText("+63 917 555 0101")).toHaveCount(0);
   });
 });
+
+/**
+ * A browser that has never used the role switcher.
+ *
+ * Every other test calls viewAs() first, so none of them exercises a first
+ * visit. That gap hid a real defect: page rendering fell back to administrator
+ * when no cookie was set, while API routes correctly refused a request with no
+ * credential — so the whole application rendered as an administrator and every
+ * API call those pages made returned 401. Photo upload was the first
+ * browser-driven API feature built, and it simply did not work until you
+ * switched roles once.
+ */
+test.describe("a first visit, with no cookie", () => {
+  test("gets an explicit session, so pages and API routes agree", async ({ browser }) => {
+    // A context of its own: the default fixture may carry cookies from earlier
+    // navigation within the same test.
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    try {
+      await page.goto("/");
+
+      const named = (await context.cookies()).find((c) => c.name === "identipet_dev_role");
+      expect(named, "a first visit should be given an explicit dev session").toBeDefined();
+
+      // The real assertion: an API call from that page succeeds. Before the
+      // proxy existed this returned 401 while the page above rendered fine.
+      const response = await page.request.get("/api/reports/owners");
+      expect(response.status()).toBe(200);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("an API client that never loads a page still gets nothing", async ({ request }) => {
+    // The proxy must not mint sessions for /api/*, or an anonymous caller would
+    // be handed an administrator. This is the property getExplicitViewer exists
+    // to protect, asserted against the thing that could quietly undo it.
+    const response = await request.post("/api/sync", {
+      data: { operations: [] },
+    });
+    expect([400, 401]).toContain(response.status());
+
+    const scan = await request.post("/api/scan/resolve", { data: { payload: "identipet:v1:x" } });
+    expect(scan.status()).toBe(401);
+  });
+});

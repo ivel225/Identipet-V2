@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 160 unit, 371 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 160 unit, 375 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -523,6 +523,26 @@ helper.
 `lib/session/viewer.ts` reads an unsigned cookie to decide which seeded staff member you are viewing
 as. It refuses to operate outside development. It grants nothing — but nothing else grants anything
 either, because RLS is not running.
+
+**A first visit now gets an explicit session, via `src/proxy.ts`.** This is worth knowing because
+its absence caused a real defect that no test caught.
+
+Page rendering used `getViewer()`, which falls back to administrator when no cookie is set. API
+routes use `getExplicitViewer()`, which correctly refuses a request carrying no credential. So a
+browser that had never touched the role switcher rendered the entire application as Ana Reyes while
+every API call those same pages made returned 401. Photo upload — the first browser-driven API
+feature built — simply did not work, with a generic error, until you switched roles once.
+
+Every end-to-end test set the cookie itself before navigating, so none of them ever exercised a
+first visit. There are two tests for it now: one asserting a fresh context is given a session and
+can call the API, and one asserting an API client that never loads a page still gets nothing.
+
+`proxy.ts` excludes `/api/*` and must keep doing so. Minting a session for an API request would hand
+an anonymous caller an administrator, which is the defect `getExplicitViewer()` exists to prevent,
+reintroduced from the other end. That exclusion is mutation-tested.
+
+Note the file is `proxy.ts`, not `middleware.ts` — the middleware convention is deprecated in
+Next.js 16 and renamed.
 
 ### 10.3 Data does not persist
 

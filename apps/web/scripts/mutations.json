@@ -233,5 +233,20 @@
     ],
     "spec": "e2e/photos.spec.ts",
     "grep": "who may view one"
+  },
+  {
+    "id": "proxy-excludes-api",
+    "guard": "The dev-session proxy never mints a session for an API request",
+    "why": "The proxy gives a first-time browser an explicit session so pages and API routes agree about who the caller is. If its matcher stopped excluding /api, an anonymous API client would be handed an administrator session on its first request \u2014 the exact defect getExplicitViewer exists to prevent, reintroduced from the other end.",
+    "file": "src/proxy.ts",
+    "edits": [
+      {
+        "find": "  matcher: [\"/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js).*)\"],",
+        "replace": "  matcher: [\"/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js).*)\"], /* MUTANT */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/app.spec.ts",
+    "grep": "never loads a page still gets nothing"
   }
 ]
