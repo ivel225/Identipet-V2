@@ -11,6 +11,7 @@ import {
   type FormState,
   type OwnerInput,
 } from "@identipet/domain";
+import { actorFrom, diffFields, record } from "@/lib/audit/record";
 import { getViewer } from "@/lib/session/viewer";
 import type { Owner } from "@identipet/domain";
 
@@ -91,6 +92,22 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
 
   store().owners.push(owner);
 
+  record({
+    actor: actorFrom(viewer),
+    action: "owner.created",
+    entityTable: "owners",
+    entityId: owner.id,
+    changes: diffFields(null, owner as unknown as Record<string, unknown>, [
+      "firstName",
+      "middleName",
+      "lastName",
+      "contactNumber",
+      "email",
+      "addressLine",
+      "barangayId",
+    ]),
+  });
+
   revalidatePath("/owners");
   revalidatePath("/");
   redirect(`/owners/${owner.id}`);
@@ -159,6 +176,26 @@ export async function updateOwner(
       conflict: { yourVersion: baseVersion, currentVersion: result.currentVersion },
     };
   }
+
+  record({
+    actor: actorFrom(viewer),
+    action: "owner.updated",
+    entityTable: "owners",
+    entityId: ownerId,
+    changes: diffFields(
+      existing as unknown as Record<string, unknown>,
+      result.value as unknown as Record<string, unknown>,
+      [
+        "firstName",
+        "middleName",
+        "lastName",
+        "contactNumber",
+        "email",
+        "addressLine",
+        "barangayId",
+      ],
+    ),
+  });
 
   revalidatePath("/owners");
   revalidatePath(`/owners/${ownerId}`);

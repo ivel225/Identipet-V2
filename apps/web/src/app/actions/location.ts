@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { store } from "@/lib/data/store";
 import { canViewExactLocation } from "@/lib/location/access";
+import { actorFrom, record } from "@/lib/audit/record";
 import { getViewer } from "@/lib/session/viewer";
 import { can, fieldErrorsFrom, householdLocationSchema, type FormState } from "@identipet/domain";
 
@@ -102,10 +103,24 @@ export async function captureHouseholdLocation(
   owner.updatedAt = now;
   owner.version += 1;
 
-  // TODO(Chunk 20): write an audit_event carrying the before/after coordinates.
-  // The shape is settled — record_audit() exists in migration 001 — but there
-  // is no audit sink until the database is attached.
-  void previous;
+  // Coordinates are NOT written to the audit trail — only that they changed.
+  // view_audit_log is a weaker bar than view_exact_location, so logging the
+  // values would route round the very gate that protects them.
+  record({
+    actor: actorFrom(viewer),
+    action: previous ? "location.updated" : "location.captured",
+    entityTable: "owners",
+    entityId: ownerId,
+    changes: [
+      { field: "householdLocation", before: previous ? "recorded" : null, after: "recorded" },
+      { field: "locationSource", before: previous?.source ?? null, after: input.source },
+      {
+        field: "accuracyM",
+        before: previous?.accuracyM === null || previous === null ? null : "recorded",
+        after: input.accuracyM === null ? null : "recorded",
+      },
+    ],
+  });
 
   revalidatePath(`/owners/${ownerId}`);
   revalidatePath("/owners");

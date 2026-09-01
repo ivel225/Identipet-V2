@@ -150,6 +150,51 @@ export interface VaccinationRecord {
   archiveReason: string | null;
 }
 
+/**
+ * An entry in the immutable audit trail.
+ *
+ * Mirrors public.audit_events. The `before`/`after` snapshots are REDACTED
+ * summaries, never whole records: an audit log that quietly accumulates every
+ * owner's phone number becomes the least protected copy of the most sensitive
+ * data in the system.
+ */
+export interface AuditEvent {
+  id: string;
+  occurredAt: string;
+  actorId: string | null;
+  actorName: string | null;
+  actorRole: UserRole | null;
+  /** Short verb-noun, e.g. "owner.created", "vaccination.corrected". */
+  action: AuditAction;
+  entityTable: string;
+  entityId: string | null;
+  reason: string | null;
+  /** Redacted field-level summary of what changed. */
+  changes: AuditChange[];
+}
+
+export interface AuditChange {
+  field: string;
+  /** Redacted. For sensitive fields this is a description, not the value. */
+  before: string | null;
+  after: string | null;
+}
+
+export type AuditAction =
+  | "owner.created"
+  | "owner.updated"
+  | "pet.created"
+  | "pet.updated"
+  | "vaccination.created"
+  | "vaccination.corrected"
+  | "tag.issued"
+  | "tag.verified"
+  | "tag.replaced"
+  | "tag.deactivated"
+  | "location.captured"
+  | "location.updated"
+  | "report.exported";
+
 export interface ScanEvent {
   id: string;
   occurredAt: string;

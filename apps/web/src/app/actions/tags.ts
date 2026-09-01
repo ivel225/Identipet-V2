@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { newId, store } from "@/lib/data/store";
 import { hashTagToken } from "@/lib/tags/token";
+import { actorFrom, record as recordAudit } from "@/lib/audit/record";
 import { getViewer } from "@/lib/session/viewer";
 import { can, generateTagToken, formatTagPayload } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
@@ -87,6 +88,16 @@ export async function issueTag(petId: string): Promise<TagActionResult> {
   };
 
   store().tags.push(tag);
+
+  // NOTE: the token itself is never logged — only that a tag was issued.
+  recordAudit({
+    actor: actorFrom(await getViewer()),
+    action: "tag.issued",
+    entityTable: "nfc_tags",
+    entityId: tag.id,
+    changes: [{ field: "status", before: null, after: "issued" }],
+  });
+
   revalidatePath(`/pets/${petId}`);
 
   return {
@@ -124,6 +135,15 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
 
   tag.status = "active";
   tag.verifiedAt = new Date().toISOString();
+
+  recordAudit({
+    actor: actorFrom(await getViewer()),
+    action: "tag.verified",
+    entityTable: "nfc_tags",
+    entityId: tag.id,
+    changes: [{ field: "status", before: "issued", after: "active" }],
+  });
+
   revalidatePath(`/pets/${tag.petId}`);
 
   return { status: "success", message: "Tag verified and active." };
@@ -171,6 +191,19 @@ export async function replaceTag(tagId: string, reason: string): Promise<TagActi
   };
 
   store().tags.push(replacement);
+
+  recordAudit({
+    actor: actorFrom(await getViewer()),
+    action: "tag.replaced",
+    entityTable: "nfc_tags",
+    entityId: old.id,
+    reason: trimmed,
+    changes: [
+      { field: "status", before: "active", after: "replaced" },
+      { field: "replacedBy", before: null, after: replacement.id },
+    ],
+  });
+
   revalidatePath(`/pets/${old.petId}`);
 
   return {
@@ -202,6 +235,16 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
   tag.status = "revoked";
   tag.revokedAt = new Date().toISOString();
   tag.revokedReason = trimmed;
+
+  recordAudit({
+    actor: actorFrom(await getViewer()),
+    action: "tag.deactivated",
+    entityTable: "nfc_tags",
+    entityId: tag.id,
+    reason: trimmed,
+    changes: [{ field: "status", before: "active", after: "revoked" }],
+  });
+
   revalidatePath(`/pets/${tag.petId}`);
 
   return {

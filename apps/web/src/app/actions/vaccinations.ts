@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { newId, store } from "@/lib/data/store";
+// Imported as recordAudit: `record` is already a local variable in this file.
+import { actorFrom, diffFields, record as recordAudit } from "@/lib/audit/record";
 import { getViewer } from "@/lib/session/viewer";
 import {
   can,
@@ -44,7 +46,10 @@ function readForm(formData: FormData) {
   };
 }
 
-async function guard(): Promise<{ ok: true } | { ok: false; state: FormState }> {
+async function guard(): Promise<
+  | { ok: true; viewer: NonNullable<Awaited<ReturnType<typeof getViewer>>> }
+  | { ok: false; state: FormState }
+> {
   const viewer = await getViewer();
 
   if (!viewer || !viewer.active) {
@@ -64,7 +69,7 @@ async function guard(): Promise<{ ok: true } | { ok: false; state: FormState }> 
     };
   }
 
-  return { ok: true };
+  return { ok: true, viewer };
 }
 
 export async function createVaccination(
@@ -110,6 +115,24 @@ export async function createVaccination(
   };
 
   store().vaccinations.push(record);
+
+  recordAudit({
+    actor: actorFrom(allowed.viewer),
+    action: "vaccination.created",
+    entityTable: "vaccination_records",
+    entityId: record.id,
+    changes: diffFields(null, record as unknown as Record<string, unknown>, [
+      "vaccineName",
+      "dateAdministered",
+      "nextDueDate",
+      "dose",
+      "manufacturer",
+      "batchLot",
+      "administeredBy",
+      "facility",
+      "notes",
+    ]),
+  });
 
   revalidatePath(`/pets/${input.petId}`);
   revalidatePath("/pets");
@@ -186,6 +209,29 @@ export async function correctVaccination(
     correctionReason: reasonParsed.data.reason,
     archivedAt: null,
     archiveReason: null,
+  });
+
+  recordAudit({
+    actor: actorFrom(allowed.viewer),
+    action: "vaccination.corrected",
+    entityTable: "vaccination_records",
+    entityId: original.id,
+    reason: reasonParsed.data.reason,
+    changes: diffFields(
+      original as unknown as Record<string, unknown>,
+      input as unknown as Record<string, unknown>,
+      [
+        "vaccineName",
+        "dateAdministered",
+        "nextDueDate",
+        "dose",
+        "manufacturer",
+        "batchLot",
+        "administeredBy",
+        "facility",
+        "notes",
+      ],
+    ),
   });
 
   revalidatePath(`/pets/${original.petId}`);

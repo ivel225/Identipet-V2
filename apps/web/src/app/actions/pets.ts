@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { newId, store, updateWithVersion } from "@/lib/data/store";
 import { can } from "@identipet/domain";
 import { fieldErrorsFrom, petInputSchema, type FormState } from "@identipet/domain";
+import { actorFrom, diffFields, record } from "@/lib/audit/record";
 import { getViewer } from "@/lib/session/viewer";
 import type { Pet } from "@identipet/domain";
 
@@ -73,6 +74,23 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
 
   store().pets.push(pet);
 
+  record({
+    actor: actorFrom(viewer),
+    action: "pet.created",
+    entityTable: "pets",
+    entityId: pet.id,
+    changes: diffFields(null, pet as unknown as Record<string, unknown>, [
+      "name",
+      "species",
+      "breed",
+      "sex",
+      "color",
+      "birthDate",
+      "distinguishingMarks",
+      "ownerId",
+    ]),
+  });
+
   revalidatePath("/pets");
   revalidatePath(`/owners/${owner.id}`);
   revalidatePath("/");
@@ -137,6 +155,18 @@ export async function updatePet(
       conflict: { yourVersion: baseVersion, currentVersion: result.currentVersion },
     };
   }
+
+  record({
+    actor: actorFrom(viewer),
+    action: "pet.updated",
+    entityTable: "pets",
+    entityId: petId,
+    changes: diffFields(
+      existing as unknown as Record<string, unknown>,
+      result.value as unknown as Record<string, unknown>,
+      ["name", "species", "breed", "sex", "color", "birthDate", "distinguishingMarks", "ownerId"],
+    ),
+  });
 
   revalidatePath("/pets");
   revalidatePath(`/pets/${petId}`);

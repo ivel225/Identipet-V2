@@ -1,5 +1,6 @@
 import { OWNERS, PETS, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
 import type {
+  AuditEvent,
   HouseholdLocation,
   NfcTag,
   Owner,
@@ -42,6 +43,11 @@ interface MutableStore {
    */
   householdLocations: Map<string, HouseholdLocation>;
   scanEvents: ScanEvent[];
+  /**
+   * The audit trail. Append-only — see lib/audit/record.ts, which is the only
+   * module permitted to push here and exposes no update or delete.
+   */
+  auditEvents: AuditEvent[];
 }
 
 const GLOBAL_KEY = Symbol.for("identipet.devstore");
@@ -55,6 +61,7 @@ function createStore(): MutableStore {
     vaccinations: VACCINATIONS.map((v) => ({ ...v })),
     tags: TAGS.map((t) => ({ ...t })),
     scanEvents: SCAN_EVENTS.map((e) => ({ ...e })),
+    auditEvents: [],
     householdLocations: new Map(
       OWNERS.filter((o) => o.hasHouseholdLocation).map((o, i) => [
         o.id,
