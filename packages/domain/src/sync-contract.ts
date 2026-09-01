@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ownerInputSchema, petInputSchema } from "./schemas";
+import { householdLocationSchema, ownerInputSchema, petInputSchema } from "./schemas";
 
 /**
  * The offline sync contract.
@@ -26,7 +26,7 @@ import { ownerInputSchema, petInputSchema } from "./schemas";
 export const SYNC_PATH = "/api/sync";
 
 /** What kinds of work the first release may queue offline. */
-export const syncEntitySchema = z.enum(["owner_draft", "pet_draft"]);
+export const syncEntitySchema = z.enum(["owner_draft", "pet_draft", "household_location"]);
 export type SyncEntity = z.infer<typeof syncEntitySchema>;
 
 export const syncOperationSchema = z
@@ -63,20 +63,46 @@ export const syncOperationSchema = z
       ownerClientOperationId: z.uuid().optional(),
       payload: petInputSchema.partial({ ownerId: true }),
     }),
+    z.object({
+      clientOperationId: z.uuid(),
+      entity: z.literal("household_location"),
+      capturedAt: z.number().int().nonnegative(),
+      /*
+        The household this point belongs to, by the same two routes a pet uses.
+
+        `ownerId` and `ownerClientOperationId` sit on the OPERATION here rather
+        than in the payload, because `householdLocationSchema` is also the web
+        form's schema and the web form already knows which household it is
+        editing. Putting an owner reference inside it would add a field the
+        form must invent a value for.
+      */
+      ownerId: z.uuid().optional(),
+      ownerClientOperationId: z.uuid().optional(),
+      payload: householdLocationSchema,
+    }),
   ])
   .superRefine((operation, ctx) => {
-    if (operation.entity !== "pet_draft") return;
+    if (operation.entity === "owner_draft") return;
 
-    const hasId = Boolean(operation.payload.ownerId);
+    /*
+      Exactly one owner reference. Both is ambiguous and neither is unusable,
+      and settling either by a precedence rule would be a rule nobody
+      remembers at the moment it matters.
+    */
+    const hasId =
+      operation.entity === "pet_draft"
+        ? Boolean(operation.payload.ownerId)
+        : Boolean(operation.ownerId);
     const hasRef = Boolean(operation.ownerClientOperationId);
 
     if (hasId === hasRef) {
+      const subject = operation.entity === "pet_draft" ? "A pet" : "A household location";
       ctx.addIssue({
         code: "custom",
         path: ["ownerClientOperationId"],
         message: hasId
           ? "Give either an owner id or the operation that creates the owner, not both."
-          : "A pet needs either an owner id or the operation that creates its owner.",
+          : `${subject} needs either an owner id or the operation that creates its owner.`,
       });
     }
   });

@@ -156,17 +156,47 @@
   },
   {
     "id": "sync-owner-ref",
-    "guard": "A pet_draft resolves its owner through the operation ledger",
+    "guard": "pet_draft and household_location resolve their owner through the operation ledger",
     "why": "Offline, a household has no server id until sync returns. If the reference stops resolving, field staff can register a household but none of its animals \u2014 silently, because the pet is simply rejected.",
     "file": "src/lib/sync/apply.ts",
     "edits": [
       {
-        "find": "    const ownerId = operation.ownerClientOperationId\n      ? ledger().get(operation.ownerClientOperationId)?.entityId\n      : input.ownerId;",
-        "replace": "    const ownerId = input.ownerId; /* MUTANT: reference ignored */",
+        "find": "  if (operation.ownerClientOperationId) {\n    return ledger().get(operation.ownerClientOperationId)?.entityId;\n  }",
+        "replace": "  /* MUTANT: reference ignored */",
         "occurrences": 1
       }
     ],
     "spec": "e2e/api-sync.spec.ts",
     "grep": "before its owner has a server id"
+  },
+  {
+    "id": "sync-location-entitlement",
+    "guard": "Registering a household does not license pinning every other one",
+    "why": "Field Personnel earn exact-location access per household by scanning its animals. If the sync path skips that, a device can attach coordinates to any household in the register \u2014 and coordinates are the most sensitive field in the system.",
+    "file": "src/lib/sync/apply.ts",
+    "edits": [
+      {
+        "find": "      const registeredHere = Boolean(operation.ownerClientOperationId);",
+        "replace": "      const registeredHere = true; /* MUTANT: entitlement skipped */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/api-sync.spec.ts",
+    "grep": "cannot attach a location to someone else"
+  },
+  {
+    "id": "sync-location-audit-redaction",
+    "guard": "Synced coordinates never reach the audit trail",
+    "why": "view_audit_log is a weaker bar than view_exact_location. Writing the values into the trail routes straight round the gate that protects them, permanently and for every past capture.",
+    "file": "src/lib/sync/apply.ts",
+    "edits": [
+      {
+        "find": "        changes: [{ field: \"householdLocation\", before: null, after: \"recorded\" }],",
+        "replace": "        changes: [{ field: \"householdLocation\", before: null, after: String(input.longitude) }], /* MUTANT */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/api-sync.spec.ts",
+    "grep": "never reach the audit trail"
   }
 ]

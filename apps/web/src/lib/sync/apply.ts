@@ -1,6 +1,9 @@
 import { BARANGAYS } from "@/lib/data/fixtures";
 import { newId, store } from "@/lib/data/store";
 import type { ScanViewer } from "@/lib/scan/resolve";
+import { canViewExactLocation } from "@/lib/location/access";
+import { record, type AuditActor } from "@/lib/audit/record";
+import { can } from "@identipet/domain";
 import type { Owner, Pet, SyncOperation, SyncOperationOutcome } from "@identipet/domain";
 
 /**
@@ -43,11 +46,57 @@ export function resetSyncLedger(): void {
   (globalThis as GlobalWithLedger)[LEDGER_KEY] = new Map();
 }
 
+/**
+ * The audit actor for a synced operation.
+ *
+ * `actorFrom` takes a session, which carries the display name. A sync request
+ * carries only a ScanViewer — an id, a role and whether the account is active —
+ * so the name is looked up here rather than left blank in the trail.
+ */
+function actorFor(viewer: ScanViewer): AuditActor | null {
+  const profile = store().profiles.find((p) => p.id === viewer.id);
+  if (!profile) return null;
+  return { id: profile.id, name: profile.displayName, role: viewer.role };
+}
+
+/**
+ * The owner an operation refers to, by whichever of the two routes it used.
+ *
+ * `ownerClientOperationId` resolves against the ledger, which is the same
+ * record that makes replays idempotent — so it works for an owner_draft
+ * earlier in this batch and for one applied days ago.
+ */
+function resolveOwner(
+  operation: Extract<SyncOperation, { entity: "pet_draft" | "household_location" }>,
+): string | undefined {
+  if (operation.ownerClientOperationId) {
+    return ledger().get(operation.ownerClientOperationId)?.entityId;
+  }
+  return operation.entity === "pet_draft" ? operation.payload.ownerId : operation.ownerId;
+}
+
+/**
+ * Rejection for a reference the server cannot resolve.
+ *
+ * Permanent for this payload: either the owner_draft was never sent or it was
+ * rejected, and retrying an identical operation will not change that. The
+ * message says what to do, because the person reading it is holding a phone in
+ * a barangay rather than a debugger.
+ */
+function unreachableOwner(clientOperationId: string): SyncOperationOutcome {
+  return {
+    clientOperationId,
+    status: "rejected",
+    reason:
+      "The household this belongs to has not reached the server. Send the household registration in the same batch, before anything that references it.",
+  };
+}
+
 export function applyOperation(
   operation: SyncOperation,
   // Retained in the signature: actor attribution lands here when the database
   // is attached and created_by has somewhere to go. Unused until then.
-  _viewer: ScanViewer,
+  viewer: ScanViewer,
 ): SyncOperationOutcome {
   const { clientOperationId } = operation;
 
@@ -100,36 +149,90 @@ export function applyOperation(
       return { clientOperationId, status: "applied", entityId: owner.id };
     }
 
+    if (operation.entity === "household_location") {
+      const ownerId = resolveOwner(operation);
+      if (!ownerId) return unreachableOwner(clientOperationId);
+
+      const owner = store().owners.find((o) => o.id === ownerId && !o.archivedAt);
+      if (!owner) {
+        return {
+          clientOperationId,
+          status: "rejected",
+          reason: "The household this location belongs to could not be found on the server.",
+        };
+      }
+
+      /*
+        Who may record a household's coordinates.
+
+        The web action requires either the capability or exact-location access
+        earned by scanning one of that household's animals. That rule cannot
+        apply to a household being REGISTERED in the field: it has no animals
+        yet, so there is nothing to scan, and the person recording the point is
+        standing at the door having just created the record.
+
+        So: a location attached to a household this same device created is
+        allowed on that basis. A location attached to an EXISTING household
+        goes through the same gate as the web action, because that is someone
+        adding a point to a record they did not make.
+      */
+      const registeredHere = Boolean(operation.ownerClientOperationId);
+      const entitled =
+        registeredHere ||
+        can(viewer, "view_exact_location") ||
+        canViewExactLocation(ownerId, { id: viewer.id, role: viewer.role, active: viewer.active });
+
+      if (!entitled) {
+        return {
+          clientOperationId,
+          status: "rejected",
+          reason:
+            "You can record a location for an existing household only after a valid scan of one of their animals.",
+        };
+      }
+
+      const input = operation.payload;
+
+      store().householdLocations.set(ownerId, {
+        longitude: input.longitude,
+        latitude: input.latitude,
+        accuracyM: input.accuracyM,
+        source: input.source,
+        // Consent is recorded at the moment it was given, in the field, not
+        // when the queue happened to drain.
+        consentAt: new Date(operation.capturedAt).toISOString(),
+        // Capturing is not verifying. Someone with the capability confirms the
+        // point separately.
+        verifiedAt: null,
+      });
+
+      owner.hasHouseholdLocation = true;
+      owner.locationSource = input.source;
+      owner.locationVerifiedAt = null;
+      owner.updatedAt = now;
+      owner.version += 1;
+
+      // The coordinates themselves never reach the audit trail: view_audit_log
+      // is a weaker bar than view_exact_location, so logging the values would
+      // route round the gate that protects them.
+      record({
+        actor: actorFor(viewer),
+        action: "location.captured",
+        entityTable: "owners",
+        entityId: ownerId,
+        reason: "Captured in the field and synced from a device.",
+        changes: [{ field: "householdLocation", before: null, after: "recorded" }],
+      });
+
+      ledger().set(clientOperationId, { entityId: ownerId, appliedAt: Date.now() });
+      return { clientOperationId, status: "applied", entityId: ownerId };
+    }
+
     // pet_draft
     const input = operation.payload;
 
-    /*
-      Resolve the owner, which offline may not have existed when the animal was
-      captured.
-
-      `ownerClientOperationId` names the owner_draft that creates the
-      household. It resolves against the operation ledger, so it works both for
-      an owner_draft earlier in this same batch and for one applied days ago —
-      the ledger is the same record that makes replays idempotent, so a device
-      that syncs the household, loses signal, and sends the animals a week
-      later still links them correctly.
-    */
-    const ownerId = operation.ownerClientOperationId
-      ? ledger().get(operation.ownerClientOperationId)?.entityId
-      : input.ownerId;
-
-    if (!ownerId) {
-      // The referenced operation has not been applied here. Retrying this
-      // identical payload will not change that: either the owner_draft was
-      // never sent, or it was rejected. Sending them in one batch, in capture
-      // order, is what makes this work.
-      return {
-        clientOperationId,
-        status: "rejected",
-        reason:
-          "The household this animal belongs to has not reached the server. Send the household registration in the same batch, before the animal.",
-      };
-    }
+    const ownerId = resolveOwner(operation);
+    if (!ownerId) return unreachableOwner(clientOperationId);
 
     const owner = store().owners.find((o) => o.id === ownerId && !o.archivedAt);
     if (!owner) {

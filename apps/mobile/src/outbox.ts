@@ -110,6 +110,13 @@ type CapturePayload =
       */
       ownerClientOperationId?: string;
       payload: Extract<SyncOperation, { entity: "pet_draft" }>["payload"];
+    }
+  | {
+      entity: "household_location";
+      /* Same two routes as pet_draft. See the note above. */
+      ownerId?: string;
+      ownerClientOperationId?: string;
+      payload: Extract<SyncOperation, { entity: "household_location" }>["payload"];
     };
 
 /**

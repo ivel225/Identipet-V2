@@ -85,7 +85,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 145 unit, 321 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 145 unit, 335 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -418,6 +418,27 @@ or was applied days earlier from a device that has been offline since.
 Exactly one of `payload.ownerId` and `ownerClientOperationId` must be present.
 Both, or neither, is a 400 from the contract rather than a precedence rule
 nobody would remember.
+
+**`household_location` works the same way, with one rule of its own.** The web
+action lets Field Personnel record a location only for a household they have
+earned exact-location access to by scanning one of its animals. That rule cannot
+apply to a household being _registered_ in the field: it has no animals, so
+there is nothing to scan, and the person recording the point is standing at the
+door having just created the record. So a location attached to a household the
+same device created is allowed on that basis; one attached to an existing
+household goes through the same gate as the web action. Both halves are
+mutation-tested.
+
+Consent is recorded at `capturedAt` — when the household actually agreed, in the
+field — not when the queue happened to drain. The coordinates never reach the
+audit trail, because `view_audit_log` is a weaker bar than `view_exact_location`
+and logging the values would route straight round the gate protecting them.
+
+**Never write to a seeded record from a test.** This cost three separate
+failures. A location written onto seeded owner `c0000000-…0001` overwrote the
+exact coordinates `location.spec.ts` asserts against; and a refusal tested
+against that same seeded owner passed only until another spec's scan earned that
+Field person entitlement to it. Build your own household with a unique name.
 
 ### Shared state between specs
 

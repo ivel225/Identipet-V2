@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { fieldErrorsFrom, petInputSchema } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, styles } from "../components/ui";
 import { enqueue } from "../outbox";
+import { LocationCaptureScreen } from "./LocationCaptureScreen";
 
 /**
  * The form's own shape.
@@ -77,6 +78,13 @@ export function PetCaptureScreen({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
 
+  /*
+    A visit runs household, then its animals, then where it is. Location comes
+    last on purpose: it is the only optional step, and asking for it before the
+    records exist would put a permission prompt in front of the work.
+  */
+  const [atLocation, setAtLocation] = useState(false);
+
   function set<K extends keyof PetFields>(key: K) {
     return (value: PetFields[K]) => setForm((f) => ({ ...f, [key]: value }));
   }
@@ -102,6 +110,16 @@ export function PetCaptureScreen({
     } finally {
       setBusy(false);
     }
+  }
+
+  if (atLocation) {
+    return (
+      <LocationCaptureScreen
+        ownerClientOperationId={ownerClientOperationId}
+        householdName={householdName}
+        onDone={onDone}
+      />
+    );
   }
 
   return (
@@ -187,7 +205,11 @@ export function PetCaptureScreen({
         />
 
         <Button label="Save animal" onPress={save} busy={busy} />
-        <Button label="Done with this household" onPress={onDone} variant="secondary" />
+        <Button
+          label="Next: where is this household?"
+          onPress={() => setAtLocation(true)}
+          variant="secondary"
+        />
 
         <Hint>
           Animals arrive at the office as drafts, alongside their household, for veterinary staff to

@@ -473,3 +473,229 @@ test.describe("a pet captured offline, before its owner has a server id", () => 
     expect(response.status()).toBe(400);
   });
 });
+
+/**
+ * Household location captured in the field, offline.
+ *
+ * The web action lets Field Personnel record a location only for a household
+ * they have earned exact-location access to, by scanning one of its animals.
+ * That rule cannot apply to a household being REGISTERED in the field: it has
+ * no animals yet, so there is nothing to scan, and the person recording the
+ * point is standing at the door having just created the record.
+ *
+ * So a location attached to a household the same device created is allowed on
+ * that basis; one attached to an existing household goes through the same gate
+ * as the web action.
+ */
+test.describe("household location, captured offline", () => {
+  const ADMIN = { "x-identipet-dev-role": "administrator" };
+  const FIELD = { "x-identipet-dev-role": "field_personnel" };
+
+  /*
+    Every test here builds its own household.
+
+    Writing a location onto a seeded owner overwrote the exact coordinates
+    location.spec.ts asserts against, and testing a refusal against a seeded
+    owner passed only until another spec's scan earned that Field person
+    entitlement to it. Both were shared-state failures, not real ones.
+  */
+  async function makeOwner(request: APIRequestContext, lastName: string): Promise<string> {
+    const res = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: { operations: [ownerOp(crypto.randomUUID(), lastName)] },
+    });
+    return (await res.json()).outcomes[0].entityId;
+  }
+
+  function ownerOp(clientOperationId: string, lastName: string) {
+    return {
+      clientOperationId,
+      entity: "owner_draft" as const,
+      capturedAt: 1_756_000_000_000,
+      payload: {
+        firstName: "Loc",
+        middleName: "",
+        lastName,
+        contactNumber: "",
+        email: "",
+        addressLine: "",
+        barangayId: "",
+      },
+    };
+  }
+
+  function locationOp(clientOperationId: string, link: Record<string, unknown>, over = {}) {
+    return {
+      clientOperationId,
+      entity: "household_location" as const,
+      capturedAt: 1_756_000_000_500,
+      ...link,
+      payload: {
+        longitude: 124.6412,
+        latitude: 8.4761,
+        accuracyM: 9,
+        source: "device_gps",
+        consentGiven: true,
+        ...over,
+      },
+    };
+  }
+
+  function label(testInfo: { testId: string }) {
+    return `Loc${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-5)}${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+  }
+
+  test("a household registered in the field can carry its own location", async ({
+    request,
+  }, testInfo) => {
+    const ownerRef = crypto.randomUUID();
+
+    const response = await request.post("/api/sync", {
+      headers: FIELD,
+      data: {
+        operations: [
+          ownerOp(ownerRef, label(testInfo)),
+          locationOp(crypto.randomUUID(), { ownerClientOperationId: ownerRef }),
+        ],
+      },
+    });
+
+    expect(response.status()).toBe(200);
+    const { outcomes } = await response.json();
+    // Field Personnel hold no exact-location capability and have scanned
+    // nothing — they created this household, which is the basis here.
+    expect(outcomes.map((o: { status: string }) => o.status)).toEqual(["applied", "applied"]);
+    // Both operations resolve to the same household.
+    expect(outcomes[1].entityId).toBe(outcomes[0].entityId);
+  });
+
+  test("field personnel cannot attach a location to someone else's household", async ({
+    request,
+  }, testInfo) => {
+    // A household this device did NOT register, with no animals — so no scan
+    // can have earned entitlement to it.
+    const ownerId = await makeOwner(request, label(testInfo));
+
+    const response = await request.post("/api/sync", {
+      headers: FIELD,
+      data: { operations: [locationOp(crypto.randomUUID(), { ownerId })] },
+    });
+
+    const outcome = (await response.json()).outcomes[0];
+    // Registering a household is not a licence to pin every other one.
+    expect(outcome.status).toBe("rejected");
+    expect(outcome.reason).toContain("valid scan");
+  });
+
+  test("someone holding the capability may, for an existing household", async ({
+    request,
+  }, testInfo) => {
+    const ownerId = await makeOwner(request, label(testInfo));
+
+    const response = await request.post("/api/sync", {
+      headers: ADMIN,
+      data: { operations: [locationOp(crypto.randomUUID(), { ownerId })] },
+    });
+
+    expect((await response.json()).outcomes[0].status).toBe("applied");
+  });
+
+  test("a capture without consent is refused by the contract", async ({ request }, testInfo) => {
+    const ownerRef = crypto.randomUUID();
+
+    const response = await request.post("/api/sync", {
+      headers: FIELD,
+      data: {
+        operations: [
+          ownerOp(ownerRef, label(testInfo)),
+          locationOp(
+            crypto.randomUUID(),
+            { ownerClientOperationId: ownerRef },
+            { consentGiven: false },
+          ),
+        ],
+      },
+    });
+
+    // Consent is not a checkbox for form's sake. A point recorded without it
+    // must not be storable at all, so this is refused before any work happens.
+    expect(response.status()).toBe(400);
+  });
+
+  test("coordinates outside the valid range are refused", async ({ request }, testInfo) => {
+    const ownerRef = crypto.randomUUID();
+
+    const response = await request.post("/api/sync", {
+      headers: FIELD,
+      data: {
+        operations: [
+          ownerOp(ownerRef, label(testInfo)),
+          locationOp(
+            crypto.randomUUID(),
+            { ownerClientOperationId: ownerRef },
+            // Latitude and longitude transposed, which is the mistake this
+            // range check exists to catch.
+            { longitude: 8.4761, latitude: 124.6412 },
+          ),
+        ],
+      },
+    });
+
+    expect(response.status()).toBe(400);
+  });
+
+  test("replaying a location changes nothing", async ({ request }, testInfo) => {
+    const ownerRef = crypto.randomUUID();
+    const locRef = crypto.randomUUID();
+    const body = {
+      operations: [
+        ownerOp(ownerRef, label(testInfo)),
+        locationOp(locRef, { ownerClientOperationId: ownerRef }),
+      ],
+    };
+
+    const first = await request.post("/api/sync", { headers: FIELD, data: body });
+    const replay = await request.post("/api/sync", { headers: FIELD, data: body });
+
+    const a = (await first.json()).outcomes;
+    const b = (await replay.json()).outcomes;
+
+    expect(b.map((o: { status: string }) => o.status)).toEqual(["duplicate", "duplicate"]);
+    expect(b[1].entityId).toBe(a[1].entityId);
+  });
+
+  test("the coordinates never reach the audit trail", async ({ page, request }, testInfo) => {
+    const ownerRef = crypto.randomUUID();
+    await request.post("/api/sync", {
+      headers: FIELD,
+      data: {
+        operations: [
+          ownerOp(ownerRef, label(testInfo)),
+          locationOp(
+            crypto.randomUUID(),
+            { ownerClientOperationId: ownerRef },
+            { longitude: 124.617283, latitude: 8.451234 },
+          ),
+        ],
+      },
+    });
+
+    await page
+      .context()
+      .addCookies([
+        { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
+      ]);
+    await page.goto("/audit");
+    const html = await page.content();
+
+    // view_audit_log is a weaker bar than view_exact_location. Logging the
+    // values would route straight round the gate that protects them.
+    expect(html).not.toContain("124.617283");
+    expect(html).not.toContain("8.451234");
+    await expect(
+      page.getByTestId("audit-entry").filter({ hasText: "Location captured" }).first(),
+    ).toBeVisible();
+  });
+});

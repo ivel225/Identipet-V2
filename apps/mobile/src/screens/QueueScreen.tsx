@@ -83,12 +83,21 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 }
 
 function QueueRow({ item }: { item: QueueItem }) {
+  /*
+    What this queued item is, in the words the person captured it in.
+
+    A location has no name of its own — it belongs to a household whose own id
+    does not exist yet — so it is described by what it is rather than left
+    blank or labelled with a uuid nobody can read.
+  */
   const label =
     item.operation.entity === "owner_draft"
       ? [item.operation.payload.firstName, item.operation.payload.lastName]
           .filter(Boolean)
           .join(" ")
-      : item.operation.payload.name;
+      : item.operation.entity === "pet_draft"
+        ? item.operation.payload.name
+        : "Household location";
 
   const tone =
     item.status === "done"
