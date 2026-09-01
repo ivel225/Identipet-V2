@@ -34,14 +34,22 @@ export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxS
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
 
-  // Kept in a ref so the polling effect does not need to re-subscribe every
-  // time the user edits the server address or switches role.
+  // Kept in refs so the polling effect does not re-subscribe every time the
+  // user edits the server address or switches role.
+  //
+  // Written in effects, never during render: a render-phase ref write is
+  // unsafe under concurrent rendering, where React may discard and replay a
+  // render — the same mistake ESLint caught in the web app's map component.
   const optionsRef = useRef(options);
-  optionsRef.current = options;
+  useEffect(() => {
+    optionsRef.current = options;
+  }, [options]);
 
   const online = network.isInternetReachable ?? network.isConnected ?? false;
   const onlineRef = useRef(online);
-  onlineRef.current = online;
+  useEffect(() => {
+    onlineRef.current = online;
+  }, [online]);
 
   const refresh = useCallback(async () => {
     setSnap(await snapshot());
