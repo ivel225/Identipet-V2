@@ -10,6 +10,8 @@
  * If these drift far enough to matter, the fix is a design-token package that
  * generates both, not a runtime shim.
  */
+
+import { Platform } from "react-native";
 export const theme = {
   color: {
     surface: "#f8fafc",
@@ -35,6 +37,19 @@ export const theme = {
   },
   space: (n: number) => n * 4,
   radius: { sm: 8, md: 12, lg: 16 },
-  /** Minimum one-handed touch target, matching the web app. */
-  touchTarget: 44,
+  /**
+   * Minimum one-handed touch target.
+   *
+   * Platform-dependent, and it used to be a flat 44 "matching the web app".
+   * That is the iOS figure. Android's minimum is 48dp, and this app's only
+   * real deployment target IS Android — Web NFC and the NFC dev build both
+   * require it, so the field phones running this are Android phones.
+   *
+   * The web app's 44px is separately correct and is NOT what this should match:
+   * the web target-size rule is WCAG's, which is a different standard with a
+   * different number. Copying one platform's minimum to another because it is
+   * tidy is how a control ends up 4dp too small for the thumb of somebody
+   * holding a dog with their other hand.
+   */
+  touchTarget: Platform.OS === "ios" ? 44 : 48,
 } as const;
