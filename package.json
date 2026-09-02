@@ -19,7 +19,7 @@
     "check:contrast": "node apps/web/scripts/check-contrast.mjs --self-test && node apps/web/scripts/check-contrast.mjs",
     "check:bundle": "node apps/web/scripts/check-bundle-secrets.mjs --self-test && node apps/web/scripts/check-bundle-secrets.mjs",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build && pnpm check:bundle",
-    "check:rls": "node supabase/run-rls-matrix.mjs"
+    "check:db": "node supabase/run-db-tests.mjs"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

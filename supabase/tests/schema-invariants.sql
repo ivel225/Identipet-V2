@@ -1,0 +1,298 @@
+-- ===========================================================================
+-- Schema invariants.
+--
+-- The policy matrix next door proves the database refuses the wrong PEOPLE.
+-- This proves it refuses the wrong DATA — the constraints, triggers and
+-- partial indexes that encode promises the brief makes and that no amount of
+-- application-level testing can enforce, because the application is not the
+-- only thing that will ever write to these tables.
+--
+-- Several of these are acceptance criteria in their own right:
+--
+--   * "At most one active tag per pet, with replacement history kept"
+--   * "Store only a secure token hash" — never a plaintext token
+--   * "Use soft archive/deactivate and audited corrections rather than hard
+--      deletion" — so the audit trail must be append-only in the DATABASE,
+--      not merely in the code that writes to it
+--
+-- Every probe runs as `postgres`. These are constraints, not policies: they
+-- must hold for the superuser, for a migration, for a maintenance script run
+-- at 2am by someone in a hurry. A constraint that only binds the application
+-- is a convention, and conventions are what this file exists to replace.
+--
+-- Runs in one transaction and rolls back.
+-- ===========================================================================
+
+begin;
+
+set local client_min_messages = warning;
+
+create temporary table results (
+  id       serial primary key,
+  area     text not null,
+  what     text not null,
+  expected text not null,
+  actual   text not null,
+  passed   boolean generated always as (expected = actual) stored
+) on commit drop;
+
+/** Attempt a statement and report whether the database accepted it. */
+create or replace function pg_temp.accepted(p_sql text)
+returns text
+language plpgsql
+as $$
+begin
+  execute p_sql;
+  return 'ACCEPTED';
+exception when others then
+  return 'REJECTED';
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- Fixtures
+-- ---------------------------------------------------------------------------
+
+insert into auth.users (id, instance_id, aud, role, email, encrypted_password,
+                        email_confirmed_at, created_at, updated_at)
+values ('11111111-1111-4111-8111-111111111111', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'inv@test.local', 'x', now(), now(), now());
+
+insert into public.profiles (id, display_name, role, active)
+values ('11111111-1111-4111-8111-111111111111', 'Ana Reyes', 'administrator', true);
+
+insert into public.owners (id, first_name, last_name, contact_number, address_line,
+                           barangay_id, registration_status)
+values ('bbbbbbbb-0000-4000-8000-000000000001', 'Carmela', 'Aquino', '+63 917 555 0101',
+        '12 Corrales Avenue', 'b1000000-0000-4000-8000-000000000001', 'verified');
+
+insert into public.pets (id, owner_id, name, species, sex, registration_status)
+values ('cccccccc-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000001',
+        'Bantay', 'dog', 'male', 'verified');
+
+-- A 64-character lowercase hex string, the shape a SHA-256 digest has.
+\set hash1 '''' 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90' ''''
+\set hash2 '''' 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' ''''
+\set pet   '''cccccccc-0000-4000-8000-000000000001'''
+\set owner '''bbbbbbbb-0000-4000-8000-000000000001'''
+
+-- ---------------------------------------------------------------------------
+-- One live tag per pet, and the history of the ones before it
+-- ---------------------------------------------------------------------------
+
+insert into public.nfc_tags (id, pet_id, token_hash, status, verified_at)
+values ('11111111-0000-4000-8000-000000000001', :pet, :hash1, 'active', now());
+
+insert into results (area, what, expected, actual) values
+  ('tags', 'a second ACTIVE tag on the same pet', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (pet_id, token_hash, status, verified_at)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+                'active', now())$q$)),
+  /*
+    The partial index covers `issued` as well as `active`, so a pet cannot have
+    a live tag and an unverified one waiting at the same time. Without this the
+    "one tag" rule would be trivially defeated by leaving the second in the
+    state before active.
+  */
+  ('tags', 'an ISSUED tag alongside an active one', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (pet_id, token_hash, status)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+                'issued')$q$));
+
+-- Retire the first, then issue a replacement. The acceptance criterion is
+-- "at most one active tag per pet, WITH REPLACEMENT HISTORY KEPT" — a schema
+-- that enforced uniqueness by deleting the old row would satisfy half of it.
+update public.nfc_tags
+   set status = 'replaced', revoked_at = now(), revoked_reason = 'Collar lost'
+ where id = '11111111-0000-4000-8000-000000000001';
+
+insert into results (area, what, expected, actual) values
+  ('tags', 'a replacement tag once the old one is retired', 'ACCEPTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (id, pet_id, token_hash, status, verified_at, replaced_tag_id)
+        values ('11111111-0000-4000-8000-000000000002',
+                'cccccccc-0000-4000-8000-000000000001',
+                'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+                'active', now(), '11111111-0000-4000-8000-000000000001')$q$)),
+  ('tags', 'the retired tag is still on file', '1',
+     (select count(*)::text from public.nfc_tags
+       where id = '11111111-0000-4000-8000-000000000001' and status = 'replaced')),
+  ('tags', 'a tag that replaces itself', 'REJECTED', pg_temp.accepted(
+     $q$update public.nfc_tags set replaced_tag_id = id
+         where id = '11111111-0000-4000-8000-000000000002'$q$));
+
+-- ---------------------------------------------------------------------------
+-- Only a hash, never a token
+-- ---------------------------------------------------------------------------
+-- The brief is explicit: "Store only a secure token hash." The column is
+-- constrained to 64 lowercase hex characters, so the plaintext payload the tag
+-- actually carries cannot be written here even by mistake.
+
+insert into results (area, what, expected, actual) values
+  ('tags', 'a plaintext tag payload as the hash', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (pet_id, token_hash, status)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                'identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90', 'revoked')$q$)),
+  ('tags', 'a truncated digest', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (pet_id, token_hash, status)
+        values ('cccccccc-0000-4000-8000-000000000001', 'a1b2c3d4', 'revoked')$q$)),
+  ('tags', 'an uppercase digest', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (pet_id, token_hash, status)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                'A1B2C3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8F90',
+                'revoked')$q$)),
+  ('tags', 'an active tag that was never verified', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.nfc_tags (pet_id, token_hash, status)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                '00000000000000000000000000000000000000000000000000000000000000ff',
+                'active')$q$));
+
+-- ---------------------------------------------------------------------------
+-- The audit trail is append-only in the DATABASE
+-- ---------------------------------------------------------------------------
+-- An audit trail the application promises not to edit is a promise. One the
+-- database refuses to let anyone edit is a record. These triggers are the
+-- difference, and they had never run.
+
+insert into public.audit_events (actor_id, actor_role, action, entity_table, entity_id, reason)
+values ('11111111-1111-4111-8111-111111111111', 'administrator', 'owner.created',
+        'owners', 'bbbbbbbb-0000-4000-8000-000000000001', 'Registered at the barangay hall');
+
+insert into results (area, what, expected, actual) values
+  ('audit', 'rewriting an audit entry', 'REJECTED', pg_temp.accepted(
+     $q$update public.audit_events set reason = 'Something less incriminating'$q$)),
+  ('audit', 'deleting an audit entry', 'REJECTED', pg_temp.accepted(
+     $q$delete from public.audit_events$q$));
+
+/*
+  A SEPARATE statement, and that is the whole point.
+
+  This check was originally the third row of the INSERT above, and it could not
+  fail. PostgreSQL evaluates a subquery against the snapshot taken when the
+  statement began, so a count sitting beside the probes cannot see what those
+  probes just did — it reported the row as intact while the sibling UPDATE had
+  successfully rewritten it. Found by dropping the immutability trigger to
+  check the suite noticed: the rewrite probe went red and this one stayed
+  green, which is exactly the shape of an assertion that is measuring the past.
+*/
+insert into results (area, what, expected, actual) values
+  ('audit', 'the entry survived both attempts, verbatim', '1',
+     (select count(*)::text from public.audit_events
+       where reason = 'Registered at the barangay hall'));
+
+-- ---------------------------------------------------------------------------
+-- Optimistic concurrency
+-- ---------------------------------------------------------------------------
+-- `version` is what stops two people saving over each other. It has to be
+-- maintained by the database: a value the application increments is a value
+-- the application can forget to increment.
+
+insert into results (area, what, expected, actual) values
+  ('concurrency', 'a new owner starts at version 1', '1',
+     (select version::text from public.owners where id = 'bbbbbbbb-0000-4000-8000-000000000001'));
+
+update public.owners set address_line = '14 Corrales Avenue'
+ where id = 'bbbbbbbb-0000-4000-8000-000000000001';
+
+insert into results (area, what, expected, actual) values
+  ('concurrency', 'an update bumps the version without being asked', '2',
+     (select version::text from public.owners where id = 'bbbbbbbb-0000-4000-8000-000000000001'));
+
+-- A writer that supplies a stale version must not be able to force it back.
+update public.owners set address_line = '16 Corrales Avenue', version = 1
+ where id = 'bbbbbbbb-0000-4000-8000-000000000001';
+
+insert into results (area, what, expected, actual) values
+  ('concurrency', 'a caller cannot write the version backwards', '3',
+     (select version::text from public.owners where id = 'bbbbbbbb-0000-4000-8000-000000000001')),
+  ('concurrency', 'a sync UPDATE without a base version', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.sync_operations (client_operation_id, entity, operation, payload)
+        values ('eeeeeeee-0000-4000-8000-000000000001', 'owner_draft', 'update', '{}'::jsonb)$q$));
+
+-- ---------------------------------------------------------------------------
+-- A location carries its provenance and its consent
+-- ---------------------------------------------------------------------------
+-- Coordinates without a recorded source cannot be judged later, and
+-- coordinates without consent should never have been taken. Both are checks
+-- rather than application rules, because the offline queue writes here too.
+
+insert into results (area, what, expected, actual) values
+  ('location', 'a point with no consent recorded', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, last_name, contact_number, address_line,
+                                   barangay_id, registration_status,
+                                   household_location, location_accuracy_m, location_source)
+        values ('No', 'Consent', '+63 917 555 0111', '1 Nowhere',
+                'b1000000-0000-4000-8000-000000000001', 'draft',
+                public.make_household_point(124.64, 8.47), 8, 'device_gps')$q$)),
+  ('location', 'a point with no source recorded', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, last_name, contact_number, address_line,
+                                   barangay_id, registration_status,
+                                   household_location, location_accuracy_m, location_consent_at)
+        values ('No', 'Source', '+63 917 555 0112', '2 Nowhere',
+                'b1000000-0000-4000-8000-000000000001', 'draft',
+                public.make_household_point(124.64, 8.47), 8, now())$q$)),
+  ('location', 'a household with no location at all', 'ACCEPTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, last_name, contact_number, address_line,
+                                   barangay_id, registration_status)
+        values ('Not', 'Located', '+63 917 555 0113', '3 Nowhere',
+                'b1000000-0000-4000-8000-000000000001', 'draft')$q$));
+
+-- ---------------------------------------------------------------------------
+-- Soft archive and soft deactivation, coherently
+-- ---------------------------------------------------------------------------
+-- The brief asks for archive rather than deletion. A half-archived row — a
+-- timestamp with no reason, or a deactivated account with no record of when —
+-- is how an archive becomes unauditable.
+
+insert into results (area, what, expected, actual) values
+  ('archive', 'archiving without a reason', 'REJECTED', pg_temp.accepted(
+     $q$update public.owners set archived_at = now()
+         where id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$)),
+  ('archive', 'archiving with a reason', 'ACCEPTED', pg_temp.accepted(
+     $q$update public.owners set archived_at = now(), archive_reason = 'Household moved away'
+         where id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$)),
+  ('archive', 'a deactivated account with no deactivation time', 'REJECTED', pg_temp.accepted(
+     $q$update public.profiles set active = false
+         where id = '11111111-1111-4111-8111-111111111111'$q$)),
+  ('archive', 'an active account carrying a deactivation time', 'REJECTED', pg_temp.accepted(
+     $q$update public.profiles set deactivated_at = now()
+         where id = '11111111-1111-4111-8111-111111111111'$q$));
+
+-- ---------------------------------------------------------------------------
+-- Report
+-- ---------------------------------------------------------------------------
+
+\echo ''
+\echo '=== Schema invariants ==='
+select
+  case when passed then ' ok ' else 'FAIL' end as result,
+  area, what, expected, actual
+from results
+order by id;
+
+\echo ''
+select
+  count(*) filter (where passed)     as passed,
+  count(*) filter (where not passed) as failed,
+  count(*)                           as total
+from results;
+
+do $$
+declare
+  n_total  int;
+  n_failed int;
+begin
+  select count(*), count(*) filter (where not passed) into n_total, n_failed from results;
+
+  if n_total < 20 then
+    raise exception 'only % probes ran; the invariant suite is not being exercised', n_total;
+  end if;
+
+  if n_failed > 0 then
+    raise exception '% of % schema invariants FAILED — see the table above', n_failed, n_total;
+  end if;
+
+  raise notice 'All % schema invariants hold.', n_total;
+end $$;
+
+rollback;
