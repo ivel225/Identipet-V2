@@ -157,13 +157,24 @@ export async function removeCapabilityGrant(
   return backend().removeCapabilityGrant(profileId, capability);
 }
 
-/** Telemetry for one tag resolution. Every outcome, not just the good ones. */
-export async function recordScanEvent(input: {
-  actorId: string | null;
-  petId: string | null;
-  result: ScanResult;
-}): Promise<WriteOutcome<null>> {
-  return backend().recordScanEvent(input);
+/**
+ * Resolve a tag digest and record the scan.
+ *
+ * The outcome is decided by the backend, never by the caller. In Supabase mode
+ * that is `resolve_scan`, which is the only writer of `scan_events` — see
+ * migration 010 for why an INSERT policy there would hand any device any
+ * household's address.
+ */
+export async function resolveTagDigest(
+  tokenHash: string,
+  actorId: string | null,
+): Promise<{ result: ScanResult; petId: string | null }> {
+  return backend().resolveTagDigest(tokenHash, actorId);
+}
+
+/** Records a scan refused before any lookup. Never carries a pet. */
+export async function recordScanRefusal(actorId: string | null, result: ScanResult): Promise<void> {
+  return backend().recordScanRefusal(actorId, result);
 }
 
 /** Point a pet at its photograph, or at none. */

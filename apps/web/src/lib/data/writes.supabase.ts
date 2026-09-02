@@ -684,35 +684,59 @@ export async function removeCapabilityGrant(
 }
 
 /**
- * Telemetry for one tag resolution.
+ * Resolve a tag digest and record the scan.
  *
- * EVERY outcome is recorded, not just the successful ones. Repeated `unknown`
- * results from one device is precisely the signal worth having — it is what a
- * stack of cloned or counterfeit tags looks like from the server side. It also
- * feeds the rule that lets field personnel see an exact household location for
- * a while after a valid scan, which is why the row must land before that
- * entitlement is next evaluated.
+ * One RPC, and it has to be. `scan_events` has no INSERT policy: the
+ * application talks to PostgREST as the signed-in user, so a policy permissive
+ * enough for this route would be permissive enough for a phone to post itself
+ * a `known` scan naming any pet in the register — and `can_view_exact_location`
+ * reads exactly those rows to decide whether field personnel may see a
+ * household's address. One forged row would be any door in the city.
  *
- * `actor_id` is passed rather than derived from `auth.uid()`, because the
- * mobile client resolves through an API route whose viewer is established
- * there. The row is still subject to `scan_events` policies.
+ * `resolve_scan` therefore decides the outcome from the digest it is given and
+ * records the row itself. A caller presents a token; it cannot assert what
+ * that token resolved to.
+ *
+ * `actorId` is not passed: the function uses `auth.uid()`, which is the only
+ * value it will attribute a row to.
  */
-export async function recordScanEvent(input: {
-  actorId: string | null;
-  petId: string | null;
-  result: ScanResult;
-}): Promise<WriteOutcome<null>> {
+export async function resolveTagDigest(
+  tokenHash: string,
+  _actorId: string | null,
+): Promise<{ result: ScanResult; petId: string | null }> {
   const supabase = await createClient();
+  const { data, error } = await supabase.rpc("resolve_scan", { p_token_hash: tokenHash });
 
-  const { error } = await supabase.from("scan_events").insert({
-    pet_id: input.petId,
-    actor_id: input.actorId,
-    result: input.result,
-    source: "online",
-  });
+  /*
+    A failed resolution is `unknown`, not an exception.
 
-  if (error) return { ok: false, reason: "refused", message: error.message };
-  return { ok: true, value: null };
+    The caller is holding a phone against a collar. "Not recognised" is an
+    answer they can act on; a stack trace is not, and treating a transient
+    fault as a match would be worse than either.
+  */
+  if (error) return { result: "unknown", petId: null };
+
+  const row = (Array.isArray(data) ? data[0] : data) as
+    { result: ScanResult; pet_id: string | null } | undefined;
+
+  if (!row) return { result: "unknown", petId: null };
+  return { result: row.result, petId: row.pet_id };
+}
+
+/**
+ * Records a scan refused before any lookup.
+ *
+ * A separate, deliberately narrow function: it accepts only `malformed` and
+ * `rate_limited` — the database re-checks that — and writes `pet_id` null
+ * unconditionally. So the one path a client CAN drive cannot manufacture the
+ * pet-bearing row that grants exact-location access.
+ */
+export async function recordScanRefusal(
+  _actorId: string | null,
+  result: ScanResult,
+): Promise<void> {
+  const supabase = await createClient();
+  await supabase.rpc("record_scan_refusal", { p_result: result });
 }
 
 /**

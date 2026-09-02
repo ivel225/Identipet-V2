@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { SCAN_RATE_LIMIT, SlidingWindowRateLimiter } from "@identipet/domain";
-import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 import {
   recordRateLimitedScan,
   resolveScan,
@@ -17,17 +16,24 @@ import type { NextRequest } from "next/server";
  * Exists so the Expo app resolves tags through the same code path as the web
  * app. It is a thin transport wrapper: all decisions live in lib/scan/resolve.
  *
- * ⚠ AUTHENTICATION IS A DEVELOPMENT STAND-IN.
+ * ## Authentication
  *
- * There is no real auth yet, so in development this accepts a role header from
- * the mobile client. That is obviously forgeable and is NOT a security model.
- * It is therefore hard-gated: when DEV_SESSION_ENABLED is false — which
- * happens automatically the moment a real database is attached — this endpoint
- * refuses every request rather than falling back to something permissive.
- * Failing closed is the point; there is no env flag that can re-open it.
+ * `Authorization: Bearer <access_token>` from Supabase Auth. The device signs
+ * in against GoTrue and sends the same JWT the browser keeps in a cookie, and
+ * `getUser` verifies it against the auth server on every request rather than
+ * trusting its contents — so a revoked token stops working immediately instead
+ * of at its expiry.
  *
- * Replaced in Chunk 10 by a Supabase bearer token, at which point the header
- * below is deleted outright.
+ * The forgeable `x-identipet-dev-role` header this used to accept survives
+ * only in fixtures mode, where there is no real data to reach. It is gated on
+ * DEV_SESSION_ENABLED inside `viewerFromDevHeader`, which returns null the
+ * moment a database is attached — so there is no env flag here that can
+ * re-open it.
+ *
+ * Either way this uses getApiViewer, never getViewer: the latter defaults to
+ * administrator when nothing is set, which on an API route serves an
+ * unauthenticated caller as an admin. That is not hypothetical — it shipped
+ * once, on this endpoint.
  */
 
 /*
@@ -50,16 +56,6 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  if (!DEV_SESSION_ENABLED) {
-    return Response.json(
-      {
-        error: "not_implemented",
-        message: "This endpoint requires authenticated access, which is not configured yet.",
-      },
-      { status: 501 },
-    );
-  }
-
   let parsedBody: unknown;
   try {
     parsedBody = await request.json();

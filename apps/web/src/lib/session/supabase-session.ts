@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createClient } from "@/lib/supabase/server";
+import { bearerToken, createClient } from "@/lib/supabase/server";
 import type { Capability, Profile, UserRole } from "@identipet/domain";
 
 /**
@@ -76,11 +76,19 @@ export async function getSupabaseViewer(): Promise<SupabaseViewer | null> {
     plausible-looking user object. getUser() verifies against the auth server.
     On a page that decides what a staff member may see, the difference is the
     whole point.
+
+    The token is passed explicitly when the request carries one. A device has
+    no cookie session for the client to read, so the no-argument form would
+    find nothing and report every authenticated device as nobody — and it
+    would do so by returning null, which is indistinguishable from a genuinely
+    unauthenticated caller. Passing it also keeps the verification: getUser
+    with a token still asks the auth server whether that token is live.
   */
+  const token = await bearerToken();
   const {
     data: { user },
     error,
-  } = await supabase.auth.getUser();
+  } = await supabase.auth.getUser(token ?? undefined);
 
   if (error || !user) return null;
 

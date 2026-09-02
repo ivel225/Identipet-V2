@@ -1,4 +1,3 @@
-import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
 import { applyBatch } from "@/lib/sync/apply";
 import { getApiViewer } from "@/lib/session/viewer";
@@ -12,12 +11,14 @@ import type { NextRequest } from "next/server";
  * already applied and creates nothing. See lib/sync/apply.ts for why that is
  * non-negotiable rather than defensive.
  *
- * ⚠ Same development-stand-in authentication as /api/scan/resolve, with the
- * same hard gate: when DEV_SESSION_ENABLED is false this refuses everything
- * rather than falling back to something permissive. It uses
- * getExplicitViewer(), NOT getViewer() — the latter defaults to administrator
- * when no cookie is present, which would let an unauthenticated caller write
- * records.
+ * Same authentication as /api/scan/resolve: `Authorization: Bearer <token>`
+ * from Supabase Auth, verified against the auth server on every request, with
+ * the forgeable dev-role header surviving only in fixtures mode where there is
+ * no real data to reach.
+ *
+ * It uses getApiViewer, NOT getViewer — the latter defaults to administrator
+ * when no cookie is present, which on this endpoint would let an
+ * unauthenticated caller write records into the register.
  */
 
 /*
@@ -29,16 +30,6 @@ import type { NextRequest } from "next/server";
 const syncLimiter = new SlidingWindowRateLimiter(SYNC_RATE_LIMIT);
 
 export async function POST(request: NextRequest) {
-  if (!DEV_SESSION_ENABLED) {
-    return Response.json(
-      {
-        error: "not_implemented",
-        message: "This endpoint requires authenticated access, which is not configured yet.",
-      },
-      { status: 501 },
-    );
-  }
-
   let raw: unknown;
   try {
     raw = await request.json();

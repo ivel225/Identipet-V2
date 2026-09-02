@@ -476,3 +476,45 @@ export async function setPetPhotoPath(
 
   return { ok: true, value: { updatedAt: pet.updatedAt } };
 }
+
+/**
+ * Resolve a tag digest and record the scan, in memory.
+ *
+ * Mirrors `resolve_scan` in migration 010: the OUTCOME is decided here, not
+ * accepted from the caller, so both backends have the same property — a caller
+ * presents a token and cannot assert what it resolved to.
+ */
+export async function resolveTagDigest(
+  tokenHash: string,
+  actorId: string | null,
+): Promise<{ result: ScanResult; petId: string | null }> {
+  const tag = store().tags.find((t) => t.tokenHash === tokenHash);
+
+  let result: ScanResult;
+  let petId: string | null;
+
+  if (!tag) {
+    result = "unknown";
+    petId = null;
+  } else if (tag.status !== "active") {
+    result = "inactive";
+    petId = tag.petId;
+  } else if (!store().pets.some((p) => p.id === tag.petId && !p.archivedAt)) {
+    // An active tag on an archived animal reads as unknown, not inactive:
+    // `inactive` names a pet, and naming one would disclose that a withdrawn
+    // record still exists.
+    result = "unknown";
+    petId = null;
+  } else {
+    result = "known";
+    petId = tag.petId;
+  }
+
+  await recordScanEvent({ actorId, petId, result });
+  return { result, petId };
+}
+
+/** Records a scan refused before any lookup. Never carries a pet. */
+export async function recordScanRefusal(actorId: string | null, result: ScanResult): Promise<void> {
+  await recordScanEvent({ actorId, petId: null, result });
+}

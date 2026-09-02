@@ -43,8 +43,22 @@ const SCAN_RESULT_TONE = {
  * code.
  */
 function Stat({ label, value, emphasis }: { label: string; value: number; emphasis?: boolean }) {
+  /*
+    Even padding on every cell, including the first.
+
+    This carried `first:pl-0` so the leading label would sit flush with the
+    card edge. But `first:` matches the first child of the GRID, not the first
+    cell of each row — and the grid wraps to two columns on a phone and three
+    on a tablet. Every other row-leading tile kept its inset, so "Owners" was
+    the only label out of line with the column directly beneath it.
+
+    Doing it per row would take a different nth-child rule at each of the three
+    breakpoints, all of which silently stop matching the day the column counts
+    change. Sixteen pixels of flush alignment is not worth a rule that can only
+    ever be wrong quietly.
+  */
   return (
-    <div className="min-w-0 px-4 py-3.5 first:pl-0 sm:px-5">
+    <div className="min-w-0 px-4 py-3.5 sm:px-5">
       <p className="text-text-subtle text-[0.6875rem] font-semibold tracking-[0.12em] uppercase">
         {label}
       </p>

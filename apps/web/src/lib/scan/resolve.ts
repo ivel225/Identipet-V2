@@ -1,6 +1,6 @@
 import { listVaccinationsForPet } from "@/lib/data/repository";
 import { findTagByTokenHash, getOwner, getPet } from "@/lib/data/repository";
-import { recordScanEvent } from "@/lib/data/writes";
+import { recordScanRefusal, resolveTagDigest } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
 import { parseTagPayload, toTagPayload, vaccinationStanding } from "@identipet/domain";
 import type { ScanResolution, ScannedPetSummary, UserRole } from "@identipet/domain";
@@ -64,7 +64,19 @@ async function recordScan(input: {
   petId: string | null;
   result: ScanResolution["result"];
 }): Promise<void> {
-  await recordScanEvent(input);
+  /*
+    Only refusals reach here, and only ones decided BEFORE any tag was looked
+    up: malformed, rate-limited, unauthorized. The outcomes that name a pet —
+    known, inactive, unknown — are written by `resolveTagDigest`, which decided
+    them.
+
+    That split is the whole point. `scan_events` rows are what
+    `can_view_exact_location` reads to decide whether field personnel may see a
+    household's address, so anything able to write a `known` row naming a pet
+    can hand itself that household. This path cannot: `pet_id` is discarded and
+    the Supabase side re-checks the outcome in SQL.
+  */
+  await recordScanRefusal(input.actorId, input.result);
 }
 
 /**
@@ -102,36 +114,45 @@ export async function resolveScan(
     return { result: "malformed", detail: parsed.detail };
   }
 
-  // Hash the scanned token and look up by digest. The plaintext is never
-  // stored, so this is the only way a tag can be resolved — and it means a
-  // leaked database yields nothing writable to a blank tag.
-  // TODO(Chunk 6): apply the rate limit once the resolver is an RPC.
+  /*
+    Hash the scanned token and resolve BY DIGEST. The plaintext is never
+    stored, so this is the only way a tag can be resolved — and it means a
+    leaked database yields nothing that could be written to a blank tag.
+
+    The outcome comes back from the backend rather than being decided here, and
+    the scan is recorded there in the same breath. In Supabase mode that is one
+    SECURITY DEFINER function, because `scan_events` has no INSERT policy: the
+    rows it writes are what grant field personnel a household's exact address,
+    so nothing a device can reach may assert them. See migration 010.
+  */
   const tokenHash = hashTagToken(parsed.token);
-  const tag = await findTagByTokenHash(tokenHash);
+  const outcome = await resolveTagDigest(tokenHash, viewer.id);
 
-  if (!tag) {
-    await recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
-    return { result: "unknown" };
-  }
+  if (outcome.result === "unknown") return { result: "unknown" };
 
-  if (tag.status === "replaced" || tag.status === "revoked") {
-    await recordScan({ actorId: viewer.id, petId: tag.petId, result: "inactive" });
+  if (outcome.result === "inactive") {
+    /*
+      One extra read, on this branch only, purely for the sentence.
+
+      The backend settled WHAT happened; the tag row is fetched here to say why
+      in words the person holding the collar can act on. It is an ordinary read
+      any staff member is entitled to, and it happens after the outcome is
+      already recorded, so it cannot change what was logged.
+    */
+    const tag = await findTagByTokenHash(tokenHash);
     return {
       result: "inactive",
       detail:
-        tag.status === "replaced"
+        tag?.status === "replaced"
           ? "This tag has been replaced by a newer one. Check the pet's current collar tag."
-          : `This tag was deactivated. ${tag.revokedReason ?? ""}`.trim(),
+          : `This tag was deactivated. ${tag?.revokedReason ?? ""}`.trim(),
     };
   }
 
-  const pet = await getPet(tag.petId);
-  if (!pet) {
-    await recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
-    return { result: "unknown" };
-  }
+  if (outcome.result !== "known" || !outcome.petId) return { result: "unknown" };
 
-  await recordScan({ actorId: viewer.id, petId: pet.id, result: "known" });
+  const pet = await getPet(outcome.petId);
+  if (!pet) return { result: "unknown" };
 
   const owner = await getOwner(pet.ownerId);
   const standing = vaccinationStanding(await listVaccinationsForPet(pet.id));

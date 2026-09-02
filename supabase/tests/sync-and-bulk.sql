@@ -130,6 +130,35 @@ exception when others then
   return 'RAISED ' || sqlstate;
 end $$;
 
+/**
+ * Resolve a tag digest as a persona, reporting the outcome and whether the
+ * recorded row named a pet.
+ *
+ * The two travel together because they are the pair that matters: `known` is
+ * only an entitlement if the row carries the pet id, and a probe comparing
+ * only the word would pass against a resolver that recorded nothing usable —
+ * or against one that named a pet on an outcome that must not.
+ */
+create or replace function pg_temp.scan(p_uid uuid, p_hash text)
+returns text
+language plpgsql
+as $$
+declare
+  v_result text;
+  v_pet    uuid;
+begin
+  perform set_config('request.jwt.claims',
+                     json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select r.result::text, r.pet_id into v_result, v_pet from public.resolve_scan(p_hash) r;
+  execute 'reset role';
+  return coalesce(v_result, 'NOTHING')
+         || case when v_pet is null then ' anonymous' else ' petnamed' end;
+exception when others then
+  execute 'reset role';
+  return 'RAISED ' || sqlstate;
+end $$;
+
 /** Attempt a write and report whether the policy let it through. */
 create or replace function pg_temp.write_allowed(p_uid uuid, p_sql text)
 returns text
@@ -362,6 +391,89 @@ insert into results (persona, what, expected, actual) values
        where coalesce(after_data::text, '') || coalesce(before_data::text, '')
              like '%8.4761%'));
 
+-- === Resolving a tag, and who may write a scan =============================
+--
+-- `scan_events` rows are what `can_view_exact_location` reads to decide
+-- whether field personnel may see a household's address. So the question these
+-- probes ask is not "does resolution work" but "can anybody write a row that
+-- says it did".
+
+insert into public.pets (id, owner_id, name, species, sex, registration_status)
+values ('cccccccc-0000-4000-8000-000000000001',
+        'bbbbbbbb-0000-4000-8000-000000000001',
+        'Bantay', 'dog', 'male', 'verified');
+
+-- `nfc_tags_active_is_verified` and `nfc_tags_revocation_coherent` both apply:
+-- an active tag must have been verified, and a revoked one must say when and
+-- why. Neither is incidental — a tag nobody checked and a revocation nobody
+-- explained are the two states this register must not hold.
+insert into public.nfc_tags (pet_id, token_hash, status, verified_at,
+                             revoked_at, revoked_reason)
+values ('cccccccc-0000-4000-8000-000000000001',
+        repeat('a', 64), 'active', now(), null, null),
+       ('cccccccc-0000-4000-8000-000000000001',
+        repeat('b', 64), 'revoked', now(), now(), 'Collar lost during a barangay visit.');
+
+insert into results (persona, what, expected, actual) values
+  /*
+    The row this refusal protects.
+
+    An INSERT policy here is the obvious fix for "the application cannot record
+    scans", and it is the wrong one: the app talks to PostgREST as the
+    signed-in user, so a policy permissive enough for the resolver is
+    permissive enough for a phone to post itself a `known` scan naming any pet
+    in the register — and collect that household's address an instant later.
+  */
+  ('field_personnel', 'write a scan_event directly', 'DENIED', pg_temp.write_allowed(:field,
+     $q$insert into public.scan_events (pet_id, actor_id, result, source)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                '33333333-3333-4333-8333-333333333333', 'known', 'online')$q$)),
+  ('administrator', 'write a scan_event directly', 'DENIED', pg_temp.write_allowed(:admin,
+     $q$insert into public.scan_events (pet_id, actor_id, result, source)
+        values ('cccccccc-0000-4000-8000-000000000001',
+                '11111111-1111-4111-8111-111111111111', 'known', 'online')$q$)),
+  /*
+    The one write path a client CAN drive refuses to name a pet. Passing
+    'known' is rejected by the function itself, not merely ignored, so the
+    refusal is visible rather than silent.
+  */
+  ('field_personnel', 'claim a KNOWN scan through the refusal path', 'DENIED',
+     pg_temp.write_allowed(:field, $q$select public.record_scan_refusal('known')$q$)),
+  ('field_personnel', 'record a malformed scan', 'ALLOWED',
+     pg_temp.write_allowed(:field, $q$select public.record_scan_refusal('malformed')$q$));
+
+insert into results (persona, what, expected, actual) values
+  ('field_personnel', 'resolve an active tag', 'known petnamed',
+     pg_temp.scan(:field, repeat('a', 64))),
+  ('field_personnel', 'resolve a revoked tag', 'inactive petnamed',
+     pg_temp.scan(:field, repeat('b', 64))),
+  ('field_personnel', 'resolve a digest nothing matches', 'unknown anonymous',
+     pg_temp.scan(:field, repeat('f', 64))),
+  /*
+    A deactivated account resolves nothing. The profile row still exists and
+    the credential may still be valid, which is exactly why this is the case
+    worth recording rather than the case worth ignoring.
+  */
+  ('deactivated', 'resolve an active tag', 'unauthorized anonymous',
+     pg_temp.scan(:gone, repeat('a', 64)));
+
+-- A later statement: these count rows the resolutions above wrote.
+insert into results (persona, what, expected, actual) values
+  ('audit', 'every resolution was recorded', '4',
+     (select count(*)::text from public.scan_events
+       where actor_id in ('33333333-3333-4333-8333-333333333333',
+                          '44444444-4444-4444-8444-444444444444')
+         and result in ('known', 'inactive', 'unknown', 'unauthorized'))),
+  /*
+    Only the outcomes that genuinely found a tag name a pet. `unknown` must not
+    — naming one would say "a record exists here" to somebody holding a token
+    that matched nothing, and it is the pet-bearing row that grants access.
+  */
+  ('audit', 'no unknown or unauthorized row names a pet', '0',
+     (select count(*)::text from public.scan_events
+       where result in ('unknown', 'unauthorized', 'malformed', 'rate_limited')
+         and pet_id is not null));
+
 -- === Photo storage =========================================================
 --
 -- The bucket is private, and the policies decide. A photograph is gated more
@@ -470,7 +582,7 @@ declare
 begin
   select count(*), count(*) filter (where not passed) into n_total, n_failed from results;
 
-  if n_total < 28 then
+  if n_total < 40 then
     raise exception 'only % probes ran; this suite is not being exercised', n_total;
   end if;
 
