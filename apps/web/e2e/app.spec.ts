@@ -156,8 +156,19 @@ test.describe("tag scanning", () => {
     // Chromium on desktop has no NDEFReader, which is exactly the case field
     // staff hit on a non-Android device.
     await page.goto("/scan");
-    await expect(page.getByText("NFC scanning is not available in this browser")).toBeVisible();
+
+    // The code entry is the way through, and it is present.
     await expect(page.getByLabel("Tag code")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Look up" })).toBeVisible();
+
+    // A control that cannot work is not offered at all. Showing a disabled
+    // "Start NFC scan" here would invite someone to press it and conclude the
+    // tag is broken.
+    await expect(page.getByRole("button", { name: "Start NFC scan" })).toHaveCount(0);
+
+    // And the reason is stated, rather than the absence being left unexplained.
+    await expect(page.getByText(/Web NFC/)).toBeVisible();
+    await expect(page.getByText(/Chrome on Android/)).toBeVisible();
   });
 
   test("resolves a known tag code to a pet", async ({ page }) => {

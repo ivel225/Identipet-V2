@@ -197,6 +197,9 @@ exclude it from the proxy matcher.
 
 ## Last updated
 
+2026-09-02 — Reworked the scan screen so the usable path leads: the NFC card is rendered only
+where NFC can work, and the code entry takes primary weight where it cannot.
+
 2026-09-02 — Aligned owner detail, the audit log and pet detail to the record-list and
 micro-label rules after a visual sweep found them drifting; made `/offline` dynamic so the CSP
 stops refusing its scripts; made the axe helper wait for a settled document.

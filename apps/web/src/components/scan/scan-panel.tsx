@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
-import { Badge, Card, VaccinationBadge } from "@/components/ui/primitives";
+import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
 import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
 type NfcSupport = "checking" | "supported" | "unsupported";
@@ -134,74 +134,104 @@ export function ScanPanel() {
 
   return (
     <div className="space-y-4">
-      {/* ---------------- NFC availability ---------------- */}
-      <Card>
-        <h2 className="text-sm font-semibold">Tap a collar tag</h2>
+      {/*
+        The NFC card is only rendered where NFC can actually work.
 
-        {support === "checking" ? (
-          <p className="text-text-muted mt-1 text-sm">Checking NFC availability…</p>
-        ) : support === "unsupported" ? (
-          <div className="border-warning/40 bg-warning-soft text-warning mt-2 rounded-lg border p-3 text-sm">
-            <p className="font-medium">NFC scanning is not available in this browser</p>
-            <p className="mt-1">
-              Web NFC works only in Chrome on Android. On desktop, or in another mobile browser, use
-              the code entry below — it resolves the same tag.
-            </p>
+        Web NFC exists in Chrome on Android and nowhere else, so on every
+        desktop this was a warning-toned block explaining a limitation, sitting
+        above the control that does the job and pushing it down the page. Wrong
+        emphasis for the busiest screen in the product: it made the ordinary
+        desktop case look like a fault.
+
+        Where a device can scan, this leads, because it is the primary action.
+        Where it cannot, the explanation collapses to one line underneath the
+        code entry, which is where it belongs.
+      */}
+      {support === "supported" || support === "checking" ? (
+        <Card elevation="resting">
+          <SectionLabel id="scan-nfc">Tap a collar tag</SectionLabel>
+
+          {support === "checking" ? (
+            <p className="text-text-muted text-sm">Checking NFC availability…</p>
+          ) : (
+            <>
+              <p className="text-text-muted text-sm leading-relaxed">
+                Press the button, then hold the back of the phone against the collar tag.
+              </p>
+              <button
+                type="button"
+                onClick={startScan}
+                disabled={phase.kind === "listening" || phase.kind === "resolving"}
+                className="bg-primary text-primary-fg hover:bg-primary-hover shadow-resting mt-4 flex min-h-14 w-full items-center justify-center rounded-md px-4 text-[0.9375rem] font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60"
+              >
+                {phase.kind === "listening"
+                  ? "Waiting for a tag…"
+                  : phase.kind === "resolving"
+                    ? "Checking…"
+                    : "Start NFC scan"}
+              </button>
+            </>
+          )}
+
+          <p aria-live="polite" className="sr-only">
+            {phase.kind === "listening" ? "Ready. Hold the phone against the tag." : ""}
+          </p>
+        </Card>
+      ) : null}
+
+      {/* ---------------- Code entry ---------------- */}
+      <Card elevation="resting">
+        <SectionLabel id="scan-code">Enter tag code</SectionLabel>
+        <p className="text-text-muted text-sm leading-relaxed">
+          {support === "unsupported"
+            ? "Scan the QR code printed on the tag, or type the code beneath it."
+            : "Use this when NFC is unavailable, or scan the QR code printed on the tag — it carries the same code."}
+        </p>
+
+        <form onSubmit={submitManual} className="mt-4 space-y-3">
+          <div>
+            <label htmlFor="manual-token" className="mb-1.5 block text-sm font-medium">
+              Tag code
+            </label>
+            {/*
+              Mono, with the tracking opened up. This is 32 hexadecimal
+              characters read off a collar in whatever light the doorstep has,
+              and proportional type turns that into a smear.
+            */}
+            <input
+              id="manual-token"
+              value={manualToken}
+              onChange={(e) => setManualToken(e.target.value)}
+              placeholder="32-character tag code"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              className="border-border-strong bg-surface-raised min-h-12 w-full rounded-md border px-3.5 font-mono text-[0.9375rem] tracking-[0.06em]"
+            />
           </div>
-        ) : (
-          <>
-            <p className="text-text-muted mt-1 text-sm">
-              Press the button, then hold the back of the phone against the collar tag.
-            </p>
-            <button
-              type="button"
-              onClick={startScan}
-              disabled={phase.kind === "listening" || phase.kind === "resolving"}
-              className="bg-primary text-primary-fg hover:bg-primary-hover mt-3 w-full rounded-lg px-4 py-3 text-sm font-medium disabled:opacity-60"
-            >
-              {phase.kind === "listening"
-                ? "Waiting for a tag…"
-                : phase.kind === "resolving"
-                  ? "Checking…"
-                  : "Start NFC scan"}
-            </button>
-          </>
-        )}
 
-        <p aria-live="polite" className="sr-only">
-          {phase.kind === "listening" ? "Ready. Hold the phone against the tag." : ""}
-        </p>
-      </Card>
-
-      {/* ---------------- Manual / QR fallback ---------------- */}
-      <Card>
-        <h2 className="text-sm font-semibold">Enter tag code</h2>
-        <p className="text-text-muted mt-1 text-sm">
-          Use this when NFC is unavailable, or scan the QR code printed on the tag — it carries the
-          same code.
-        </p>
-
-        <form onSubmit={submitManual} className="mt-3 flex flex-wrap gap-2">
-          <label htmlFor="manual-token" className="sr-only">
-            Tag code
-          </label>
-          <input
-            id="manual-token"
-            value={manualToken}
-            onChange={(e) => setManualToken(e.target.value)}
-            placeholder="32-character tag code"
-            autoComplete="off"
-            spellCheck={false}
-            className="border-border-strong bg-surface-raised min-w-0 flex-1 rounded-lg border px-3 py-2 font-mono text-sm"
-          />
           <button
             type="submit"
             disabled={!manualToken.trim() || phase.kind === "resolving"}
-            className="border-border-strong hover:bg-surface-sunken rounded-lg border px-3.5 py-2 text-sm font-medium disabled:opacity-60"
+            className={`flex min-h-12 w-full items-center justify-center rounded-md px-4 text-sm font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60 ${
+              // With no NFC this is the only way through, so it takes the
+              // primary weight instead of sitting as a secondary control
+              // beside an action that cannot run.
+              support === "unsupported"
+                ? "bg-primary text-primary-fg hover:bg-primary-hover shadow-resting"
+                : "border-border-strong hover:bg-surface-sunken border"
+            }`}
           >
             Look up
           </button>
         </form>
+
+        {support === "unsupported" ? (
+          <p className="border-border-base text-text-subtle mt-4 border-t pt-3 text-xs leading-relaxed">
+            Tapping a tag needs Web NFC, which runs only in Chrome on Android. The code above
+            resolves the same tag on any device.
+          </p>
+        ) : null}
       </Card>
 
       {/* ---------------- Outcome ---------------- */}
