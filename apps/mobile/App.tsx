@@ -11,12 +11,13 @@ import {
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 
 import { Card, CardTitle, Chip, Field, Hint, SectionLabel } from "./src/components/ui";
+import { THEME_CHOICES } from "./src/theme-choice";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
 import { QueueScreen } from "./src/screens/QueueScreen";
 import { ScanScreen } from "./src/screens/ScanScreen";
 import { DEFAULT_API_URL } from "./src/api";
 import { STATUS_TEXT, useOutbox } from "./src/useOutbox";
-import { useTheme } from "./src/use-theme";
+import { ThemeProvider, useTheme, useThemeChoice } from "./src/use-theme";
 import type { Theme } from "./src/theme";
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
@@ -30,7 +31,54 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "settings", label: "Settings" },
 ];
 
-export default function App() {
+/**
+ * Light / Dark / System.
+ *
+ * `System` is one of the three, not the absence of the other two: following
+ * the phone is the behaviour anybody gets who never opens this screen, and a
+ * two-state toggle would take it away permanently the first time somebody
+ * pressed either button.
+ *
+ * The chips are radios rather than a switch for the same reason — a switch has
+ * two positions and this has three, and dressing a three-way choice as a
+ * two-way one is how "System" ends up unreachable.
+ */
+function AppearanceCard() {
+  const { choice, setChoice } = useThemeChoice();
+  const theme = useTheme();
+
+  return (
+    <Card>
+      <CardTitle>Appearance</CardTitle>
+      <Hint>
+        System follows your phone&apos;s own light or dark setting, which is what this app does
+        until you choose otherwise.
+      </Hint>
+
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel="Colour theme"
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: theme.space(2),
+          marginTop: theme.space(3),
+        }}
+      >
+        {THEME_CHOICES.map(({ value, label }) => (
+          <Chip
+            key={value}
+            label={label}
+            active={choice === value}
+            onPress={() => setChoice(value)}
+          />
+        ))}
+      </View>
+    </Card>
+  );
+}
+
+function FieldApp() {
   const theme = useTheme();
   /*
     Rebuilt only when the appearance changes. The shell used to call
@@ -92,6 +140,8 @@ export default function App() {
         {tab === "queue" ? <QueueScreen outbox={outbox} /> : null}
         {tab === "settings" ? (
           <View style={{ gap: 16 }}>
+            <AppearanceCard />
+
             <Card>
               <CardTitle>Server</CardTitle>
               <Hint>
@@ -201,4 +251,19 @@ function makeAppStyles(theme: Theme) {
     tabLabel: { fontSize: 12, color: theme.color.textSubtle },
     tabLabelActive: { color: theme.color.primary, fontWeight: "700" },
   });
+}
+
+/**
+ * The provider has to sit ABOVE everything that reads the theme.
+ *
+ * `useTheme` inside the same component as the provider would read the context
+ * it is itself creating and get the fallback, so the app it wraps is a
+ * separate component rather than the same one.
+ */
+export default function App() {
+  return (
+    <ThemeProvider>
+      <FieldApp />
+    </ThemeProvider>
+  );
 }

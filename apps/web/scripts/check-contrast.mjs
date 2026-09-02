@@ -216,7 +216,48 @@ const css = readFileSync(CSS, "utf8");
 
 const light = css.slice(css.indexOf(":root {"), css.indexOf("@media (prefers-color-scheme: dark)"));
 const darkStart = css.indexOf("@media (prefers-color-scheme: dark)");
+const chosenDarkStart = css.indexOf(':root[data-theme="dark"] {');
+
+/** The dark palette as the media query declares it — the system-setting route. */
+const darkFromMedia = css.slice(darkStart, chosenDarkStart);
+/** The same palette as the explicit choice declares it — what the toggle writes. */
+const darkFromChoice = css.slice(chosenDarkStart, css.indexOf("@theme inline"));
 const dark = css.slice(darkStart, css.indexOf("@theme inline"));
+
+/**
+ * The two dark blocks must agree, token for token.
+ *
+ * CSS cannot share one declaration block across a media boundary, so the dark
+ * palette is written twice: once for "the operating system says dark" and once
+ * for "this person chose dark". Every alternative to duplicating it hides the
+ * literal oklch values that this file reads to certify the theme.
+ *
+ * Duplication is therefore accepted and CHECKED. Without this, the two could
+ * drift and the parser below would quietly certify whichever block came last —
+ * proving one route's contrast while the other shipped whatever it liked.
+ */
+function tokensAgree(a, b) {
+  if (a.size < 15 || b.size < 15) return false;
+  if (a.size !== b.size) return false;
+
+  for (const [name, value] of a) {
+    const other = b.get(name);
+    if (!other) return false;
+    /*
+      `parseTokens` returns an ARRAY of linear sRGB components, not an object.
+      This compared `other.r` against `value.r` first time round — `undefined`
+      against `undefined` for every token, so the guard agreed with everything
+      it was ever shown. The drift self-test below is what caught it, which is
+      the entire reason a check gets a test that makes it fail.
+    */
+    if (value.some((component, i) => component !== other[i])) return false;
+  }
+  return true;
+}
+
+function darkBlocksAgree() {
+  return tokensAgree(parseTokens(darkFromMedia), parseTokens(darkFromChoice));
+}
 
 if (process.argv.includes("--self-test")) {
   // Known values, so a broken conversion cannot pass silently.
@@ -241,6 +282,44 @@ if (process.argv.includes("--self-test")) {
       Math.abs(contrast(srgbHexToLinear("#767676"), srgbHexToLinear("#ffffff")) - 4.54) < 0.02,
     ],
     ["both themes parsed", parseTokens(light).size > 15 && parseTokens(dark).size > 15],
+    /*
+      Proven against a deliberate mismatch, not just asserted on the real file.
+      A check that has only ever seen agreement cannot show it would notice
+      disagreement.
+    */
+    /*
+      The drift check, proven against a deliberate mismatch.
+
+      It runs the SAME comparison the real check uses, over a copy of the dark
+      block with one hue moved. A self-test that re-implemented the comparison
+      would only prove the copy works.
+    */
+    [
+      "two identical blocks agree",
+      tokensAgree(parseTokens(darkFromMedia), parseTokens(darkFromMedia)),
+    ],
+    [
+      "one drifted token is detected",
+      /*
+        The mutation moves LIGHTNESS, not hue.
+
+        Hue was the first choice and it did not fail: at this token's chroma of
+        0.018 and lightness of 0.185, hues 258 and 100 differ by less than the
+        conversion resolves, so the two blocks genuinely did agree. A near-black
+        near-neutral is the same colour whichever way you spin it.
+      */
+      !tokensAgree(
+        parseTokens(darkFromMedia),
+        parseTokens(darkFromMedia.replace("oklch(0.185 0.018 258)", "oklch(0.9 0.018 258)")),
+      ),
+    ],
+    [
+      "a missing token is detected",
+      !tokensAgree(
+        parseTokens(darkFromMedia),
+        parseTokens(darkFromMedia.replace("--surface: oklch(0.185 0.018 258);", "")),
+      ),
+    ],
   ];
 
   let bad = 0;
@@ -267,6 +346,23 @@ if (process.argv.includes("--fit")) {
     }
   }
   process.exit(0);
+}
+
+if (!darkBlocksAgree()) {
+  for (const line of [
+    "",
+    "The dark palette disagrees between `@media (prefers-color-scheme: dark)`",
+    'and `:root[data-theme="dark"]`.',
+    "",
+    "They are the same theme reached two ways - the operating system's setting",
+    "and the header's control - so a token that differs means the page renders",
+    "one palette for somebody whose laptop is set to dark, and another for",
+    "somebody who pressed Dark.",
+    "",
+  ]) {
+    console.error(line);
+  }
+  process.exit(1);
 }
 
 const results = [check(parseTokens(light), "light"), check(parseTokens(dark), "dark")];

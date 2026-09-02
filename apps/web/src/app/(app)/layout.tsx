@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BottomNav, Sidebar } from "@/components/shell/app-nav";
+import { ThemeToggle } from "@/components/shell/theme-toggle";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { DevRoleSwitcher } from "@/components/shell/dev-role-switcher";
 import { SignOutButton } from "@/components/auth/sign-out-button";
@@ -86,6 +87,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               </ul>
             </details>
           ) : null}
+
+          <ThemeToggle />
 
           {viewer.isDevSession ? <DevRoleSwitcher current={viewer.role} /> : <SignOutButton />}
         </div>

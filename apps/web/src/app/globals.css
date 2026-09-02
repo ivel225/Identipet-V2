@@ -30,6 +30,13 @@
    =========================================================================== */
 
 :root {
+  /*
+    Tells the browser which chrome to draw: scrollbars, form controls, the
+    canvas behind an overscroll. It was never declared, so every one of them
+    rendered light against the dark theme.
+  */
+  color-scheme: light;
+
   /* --- Surfaces: three levels, no more. Depth beyond this is noise. ------- */
   --surface: oklch(0.976 0.004 250); /* page */
   --surface-raised: oklch(0.995 0.002 250); /* cards, header — NOT #fff */
@@ -89,7 +96,15 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  /*
+    Guarded, so an explicit light choice beats a dark operating system.
+    Without `:not([data-theme="light"])` somebody who picked Light would
+    still get dark tokens on a dark laptop, and the control they just used
+    would appear to do nothing.
+  */
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
     --surface: oklch(0.185 0.018 258);
     --surface-raised: oklch(0.225 0.021 258);
     --surface-sunken: oklch(0.155 0.016 258);
@@ -123,6 +138,66 @@
     --shadow-resting: 0 1px 2px oklch(0 0 0 / 0.35);
     --shadow-lifted: 0 16px 32px -16px oklch(0 0 0 / 0.6);
   }
+}
+
+/* ---------------------------------------------------------------------------
+   The chosen theme, when somebody has chosen one
+   ---------------------------------------------------------------------------
+
+   These two rules are what the header's Light / Dark / System control writes.
+   `system` removes the attribute entirely rather than stamping a resolved
+   value, so the media query above resumes deciding and the page keeps
+   following the operating system when it changes mid-session.
+
+   The dark values below are DUPLICATED from the media query, deliberately and
+   with a guard. CSS cannot share one declaration block across a media
+   boundary, and the alternatives — indirecting every token through a second
+   `--dark-*` variable, or the space-toggle hack — would both hide the literal
+   oklch values that `pnpm check:contrast` reads to certify this theme. The
+   checker now asserts the two blocks are identical, so the copy cannot drift
+   without the build saying so.
+   --------------------------------------------------------------------------- */
+
+/* Chosen light: the tokens already sit on `:root`; only the UA hint is left. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface: oklch(0.185 0.018 258);
+  --surface-raised: oklch(0.225 0.021 258);
+  --surface-sunken: oklch(0.155 0.016 258);
+
+  --border: oklch(0.31 0.018 258);
+  --border-strong: oklch(0.545 0.023 258);
+
+  --text: oklch(0.94 0.008 250);
+  --text-muted: oklch(0.75 0.015 252);
+  --text-subtle: oklch(0.64 0.016 252);
+
+  /* Accents need more chroma in the dark to hold the same presence. */
+  --primary: oklch(0.79 0.13 182);
+  --primary-hover: oklch(0.86 0.11 182);
+  --primary-fg: oklch(0.18 0.032 184);
+  --primary-soft: oklch(0.31 0.054 184);
+
+  --success: oklch(0.8 0.15 152);
+  --success-soft: oklch(0.3 0.06 152);
+  --warning: oklch(0.82 0.14 80);
+  --warning-soft: oklch(0.31 0.06 70);
+  --danger: oklch(0.72 0.16 25);
+  --danger-soft: oklch(0.31 0.08 25);
+  --info: oklch(0.76 0.12 258);
+  --info-soft: oklch(0.31 0.07 258);
+
+  --ring: oklch(0.79 0.13 182);
+
+  /* Shadow does almost nothing on a dark surface — separation comes from
+     the border instead, so these stay deliberately faint. */
+  --shadow-resting: 0 1px 2px oklch(0 0 0 / 0.35);
+  --shadow-lifted: 0 16px 32px -16px oklch(0 0 0 / 0.6);
 }
 
 @theme inline {

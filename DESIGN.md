@@ -309,6 +309,15 @@ exclude it from the proxy matcher.
 
 ## Last updated
 
+2026-09-03 — Added a Light / Dark / System control to both platforms. `System` is one of the three
+rather than the absence of the other two: following the operating system is what everybody gets who
+never touches the control, and a two-state toggle would remove that permanently on first use. On the
+web, `system` REMOVES `data-theme` so the media query keeps deciding — the page follows a laptop that
+dims at dusk with no listener anywhere. An inline nonce'd script in <head> stamps the choice before
+paint; `color-scheme` is now declared too, which it never was, so scrollbars and native controls stop
+rendering light against the dark theme. The dark palette is necessarily written twice — CSS cannot
+share a block across a media boundary — and `check:contrast` now fails if the two copies disagree.
+
 2026-09-03 — Added tap-to-scan to the field app. The card leads where the phone can scan and is not
 rendered at all where it cannot, matching the web's rule rather than showing a permanent notice
 above the control that works. Unpinned `userInterfaceStyle`, which was `"light"` in app.json and

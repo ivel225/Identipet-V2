@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ServiceWorkerRegistrar } from "@/components/pwa/service-worker";
+import { InlineScript } from "@/components/shell/inline-script";
 
 /*
   An explicit fallback stack on both faces.
@@ -54,9 +56,47 @@ export const viewport: Viewport = {
   maximumScale: 5,
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+/*
+  Stamp the stored theme BEFORE the browser paints.
+
+  Applied in an effect instead, the page paints once in the system theme and
+  then flips — a white flash on every navigation for anybody who chose dark,
+  and this app is `force-dynamic` on every route, so every navigation is a
+  fresh document.
+
+  `system` deliberately stamps NOTHING. With no attribute the media query in
+  globals.css decides, so the page keeps following the operating system when it
+  changes mid-session without a listener anywhere.
+
+  It must run inline in <head>, which the Content Security Policy would
+  otherwise refuse: `script-src` is nonce-based with no `unsafe-inline`. The
+  nonce is minted per request by src/proxy.ts and forwarded on `x-nonce`, which
+  is the same value Next stamps onto its own scripts — so this reads it back
+  rather than inventing one, because a second nonce would not be in the policy.
+*/
+const THEME_STAMP =
+  '(function(){try{var v=localStorage.getItem("identipet-theme");' +
+  'if(v==="light"||v==="dark"){document.documentElement.dataset.theme=v}}catch(e){}})()';
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    /*
+      `suppressHydrationWarning` on <html>, and it is required rather than
+      tidy. The server renders no `data-theme`; the script below adds one
+      before React hydrates, and React would otherwise call that a mismatch it
+      "won't patch up" — recovering by client-rendering from the nearest
+      boundary, which throws away the correction and flashes.
+    */
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+    >
+      <head>
+        <InlineScript html={THEME_STAMP} nonce={nonce} />
+      </head>
       <body className="flex min-h-full flex-col font-sans">
         <a href="#main" className="skip-link">
           Skip to main content
