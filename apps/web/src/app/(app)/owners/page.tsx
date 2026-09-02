@@ -4,6 +4,22 @@ import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
 import { listOwners } from "@/lib/data/repository";
+import type { RegistrationStatus } from "@identipet/domain";
+
+/** Same filter, same reason as pets/page.tsx — see the note there. */
+const STATUS_OPTIONS: { value: RegistrationStatus | ""; label: string }[] = [
+  { value: "", label: "Any status" },
+  { value: "pending", label: "Awaiting check" },
+  { value: "draft", label: "Draft" },
+  { value: "verified", label: "Verified" },
+  { value: "rejected", label: "Rejected" },
+];
+
+function asStatus(value: unknown): RegistrationStatus | undefined {
+  return value === "draft" || value === "pending" || value === "verified" || value === "rejected"
+    ? value
+    : undefined;
+}
 
 export const metadata = { title: "Owners" };
 
@@ -18,11 +34,11 @@ export const metadata = { title: "Owners" };
  * which `performance.spec.ts` budgets and expects to be the first thing to
  * become quadratic. This is the page where the skeleton earns its keep.
  */
-async function OwnerResults({ query }: { query?: string }) {
-  const owners = await listOwners({ search: query });
+async function OwnerResults({ query, status }: { query?: string; status?: RegistrationStatus }) {
+  const owners = await listOwners({ search: query, status });
 
   if (owners.length === 0) {
-    return query ? (
+    return query || status ? (
       <NoResultsState query={query} />
     ) : (
       <EmptyState
@@ -90,6 +106,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
   const params = await searchParams;
   const rawQuery = params.q;
   const query = typeof rawQuery === "string" ? rawQuery : undefined;
+  const status = asStatus(params.status);
 
   return (
     <>
@@ -111,6 +128,22 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
           placeholder="Search by name, number or address"
           className="border-border-strong bg-surface-raised min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm"
         />
+        <label htmlFor="owner-status" className="sr-only">
+          Filter by registration status
+        </label>
+        <select
+          id="owner-status"
+          name="status"
+          defaultValue={status ?? ""}
+          className="border-border-strong bg-surface-raised rounded-lg border px-3 py-2 text-sm"
+        >
+          {STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+
         <button
           type="submit"
           className="bg-primary text-primary-fg hover:bg-primary-hover rounded-lg px-3.5 py-2 text-sm font-medium"
@@ -124,8 +157,8 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         Without the key React keeps the previous results on screen for the whole
         of the next fetch, which reads as a search that ignored you.
       */}
-      <Suspense key={query ?? ""} fallback={<ListSkeleton />}>
-        <OwnerResults query={query} />
+      <Suspense key={`${query ?? ""}|${status ?? ""}`} fallback={<ListSkeleton />}>
+        <OwnerResults query={query} status={status} />
       </Suspense>
     </>
   );

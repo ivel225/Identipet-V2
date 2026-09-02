@@ -11,7 +11,7 @@ import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states
 import { ChevronRightMark } from "@/components/ui/icons";
 import { getOwner, listPets, listVaccinationsForPet } from "@/lib/data/repository";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
-import type { PetSpecies } from "@identipet/domain";
+import type { PetSpecies, RegistrationStatus } from "@identipet/domain";
 
 export const metadata = { title: "Pets" };
 
@@ -27,6 +27,33 @@ function asSpecies(value: unknown): PetSpecies | undefined {
 }
 
 /**
+ * Registration status, as a filter.
+ *
+ * `listPets({ status })` has supported this since the schema was written and
+ * nothing in the interface ever asked for it. The dashboard turns its
+ * "Awaiting check" figure amber the moment anything is pending, and there was
+ * then no way to find the records it was counting — an alert with no path to
+ * the thing it was alerting about.
+ *
+ * The dashboard figure deliberately still does not link here: it counts
+ * pending OWNERS and pending PETS together, so a link to either list would
+ * show fewer records than the number promised.
+ */
+const STATUS_OPTIONS: { value: RegistrationStatus | ""; label: string }[] = [
+  { value: "", label: "Any status" },
+  { value: "pending", label: "Awaiting check" },
+  { value: "draft", label: "Draft" },
+  { value: "verified", label: "Verified" },
+  { value: "rejected", label: "Rejected" },
+];
+
+function asStatus(value: unknown): RegistrationStatus | undefined {
+  return value === "draft" || value === "pending" || value === "verified" || value === "rejected"
+    ? value
+    : undefined;
+}
+
+/**
  * The part of this page that waits on data.
  *
  * Split out so the header and the search form paint immediately while the
@@ -39,8 +66,16 @@ function asSpecies(value: unknown): PetSpecies | undefined {
  * network this pilot actually runs on it is the exact failure the brief's
  * two-second budget exists to prevent.
  */
-async function PetResults({ query, species }: { query?: string; species?: PetSpecies }) {
-  const pets = await listPets({ search: query, species });
+async function PetResults({
+  query,
+  species,
+  status,
+}: {
+  query?: string;
+  species?: PetSpecies;
+  status?: RegistrationStatus;
+}) {
+  const pets = await listPets({ search: query, species, status });
 
   const rows = await Promise.all(
     pets.map(async (pet) => ({
@@ -51,7 +86,7 @@ async function PetResults({ query, species }: { query?: string; species?: PetSpe
   );
 
   if (rows.length === 0) {
-    return query || species ? (
+    return query || species || status ? (
       <NoResultsState query={query} />
     ) : (
       <EmptyState
@@ -110,6 +145,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q : undefined;
   const species = asSpecies(params.species);
+  const status = asStatus(params.status);
 
   return (
     <>
@@ -148,6 +184,22 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
           ))}
         </select>
 
+        <label htmlFor="pet-status" className="sr-only">
+          Filter by registration status
+        </label>
+        <select
+          id="pet-status"
+          name="status"
+          defaultValue={status ?? ""}
+          className="border-border-strong bg-surface-raised rounded-lg border px-3 py-2 text-sm"
+        >
+          {STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+
         <button
           type="submit"
           className="bg-primary text-primary-fg hover:bg-primary-hover rounded-lg px-3.5 py-2 text-sm font-medium"
@@ -162,8 +214,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         screen for the whole of the next fetch, which reads as a search that
         silently ignored you.
       */}
-      <Suspense key={`${query ?? ""}|${species ?? ""}`} fallback={<ListSkeleton />}>
-        <PetResults query={query} species={species} />
+      <Suspense key={`${query ?? ""}|${species ?? ""}|${status ?? ""}`} fallback={<ListSkeleton />}>
+        <PetResults query={query} species={species} status={status} />
       </Suspense>
     </>
   );
