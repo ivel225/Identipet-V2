@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { BottomNav, Sidebar } from "@/components/shell/app-nav";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { DevRoleSwitcher } from "@/components/shell/dev-role-switcher";
+import { SignOutButton } from "@/components/auth/sign-out-button";
 import { NAV_ITEMS } from "@/components/shell/navigation";
 import { TagMark } from "@/components/ui/icons";
 import { can, ROLE_LABELS } from "@identipet/domain";
@@ -12,15 +14,16 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
 
   if (!viewer) {
-    // Real sign-in lands here in Chunk 10.
-    return (
-      <main id="main" className="mx-auto max-w-md px-4 py-16">
-        <h1 className="text-xl font-semibold">Sign in required</h1>
-        <p className="text-text-muted mt-2 text-sm">
-          No session is available. Authentication is implemented in Chunk 10.
-        </p>
-      </main>
-    );
+    /*
+      Nobody is signed in, and in Supabase mode that is the ordinary state of a
+      first visit rather than a fault.
+
+      Redirect rather than render an explanation. Every route inside this
+      layout is protected by RLS anyway, so an unauthenticated visitor would
+      see a shell full of empty lists — which reads as "the register is empty"
+      instead of "you are not signed in", and is the more alarming of the two.
+    */
+    redirect("/sign-in");
   }
 
   // Visibility filter only — every route re-checks entitlement server-side and
@@ -84,7 +87,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             </details>
           ) : null}
 
-          {viewer.isDevSession ? <DevRoleSwitcher current={viewer.role} /> : null}
+          {viewer.isDevSession ? <DevRoleSwitcher current={viewer.role} /> : <SignOutButton />}
         </div>
 
         {viewer.isDevSession ? (

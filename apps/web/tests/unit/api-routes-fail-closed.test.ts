@@ -87,9 +87,33 @@ describe("no route or action can be reached without a credential", () => {
     ).not.toMatch(/\bawait\s+getViewer\s*\(/);
   });
 
+  /**
+   * Actions that exist precisely because the caller has no session.
+   *
+   * The rule above is right for every action that operates ON the register.
+   * Sign-in is not one of them: requiring it to resolve a viewer before
+   * running would mean you must already be signed in to sign in.
+   *
+   * Listed individually with a reason rather than pattern-matched, so adding a
+   * second exemption is a decision somebody writes down. The danger of an
+   * allowlist here is that it is the obvious place to put an action that
+   * "wouldn't work otherwise" — which is the description of the bug this file
+   * exists to catch.
+   */
+  const NO_CALLER_BY_DESIGN: Record<string, string> = {
+    "app/actions/auth.ts":
+      "Sign-in and sign-out. Sign-in is the one action whose caller is by " +
+      "definition unauthenticated; sign-out ends a session and is safe to call " +
+      "without one. Neither reads or writes register data — they only exchange " +
+      "credentials for a Supabase session cookie, and the database refuses " +
+      "everything else until that session exists.",
+  };
+
   it.each(routes.map((r) => [r.name, r] as const))(
     "%s resolves a viewer at all",
     (_name, route) => {
+      if (route.name in NO_CALLER_BY_DESIGN) return;
+
       // A route that never asks who is calling is worse than one that asks
       // wrongly, and would otherwise slip past the check above.
       expect(route.source, `${route.name} never resolves a caller`).toMatch(
@@ -97,4 +121,19 @@ describe("no route or action can be reached without a credential", () => {
       );
     },
   );
+
+  it("every exemption names a route that still exists, with a real reason", () => {
+    /*
+      Guards the allowlist. An entry for a deleted file is dead weight that
+      makes the list look considered while protecting nothing, and a one-word
+      reason is how an exemption gets added in a hurry and never revisited.
+    */
+    for (const [name, reason] of Object.entries(NO_CALLER_BY_DESIGN)) {
+      expect(
+        routes.some((r) => r.name === name),
+        `${name} is exempted but no longer exists`,
+      ).toBe(true);
+      expect(reason.length, `${name}'s exemption needs a real reason`).toBeGreaterThan(60);
+    }
+  });
 });

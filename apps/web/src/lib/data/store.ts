@@ -1,4 +1,5 @@
 import { OWNERS, PETS, PROFILES, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtures";
+import { DATA_SOURCE } from "./source";
 import type {
   AuditEvent,
   CapabilityGrant,
@@ -98,6 +99,36 @@ function createStore(): MutableStore {
 }
 
 export function store(): MutableStore {
+  /*
+    In Supabase mode, reaching this function is a BUG, and a dangerous one.
+
+    The repository now has two backends and the screens go through it. Several
+    other paths do not: the audit trail reader, every Server Action that
+    writes, and the scan resolver all still call `store()` directly. Left
+    unguarded, those would quietly serve fixture data from inside an
+    application whose lists, counts and detail pages are showing the real
+    register.
+
+    That specific mixture is worse than either backend being broken. The audit
+    page proved it: it rendered "No changes recorded yet" over a database that
+    had recorded several events, which is precisely the reassurance an auditor
+    must never be given falsely. A staff member cannot tell which rows on a
+    screen are real, and neither can the person reviewing the pilot.
+
+    So this fails loudly instead. Every un-wired path becomes an obvious error
+    rather than a plausible lie, and the error names what has not been done
+    yet. Deleting this guard is not the way to make a page work in Supabase
+    mode — wiring that page to the repository is.
+  */
+  if (DATA_SOURCE === "supabase") {
+    throw new Error(
+      "The in-memory store was read while IDENTIPET_DATA_SOURCE=supabase. " +
+        "This path has not been wired to the database yet, and serving fixture " +
+        "data beside real records would be indistinguishable from real records. " +
+        "See repository.supabase.ts for the pattern.",
+    );
+  }
+
   const g = globalThis as GlobalWithStore;
   g[GLOBAL_KEY] ??= createStore();
   return g[GLOBAL_KEY];

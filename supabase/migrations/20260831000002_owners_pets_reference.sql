@@ -163,6 +163,26 @@ create table public.owners (
   location_verified_by uuid references public.profiles (id),
   location_consent_at  timestamptz,
 
+  /*
+    WHETHER a household has been located, as opposed to WHERE it is.
+
+    Migration 004 makes `household_location` unreadable by `authenticated`, so
+    an application that may legitimately show "no household location" on a list
+    row has no way to work that out — the column it would test is the one it is
+    forbidden to select.
+
+    Derived by the database rather than computed by a caller, because a caller
+    that can compute it is a caller that can read the point. This exposes one
+    bit: that a point exists. That is the same bit the owners list already
+    shows as a warning chip, and it is deliberately NOT sensitive — knowing a
+    household has been visited is not knowing where it is.
+
+    STORED rather than a view, so it is covered by the same column grants as
+    everything else and cannot be forgotten when the grants are regenerated.
+  */
+  has_household_location boolean
+    generated always as (household_location is not null) stored,
+
   registration_status public.registration_status not null default 'draft',
 
   created_at          timestamptz not null default now(),

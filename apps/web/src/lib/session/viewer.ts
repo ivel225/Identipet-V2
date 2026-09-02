@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { store } from "@/lib/data/store";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
+import { getSupabaseViewer } from "./supabase-session";
 import { DEV_ROLE_HEADER } from "@identipet/domain";
 import type { Viewer } from "@identipet/domain";
 import type { Capability, Profile, UserRole } from "@identipet/domain";
@@ -82,8 +83,18 @@ function grantsFor(profileId: string): Partial<Record<Capability, boolean>> {
 
 export async function getViewer(): Promise<SessionViewer | null> {
   if (!DEV_SESSION_ENABLED) {
-    // Real session lookup lands here in Chunk 10.
-    return null;
+    /*
+      Supabase mode. No fallback role, deliberately.
+
+      Everything below this branch exists to make a first visit pleasant — it
+      defaults to administrator so somebody opening the app sees the whole
+      interface. Against real records that convenience is the bug: an
+      unauthenticated request would render as an administrator.
+
+      So in Supabase mode there is exactly one answer, and it comes from a
+      verified token and a profile row.
+    */
+    return getSupabaseViewer();
   }
 
   const cookieStore = await cookies();
@@ -118,7 +129,12 @@ export async function getViewer(): Promise<SessionViewer | null> {
  * a caller is authenticated.
  */
 export async function getExplicitViewer(): Promise<SessionViewer | null> {
-  if (!DEV_SESSION_ENABLED) return null;
+  /*
+    In Supabase mode this and getViewer() are the same function, because there
+    is no permissive default to distinguish them from. The distinction exists
+    only to protect against the dev session's administrator fallback.
+  */
+  if (!DEV_SESSION_ENABLED) return getSupabaseViewer();
 
   const cookieStore = await cookies();
 

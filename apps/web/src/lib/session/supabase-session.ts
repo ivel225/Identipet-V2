@@ -1,0 +1,119 @@
+import "server-only";
+
+import { createClient } from "@/lib/supabase/server";
+import type { Capability, Profile, UserRole } from "@identipet/domain";
+
+/**
+ * The signed-in staff member, from Supabase Auth and their profile row.
+ *
+ * This replaces the development session entirely when
+ * `IDENTIPET_DATA_SOURCE=supabase`. There is no fallback and no default role:
+ * a request with no valid session is nobody, and every caller must handle
+ * that. The dev session's convenience — defaulting to administrator so a first
+ * visit shows something — is exactly the behaviour that must not survive
+ * contact with real records.
+ *
+ * ## Why the profile is read, not trusted from the JWT
+ *
+ * The token carries a user id and nothing this application should act on. Role
+ * and active status live in `public.profiles`, are changed by administrators
+ * through an audited path, and are read fresh on every request — so
+ * deactivating somebody takes effect on their next request rather than
+ * whenever their token happens to expire.
+ *
+ * That read goes through the user's own client, so `profiles_self_read` and
+ * `profiles_staff_read` apply. A deactivated account is not active staff, its
+ * own row is still visible to it by `id = auth.uid()`, and `active: false`
+ * then fails every capability check downstream.
+ */
+
+export interface SupabaseViewer {
+  profile: Profile;
+  role: UserRole;
+  active: boolean;
+  grants: Partial<Record<Capability, boolean>>;
+  isDevSession: false;
+}
+
+interface GrantRow {
+  capability: Capability;
+  granted: boolean;
+  expires_at: string | null;
+}
+
+/**
+ * Effective per-person permission exceptions.
+ *
+ * Expiry is applied here as well as in the database, and both are deliberate.
+ * The policies evaluate it so a lapsed grant cannot be used; this evaluates it
+ * so the interface stops offering the control at the same moment. If the two
+ * ever disagree the database wins, which is the correct direction — a button
+ * that is offered and refused is a bug, a button that is hidden and would have
+ * been allowed is a smaller one.
+ */
+function effectiveGrants(rows: GrantRow[]): Partial<Record<Capability, boolean>> {
+  const now = Date.now();
+  const result: Partial<Record<Capability, boolean>> = {};
+
+  for (const row of rows) {
+    // End of the stated day, matching the fixture session's reading of an
+    // expiry as a date rather than an instant.
+    if (row.expires_at && new Date(`${row.expires_at}T23:59:59Z`).getTime() < now) continue;
+    result[row.capability] = row.granted;
+  }
+
+  return result;
+}
+
+export async function getSupabaseViewer(): Promise<SupabaseViewer | null> {
+  const supabase = await createClient();
+
+  /*
+    getUser(), never getSession().
+
+    getSession() returns whatever is in the cookie without asking anyone
+    whether it is still valid — a revoked or expired token still produces a
+    plausible-looking user object. getUser() verifies against the auth server.
+    On a page that decides what a staff member may see, the difference is the
+    whole point.
+  */
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
+
+  if (error || !user) return null;
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("id, display_name, role, active, created_at")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  /*
+    A valid token with no profile row is not a staff member. It happens when an
+    auth user was created without the matching profile — and treating it as
+    "some kind of user" would let an account with no role through to pages that
+    then have to guess. Nobody is the safe answer.
+  */
+  if (profileError || !profile) return null;
+
+  const { data: grants } = await supabase
+    .from("profile_capability_grants")
+    .select("capability, granted, expires_at")
+    .eq("profile_id", user.id);
+
+  return {
+    profile: {
+      id: profile.id,
+      displayName: profile.display_name,
+      role: profile.role,
+      active: profile.active,
+      createdAt: profile.created_at,
+    },
+    role: profile.role,
+    active: profile.active,
+    grants: effectiveGrants((grants ?? []) as GrantRow[]),
+    isDevSession: false,
+  };
+}

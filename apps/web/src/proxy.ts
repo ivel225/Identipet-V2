@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { createServerClient } from "@supabase/ssr";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 
 /**
@@ -87,7 +88,43 @@ function policy(nonce: string, isDev: boolean): string {
 const DEV_ROLE_COOKIE = "identipet_dev_role";
 const DEFAULT_ROLE = "administrator";
 
-export function proxy(request: NextRequest) {
+/**
+ * Keep a signed-in staff member signed in.
+ *
+ * Writes any rotated tokens onto BOTH the outgoing response and the forwarded
+ * request. The response cookie is what the browser stores for next time; the
+ * request cookie is what the page being rendered on this very request reads —
+ * without it, the render immediately after a refresh still sees the old token
+ * and behaves as though nobody is signed in.
+ */
+async function refreshSupabaseSession(request: NextRequest, response: NextResponse) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  // Misconfiguration is surfaced by the page that needs the client, with a
+  // message naming the missing variable. Throwing from the proxy would turn it
+  // into a 500 on every route including /sign-in, which is the one page that
+  // could explain the problem.
+  if (!url || !anonKey) return;
+
+  const supabase = createServerClient(url, anonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet) {
+        for (const { name, value, options } of cookiesToSet) {
+          request.cookies.set(name, value);
+          response.cookies.set(name, value, options);
+        }
+      },
+    },
+  });
+
+  await supabase.auth.getUser();
+}
+
+export async function proxy(request: NextRequest) {
   const nonce = crypto.randomUUID().replace(/-/g, "");
   const csp = policy(nonce, process.env.NODE_ENV === "development");
 
@@ -105,7 +142,23 @@ export function proxy(request: NextRequest) {
   // constant module with no server-only import, so it is safe in this runtime —
   // the docs' warning about shared modules is about mutable state, not
   // constants.
-  if (!DEV_SESSION_ENABLED) return response;
+  if (!DEV_SESSION_ENABLED) {
+    /*
+      Supabase mode. Refresh the session here, and only here.
+
+      Access tokens are short-lived, and a Server Component cannot write
+      cookies — so if the refresh happened during a page render the new tokens
+      would be computed and then dropped, and the person would be signed out
+      the moment the old ones expired. The proxy runs where cookies CAN be
+      written, which is why this is the one place it happens.
+
+      `getUser()` rather than `getSession()`: it verifies the token with the
+      auth server instead of trusting whatever is in the cookie, and the
+      verification is what triggers the refresh.
+    */
+    await refreshSupabaseSession(request, response);
+    return response;
+  }
   if (request.cookies.get(DEV_ROLE_COOKIE)) return response;
 
   response.cookies.set({

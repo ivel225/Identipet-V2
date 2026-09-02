@@ -1,0 +1,563 @@
+import "server-only";
+
+import { canonicalName, rankByNameSimilarity } from "@identipet/domain";
+import { createClient } from "@/lib/supabase/server";
+import type {
+  Barangay,
+  NfcTag,
+  Owner,
+  Pet,
+  Profile,
+  ScanEvent,
+  VaccinationRecord,
+} from "@identipet/domain";
+import type {
+  DashboardCounts,
+  DuplicateOwnerMatch,
+  OwnerFilters,
+  PetFilters,
+} from "./repository.types";
+
+/**
+ * Read-side data access, backed by PostgreSQL through Supabase.
+ *
+ * The second implementation of the contract in `repository.types.ts`. Every
+ * query here goes through the request's authenticated client, so it arrives as
+ * the `authenticated` role with the user's JWT and every policy in migration
+ * 004 applies. A read this file is not entitled to make comes back empty or
+ * refused, exactly as the policy matrix proves.
+ *
+ * ## What is NOT selected, ever
+ *
+ * `household_location` and `location_accuracy_m` are not in any column list
+ * below, and could not be: migration 004 revokes them from `authenticated`, so
+ * naming one turns the whole query into a 42501. `has_household_location` — a
+ * generated column carrying only the fact that a point exists — is what the
+ * Owner type actually needs. The coordinates come from
+ * `get_household_location`, which re-checks entitlement per call and records
+ * the access.
+ *
+ * ## Why the column lists are explicit
+ *
+ * `select("*")` would be shorter and would break the moment somebody reads
+ * this file expecting it to be safe: it names the protected columns implicitly
+ * and is refused. Listing columns states what this application is entitled to
+ * see, and fails at the query rather than at the policy when that changes.
+ */
+
+/** Fail loudly rather than returning an empty list that reads as "no records". */
+function orThrow<T>(
+  what: string,
+  result: { data: T | null; error: { message: string } | null },
+): T {
+  if (result.error) {
+    /*
+      A policy refusal and a broken query look identical to a caller that
+      swallows errors — both produce nothing. Silently returning [] here would
+      render "No pets registered yet" over a database full of pets, which is
+      the most misleading possible outcome.
+    */
+    throw new Error(`${what}: ${result.error.message}`);
+  }
+  if (result.data === null) throw new Error(`${what}: no data and no error`);
+  return result.data;
+}
+
+// ---------------------------------------------------------------------------
+// Row shapes and mapping
+// ---------------------------------------------------------------------------
+
+const OWNER_COLUMNS = [
+  "id",
+  "first_name",
+  "middle_name",
+  "last_name",
+  "full_name",
+  "contact_number",
+  "email",
+  "address_line",
+  "barangay_id",
+  "has_household_location",
+  "location_source",
+  "location_verified_at",
+  "registration_status",
+  "created_at",
+  "updated_at",
+  "version",
+  "archived_at",
+  "archive_reason",
+].join(", ");
+
+interface OwnerRow {
+  id: string;
+  first_name: string;
+  middle_name: string | null;
+  last_name: string;
+  full_name: string;
+  contact_number: string | null;
+  email: string | null;
+  address_line: string | null;
+  barangay_id: string | null;
+  has_household_location: boolean;
+  location_source: Owner["locationSource"];
+  location_verified_at: string | null;
+  registration_status: Owner["registrationStatus"];
+  created_at: string;
+  updated_at: string;
+  version: number;
+  archived_at: string | null;
+  archive_reason: string | null;
+  barangays?: { name: string } | null;
+}
+
+function toOwner(row: OwnerRow): Owner {
+  return {
+    id: row.id,
+    firstName: row.first_name,
+    middleName: row.middle_name,
+    lastName: row.last_name,
+    fullName: row.full_name,
+    contactNumber: row.contact_number,
+    email: row.email,
+    addressLine: row.address_line,
+    barangayId: row.barangay_id,
+    barangayName: row.barangays?.name ?? null,
+    hasHouseholdLocation: row.has_household_location,
+    locationSource: row.location_source,
+    locationVerifiedAt: row.location_verified_at,
+    registrationStatus: row.registration_status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    version: row.version,
+    archivedAt: row.archived_at,
+    archiveReason: row.archive_reason,
+  };
+}
+
+const PET_COLUMNS = [
+  "id",
+  "owner_id",
+  "name",
+  "species",
+  "breed",
+  "sex",
+  "color",
+  "birth_date",
+  "distinguishing_marks",
+  "photo_path",
+  "registration_status",
+  "created_at",
+  "updated_at",
+  "version",
+  "archived_at",
+  "archive_reason",
+].join(", ");
+
+interface PetRow {
+  id: string;
+  owner_id: string;
+  name: string;
+  species: Pet["species"];
+  breed: string | null;
+  sex: Pet["sex"];
+  color: string | null;
+  birth_date: string | null;
+  distinguishing_marks: string | null;
+  photo_path: string | null;
+  registration_status: Pet["registrationStatus"];
+  created_at: string;
+  updated_at: string;
+  version: number;
+  archived_at: string | null;
+  archive_reason: string | null;
+}
+
+function toPet(row: PetRow): Pet {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    name: row.name,
+    species: row.species,
+    breed: row.breed,
+    sex: row.sex,
+    color: row.color,
+    birthDate: row.birth_date,
+    distinguishingMarks: row.distinguishing_marks,
+    photoPath: row.photo_path,
+    registrationStatus: row.registration_status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    version: row.version,
+    archivedAt: row.archived_at,
+    archiveReason: row.archive_reason,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Reference data
+// ---------------------------------------------------------------------------
+
+export async function listBarangays(): Promise<Barangay[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listBarangays",
+    await supabase
+      .from("barangays")
+      .select("id, code, name, active")
+      .eq("active", true)
+      .order("name"),
+  );
+  return rows.map((r) => ({ id: r.id, code: r.code, name: r.name, active: r.active }));
+}
+
+export async function listProfiles(): Promise<Profile[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listProfiles",
+    await supabase
+      .from("profiles")
+      .select("id, display_name, role, active, created_at")
+      .order("display_name"),
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    displayName: r.display_name,
+    role: r.role,
+    active: r.active,
+    createdAt: r.created_at,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Owners
+// ---------------------------------------------------------------------------
+
+export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
+  const supabase = await createClient();
+
+  let query = supabase
+    .from("owners")
+    .select(`${OWNER_COLUMNS}, barangays ( name )`)
+    .is("archived_at", null)
+    .order("full_name");
+
+  if (filters.barangayId) query = query.eq("barangay_id", filters.barangayId);
+  if (filters.status) query = query.eq("registration_status", filters.status);
+
+  const search = filters.search?.trim();
+  if (search) {
+    /*
+      Matches the fixture behaviour — a case-insensitive substring across the
+      same four fields — rather than reaching for full-text search. The two
+      backends have to agree about what a search RETURNS, and `to_tsquery`
+      would tokenise "0917" and "Corrales Ave" differently from `includes()`,
+      so the parity test would fail for a reason that is not a bug.
+
+      Commas separate the `or` terms, so a comma in the query would be read as
+      another condition. Stripped rather than escaped: nobody searches for one,
+      and a broken filter is worse than a slightly narrowed one.
+    */
+    const term = search.replace(/[,]/g, " ").trim();
+    const like = `%${term}%`;
+    query = query.or(
+      [
+        `full_name.ilike.${like}`,
+        `contact_number.ilike.${like}`,
+        `address_line.ilike.${like}`,
+      ].join(","),
+    );
+  }
+
+  const rows = orThrow("listOwners", await query);
+  return (rows as unknown as OwnerRow[]).map(toOwner);
+}
+
+/** One owner, INCLUDING archived. See the fixture implementation for why. */
+export async function getOwner(id: string): Promise<Owner | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("owners")
+    .select(`${OWNER_COLUMNS}, barangays ( name )`)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) throw new Error(`getOwner: ${error.message}`);
+  return data ? toOwner(data as unknown as OwnerRow) : null;
+}
+
+/**
+ * Owners whose canonical name closely matches a candidate.
+ *
+ * The ranking runs in TypeScript against the same trigram implementation the
+ * fixture backend uses, rather than as a `similarity()` query against the GIN
+ * index from migration 002. That is a deliberate first step, not the end
+ * state: doing it in SQL means the two backends could rank differently, and
+ * the parity test exists precisely to catch that. Moving it into the database
+ * is worth doing once the register outgrows a single fetch — and
+ * `performance.spec.ts` already budgets this path for exactly that reason.
+ */
+export async function findPossibleDuplicateOwners(
+  firstName: string,
+  lastName: string,
+  excludeId?: string,
+): Promise<DuplicateOwnerMatch[]> {
+  const candidates = (await listOwners()).filter((o) => o.id !== excludeId);
+
+  return rankByNameSimilarity(canonicalName(firstName, lastName), candidates, (o) =>
+    canonicalName(o.firstName, o.lastName),
+  ).map(({ item, score, exact }) => ({ owner: item, score, exact }));
+}
+
+// ---------------------------------------------------------------------------
+// Pets
+// ---------------------------------------------------------------------------
+
+export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
+  const supabase = await createClient();
+
+  let query = supabase.from("pets").select(PET_COLUMNS).is("archived_at", null).order("name");
+
+  if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
+  if (filters.species) query = query.eq("species", filters.species);
+  if (filters.status) query = query.eq("registration_status", filters.status);
+
+  const search = filters.search?.trim();
+  if (search) {
+    const like = `%${search.replace(/[,]/g, " ").trim()}%`;
+    query = query.or(
+      [
+        `name.ilike.${like}`,
+        `breed.ilike.${like}`,
+        `color.ilike.${like}`,
+        `distinguishing_marks.ilike.${like}`,
+      ].join(","),
+    );
+  }
+
+  const rows = orThrow("listPets", await query);
+  return (rows as unknown as PetRow[]).map(toPet);
+}
+
+/** One pet, INCLUDING archived. */
+export async function getPet(id: string): Promise<Pet | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("pets")
+    .select(PET_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) throw new Error(`getPet: ${error.message}`);
+  return data ? toPet(data as unknown as PetRow) : null;
+}
+
+export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
+  return listPets({ ownerId });
+}
+
+// ---------------------------------------------------------------------------
+// Tags, vaccinations, scans
+// ---------------------------------------------------------------------------
+
+/**
+ * `token_hash` IS selected, because `NfcTag` requires it.
+ *
+ * It was left out of the first version of this list on the instinct that a
+ * page has no business holding it. The instinct is right and the type
+ * disagrees, so the honest options were to select it or to change the shared
+ * shape — and quietly returning an object missing a required field is not one
+ * of them.
+ *
+ * Selecting it is acceptable rather than ideal. The value is a SHA-256 digest,
+ * and the domain type says why that is not a credential: recovering something
+ * writable to a tag would mean inverting the hash. What it is NOT is
+ * necessary — no screen renders it, and it rides in the RSC payload for
+ * nothing.
+ *
+ * Trimming it belongs with a display-type refactor that splits "the tag row"
+ * from "what a page needs to show about a tag", which touches the fixtures,
+ * the tag actions and their tests. Doing half of that here would leave the two
+ * backends disagreeing about the shape, which is the one thing this split is
+ * meant to prevent.
+ */
+const TAG_COLUMNS =
+  "id, pet_id, token_hash, status, issued_at, verified_at, revoked_at, revoked_reason, replaced_tag_id";
+
+export async function listTagsForPet(petId: string): Promise<NfcTag[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listTagsForPet",
+    await supabase
+      .from("nfc_tags")
+      .select(TAG_COLUMNS)
+      .eq("pet_id", petId)
+      .order("issued_at", { ascending: false }),
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    petId: r.pet_id,
+    tokenHash: r.token_hash,
+    status: r.status,
+    issuedAt: r.issued_at,
+    verifiedAt: r.verified_at,
+    revokedAt: r.revoked_at,
+    revokedReason: r.revoked_reason,
+    replacedTagId: r.replaced_tag_id,
+  }));
+}
+
+export async function getActiveTagForPet(petId: string): Promise<NfcTag | null> {
+  const tags = await listTagsForPet(petId);
+  return tags.find((t) => t.status === "active" || t.status === "issued") ?? null;
+}
+
+const VACCINATION_COLUMNS =
+  "id, pet_id, vaccine_name, date_administered, next_due_date, dose, manufacturer, " +
+  "batch_lot, administered_by, facility, notes, corrected_from_id, correction_reason, " +
+  "archived_at, archive_reason";
+
+interface VaccinationRow {
+  id: string;
+  pet_id: string;
+  vaccine_name: string;
+  date_administered: string;
+  next_due_date: string | null;
+  dose: string | null;
+  manufacturer: string | null;
+  batch_lot: string | null;
+  administered_by: string | null;
+  facility: string | null;
+  notes: string | null;
+  corrected_from_id: string | null;
+  correction_reason: string | null;
+  archived_at: string | null;
+  archive_reason: string | null;
+}
+
+function toVaccination(row: VaccinationRow): VaccinationRecord {
+  return {
+    id: row.id,
+    petId: row.pet_id,
+    vaccineName: row.vaccine_name,
+    dateAdministered: row.date_administered,
+    nextDueDate: row.next_due_date,
+    dose: row.dose,
+    manufacturer: row.manufacturer,
+    batchLot: row.batch_lot,
+    administeredBy: row.administered_by,
+    facility: row.facility,
+    notes: row.notes,
+    correctedFromId: row.corrected_from_id,
+    correctionReason: row.correction_reason,
+    archivedAt: row.archived_at,
+    archiveReason: row.archive_reason,
+  };
+}
+
+export async function listVaccinationsForPet(petId: string): Promise<VaccinationRecord[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listVaccinationsForPet",
+    await supabase
+      .from("vaccination_records")
+      .select(VACCINATION_COLUMNS)
+      .eq("pet_id", petId)
+      .is("archived_at", null)
+      .order("date_administered", { ascending: false }),
+  );
+  return (rows as unknown as VaccinationRow[]).map(toVaccination);
+}
+
+/** Every row for a pet, INCLUDING archived — the history view needs both. */
+export async function listVaccinationHistoryForPet(petId: string): Promise<VaccinationRecord[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listVaccinationHistoryForPet",
+    await supabase
+      .from("vaccination_records")
+      .select(VACCINATION_COLUMNS)
+      .eq("pet_id", petId)
+      .order("date_administered", { ascending: false }),
+  );
+  return (rows as unknown as VaccinationRow[]).map(toVaccination);
+}
+
+export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listRecentScans",
+    await supabase
+      .from("scan_events")
+      .select("id, occurred_at, pet_id, actor_id, result, source")
+      .order("occurred_at", { ascending: false })
+      .limit(limit),
+  );
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    occurredAt: r.occurred_at,
+    petId: r.pet_id,
+    actorId: r.actor_id,
+    result: r.result,
+    source: r.source,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard aggregates
+// ---------------------------------------------------------------------------
+
+export async function getDashboardCounts(): Promise<DashboardCounts> {
+  const supabase = await createClient();
+
+  /*
+    Counted by the database with `head: true`, so no rows cross the wire — the
+    dashboard needs five numbers, not five lists. The fixture backend filters
+    arrays because that is all it can do; doing the same here would fetch the
+    entire register on every dashboard render.
+  */
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  const [owners, pets, activeTags, pendingOwners, pendingPets, scansToday] = await Promise.all([
+    supabase.from("owners").select("id", { count: "exact", head: true }).is("archived_at", null),
+    supabase.from("pets").select("id", { count: "exact", head: true }).is("archived_at", null),
+    supabase.from("nfc_tags").select("id", { count: "exact", head: true }).eq("status", "active"),
+    supabase
+      .from("owners")
+      .select("id", { count: "exact", head: true })
+      .is("archived_at", null)
+      .eq("registration_status", "pending"),
+    supabase
+      .from("pets")
+      .select("id", { count: "exact", head: true })
+      .is("archived_at", null)
+      .eq("registration_status", "pending"),
+    supabase
+      .from("scan_events")
+      .select("id", { count: "exact", head: true })
+      .gte("occurred_at", startOfToday.toISOString()),
+  ]);
+
+  for (const [what, result] of [
+    ["owners", owners],
+    ["pets", pets],
+    ["activeTags", activeTags],
+    ["pendingOwners", pendingOwners],
+    ["pendingPets", pendingPets],
+    ["scansToday", scansToday],
+  ] as const) {
+    if (result.error) throw new Error(`getDashboardCounts(${what}): ${result.error.message}`);
+  }
+
+  return {
+    owners: owners.count ?? 0,
+    pets: pets.count ?? 0,
+    activeTags: activeTags.count ?? 0,
+    // Counts households AND animals awaiting review, matching the fixture
+    // backend — and the reason the dashboard figure links nowhere.
+    pendingVerification: (pendingOwners.count ?? 0) + (pendingPets.count ?? 0),
+    scansToday: scansToday.count ?? 0,
+  };
+}
