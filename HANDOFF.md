@@ -39,29 +39,29 @@ See §10.
 
 ## 2. Implemented features
 
-| Area                   | State                                                                                                    |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states           |
-| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                         |
-| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                                 |
-| Vaccinations           | ✅ Record, and audited correction that preserves the original                                            |
-| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                                |
-| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                       |
-| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                           |
-| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                                   |
-| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                      |
-| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                       |
-| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                              |
-| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                  |
-| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                        |
-| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                       |
-| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                             |
-| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                       |
-| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                               |
-| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting   |
-| Mobile app             | 🟡 Scan, then household → animals (with photographs) → location as one visit, queue. **No NFC** — see §8 |
-| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                         |
-| Database               | 🟡 **Migrations applied and policies verified; the app still reads fixtures.** See §10.1                 |
+| Area                   | State                                                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states                                                        |
+| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                                                                      |
+| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                                                                              |
+| Vaccinations           | ✅ Record, and audited correction that preserves the original                                                                                         |
+| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                                                                             |
+| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                                                                    |
+| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                                                                        |
+| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                                                                                |
+| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                                                                   |
+| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                                                                    |
+| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                                                                           |
+| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                                                               |
+| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                                                                     |
+| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                                                                    |
+| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                                                                          |
+| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                                                                    |
+| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                                                                            |
+| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting                                                |
+| Mobile app             | 🟡 Scan, then household → animals (with photographs) → location as one visit, queue. NFC tap-to-scan is **built but unverified on hardware** — see §8 |
+| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                                                                      |
+| Database               | 🟡 **Migrations applied and policies verified; the app still reads fixtures.** See §10.1                                                              |
 
 Archive behaviour worth knowing before the pilot, because it is deliberate rather than incidental:
 
@@ -374,10 +374,35 @@ Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, 
 - [ ] Time from tap to visible pet status is under 2 seconds on the pilot network
 - [ ] Desktop and iOS show the unsupported message with the code-entry fallback
 
-**Mobile app NFC additionally requires a custom development build.** Expo Go cannot do NFC — it ships
-a fixed set of native modules and `react-native-nfc-manager` is not among them. A local build needs
-Android Studio, the Android SDK and JDK 17 (~8–12 GB, first compile 10–20 minutes). EAS Build is the
-usual alternative but is a cloud service, which this project's constraints exclude.
+### The mobile app's own NFC checks
+
+Tap-to-scan is now implemented in the field app (`apps/mobile/src/nfc.ts`, wired into the scan
+screen). **None of it has touched a physical tag.** The NDEF decoding, the record-preference order
+and the cancellation handling are unit-tested and mutation-checked; the hardware read is not.
+
+- [ ] The "Tap the collar tag" card appears at all (it is hidden unless the module reports NFC)
+- [ ] With NFC switched off in Android settings, the card explains that and offers no button
+- [ ] Pressing "Scan a tag" starts a read and the phone reacts to a tag
+- [ ] Scanning a registered tag opens the correct animal, in under two seconds
+- [ ] Pressing Cancel ends the session silently — no error message
+- [ ] Leaving the Scan tab mid-scan closes the session (the radio does not stay in reader mode)
+- [ ] A tag with no IdentiPet record reports "carries no IdentiPet code", not a crash
+- [ ] Field Personnel see no owner contact details in the result
+- [ ] Battery drain over a shift is unchanged versus a build with the card hidden
+
+**Mobile app NFC requires a custom development build.** Expo Go cannot do NFC — it ships a fixed set
+of native modules and `react-native-nfc-manager` is not among them. The app still RUNS in Expo Go:
+`checkNfc()` catches the missing module and the scan card is simply not rendered, so the code-entry
+path stands alone. A local build needs Android Studio, the Android SDK and JDK 17 (~8–12 GB, first
+compile 10–20 minutes). EAS Build is the usual alternative but is a cloud service, which this
+project's constraints exclude.
+
+**The library is a pre-release.** `react-native-nfc-manager@4.0.0-beta.7` is used rather than the
+stable `3.17.2` because v3 supports only React Native's legacy architecture, and Expo SDK 57 (React
+Native 0.86) removed that architecture entirely — there is no `newArchEnabled: false` to fall back
+on. The beta is the only version that can load here. Both were published on the same day, so it is
+maintained rather than abandoned, but it is a beta and the pilot owner should know that before
+approving a build.
 
 ---
 
@@ -1205,7 +1230,7 @@ so it stays visible.
 | RLS policy matrix                        | ⛔ Never executed — the project's own hard gate                                        |
 | Physical NTAG215 read/write              | ⛔ No hardware test performed                                                          |
 | Web NFC on a real Android device         | ⛔ Not verified                                                                        |
-| Mobile NFC                               | ⛔ Not built — needs a custom dev build                                                |
+| Mobile NFC                               | 🟡 Built; needs a custom dev build and physical verification — see §8                  |
 | Supabase Auth                            | ⛔ Not integrated                                                                      |
 | Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage                              |
 | Performance targets on the pilot network | ⛔ Not measured — but the software floor is, see §9c                                   |

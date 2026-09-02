@@ -1,47 +1,175 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { STANDING_LABELS, type UserRole } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { resolveTag, type ScanRequestOutcome } from "../api";
+import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../nfc";
 import { useTheme } from "../use-theme";
+
+/**
+ * The sheet iOS shows over the scan, and the line Android shows in its prompt.
+ *
+ * Written for somebody standing at a door with an animal in front of them, not
+ * for a developer: it says what to do with the phone, not what the app is doing.
+ */
+const NFC_PROMPT = "Hold the top of your phone against the collar tag.";
 
 export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ScanRequestOutcome | null>(null);
 
+  /*
+    Availability is established by asking the native module, once.
+
+    There is no reliable way to ask "am I running in Expo Go", and no static
+    fact to branch on — the same JavaScript runs in a development build where
+    NFC works and in Expo Go where the native module is not there at all. So
+    the module is CALLED and the failure is caught, which is the same shape as
+    the web app's `NDEFReader in window` check.
+
+    `null` while the question is outstanding, so the screen renders nothing
+    about NFC rather than flashing "not available" and then correcting itself.
+  */
+  const [nfc, setNfc] = useState<NfcAvailability | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [nfcNote, setNfcNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void checkNfc().then((state) => {
+      if (live) setNfc(state);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  /*
+    Close any open session when this screen goes away.
+
+    A session left open holds the NFC radio in reader mode for as long as the
+    app lives, and on iOS leaves the system sheet on screen with nothing to
+    dismiss it. Tab switching unmounts this screen, so without it the first
+    scan somebody abandons keeps the radio awake for the rest of the shift.
+  */
+  useEffect(() => {
+    return () => {
+      void cancelRead();
+    };
+  }, []);
+
+  const look = useCallback(
+    async (payload: string) => {
+      setBusy(true);
+      setOutcome(null);
+      try {
+        setOutcome(await resolveTag(payload, { baseUrl, role }));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [baseUrl, role],
+  );
+
   async function lookUp() {
     if (!code.trim() || busy) return;
-    setBusy(true);
+    await look(code);
+  }
+
+  async function scan() {
+    if (scanning || busy) return;
+
+    setScanning(true);
+    setNfcNote(null);
     setOutcome(null);
+
     try {
-      setOutcome(await resolveTag(code, { baseUrl, role }));
+      const result = await readTagPayload(NFC_PROMPT);
+
+      if (result.kind === "read") {
+        /*
+          Straight to the same lookup the typed code uses. The payload is not
+          parsed here: `/api/scan/resolve` decides what a token means, and a
+          client that pre-judged it would either refuse a tag the server would
+          have accepted or quietly rewrite one into something else.
+        */
+        await look(result.payload);
+        return;
+      }
+
+      if (result.kind === "empty") {
+        setNfcNote("That tag is readable but carries no IdentiPet code.");
+      } else if (result.kind === "error") {
+        setNfcNote(result.message);
+      }
+      // A cancellation says nothing. The person who pressed Cancel knows.
     } finally {
-      setBusy(false);
+      setScanning(false);
     }
   }
 
   return (
     <View style={{ gap: 16 }}>
+      {/*
+        Where the phone can scan, this card LEADS, because tapping a collar is
+        the primary action and typing 32 characters one-handed is the fallback.
+        Where it cannot, the card is not rendered at all and the code entry
+        stands on its own — the same call the web app makes, for the same
+        reason: a permanent notice explaining a limitation, sitting above the
+        control that actually works, makes the ordinary case look like a fault.
+      */}
+      {nfc === "ready" || nfc === "disabled" ? (
+        <Card>
+          <CardTitle>Tap the collar tag</CardTitle>
+
+          {nfc === "disabled" ? (
+            <>
+              <Hint>
+                NFC is switched off. Turn it on in your phone&apos;s settings, then come back to
+                this screen.
+              </Hint>
+              {/*
+                Deliberately no button. Android cannot be asked to enable NFC
+                from inside an app, so a control here could only ever fail —
+                and a button that never works is worse than no button.
+              */}
+            </>
+          ) : (
+            <>
+              <Hint>
+                Hold the top of the phone flat against the tag. It reads the tag&apos;s code only —
+                no name, address or contact number is stored on a collar.
+              </Hint>
+
+              {scanning ? (
+                <>
+                  <Banner tone="info" title="Waiting for a tag">
+                    <Text style={{ fontSize: 13, lineHeight: 19 }}>{NFC_PROMPT}</Text>
+                  </Banner>
+                  <Button label="Cancel" variant="secondary" onPress={() => void cancelRead()} />
+                </>
+              ) : (
+                <Button label="Scan a tag" onPress={() => void scan()} disabled={busy} />
+              )}
+            </>
+          )}
+
+          {nfcNote ? (
+            <Banner tone="warn" title="Nothing was read">
+              <Text style={{ fontSize: 13, lineHeight: 19 }}>{nfcNote}</Text>
+            </Banner>
+          ) : null}
+        </Card>
+      ) : null}
+
       <Card>
-        <CardTitle>Identify a pet</CardTitle>
-        {/*
-          This screen has ONE way in, and the hint says so.
-
-          It previously read "Enter the code printed on the collar tag, or scan
-          its QR", and offered neither a QR scanner nor a tap-to-scan control —
-          because this app has neither. Copy that promises a capability the
-          screen does not have sends a field officer hunting for a button that
-          was never built, at a doorstep, with a dog in their other hand.
-
-          Tap-to-scan is real on the WEB app, which uses Web NFC behind an
-          explicit start button. It is not in this one: Expo Go cannot do NFC
-          at all, and a development build with it must be proven against a
-          physical NTAG215 before this app claims it works.
-        */}
+        <CardTitle>{nfc === "ready" ? "Or enter the code" : "Identify a pet"}</CardTitle>
         <Hint>
-          Type the code printed on the collar tag. Tap-to-scan is not available in this app — use
-          the web app on an NFC phone for that.
+          Type the code printed on the collar tag.
+          {nfc === "unsupported"
+            ? " This phone cannot tap-to-scan — it needs NFC hardware and a build that includes it."
+            : ""}
         </Hint>
 
         <Field
@@ -52,7 +180,12 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
           autoCapitalize="none"
         />
 
-        <Button label="Look up" onPress={lookUp} busy={busy} disabled={!code.trim()} />
+        <Button
+          label="Look up"
+          onPress={() => void lookUp()}
+          busy={busy}
+          disabled={!code.trim() || scanning}
+        />
 
         <Outcome outcome={outcome} />
       </Card>

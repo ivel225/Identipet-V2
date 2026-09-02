@@ -6,7 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "identipet",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false
     },
@@ -40,6 +40,12 @@
           "photosPermission": "IdentiPet uses a photograph only to identify a registered animal. Location and other camera metadata are removed on this phone before the picture is stored or sent.",
           "cameraPermission": "IdentiPet uses the camera to photograph a registered animal for identification. Location and other camera metadata are removed on this phone before the picture is stored or sent.",
           "microphonePermission": false
+        }
+      ],
+      [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "IdentiPet reads the code on a pet's collar tag to identify the animal. A tag holds only that code \u2014 never a name, address or contact number \u2014 and this app never writes to a tag."
         }
       ]
     ]

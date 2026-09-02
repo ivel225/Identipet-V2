@@ -1,0 +1,201 @@
+import NfcManager, { Ndef, NfcTech, type NdefRecord } from "react-native-nfc-manager";
+
+/**
+ * Reading a collar tag over NFC.
+ *
+ * ## What this does and does not touch
+ *
+ * It READS, only. Nothing in this app writes to a tag, and that is deliberate
+ * rather than incidental: a tag carries an opaque 128-bit token and nothing
+ * else — no owner, no contact number, no address, no database id — so a tag
+ * found on a lost collar tells a finder nothing about the household. Writing is
+ * done by staff through the web app, against a token the server generates.
+ *
+ * ## Why every entry point is wrapped
+ *
+ * The native module is absent in Expo Go, and there is no way to ask "am I in
+ * Expo Go" that stays true across build types. So availability is established
+ * by CALLING the module and catching the failure, and every failure resolves to
+ * "unsupported" rather than throwing. The scan screen then simply does not
+ * offer a control it cannot honour, which is the same rule the web app follows
+ * with `NDEFReader in window`.
+ *
+ * ## Not verified on hardware
+ *
+ * No line of this has touched a physical NTAG215. It is written against the
+ * library's documented API and the same NDEF text record the web app already
+ * reads, and it must be proven on an NFC-enabled Android phone with a real tag
+ * before anybody says NFC works.
+ */
+
+export type NfcAvailability =
+  /** Asked and answered: hardware present, NFC switched on. */
+  | "ready"
+  /** Hardware present, but NFC is off in the phone's settings. */
+  | "disabled"
+  /** No NFC hardware, or no native module — Expo Go, a simulator, an old phone. */
+  | "unsupported";
+
+export type NfcReadOutcome =
+  | { kind: "read"; payload: string }
+  /** A tag was read and carried no text or URI record this app understands. */
+  | { kind: "empty" }
+  /** The person cancelled, or the iOS sheet timed out. Not an error. */
+  | { kind: "cancelled" }
+  | { kind: "error"; message: string };
+
+let started = false;
+
+/**
+ * Bring the native module up, once.
+ *
+ * `start()` is idempotent in the library but not free, and calling it on every
+ * scan would put a native round trip in front of the one interaction that has
+ * to feel immediate.
+ */
+async function ensureStarted(): Promise<boolean> {
+  if (started) return true;
+  try {
+    await NfcManager.start();
+    started = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this phone can scan, right now.
+ *
+ * `isSupported` and `isEnabled` answer different questions and both matter.
+ * Supported-but-disabled is the common case in the field — the phone can do it
+ * and somebody turned NFC off — and it deserves a different sentence from "this
+ * phone cannot do this at all", because one of them the officer can fix while
+ * standing there.
+ */
+export async function checkNfc(): Promise<NfcAvailability> {
+  try {
+    if (!(await ensureStarted())) return "unsupported";
+    if (!(await NfcManager.isSupported())) return "unsupported";
+    return (await NfcManager.isEnabled()) ? "ready" : "disabled";
+  } catch {
+    // Includes the Expo Go case, where the native module is not there to ask.
+    return "unsupported";
+  }
+}
+
+/**
+ * The text carried by an NDEF message, if any.
+ *
+ * Text record first, URI second — the same order and the same preference the
+ * web app's reader uses, because they are reading tags written by one system
+ * and disagreeing about which record wins would make a tag resolve on a laptop
+ * and not on a phone.
+ *
+ * The token is NOT parsed or validated here. `/api/scan/resolve` is the only
+ * thing entitled to decide what a payload means, and a client that pre-judged
+ * it would either reject a tag the server would have accepted or, worse,
+ * quietly normalise one into something else.
+ */
+export function textFromNdef(records: NdefRecord[] | undefined): string | null {
+  if (!records?.length) return null;
+
+  for (const record of records) {
+    if (!Ndef.isType(record, Ndef.TNF_WELL_KNOWN, Ndef.RTD_TEXT)) continue;
+    try {
+      const text = Ndef.text.decodePayload(Uint8Array.from(record.payload as number[]));
+      if (text) return text;
+    } catch {
+      // A malformed record is not a reason to ignore the rest of the message.
+    }
+  }
+
+  for (const record of records) {
+    if (!Ndef.isType(record, Ndef.TNF_WELL_KNOWN, Ndef.RTD_URI)) continue;
+    try {
+      const uri = Ndef.uri.decodePayload(Uint8Array.from(record.payload as number[]));
+      if (uri) return uri;
+    } catch {
+      /* as above */
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Wait for one tag and return what it carries.
+ *
+ * One tag, then the session ends. A continuous reader would keep the radio in
+ * reader mode for as long as the screen is open, which costs battery all day
+ * for a control used a few times an hour — and it would fire a lookup every
+ * time the phone brushed past a tag in a bag.
+ *
+ * `cancelRead` is what the Cancel button calls; on Android that makes the
+ * promise below reject, which is reported as `cancelled` rather than as an
+ * error. Telling somebody their own cancellation failed is how an interface
+ * loses trust.
+ */
+export async function readTagPayload(alertMessage: string): Promise<NfcReadOutcome> {
+  try {
+    await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
+    const tag = await NfcManager.getTag();
+    const text = textFromNdef(tag?.ndefMessage);
+
+    return text ? { kind: "read", payload: text } : { kind: "empty" };
+  } catch (error) {
+    if (isCancellation(error)) return { kind: "cancelled" };
+
+    return {
+      kind: "error",
+      message: "The tag could not be read. Hold the phone flat against the collar and try again.",
+    };
+  } finally {
+    /*
+      Always, on every path.
+
+      A session left open holds the NFC radio in reader mode, and on iOS leaves
+      the system sheet on screen with no way back. `throwOnError: false` because
+      a failure to close a session that may already be closed is not something
+      the person scanning can act on.
+    */
+    try {
+      await NfcManager.cancelTechnologyRequest({ throwOnError: false });
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+/** Stop waiting for a tag. Safe to call when no session is open. */
+export async function cancelRead(): Promise<void> {
+  try {
+    await NfcManager.cancelTechnologyRequest({ throwOnError: false });
+  } catch {
+    /* nothing was open */
+  }
+}
+
+/**
+ * Whether a rejection was somebody cancelling rather than something failing.
+ *
+ * The library reports cancellation as an ordinary rejection, and the shape
+ * differs by platform — iOS surfaces a user-cancelled reader session, Android
+ * rejects the pending technology request. Matched on the message because there
+ * is no error code to key on, and treated as a cancellation only on a positive
+ * match: mistaking a real failure for a cancellation would swallow it silently,
+ * which is the more expensive direction to be wrong in.
+ */
+export function isCancellation(error: unknown): boolean {
+  const text = String(
+    (error as { message?: string })?.message ?? (error as string) ?? "",
+  ).toLowerCase();
+
+  /*
+    Two needles, not four. "user canceled", "request canceled" and "cancelled"
+    all contain "cancel", so listing them separately reads as thoroughness while
+    testing the same thing three times — and the next person adds a fifth.
+    "session invalidated" is the one iOS phrasing that does not contain it.
+  */
+  return text.includes("cancel") || text.includes("session invalidated");
+}

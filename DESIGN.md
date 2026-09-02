@@ -309,6 +309,11 @@ exclude it from the proxy matcher.
 
 ## Last updated
 
+2026-09-03 — Added tap-to-scan to the field app. The card leads where the phone can scan and is not
+rendered at all where it cannot, matching the web's rule rather than showing a permanent notice
+above the control that works. Unpinned `userInterfaceStyle`, which was `"light"` in app.json and
+would have overridden the dark palette entirely.
+
 2026-09-03 — Brought the field app onto the web's palette and gave it dark mode. Its colours were
 stock Tailwind in one scheme; they are now the exact sRGB rendering of every `globals.css` token in
 both, resolved per-render through `useTheme()` so the app follows the system setting. Added the
