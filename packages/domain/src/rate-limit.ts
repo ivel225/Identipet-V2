@@ -113,16 +113,39 @@ export class SlidingWindowRateLimiter {
    * obeying `Retry-After` could be locked out indefinitely by its own
    * compliance.
    */
-  check(key: string, now: number): RateLimitDecision {
+  check(key: string, now: number, cost = 1): RateLimitDecision {
     const cutoff = now - this.#windowMs;
     const existing = this.#windows.get(key);
     const times = (existing?.times ?? []).filter((at) => at > cutoff);
     const reportedAt = existing?.reportedAt ?? 0;
 
-    if (times.length >= this.#limit) {
-      // The oldest surviving hit is what has to expire before a slot opens.
-      const oldest = times[0]!;
-      const waitMs = oldest + this.#windowMs - now;
+    /*
+      `cost` lets a budget be spent in units other than requests.
+
+      The scan endpoint charges one per call, because the thing being limited
+      is the act of asking. The sync endpoint charges one per OPERATION,
+      because the thing being limited there is records created — and a limit
+      counted in requests would let fifty records through for the price of one,
+      while also punishing a device that batches efficiently. Charging by
+      operation makes a full batch cost what it actually costs.
+
+      A cost above the whole limit could never be admitted, so a caller sending
+      one would retry forever. Callers must cap their batch below the limit;
+      the sync route does, and a test asserts that the cap and the limit stay
+      in that order.
+    */
+    if (times.length + cost > this.#limit) {
+      /*
+        The oldest surviving hit is what has to expire before a slot opens.
+
+        It can be absent: a cost larger than the entire limit is refused
+        against an empty window, and reading times[0] there produced a NaN
+        retry-after — a header no client can obey. A caller in that position is
+        asking for something no amount of waiting grants, so it is told to wait
+        a full window rather than handed a number that means nothing.
+      */
+      const oldest = times[0];
+      const waitMs = oldest === undefined ? this.#windowMs : oldest + this.#windowMs - now;
 
       /*
         Report at most one refusal per window. A caller flooding for an hour
@@ -140,7 +163,7 @@ export class SlidingWindowRateLimiter {
       };
     }
 
-    times.push(now);
+    for (let i = 0; i < cost; i += 1) times.push(now);
     this.#windows.set(key, { times, reportedAt });
     this.#evictIfCrowded(now);
 
@@ -233,3 +256,34 @@ export class SlidingWindowRateLimiter {
  * which converts an abuse problem into an outage.
  */
 export const SCAN_RATE_LIMIT: RateLimitOptions = { limit: 60, windowMs: 60_000 };
+
+/**
+ * The budget for the offline sync endpoint, counted in OPERATIONS.
+ *
+ * Counted in operations rather than requests because what is being limited is
+ * records created. A per-request limit would let a batch of fifty through for
+ * the price of one, and would penalise a device that batches efficiently
+ * instead of rewarding it.
+ *
+ * 300 a minute is set against the largest legitimate burst, which is a handset
+ * that has been offline all day draining its queue on reconnect. A hard day in
+ * the field is on the order of fifty households, a hundred animals and fifty
+ * locations — about two hundred operations, comfortably inside one window and
+ * one uninterrupted drain. An abusive caller is held to 300 records a minute
+ * rather than as many as it can post.
+ *
+ * Refusal is safe for queued data: the outbox treats any non-2xx as transient,
+ * backs the whole batch off and drops nothing, so a device that meets this
+ * limit retries rather than losing what it captured.
+ */
+export const SYNC_RATE_LIMIT: RateLimitOptions = { limit: 300, windowMs: 60_000 };
+
+/**
+ * Most operations one sync request may carry.
+ *
+ * Mirrors the `.max(50)` on `syncOperationSchema`'s array in the sync
+ * contract. It lives here so the invariant that matters — a single permitted
+ * batch must be affordable within the budget — can be asserted, rather than
+ * left as two numbers in different files that happen to be compatible today.
+ */
+export const MAX_SYNC_OPERATIONS_PER_REQUEST = 50;

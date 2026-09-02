@@ -1067,11 +1067,11 @@ Ordered. Do not skip.
        client bundle. Run `pnpm check:bundle` **in the deployment environment**, with the real
        variables set — its strongest rule matches the VALUES of the secrets actually present, so on
        a machine with an empty environment it silently proves less. It says so in its own output.
-10. [ ] **Move the scan rate limiter to a shared store** (Redis, or a Postgres table) before
+10. [ ] **Move BOTH rate limiters to a shared store** (Redis, or a Postgres table) before
         running more than one instance. It currently holds its windows in process memory, which is
         honest for a single-instance pilot and wrong beyond it: each instance would grant its own
         full allowance, multiplying the effective limit by the instance count, and a restart
-        forgets every window. `SCAN_RATE_LIMIT` and `SlidingWindowRateLimiter` are in
+        forgets every window. `SCAN_RATE_LIMIT`, `SYNC_RATE_LIMIT` and `SlidingWindowRateLimiter` are in
         `packages/domain/src/rate-limit.ts`; only the storage changes, not the decision logic.
 11. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
         is used — `headers()` is not emitted by a static export, and neither are Route Handlers or

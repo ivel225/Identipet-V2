@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { SCAN_RATE_LIMIT, SlidingWindowRateLimiter } from "@identipet/domain";
+import {
+  MAX_SYNC_OPERATIONS_PER_REQUEST,
+  SCAN_RATE_LIMIT,
+  SYNC_RATE_LIMIT,
+  SlidingWindowRateLimiter,
+} from "@identipet/domain";
 
 /**
  * The scan rate limiter.
@@ -232,6 +237,83 @@ describe("the configured scan budget", () => {
     let allowed = 0;
     for (let i = 0; i < 1000; i += 1) if (rl.check("script", T0 + i).allowed) allowed += 1;
     expect(allowed).toBe(SCAN_RATE_LIMIT.limit);
+  });
+});
+
+describe("spending a budget in units other than requests", () => {
+  it("charges the stated cost against the window", () => {
+    const rl = limiter(10, 1000);
+    expect(rl.check("a", T0, 4).remaining).toBe(6);
+    expect(rl.check("a", T0 + 1, 6).remaining).toBe(0);
+    expect(rl.check("a", T0 + 2, 1).allowed).toBe(false);
+  });
+
+  it("refuses a batch that does not fit rather than partly admitting it", () => {
+    /*
+      All or nothing. Admitting part of a batch would mean the caller's
+      operations were split across a refusal, and the sync endpoint has no way
+      to express "these thirty applied, those twenty were rate limited" that
+      the outbox could act on without risking duplicates.
+    */
+    const rl = limiter(10, 1000);
+    rl.check("a", T0, 8);
+    expect(rl.check("a", T0 + 1, 5).allowed).toBe(false);
+    // And the refusal did not consume the remaining allowance.
+    expect(rl.check("a", T0 + 2, 2).allowed).toBe(true);
+  });
+
+  it("gives a usable retry when the cost exceeds the whole limit", () => {
+    /*
+      A cost larger than the limit can never be admitted, so the caller is
+      asking for something no amount of waiting grants. Reading the oldest hit
+      from an empty window produced NaN here, and a NaN Retry-After is a header
+      no client can obey.
+    */
+    const rl = limiter(5, 1000);
+    const refused = rl.check("a", T0, 99);
+    expect(refused.allowed).toBe(false);
+    expect(Number.isFinite(refused.retryAfterSeconds)).toBe(true);
+    expect(refused.retryAfterSeconds).toBeGreaterThan(0);
+  });
+
+  it("defaults to one, so the scan endpoint is unaffected", () => {
+    const rl = limiter(2, 1000);
+    expect(rl.check("a", T0).remaining).toBe(1);
+  });
+});
+
+describe("the configured sync budget", () => {
+  it("can afford a full permitted batch", () => {
+    /*
+      The invariant that keeps the two numbers honest. If the per-request cap
+      ever exceeded the budget, a caller sending a legal batch would be refused
+      every time and its queue would never drain — the outbox would retry
+      forever and the captured households would sit on the handset.
+    */
+    expect(MAX_SYNC_OPERATIONS_PER_REQUEST).toBeLessThan(SYNC_RATE_LIMIT.limit);
+  });
+
+  it("drains a hard day in the field in one uninterrupted burst", () => {
+    // Fifty households, a hundred animals, fifty locations: about two hundred
+    // operations, arriving as full batches the moment a handset reconnects.
+    const rl = new SlidingWindowRateLimiter(SYNC_RATE_LIMIT);
+    let sent = 0;
+    for (let i = 0; sent < 200; i += 1) {
+      const batch = Math.min(MAX_SYNC_OPERATIONS_PER_REQUEST, 200 - sent);
+      expect(rl.check("officer", T0 + i, batch).allowed, "a day's queue was refused").toBe(true);
+      sent += batch;
+    }
+  });
+
+  it("holds an abusive caller to the budget rather than to its own pace", () => {
+    const rl = new SlidingWindowRateLimiter(SYNC_RATE_LIMIT);
+    let admitted = 0;
+    for (let i = 0; i < 1000; i += 1) {
+      if (rl.check("script", T0 + i, MAX_SYNC_OPERATIONS_PER_REQUEST).allowed) {
+        admitted += MAX_SYNC_OPERATIONS_PER_REQUEST;
+      }
+    }
+    expect(admitted).toBe(SYNC_RATE_LIMIT.limit);
   });
 });
 

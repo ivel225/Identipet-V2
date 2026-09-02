@@ -345,5 +345,20 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "sync-rate-limit-per-operation",
+    "guard": "/api/sync charges its budget per operation, not per request",
+    "why": "The per-request cap of fifty bounds one request and not the rate, so an authenticated device could post fifty-operation batches indefinitely. Charging one per request instead of one per operation lets fifty records through for the price of one — the budget would then admit fifty times more than it says, and the E2E flood would never reach a refusal.",
+    "file": "src/app/api/sync/route.ts",
+    "spec": "e2e/rate-limit.spec.ts",
+    "grep": "charges per operation and refuses past the budget",
+    "edits": [
+      {
+        "find": "const budget = syncLimiter.check(viewer.id, Date.now(), cost);",
+        "replace": "const budget = syncLimiter.check(viewer.id, Date.now()); /* MUTANT: per request */",
+        "occurrences": 1
+      }
+    ]
   }
 ]

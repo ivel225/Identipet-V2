@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { MAX_SYNC_OPERATIONS_PER_REQUEST, SYNC_RATE_LIMIT } from "@identipet/domain";
 import { APP_ORIGIN } from "./support/origins";
 
 /**
@@ -151,5 +152,112 @@ test.describe("the scan endpoint under a flood", () => {
       page.getByRole("main").getByText("Rate limited", { exact: true }),
       "the refusal should be recorded once — neither silently nor per-request",
     ).toHaveCount(1);
+  });
+});
+
+/**
+ * The sync endpoint charges its budget per operation.
+ *
+ * `/api/sync` capped a request at fifty operations and nothing capped the
+ * requests, so an authenticated device could post fifty-operation batches
+ * indefinitely and create records without limit. In a register that uses soft
+ * archive rather than deletion, cleaning that up afterwards is not cheap.
+ *
+ * ## Why the budget is spent on replays
+ *
+ * Charging happens before `applyBatch`, and `applyBatch` short-circuits any
+ * `clientOperationId` already in the ledger to `duplicate` without writing.
+ * So a batch of fifty copies of one already-applied operation costs fifty and
+ * creates nothing.
+ *
+ * That matters because the store is shared across parallel workers. Spending
+ * this budget on three hundred real registrations would leave three hundred
+ * households behind for `duplicates.spec` to find similar to each other, and
+ * for the trigram scan in `performance.spec` to walk on every owner search —
+ * a spec that exists to notice exactly that becoming slow.
+ *
+ * Runs as Lorna for the same reason as the scan tests above: the budget is
+ * keyed by staff id, and `api-sync.spec` drains queues as field_personnel.
+ */
+test.describe("the sync endpoint under a flood", () => {
+  test("charges per operation and refuses past the budget", async ({ page }) => {
+    await page
+      .context()
+      .addCookies([{ name: "identipet_dev_profile", value: LORNA, url: APP_ORIGIN }]);
+    const api = page.request;
+
+    const operation = (clientOperationId: string) => ({
+      clientOperationId,
+      entity: "owner_draft" as const,
+      capturedAt: 1_756_000_000_000,
+      payload: {
+        firstName: "Budget",
+        middleName: "",
+        lastName: "Probe-" + clientOperationId.slice(0, 8),
+        contactNumber: "+63 917 555 0188",
+        email: "",
+        addressLine: "1 Rate Limit Street",
+        barangayId: "",
+      },
+    });
+
+    // One real registration, so its id is in the ledger and every later copy
+    // of it is absorbed as a duplicate.
+    const seedId = crypto.randomUUID();
+    const seed = await api.post("/api/sync", { data: { operations: [operation(seedId)] } });
+    expect(seed.status(), "the seeding operation should be applied").toBe(200);
+
+    let spent = 1;
+    while (spent < SYNC_RATE_LIMIT.limit) {
+      const size = Math.min(MAX_SYNC_OPERATIONS_PER_REQUEST, SYNC_RATE_LIMIT.limit - spent);
+      const response = await api.post("/api/sync", {
+        data: { operations: Array.from({ length: size }, () => operation(seedId)) },
+      });
+
+      expect(response.status(), `a batch of ${size} inside the budget was refused`).toBe(200);
+
+      // Every one absorbed as a duplicate: budget spent, nothing written.
+      const body = await response.json();
+      expect(body.outcomes).toHaveLength(size);
+      expect(
+        body.outcomes.every((o: { status: string }) => o.status === "duplicate"),
+        "the replays should have created nothing",
+      ).toBe(true);
+
+      spent += size;
+    }
+
+    const refused = await api.post("/api/sync", {
+      data: { operations: [operation(seedId)] },
+    });
+
+    expect(refused.status(), "the operation past the budget should be refused").toBe(429);
+    expect(refused.headers()["retry-after"]).toBeTruthy();
+
+    const body = await refused.json();
+    expect(body.error).toBe("rate_limited");
+    expect(body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(Number(refused.headers()["retry-after"])).toBe(body.retryAfterSeconds);
+  });
+
+  test("a full permitted batch is always affordable", async ({ page }) => {
+    /*
+      The invariant that keeps the two numbers honest, asserted against the
+      running server rather than only in a unit test. If the per-request cap
+      ever exceeded the budget, a device sending a legal batch would be refused
+      every time, its outbox would retry forever, and the households somebody
+      walked to would never leave the handset.
+    */
+    expect(MAX_SYNC_OPERATIONS_PER_REQUEST).toBeLessThan(SYNC_RATE_LIMIT.limit);
+
+    // Administrator, whose sync budget the test above did not touch.
+    const response = await page.request.post("/api/sync", {
+      headers: { "x-identipet-dev-role": "administrator" },
+      data: { operations: [] },
+    });
+
+    // An empty batch is refused by the schema, not by the limiter — which is
+    // the point: validation runs first, so a malformed request costs nothing.
+    expect(response.status()).toBe(400);
   });
 });

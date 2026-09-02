@@ -225,6 +225,15 @@ Public lost/found marketplace · pet-owner portal · payments · appointments ·
 - `typecheck` runs `next typegen && tsc --noEmit` — Next 16 emits `LayoutProps`/`PageProps` into `.next/types`, so bare `tsc` fails on a clean tree.
 - **Vitest cannot test `async` Server Components** (per this version's own docs). Those must be covered by Playwright. This matters from Chunk 10 onward, where most RLS-protected reads live in async Server Components.
 - **Service worker deliberately deferred to Chunk 18.** The manifest makes the app installable; a half-built SW risked violating the "never cache protected responses or map tiles" rule before that policy is written.
+- **`/api/sync` was rate-unbounded.** Its schema caps a request at fifty operations, which
+  bounds one request and not the rate — an authenticated device could post fifty-operation batches
+  indefinitely and create records without limit, in a register that soft-archives rather than
+  deletes. It now charges the budget per OPERATION rather than per request, so a batch costs what
+  it actually costs and an efficient batcher is not penalised. Safe for captured data: the outbox
+  treats any non-2xx as transient, backs the whole batch off and drops nothing — checked before
+  the limit was added, because a client that treated a refusal as terminal would have turned this
+  into field data loss.
+
 - **The schema and the application disagreed and nothing could tell.** `public.sync_entity` said
   `location_capture`; `syncEntitySchema` said `household_location`. Every offline location the
   mobile outbox had queued would have been refused by the enum on the day the database was
