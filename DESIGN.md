@@ -21,6 +21,49 @@ The test for any change: does it help someone find a record faster, or does it d
 - MOTION_INTENSITY: **3** / 10 — feedback only. See Motion.
 - VISUAL_DENSITY: **5** / 10 — dense in the data, airy around it.
 
+## Rules the interface follows
+
+Two decisions that are not about tokens, and so are not in the colour rules further down. They are
+also the two most easily undone by someone tidying up, which is why the reasoning is here rather
+than only in a code comment.
+
+### A slow page shows its shape, not the previous page
+
+Every route is `force-dynamic` — the CSP nonce requires it — so each navigation is a server
+round trip. With no Suspense boundary, Next holds the page you came FROM on screen until the
+whole payload lands, and a tap looks like it did nothing. `/owners`, `/pets` and `/audit`
+render their header and controls immediately and stream their records behind `ListSkeleton`,
+keyed on the query so a new search re-suspends instead of leaving stale results up.
+
+The skeleton mirrors the row it replaces — uneven name bars, a detail line, a chevron. One that
+does not match produces a jump at the moment content lands, which reads as the layout breaking
+rather than as loading finishing. It carries `aria-busy` and a "Loading…" text alternative, so
+the wait is audible as well as visible.
+
+`/users`, `/map` and `/reports` deliberately have no boundary: a handful of staff, a handful of
+barangays, and no list at all. Adding one for consistency would be ceremony.
+
+### A badge's mark names which axis it belongs to
+
+A pet carries three independent statuses — registration, vaccination standing, and collar-tag
+state — drawn as identical pills from one
+palette. So a row can read "Verified" beside "Up to date", two green badges, or "Pending" beside
+"Due soon", two amber ones. The shared palette actively misleads: it implies the two are the same
+kind of thing.
+
+A **filled dot** marks a decided state of the record — registration, tag. A **ring** marks a
+standing that lapses with time, which is exactly what a vaccination schedule does. Learnable in
+one sitting rather than guessed, and it survives colour-blindness because it is a shape.
+
+Each badge is also preceded by visually hidden text naming its axis, so a screen reader hears
+"Registration: Verified" and "Vaccination: Due soon" rather than two bare adjectives.
+
+**That hidden text sits OUTSIDE the badge element, and must stay there.** Putting it inside
+changes the badge's own text content, and the suite locates these with
+`getByText(label, { exact: true })` — four end-to-end tests failed the first time it went in.
+`tests/unit/status-badges.test.tsx` holds the whole contract, and both halves are
+mutation-tested.
+
 ## Type stack
 
 - Display, body, UI **and all quantities**: **Geist** (`next/font/google`, variable)
@@ -69,38 +112,7 @@ Three rules the tokens encode:
 1. **Semantic, never literal.** Components reference `surface` / `border` / `danger`. The dark
    theme is ~20 redefinitions, not an audit of every component.
 2. **Nothing is pure.** No `#fff`, no `#000`. Every neutral carries the slate hue.
-3. **A slow page shows its shape, not the previous page.** Every route is `force-dynamic` — the
-   CSP nonce requires it — so each navigation is a server round trip. With no Suspense boundary,
-   Next holds the page you came from on screen until the whole payload lands, and a tap looks like
-   it did nothing. The list routes render header and search form immediately and stream their
-   records behind `ListSkeleton`, keyed on the query so a new search re-suspends rather than
-   leaving stale results up.
-
-   The skeleton mirrors the row it replaces — uneven name bars, a detail line, a chevron. One that
-   does not match produces a jump at the moment content lands, which reads as the layout breaking
-   rather than as loading finishing. It carries `aria-busy` and a "Loading…" text alternative, so
-   the wait is audible as well as visible.
-
-4. **Colour is never the only signal.** Every status badge carries a text label as well as a tone.
-
-5. **A badge's MARK names which axis it belongs to.** A pet carries three independent statuses —
-   registration, vaccination standing, and collar-tag state — drawn as identical pills from one
-   palette. So a row can read "Verified" beside "Up to date", two green badges, or "Pending" beside
-   "Due soon", two amber ones. The shared palette actively misleads: it implies the two are the same
-   kind of thing.
-
-   A **filled dot** marks a decided state of the record — registration, tag. A **ring** marks a
-   standing that lapses with time, which is exactly what a vaccination schedule does. Learnable in
-   one sitting rather than guessed, and it survives colour-blindness because it is a shape.
-
-   Each badge is also preceded by visually hidden text naming its axis, so a screen reader hears
-   "Registration: Verified" and "Vaccination: Due soon" rather than two bare adjectives.
-
-   **That hidden text sits OUTSIDE the badge element, and must stay there.** Putting it inside
-   changes the badge's own text content, and the suite locates these with
-   `getByText(label, { exact: true })` — four end-to-end tests failed the first time it went in.
-   `tests/unit/status-badges.test.tsx` holds the whole contract, and both halves are
-   mutation-tested.
+3. **Colour is never the only signal.** Every status badge carries a text label as well as a tone.
 
 **Two hard-won constraints:**
 

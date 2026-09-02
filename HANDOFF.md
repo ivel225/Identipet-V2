@@ -86,11 +86,24 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 462 end-to-end. `duplicates.spec.ts` and
-`users.spec.ts` run on one device project only; both mutate or create global state that the other
-project's copy of the same test would collide with. Most E2E specs run on both a desktop
-and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
-projects racing on a single shared server is not a meaningful second data point. `pnpm verify` runs format, lint, typecheck, unit and build across all three packages.
+**Test counts as of this handoff:** 283 unit (258 web, 25 mobile), 479 end-to-end, and 29
+mutation guards, every one of which has been shown to fail when the thing it guards is broken.
+
+Four specs run on one device project only, each for a stated reason:
+`users.spec.ts` and `duplicates.spec.ts` mutate or create global state that the other project's
+copy would collide with; `performance.spec.ts` measures server timing, which does not vary by
+viewport; and `rate-limit.spec.ts` spends a real per-staff budget on the shared server, so a second
+project would meet a budget the first had already exhausted. Everything else runs on both a desktop
+and a Pixel 7 profile.
+
+`pnpm verify` runs format, lint, typecheck, the SQL and assertion and contrast checks, unit tests
+and build across all three packages, then scans the built client bundle for secrets. The mutation
+sweep is deliberately NOT part of it — it writes broken code to disk, so it must never run
+concurrently with anything else touching the tree:
+
+```powershell
+node appswebscriptsmutation-check.mjs
+```
 
 ---
 
@@ -104,7 +117,12 @@ IdentiPet/
 │   │   ├── public/
 │   │   │   ├── sw.js                service worker (deny-first cache policy)
 │   │   │   └── maplibre/            GENERATED — worker copied from node_modules
-│   │   ├── scripts/
+│   │   ├── scripts/            most of this project's verification lives here
+│   │   │   ├── check-bundle-secrets.mjs   secrets in built client output (pnpm check:bundle)
+│   │   │   ├── check-contrast.mjs         WCAG contrast, both themes (pnpm check:contrast)
+│   │   │   ├── check-negative-assertions.mjs  assertions that cannot fail (pnpm check:assertions)
+│   │   │   ├── mutation-check.mjs         breaks each guard, runs its tests
+│   │   │   ├── mutations.json             the 29 guards and what breaks them
 │   │   │   └── copy-maplibre-worker.mjs
 │   │   ├── src/
 │   │   │   ├── app/
@@ -128,8 +146,12 @@ IdentiPet/
 │           ├── api.ts               HTTP client
 │           ├── outbox.ts            durable queue + drain
 │           ├── useOutbox.ts         connectivity + auto-sync
-│           └── screens/             Scan, Capture, Queue
-├── packages/domain/src/             types, schemas, capabilities, contracts
+│           ├── theme.ts            tokens; touchTarget is platform-dependent
+│           └── screens/             Scan, Capture, PetCapture, LocationCapture, Queue
+├── packages/domain/src/             rules BOTH apps must agree on:
+│                                   types, schemas, capabilities, scan + sync contracts,
+│                                   tag tokens, vaccine catalog, similarity, EXIF stripping,
+│                                   rate limits, GPS accuracy thresholds
 ├── supabase/migrations/             6 files — NEVER EXECUTED
 ├── supabase/check-migrations.mjs    static invariant lint + self-test (pnpm check:sql)
 ├── docs/related-literature/
