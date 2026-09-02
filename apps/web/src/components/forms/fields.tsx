@@ -1,4 +1,6 @@
-import type { ChangeEvent, ReactNode } from "react";
+"use client";
+
+import { useEffect, useRef, type ChangeEvent, type ReactNode } from "react";
 
 /**
  * Accessible form primitives.
@@ -197,7 +199,24 @@ export function SelectField({
   );
 }
 
-/** Top-of-form summary. Focusable so it can be announced after a failed submit. */
+/**
+ * Top-of-form summary, which takes focus when a submit fails.
+ *
+ * It carried `tabIndex={-1}` and a comment saying it was "focusable so it can
+ * be announced after a failed submit". Nothing ever focused it — there was not
+ * a single `.focus()` call in the application — so the attribute was doing
+ * nothing except making the intent look implemented.
+ *
+ * The cost is concrete on the registration forms, which are long. A staff
+ * member tabs to Save at the bottom, the server rejects the record, and the
+ * explanation renders at the top of a form they now have to shift-tab back
+ * through to find. `role="alert"` does get the text announced, but announcing
+ * is not the same as arriving: reading position and focus both stay on the
+ * button.
+ *
+ * Focus moves on ERROR only. Pulling focus on success interrupts someone who
+ * is already moving on, and a success message has nothing to act on.
+ */
 export function FormMessage({
   status,
   message,
@@ -205,6 +224,28 @@ export function FormMessage({
   status: "idle" | "success" | "error";
   message?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  /*
+    The DEPENDENCY ARRAY is the guard here, and it is doing real work.
+
+    Focus must move when the form enters an error and not on every render
+    afterwards. A version that focuses on each render drags focus back to the
+    summary while the person is typing their correction — the field they
+    navigated to becomes unreachable, and an accessibility fix becomes a
+    keyboard trap. Listing `status` and `message` means the effect re-runs only
+    when the summary is actually saying something new.
+
+    An earlier version also tracked the previously-shown message in a ref. That
+    was redundant: mutation testing showed removing the extra check changed no
+    behaviour, because the deps array had already prevented the re-run. Deleted
+    rather than kept as belt-and-braces — a guard that cannot fail is a guard
+    that misleads the next reader about where the safety comes from.
+  */
+  useEffect(() => {
+    if (status === "error" && message) ref.current?.focus();
+  }, [status, message]);
+
   if (status === "idle" || !message) return null;
 
   const tone =
@@ -213,7 +254,13 @@ export function FormMessage({
       : "border-success/40 bg-success-soft text-success";
 
   return (
-    <div role="alert" tabIndex={-1} className={`rounded-lg border p-3 text-sm ${tone}`}>
+    <div
+      ref={ref}
+      role="alert"
+      tabIndex={-1}
+      data-form-message={status}
+      className={`rounded-lg border p-3 text-sm ${tone}`}
+    >
       {message}
     </div>
   );

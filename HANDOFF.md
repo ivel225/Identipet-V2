@@ -633,6 +633,35 @@ Re-run the sweep after touching any of these paths:
 node apps\web\scripts\mutation-check.mjs
 ```
 
+### A guard that could not be checked looked the same as one that was
+
+The mutation checker could only run Playwright. Any guard whose real coverage
+lived in a unit test was therefore not mutation-testable at all — and nothing
+said so, because "no entry" and "entry that passes" are indistinguishable from
+the outside.
+
+This surfaced while covering the focus behaviour above, and it produced two
+useful failures in a row:
+
+1. The end-to-end test for "the summary must not reclaim focus on every render"
+   **could not fail**. The form's fields are uncontrolled, so typing a
+   correction re-renders nothing, and the mutation that makes the effect run
+   every render passed straight through it. It was deleted rather than kept as
+   a green tick proving nothing — the same standard `pnpm check:assertions`
+   applies everywhere else.
+2. The first implementation tracked the previously-shown message in a ref
+   _as well as_ listing it in the effect's dependency array. Mutation testing
+   showed removing that ref changed no behaviour: the deps array had already
+   prevented the re-run. The ref was deleted. A guard that cannot fail is a
+   guard that misleads the next reader about where the safety actually comes
+   from.
+
+The checker now runs `vitest` for a `spec` ending in `.test.ts`/`.test.tsx`
+and Playwright otherwise, with the same three verdicts and the same insistence
+that tests actually ran before a result is trusted — Vitest has no `--list`, so
+the count comes from its summary line and a `-t` filter matching nothing is
+VACUOUS rather than a pass.
+
 ### A name check is not a secret check
 
 The brief's rule is that no service-role key or secret may reach the client
@@ -973,9 +1002,26 @@ animal is the one case where retention is the worse outcome. The audit entry sur
 ### 10.6 The accessibility audit covers the machine-checkable subset only
 
 axe catches roughly a third of WCAG issues. The 18 audited states are clean at
-WCAG 2.1 AA, which is worth having — it found and fixed two serious defects — but
-keyboard order, focus management, screen-reader phrasing and whether an error
-message actually helps have not been checked by a person.
+WCAG 2.1 AA, which is worth having — it found and fixed two serious defects.
+
+Since that was written, two of the four gaps it named have been closed by tests
+rather than by inspection:
+
+- **Keyboard order and reachability** — `e2e/keyboard.spec.ts` walks eight
+  routes asserting nothing interactive is mouse-only, that the skip link is
+  first and lands somewhere focus can rest, that tabbing never stops moving,
+  and that a focused control still draws a ring.
+- **Focus management on a refused submit** — `e2e/form-focus.spec.ts` and
+  `tests/unit/form-message.test.tsx`. `FormMessage` carried `tabIndex={-1}`
+  and a comment calling itself focusable after a failed submit, and nothing
+  focused it: there was not one `.focus()` call in the application. Owner
+  registration is a long form, so a clerk tabbed to Save, the server refused,
+  and the reason rendered at the top of a form they then had to shift-tab back
+  through. `role="alert"` announced the text, but announcing is not arriving.
+
+**Still unchecked by a person:** screen-reader phrasing, and whether an error
+message actually helps someone finish the task. Neither is machine-checkable
+and neither should be claimed until somebody has sat with a screen reader.
 
 ### 10.7 The intermittent test failure — identified, and what it was hiding
 

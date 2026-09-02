@@ -360,5 +360,35 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "form-error-takes-focus",
+    "guard": "A refused submit moves focus to the explanation",
+    "why": "FormMessage carried tabIndex={-1} and a comment calling itself focusable after a failed submit, and nothing focused it — there was not one .focus() call in the application. Owner registration is a long form: a clerk tabs to Save, the server refuses, and the reason renders at the top of a form they must shift-tab back through. role=alert announces the text but focus and reading position both stay on the button.",
+    "file": "src/components/forms/fields.tsx",
+    "spec": "e2e/form-focus.spec.ts",
+    "grep": "moves focus to the explanation, not just onto the screen",
+    "edits": [
+      {
+        "find": "if (status === \"error\" && message) ref.current?.focus();",
+        "replace": "/* MUTANT: focus never moves */",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "form-error-focus-not-a-trap",
+    "guard": "The error summary does not reclaim focus on every render",
+    "why": "The dependency array is what stops the summary reclaiming focus on every render. Without it the effect runs on each render, so focus is dragged back to the summary while someone types their correction — the field they navigated to becomes unreachable and the accessibility fix becomes a keyboard trap. Covered by a unit spec because an uncontrolled input does not re-render the client form, so no end-to-end interaction can reach this state.",
+    "file": "src/components/forms/fields.tsx",
+    "spec": "tests/unit/form-message.test.tsx",
+    "grep": "does not take focus again while the same error is still shown",
+    "edits": [
+      {
+        "find": "  }, [status, message]);",
+        "replace": "  }); /* MUTANT: no deps, runs every render */",
+        "occurrences": 1
+      }
+    ]
   }
 ]

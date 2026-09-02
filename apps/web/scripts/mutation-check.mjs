@@ -111,6 +111,51 @@ function apply(mutation, source) {
   return { source: next };
 }
 
+/**
+ * Run a mutation against a Vitest spec.
+ *
+ * Same three verdicts as the Playwright path and the same scepticism: the run
+ * is only trusted once the output proves tests actually executed. Vitest has no
+ * `--list`, so the count is read from its own summary line — a `-t` filter that
+ * matches nothing reports zero passed and zero failed, which is VACUOUS rather
+ * than a result.
+ */
+function runUnitSpec(mutation) {
+  const args = ["vitest", "run", mutation.spec];
+  if (mutation.grep) args.push("-t", JSON.stringify(mutation.grep));
+
+  let output = "";
+  let threw = false;
+  try {
+    output = execFileSync("npx", args, {
+      cwd: root,
+      stdio: "pipe",
+      shell: true,
+      encoding: "utf8",
+    });
+  } catch (error) {
+    threw = true;
+    output = String(error?.stdout ?? "") + String(error?.stderr ?? "");
+  }
+
+  const passed = Number(/Tests\s+.*?(\d+) passed/.exec(output)?.[1] ?? "0");
+  const failed = Number(/Tests\s+(\d+) failed/.exec(output)?.[1] ?? "0");
+
+  if (passed + failed === 0) {
+    return {
+      ...mutation,
+      verdict: "VACUOUS",
+      detail: mutation.grep
+        ? `no test in ${mutation.spec} matches -t "${mutation.grep}". The test was renamed or removed; this guard has no coverage.`
+        : `${mutation.spec} ran no tests. The spec was renamed or removed; this guard has no coverage.`,
+    };
+  }
+
+  return threw
+    ? { ...mutation, verdict: "KILLED", detail: "tests failed with the guard broken" }
+    : { ...mutation, verdict: "SURVIVED", detail: "tests passed with the guard broken" };
+}
+
 function run(mutation) {
   const file = join(root, mutation.file);
   const original = readFileSync(file, "utf8");
@@ -138,6 +183,23 @@ function run(mutation) {
     }
 
     stopServer();
+
+    /*
+      Unit specs run under Vitest, not Playwright.
+
+      Until this existed the checker could only validate guards covered by an
+      end-to-end spec, so every guard whose real coverage lived in a unit test
+      was simply not mutation-testable — and there was nothing to say so. A
+      guard is not "not covered"; it was "not checkable", and the two look
+      identical from outside.
+
+      The split is on the filename because that is what already distinguishes
+      the two suites in this repo: `e2e/*.spec.ts` against a built server,
+      and unit specs named `.test.ts` or `.test.tsx` under tests/, in jsdom.
+    */
+    if (/\.test\.tsx?$/.test(mutation.spec)) {
+      return runUnitSpec(mutation);
+    }
 
     const args = ["playwright", "test", mutation.spec, "--project=chromium", "--reporter=line"];
     /*
