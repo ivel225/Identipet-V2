@@ -72,7 +72,17 @@ export default defineConfig({
       // household is left alone" fails against a warning that is technically
       // correct. It asserts a server-side similarity score and a line of text,
       // not layout.
-      testIgnore: ["**/users.spec.ts", "**/duplicates.spec.ts", "**/hydration.spec.ts"],
+      /*
+        performance.spec measures server timing, which does not vary by
+        viewport. Running it twice would double the noise and the runtime for
+        the same number.
+      */
+      testIgnore: [
+        "**/users.spec.ts",
+        "**/duplicates.spec.ts",
+        "**/hydration.spec.ts",
+        "**/performance.spec.ts",
+      ],
     },
     /*
       Hydration, against the DEVELOPMENT server.

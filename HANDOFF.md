@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 457 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 462 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -509,6 +509,33 @@ the next development visit leaves nothing.
 
 The suite no longer contributes to this either, since it builds and serves on 3200.
 
+### What the software actually costs, before the network
+
+The three latency targets in the brief are stated against the pilot network, and no representative
+network is available here. That is still true. What **is** now measured is the floor — the part of
+each budget the software spends before a packet leaves the machine.
+
+Measured on localhost against the in-memory store, p95:
+
+| Path                                        | Measured   | Brief's target                             |
+| ------------------------------------------- | ---------- | ------------------------------------------ |
+| Tag resolution, API                         | **~15 ms** | < 2000 ms end to end, on the pilot network |
+| Owner search, including duplicate detection | ~66 ms     | —                                          |
+| Screen render (DOMContentLoaded)            | 86–102 ms  | —                                          |
+
+So essentially the whole two-second budget is available to the radio. That is the useful finding,
+and it is the only performance claim this project can honestly make.
+
+`performance.spec.ts` keeps it honest going forward. Its budgets sit roughly an order of magnitude
+above today's numbers, deliberately: the point is to catch a change that turns a 15 ms resolve into
+a 900 ms one — which still looks instant on a laptop and does not on a phone in Bugo — not to
+police millisecond drift. A tight budget on a machine running a production build, a dev server and
+thirty browsers is a flake generator, and a flaky performance test gets deleted.
+
+Owner search is the one to watch: duplicate detection compares trigrams against every household on
+that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
+has a number attached to it now rather than after someone notices.
+
 ### Keyboard operation
 
 axe cannot see any of this. It checks the markup an element has, not whether a person can reach it,
@@ -844,7 +871,7 @@ so it stays visible.
 | Mobile NFC                               | ⛔ Not built — needs a custom dev build                                                |
 | Supabase Auth                            | ⛔ Not integrated                                                                      |
 | Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage                              |
-| Performance targets on the pilot network | ⛔ Not measured — no representative network available                                  |
+| Performance targets on the pilot network | ⛔ Not measured — but the software floor is, see §9c                                   |
 | Barangay boundary geometry               | ⛔ Not loaded — pilot-area validation fails closed, so it is not running               |
 | Mobile screens                           | ⛔ No automated coverage — the outbox and photo queue underneath them are tested       |
 | Mobile capture on a real device          | ⛔ Camera, gallery and GPS exercised only through the simulator's own permission stubs |
