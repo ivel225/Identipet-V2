@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Location from "expo-location";
+import { accuracyAdvice } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Hint, styles } from "../components/ui";
 import { enqueue } from "../outbox";
 import { theme } from "../theme";
@@ -102,7 +103,7 @@ export function LocationCaptureScreen({
     }
   }
 
-  const poorFix = reading?.accuracyM != null && reading.accuracyM > 100;
+  const poorFixAdvice = accuracyAdvice(reading?.accuracyM);
 
   return (
     <View style={{ gap: 16 }}>
@@ -147,18 +148,14 @@ export function LocationCaptureScreen({
 
         {reading ? (
           <Banner
-            tone={poorFix ? "warn" : "info"}
-            title={poorFix ? "That fix is imprecise" : "Reading taken"}
+            tone={poorFixAdvice ? "warn" : "info"}
+            title={poorFixAdvice ? "That fix is imprecise" : "Reading taken"}
           >
             <Text style={styles.bodyText}>
               {reading.longitude.toFixed(6)}, {reading.latitude.toFixed(6)}
               {reading.accuracyM != null ? ` · ±${Math.round(reading.accuracyM)} m` : ""}
             </Text>
-            {poorFix ? (
-              <Text style={styles.bodyText}>
-                Anything over about 100 m covers several households. Step outside and take it again.
-              </Text>
-            ) : null}
+            {poorFixAdvice ? <Text style={styles.bodyText}>{poorFixAdvice}</Text> : null}
           </Banner>
         ) : null}
 

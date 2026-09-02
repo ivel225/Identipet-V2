@@ -3,7 +3,12 @@
 import { useActionState, useCallback, useState } from "react";
 import { captureHouseholdLocation } from "@/app/actions/location";
 import { FormMessage } from "@/components/forms/fields";
-import { IDLE_FORM_STATE, type FormState, type HouseholdLocation } from "@identipet/domain";
+import {
+  accuracyAdvice,
+  IDLE_FORM_STATE,
+  type FormState,
+  type HouseholdLocation,
+} from "@identipet/domain";
 
 type GeoState =
   | { kind: "idle" }
@@ -161,10 +166,8 @@ export function LocationCapture({
             className="border-success/40 bg-success-soft text-success rounded-lg border p-3 text-xs"
           >
             Fix obtained, accurate to about {captured.accuracyM} m. Confirm below to record it.
-            {captured.accuracyM > 100 ? (
-              <strong className="mt-1 block">
-                That is a poor fix for a household. Consider retrying outdoors.
-              </strong>
+            {accuracyAdvice(captured.accuracyM) ? (
+              <strong className="mt-1 block">{accuracyAdvice(captured.accuracyM)}</strong>
             ) : null}
           </div>
         ) : null}
