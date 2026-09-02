@@ -3,8 +3,14 @@ import "server-only";
 import { DATA_SOURCE } from "./source";
 import * as fixtures from "./writes.fixtures";
 import * as supabase from "./writes.supabase";
-import type { Owner, Pet, RegistrationStatus } from "@identipet/domain";
-import type { OwnerWriteInput, PetWriteInput, WriteOutcome } from "./writes.types";
+import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+import type {
+  OwnerWriteInput,
+  PetWriteInput,
+  TagIssueInput,
+  VaccinationWriteInput,
+  WriteOutcome,
+} from "./writes.types";
 
 /**
  * Write-side data access. The seam for everything that changes a record.
@@ -24,7 +30,13 @@ import type { OwnerWriteInput, PetWriteInput, WriteOutcome } from "./writes.type
  * on rather than a constraint violation.
  */
 
-export type { OwnerWriteInput, PetWriteInput, WriteFailure, WriteOutcome } from "./writes.types";
+export type {
+  OwnerWriteInput,
+  PetWriteInput,
+  VaccinationWriteInput,
+  WriteFailure,
+  WriteOutcome,
+} from "./writes.types";
 
 function backend() {
   return DATA_SOURCE === "supabase" ? supabase : fixtures;
@@ -58,4 +70,38 @@ export async function updatePet(
   input: PetWriteInput,
 ): Promise<WriteOutcome<Pet>> {
   return backend().updatePet(id, baseVersion, input);
+}
+
+export async function createVaccination(
+  input: VaccinationWriteInput,
+): Promise<WriteOutcome<VaccinationRecord>> {
+  return backend().createVaccination(input);
+}
+
+export async function correctVaccination(
+  originalId: string,
+  reason: string,
+  input: VaccinationWriteInput,
+): Promise<WriteOutcome<VaccinationRecord>> {
+  return backend().correctVaccination(originalId, reason, input);
+}
+
+export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTag>> {
+  return backend().issueTag(input);
+}
+
+export async function markTagVerified(tagId: string): Promise<WriteOutcome<NfcTag>> {
+  return backend().markTagVerified(tagId);
+}
+
+export async function replaceTag(
+  oldTagId: string,
+  newTokenHash: string,
+  reason: string,
+): Promise<WriteOutcome<NfcTag>> {
+  return backend().replaceTag(oldTagId, newTokenHash, reason);
+}
+
+export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
+  return backend().deactivateTag(tagId, reason);
 }

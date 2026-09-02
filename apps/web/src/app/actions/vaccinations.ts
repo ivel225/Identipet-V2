@@ -1,7 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { newId, store } from "@/lib/data/store";
+import { getPet, getVaccination } from "@/lib/data/repository";
+import {
+  createVaccination as createVaccinationRecord,
+  correctVaccination as correctVaccinationRecord,
+} from "@/lib/data/writes";
 // Imported as recordAudit: `record` is already a local variable in this file.
 import { actorFrom, diffFields, record as recordAudit } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
@@ -12,7 +16,6 @@ import {
   vaccinationInputSchema,
   type FormState,
 } from "@identipet/domain";
-import type { VaccinationRecord } from "@identipet/domain";
 
 /**
  * Vaccination records.
@@ -102,13 +105,12 @@ export async function createVaccination(
 
   const input = parsed.data;
 
-  const pet = store().pets.find((p) => p.id === input.petId && !p.archivedAt);
-  if (!pet) {
+  const pet = await getPet(input.petId);
+  if (!pet || pet.archivedAt) {
     return { status: "error", message: "That pet record could not be found." };
   }
 
-  const record: VaccinationRecord = {
-    id: newId(),
+  const created = await createVaccinationRecord({
     petId: input.petId,
     vaccineName: input.vaccineName,
     // Non-null is guaranteed by the schema's refine; the cast documents that.
@@ -120,13 +122,15 @@ export async function createVaccination(
     administeredBy: input.administeredBy,
     facility: input.facility,
     notes: input.notes,
-    correctedFromId: null,
-    correctionReason: null,
-    archivedAt: null,
-    archiveReason: null,
-  };
+  });
 
-  store().vaccinations.push(record);
+  if (!created.ok) {
+    return {
+      status: "error",
+      message: "That vaccination could not be recorded. Check the details and try again.",
+    };
+  }
+  const record = created.value;
 
   await recordAudit({
     actor: actorFrom(allowed.viewer),
@@ -183,31 +187,29 @@ export async function correctVaccination(
     };
   }
 
-  const records = store().vaccinations;
-  const original = records.find((v) => v.id === originalId);
+  const input = parsed.data;
 
+  /*
+    Read the original BEFORE correcting it, for the audit diff.
+
+    Afterwards it carries the archive timestamp and reason rather than the
+    values that were replaced, so a diff taken then would describe the
+    correction as changing nothing — which is exactly the entry an auditor
+    would be looking for.
+  */
+  const original = await getVaccination(originalId);
   if (!original) {
     return { status: "error", message: "That vaccination record no longer exists." };
   }
 
-  if (original.archivedAt) {
-    // Correcting a record that was already superseded would fork the history
-    // into two competing chains. Point the user at the current one instead.
-    return {
-      status: "error",
-      message: "This record has already been corrected. Correct the current record instead.",
-    };
-  }
-
-  const input = parsed.data;
-  const now = new Date().toISOString();
-
-  original.archivedAt = now;
-  original.archiveReason = reasonParsed.data.reason;
-
-  records.push({
-    id: newId(),
-    petId: original.petId,
+  /*
+    Archiving the original and inserting its replacement is ONE operation. The
+    backend promises that: in PostgreSQL it is a single function so a failure
+    between the two cannot leave a clinical record archived with no
+    replacement, which would read as a vaccination that never happened.
+  */
+  const corrected = await correctVaccinationRecord(originalId, reasonParsed.data.reason, {
+    petId: "",
     vaccineName: input.vaccineName,
     dateAdministered: input.dateAdministered as string,
     nextDueDate: input.nextDueDate,
@@ -217,11 +219,19 @@ export async function correctVaccination(
     administeredBy: input.administeredBy,
     facility: input.facility,
     notes: input.notes,
-    correctedFromId: original.id,
-    correctionReason: reasonParsed.data.reason,
-    archivedAt: null,
-    archiveReason: null,
   });
+
+  if (!corrected.ok) {
+    if (corrected.reason === "not_found") {
+      return { status: "error", message: "That vaccination record no longer exists." };
+    }
+    // Correcting a record that was already superseded would fork the history
+    // into two competing chains. Point the user at the current one instead.
+    return {
+      status: "error",
+      message: "This record has already been corrected. Correct the current record instead.",
+    };
+  }
 
   await recordAudit({
     actor: actorFrom(allowed.viewer),

@@ -1,8 +1,14 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
-import type { Owner, Pet, RegistrationStatus } from "@identipet/domain";
-import type { OwnerWriteInput, PetWriteInput, WriteOutcome } from "./writes.types";
+import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+import type {
+  OwnerWriteInput,
+  PetWriteInput,
+  TagIssueInput,
+  VaccinationWriteInput,
+  WriteOutcome,
+} from "./writes.types";
 
 /**
  * Write-side data access, in PostgreSQL.
@@ -244,4 +250,260 @@ export async function updatePet(
   if (!data) return resolveMissedUpdate("pets", id);
 
   return { ok: true, value: toPet(data as unknown as PetReturned) };
+}
+
+const VACCINATION_RETURNING =
+  "id, pet_id, vaccine_name, date_administered, next_due_date, dose, manufacturer, " +
+  "batch_lot, administered_by, facility, notes, corrected_from_id, correction_reason, " +
+  "archived_at, archive_reason";
+
+interface VaccinationReturned {
+  id: string;
+  pet_id: string;
+  vaccine_name: string;
+  date_administered: string;
+  next_due_date: string | null;
+  dose: string | null;
+  manufacturer: string | null;
+  batch_lot: string | null;
+  administered_by: string | null;
+  facility: string | null;
+  notes: string | null;
+  corrected_from_id: string | null;
+  correction_reason: string | null;
+  archived_at: string | null;
+  archive_reason: string | null;
+}
+
+function toVaccination(row: VaccinationReturned): VaccinationRecord {
+  return {
+    id: row.id,
+    petId: row.pet_id,
+    vaccineName: row.vaccine_name,
+    dateAdministered: row.date_administered,
+    nextDueDate: row.next_due_date,
+    dose: row.dose,
+    manufacturer: row.manufacturer,
+    batchLot: row.batch_lot,
+    administeredBy: row.administered_by,
+    facility: row.facility,
+    notes: row.notes,
+    correctedFromId: row.corrected_from_id,
+    correctionReason: row.correction_reason,
+    archivedAt: row.archived_at,
+    archiveReason: row.archive_reason,
+  };
+}
+
+export async function createVaccination(
+  input: VaccinationWriteInput,
+): Promise<WriteOutcome<VaccinationRecord>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("vaccination_records")
+    .insert({
+      pet_id: input.petId,
+      vaccine_name: input.vaccineName,
+      date_administered: input.dateAdministered,
+      next_due_date: input.nextDueDate,
+      dose: input.dose,
+      manufacturer: input.manufacturer,
+      batch_lot: input.batchLot,
+      administered_by: input.administeredBy,
+      facility: input.facility,
+      notes: input.notes,
+    })
+    .select(VACCINATION_RETURNING)
+    .single();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  return { ok: true, value: toVaccination(data as unknown as VaccinationReturned) };
+}
+
+/**
+ * Archive the original and insert its replacement, in one transaction.
+ *
+ * Through an RPC rather than two statements, because PostgREST runs each call
+ * in its own transaction. A failure between them would leave a clinical record
+ * archived with no replacement — which reads as a vaccination that never
+ * happened, on a register a clinic makes decisions from.
+ */
+export async function correctVaccination(
+  originalId: string,
+  reason: string,
+  input: VaccinationWriteInput,
+): Promise<WriteOutcome<VaccinationRecord>> {
+  const supabase = await createClient();
+
+  const { data: newId, error } = await supabase.rpc("correct_vaccination", {
+    p_original_id: originalId,
+    p_reason: reason,
+    p_vaccine_name: input.vaccineName,
+    p_date_administered: input.dateAdministered,
+    p_next_due_date: input.nextDueDate,
+    p_dose: input.dose,
+    p_manufacturer: input.manufacturer,
+    p_batch_lot: input.batchLot,
+    p_administered_by: input.administeredBy,
+    p_facility: input.facility,
+    p_notes: input.notes,
+  });
+
+  if (error) {
+    /*
+      The function raises `no_data_found` for a record that is missing OR
+      already corrected, and the caller needs to tell those apart to say
+      "correct the current record instead". A second look answers it without
+      the function having to distinguish them itself.
+    */
+    const { data: existing } = await supabase
+      .from("vaccination_records")
+      .select("archived_at")
+      .eq("id", originalId)
+      .maybeSingle();
+
+    if (!existing) return { ok: false, reason: "not_found" };
+    return { ok: false, reason: "refused", message: "already corrected" };
+  }
+
+  const { data, error: readError } = await supabase
+    .from("vaccination_records")
+    .select(VACCINATION_RETURNING)
+    .eq("id", newId as string)
+    .single();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
+  return { ok: true, value: toVaccination(data as unknown as VaccinationReturned) };
+}
+
+const TAG_RETURNING =
+  "id, pet_id, token_hash, status, issued_at, verified_at, revoked_at, " +
+  "revoked_reason, replaced_tag_id";
+
+interface TagReturned {
+  id: string;
+  pet_id: string;
+  token_hash: string;
+  status: NfcTag["status"];
+  issued_at: string;
+  verified_at: string | null;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+  replaced_tag_id: string | null;
+}
+
+function toTag(row: TagReturned): NfcTag {
+  return {
+    id: row.id,
+    petId: row.pet_id,
+    tokenHash: row.token_hash,
+    status: row.status,
+    issuedAt: row.issued_at,
+    verifiedAt: row.verified_at,
+    revokedAt: row.revoked_at,
+    revokedReason: row.revoked_reason,
+    replacedTagId: row.replaced_tag_id,
+  };
+}
+
+export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTag>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("nfc_tags")
+    .insert({ pet_id: input.petId, token_hash: input.tokenHash, status: "issued" })
+    .select(TAG_RETURNING)
+    .single();
+
+  /*
+    A refusal here is most likely `nfc_tags_one_active_per_pet` — the partial
+    unique index that allows one issued-or-active tag per animal. The action
+    checks for a live tag first so the person gets a sentence; this is what
+    makes it true against a second request that arrived in between.
+  */
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  return { ok: true, value: toTag(data as unknown as TagReturned) };
+}
+
+export async function markTagVerified(tagId: string): Promise<WriteOutcome<NfcTag>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("nfc_tags")
+    .update({ status: "active", verified_at: new Date().toISOString() })
+    .eq("id", tagId)
+    // Only a newly issued tag can be verified, enforced in the WHERE rather
+    // than by reading first — two statements would leave a gap in which the
+    // tag could be replaced by somebody else.
+    .eq("status", "issued")
+    .select(TAG_RETURNING)
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!data) return { ok: false, reason: "not_found" };
+  return { ok: true, value: toTag(data as unknown as TagReturned) };
+}
+
+export async function replaceTag(
+  oldTagId: string,
+  newTokenHash: string,
+  reason: string,
+): Promise<WriteOutcome<NfcTag>> {
+  const supabase = await createClient();
+
+  const { data: newId, error } = await supabase.rpc("replace_nfc_tag", {
+    p_old_tag_id: oldTagId,
+    p_new_token_hash: newTokenHash,
+    p_reason: reason,
+  });
+
+  if (error) {
+    const { data: existing } = await supabase
+      .from("nfc_tags")
+      .select("status")
+      .eq("id", oldTagId)
+      .maybeSingle();
+
+    if (!existing) return { ok: false, reason: "not_found" };
+    return { ok: false, reason: "refused", message: "already inactive" };
+  }
+
+  const { data, error: readError } = await supabase
+    .from("nfc_tags")
+    .select(TAG_RETURNING)
+    .eq("id", newId as string)
+    .single();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
+  return { ok: true, value: toTag(data as unknown as TagReturned) };
+}
+
+export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("nfc_tags")
+    .update({
+      status: "revoked",
+      revoked_at: new Date().toISOString(),
+      revoked_reason: reason,
+    })
+    .eq("id", tagId)
+    .in("status", ["issued", "active"])
+    .select(TAG_RETURNING)
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!data) {
+    const { data: existing } = await supabase
+      .from("nfc_tags")
+      .select("status")
+      .eq("id", tagId)
+      .maybeSingle();
+    if (!existing) return { ok: false, reason: "not_found" };
+    return { ok: false, reason: "refused", message: "already inactive" };
+  }
+
+  return { ok: true, value: toTag(data as unknown as TagReturned) };
 }

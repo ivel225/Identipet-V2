@@ -2,8 +2,14 @@ import "server-only";
 
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
-import type { Owner, Pet, RegistrationStatus } from "@identipet/domain";
-import type { OwnerWriteInput, PetWriteInput, WriteOutcome } from "./writes.types";
+import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+import type {
+  OwnerWriteInput,
+  PetWriteInput,
+  TagIssueInput,
+  VaccinationWriteInput,
+  WriteOutcome,
+} from "./writes.types";
 
 /**
  * Write-side data access, against the in-memory store.
@@ -154,4 +160,158 @@ export async function updatePet(
     : result.reason === "not_found"
       ? { ok: false, reason: "not_found" }
       : { ok: false, reason: "conflict", currentVersion: result.currentVersion };
+}
+
+export async function createVaccination(
+  input: VaccinationWriteInput,
+): Promise<WriteOutcome<VaccinationRecord>> {
+  const record: VaccinationRecord = {
+    id: newId(),
+    petId: input.petId,
+    vaccineName: input.vaccineName,
+    dateAdministered: input.dateAdministered,
+    nextDueDate: input.nextDueDate,
+    dose: input.dose,
+    manufacturer: input.manufacturer,
+    batchLot: input.batchLot,
+    administeredBy: input.administeredBy,
+    facility: input.facility,
+    notes: input.notes,
+    correctedFromId: null,
+    correctionReason: null,
+    archivedAt: null,
+    archiveReason: null,
+  };
+
+  store().vaccinations.push(record);
+  return { ok: true, value: record };
+}
+
+/**
+ * Archive the original and insert its replacement.
+ *
+ * Both writes or neither. Here that is trivially true because the store is an
+ * array in one process; the Supabase backend needs a function to promise the
+ * same thing, and the shape of this API exists so the caller cannot tell the
+ * difference.
+ */
+export async function correctVaccination(
+  originalId: string,
+  reason: string,
+  input: VaccinationWriteInput,
+): Promise<WriteOutcome<VaccinationRecord>> {
+  const records = store().vaccinations;
+  const original = records.find((v) => v.id === originalId);
+
+  if (!original) return { ok: false, reason: "not_found" };
+  if (original.archivedAt) {
+    // Correcting a superseded record would fork the history into two competing
+    // chains. The caller points the user at the current one instead.
+    return { ok: false, reason: "refused", message: "already corrected" };
+  }
+
+  const now = new Date().toISOString();
+  original.archivedAt = now;
+  original.archiveReason = reason;
+
+  const replacement: VaccinationRecord = {
+    id: newId(),
+    petId: original.petId,
+    vaccineName: input.vaccineName,
+    dateAdministered: input.dateAdministered,
+    nextDueDate: input.nextDueDate,
+    dose: input.dose,
+    manufacturer: input.manufacturer,
+    batchLot: input.batchLot,
+    administeredBy: input.administeredBy,
+    facility: input.facility,
+    notes: input.notes,
+    correctedFromId: original.id,
+    correctionReason: reason,
+    archivedAt: null,
+    archiveReason: null,
+  };
+
+  records.push(replacement);
+  return { ok: true, value: replacement };
+}
+
+export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTag>> {
+  const tag: NfcTag = {
+    id: newId(),
+    petId: input.petId,
+    tokenHash: input.tokenHash,
+    // Not `active` until it has been written AND read back. An unverified tag
+    // is a token that may or may not exist on any physical hardware.
+    status: "issued",
+    issuedAt: new Date().toISOString(),
+    verifiedAt: null,
+    revokedAt: null,
+    revokedReason: null,
+    replacedTagId: null,
+  };
+
+  store().tags.push(tag);
+  return { ok: true, value: tag };
+}
+
+export async function markTagVerified(tagId: string): Promise<WriteOutcome<NfcTag>> {
+  const tag = store().tags.find((t) => t.id === tagId);
+  if (!tag) return { ok: false, reason: "not_found" };
+
+  tag.status = "active";
+  tag.verifiedAt = new Date().toISOString();
+  return { ok: true, value: tag };
+}
+
+/** Retire the old tag and issue its replacement. Both, or neither. */
+export async function replaceTag(
+  oldTagId: string,
+  newTokenHash: string,
+  reason: string,
+): Promise<WriteOutcome<NfcTag>> {
+  const tags = store().tags;
+  const old = tags.find((t) => t.id === oldTagId);
+
+  if (!old) return { ok: false, reason: "not_found" };
+  if (old.status === "replaced" || old.status === "revoked") {
+    return { ok: false, reason: "refused", message: "already inactive" };
+  }
+
+  const now = new Date().toISOString();
+
+  // Retire first, so the one-live-tag rule is never momentarily violated.
+  old.status = "replaced";
+  old.revokedAt = now;
+  old.revokedReason = reason;
+
+  const replacement: NfcTag = {
+    id: newId(),
+    petId: old.petId,
+    tokenHash: newTokenHash,
+    status: "issued",
+    issuedAt: now,
+    verifiedAt: null,
+    revokedAt: null,
+    revokedReason: null,
+    // Preserves the chain, so the history reads as a sequence rather than a
+    // pile of unrelated tags.
+    replacedTagId: old.id,
+  };
+
+  tags.push(replacement);
+  return { ok: true, value: replacement };
+}
+
+export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
+  const tag = store().tags.find((t) => t.id === tagId);
+  if (!tag) return { ok: false, reason: "not_found" };
+  if (tag.status === "replaced" || tag.status === "revoked") {
+    return { ok: false, reason: "refused", message: "already inactive" };
+  }
+
+  tag.status = "revoked";
+  tag.revokedAt = new Date().toISOString();
+  tag.revokedReason = reason;
+  return { ok: true, value: tag };
 }

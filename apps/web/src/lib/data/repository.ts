@@ -156,3 +156,13 @@ export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
 export async function getDashboardCounts(): Promise<DashboardCounts> {
   return backend().getDashboardCounts();
 }
+
+/** One vaccination row, INCLUDING archived. A correction diffs against it. */
+export async function getVaccination(id: string): Promise<VaccinationRecord | null> {
+  return backend().getVaccination(id);
+}
+
+/** One tag by id, whatever its status. */
+export async function getTag(id: string): Promise<NfcTag | null> {
+  return backend().getTag(id);
+}

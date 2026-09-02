@@ -480,6 +480,69 @@ create policy nfc_tags_manage on public.nfc_tags
   using (public.has_capability('manage_tags'))
   with check (public.has_capability('manage_tags'));
 
+/*
+  Replacing a collar tag, atomically.
+
+  Two writes that must not be separable: retire the old tag, then issue its
+  replacement pointing back at it. The order matters as much as the atomicity —
+  `nfc_tags_one_active_per_pet` is a partial unique index over `issued` and
+  `active`, so inserting before retiring would violate it, and retiring without
+  inserting would leave an animal with no live tag and no record of why.
+
+  Done in the application as two statements, a failure between them leaves
+  exactly that state. In one function it cannot happen.
+
+  SECURITY INVOKER: `nfc_tags_manage` decides whether this caller holds
+  `manage_tags`, and that check is the point rather than an obstacle.
+
+  Only the DIGEST crosses this boundary. The plaintext token exists on the
+  physical tag and, briefly, in the response to whoever issued it; it is never
+  a parameter here and never stored.
+*/
+create or replace function public.replace_nfc_tag(
+  p_old_tag_id     uuid,
+  p_new_token_hash text,
+  p_reason         text
+)
+returns uuid
+language plpgsql
+volatile
+security invoker
+set search_path = public, pg_temp
+as $$
+declare
+  v_pet_id uuid;
+  v_new_id uuid;
+begin
+  update public.nfc_tags
+     set status         = 'replaced',
+         revoked_at     = now(),
+         revoked_by     = auth.uid(),
+         revoked_reason = p_reason
+   where id = p_old_tag_id
+     and status in ('issued', 'active')
+  returning pet_id into v_pet_id;
+
+  if v_pet_id is null then
+    -- Missing, or already inactive. The caller says "that tag is already
+    -- inactive" without the function having to distinguish them.
+    raise exception 'That tag cannot be replaced.'
+      using errcode = 'no_data_found';
+  end if;
+
+  insert into public.nfc_tags (pet_id, token_hash, status, issued_by, replaced_tag_id)
+  values (v_pet_id, p_new_token_hash, 'issued', auth.uid(), p_old_tag_id)
+  returning id into v_new_id;
+
+  return v_new_id;
+end;
+$$;
+
+comment on function public.replace_nfc_tag is
+  'Retires a tag and issues its replacement in one transaction. Digest only.';
+
+revoke all on function public.replace_nfc_tag(uuid, text, text) from public, anon;
+
 -- ---------------------------------------------------------------------------
 -- vaccination_records
 -- ---------------------------------------------------------------------------
@@ -492,6 +555,88 @@ create policy vaccinations_manage on public.vaccination_records
   for all to authenticated
   using (public.has_capability('manage_vaccinations'))
   with check (public.has_capability('manage_vaccinations'));
+
+/*
+  Correcting a vaccination, atomically.
+
+  A correction is two writes — archive the original with a reason, insert the
+  replacement pointing back at it — and they must both happen or neither. Two
+  separate statements from the application cannot promise that: PostgREST runs
+  each in its own transaction, so a failure between them leaves a clinical
+  record archived with no replacement, which reads as a vaccination that never
+  happened.
+
+  SECURITY INVOKER. `vaccinations_manage` decides whether this caller may do it
+  at all, and a definer function here would be a way around the capability
+  rather than a way to apply it.
+
+  The reason is required by the signature as well as by the CHECK constraint,
+  because a correction without one is unauditable — the whole point of keeping
+  the original is being able to say why it was replaced.
+*/
+create or replace function public.correct_vaccination(
+  p_original_id      uuid,
+  p_reason           text,
+  p_vaccine_name     text,
+  p_date_administered date,
+  p_next_due_date    date,
+  p_dose             text,
+  p_manufacturer     text,
+  p_batch_lot        text,
+  p_administered_by  text,
+  p_facility         text,
+  p_notes            text
+)
+returns uuid
+language plpgsql
+volatile
+security invoker
+set search_path = public, pg_temp
+as $$
+declare
+  v_pet_id uuid;
+  v_new_id uuid;
+begin
+  /*
+    Archive the original, but only if it is not archived already. Correcting a
+    record that has been superseded would fork the history into two competing
+    chains, and the `not found` below tells the caller to correct the current
+    record instead.
+  */
+  update public.vaccination_records
+     set archived_at    = now(),
+         archived_by    = auth.uid(),
+         archive_reason = p_reason
+   where id = p_original_id
+     and archived_at is null
+  returning pet_id into v_pet_id;
+
+  if v_pet_id is null then
+    raise exception 'That vaccination record cannot be corrected.'
+      using errcode = 'no_data_found';
+  end if;
+
+  insert into public.vaccination_records (
+    pet_id, vaccine_name, date_administered, next_due_date, dose, manufacturer,
+    batch_lot, administered_by, facility, notes,
+    corrected_from_id, correction_reason, created_by, updated_by
+  ) values (
+    v_pet_id, p_vaccine_name, p_date_administered, p_next_due_date, p_dose,
+    p_manufacturer, p_batch_lot, p_administered_by, p_facility, p_notes,
+    p_original_id, p_reason, auth.uid(), auth.uid()
+  )
+  returning id into v_new_id;
+
+  return v_new_id;
+end;
+$$;
+
+comment on function public.correct_vaccination is
+  'Archives a vaccination and inserts its replacement in one transaction.';
+
+revoke all on function public.correct_vaccination(
+  uuid, text, text, date, date, text, text, text, text, text, text
+) from public, anon;
 
 -- ---------------------------------------------------------------------------
 -- scan_events

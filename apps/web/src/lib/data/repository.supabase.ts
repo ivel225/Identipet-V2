@@ -561,3 +561,53 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
     scansToday: scansToday.count ?? 0,
   };
 }
+
+/** One vaccination row, INCLUDING archived — a correction needs the original. */
+export async function getVaccination(id: string): Promise<VaccinationRecord | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("vaccination_records")
+    .select(VACCINATION_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) throw new Error(`getVaccination: ${error.message}`);
+  return data ? toVaccination(data as unknown as VaccinationRow) : null;
+}
+
+/** One tag by id, whatever its status. Verification compares against it. */
+export async function getTag(id: string): Promise<NfcTag | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("nfc_tags")
+    .select(TAG_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) throw new Error(`getTag: ${error.message}`);
+  if (!data) return null;
+
+  const r = data as unknown as {
+    id: string;
+    pet_id: string;
+    token_hash: string;
+    status: NfcTag["status"];
+    issued_at: string;
+    verified_at: string | null;
+    revoked_at: string | null;
+    revoked_reason: string | null;
+    replaced_tag_id: string | null;
+  };
+
+  return {
+    id: r.id,
+    petId: r.pet_id,
+    tokenHash: r.token_hash,
+    status: r.status,
+    issuedAt: r.issued_at,
+    verifiedAt: r.verified_at,
+    revokedAt: r.revoked_at,
+    revokedReason: r.revoked_reason,
+    replacedTagId: r.replaced_tag_id,
+  };
+}

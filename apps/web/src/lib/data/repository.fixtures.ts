@@ -214,3 +214,13 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
     scansToday: today,
   };
 }
+
+/** One vaccination row, INCLUDING archived — a correction needs the original. */
+export async function getVaccination(id: string): Promise<VaccinationRecord | null> {
+  return store().vaccinations.find((v) => v.id === id) ?? null;
+}
+
+/** One tag by id, whatever its status. Verification compares against it. */
+export async function getTag(id: string): Promise<NfcTag | null> {
+  return store().tags.find((t) => t.id === id) ?? null;
+}

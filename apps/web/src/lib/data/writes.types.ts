@@ -59,3 +59,29 @@ export interface DataWrites {
   createPet(input: PetWriteInput, status: RegistrationStatus): Promise<WriteOutcome<Pet>>;
   updatePet(id: string, baseVersion: number, input: PetWriteInput): Promise<WriteOutcome<Pet>>;
 }
+
+export interface VaccinationWriteInput {
+  petId: string;
+  vaccineName: string;
+  dateAdministered: string;
+  nextDueDate: string | null;
+  dose: string | null;
+  manufacturer: string | null;
+  batchLot: string | null;
+  administeredBy: string | null;
+  facility: string | null;
+  notes: string | null;
+}
+
+/**
+ * Tag writes carry a DIGEST, never a token.
+ *
+ * The plaintext exists on the physical tag and, for one response, in front of
+ * whoever issued it. Hashing happens in the action before it reaches either
+ * backend, so neither has a parameter that could accidentally be stored,
+ * logged, or returned.
+ */
+export interface TagIssueInput {
+  petId: string;
+  tokenHash: string;
+}

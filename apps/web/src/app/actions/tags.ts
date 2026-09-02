@@ -1,7 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { newId, store } from "@/lib/data/store";
+import { getActiveTagForPet, getPet, getTag } from "@/lib/data/repository";
+import {
+  deactivateTag as deactivateTagRecord,
+  issueTag as issueTagRecord,
+  markTagVerified,
+  replaceTag as replaceTagRecord,
+} from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
 import { actorFrom, record as recordAudit } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
@@ -61,22 +67,22 @@ async function guard(): Promise<TagActionResult | null> {
 }
 
 /** Live tags are the ones a pet may not have two of. */
-function liveTagFor(petId: string): NfcTag | undefined {
-  return store().tags.find(
-    (t) => t.petId === petId && (t.status === "issued" || t.status === "active"),
-  );
+async function liveTagFor(petId: string): Promise<NfcTag | null> {
+  return getActiveTagForPet(petId);
 }
 
 export async function issueTag(petId: string): Promise<TagActionResult> {
   const refused = await guard();
   if (refused) return refused;
 
-  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
-  if (!pet) return { status: "error", message: "That pet record could not be found." };
+  const pet = await getPet(petId);
+  if (!pet || pet.archivedAt) {
+    return { status: "error", message: "That pet record could not be found." };
+  }
 
   // Mirrors the partial unique index nfc_tags_one_active_per_pet. Enforced
   // here so the UI gets a clear message, and in the database so it is true.
-  if (liveTagFor(petId)) {
+  if (await liveTagFor(petId)) {
     return {
       status: "error",
       message: "This pet already has a live tag. Replace or deactivate it first.",
@@ -85,21 +91,16 @@ export async function issueTag(petId: string): Promise<TagActionResult> {
 
   const token = generateTagToken();
 
-  const tag: NfcTag = {
-    id: newId(),
-    petId,
-    tokenHash: hashTagToken(token),
-    // Not `active` until it has been written AND read back. An unverified tag
-    // is a token that may or may not exist on any physical hardware.
-    status: "issued",
-    issuedAt: new Date().toISOString(),
-    verifiedAt: null,
-    revokedAt: null,
-    revokedReason: null,
-    replacedTagId: null,
-  };
-
-  store().tags.push(tag);
+  // Only the digest is handed to the backend. The plaintext exists here, in
+  // the response below, and on the physical tag — never in storage.
+  const issued = await issueTagRecord({ petId, tokenHash: hashTagToken(token) });
+  if (!issued.ok) {
+    return {
+      status: "error",
+      message: "That tag could not be issued. Try again.",
+    };
+  }
+  const tag = issued.value;
 
   // NOTE: the token itself is never logged — only that a tag was issued.
   await recordAudit({
@@ -131,7 +132,7 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
   const refused = await guard();
   if (refused) return refused;
 
-  const tag = store().tags.find((t) => t.id === tagId);
+  const tag = await getTag(tagId);
   if (!tag) return { status: "error", message: "That tag could not be found." };
 
   if (tag.status !== "issued") {
@@ -145,8 +146,13 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
     };
   }
 
-  tag.status = "active";
-  tag.verifiedAt = new Date().toISOString();
+  const verified = await markTagVerified(tagId);
+  if (!verified.ok) {
+    // The status check above is not a lock. Another request may have replaced
+    // or revoked this tag in between, and the update's own WHERE is what makes
+    // "only an issued tag" true rather than merely checked.
+    return { status: "error", message: "Only a newly issued tag can be verified." };
+  }
 
   await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
@@ -173,36 +179,28 @@ export async function replaceTag(tagId: string, reason: string): Promise<TagActi
     };
   }
 
-  const old = store().tags.find((t) => t.id === tagId);
+  const old = await getTag(tagId);
   if (!old) return { status: "error", message: "That tag could not be found." };
   if (old.status === "replaced" || old.status === "revoked") {
     return { status: "error", message: "That tag is already inactive." };
   }
 
-  const now = new Date().toISOString();
   const token = generateTagToken();
 
-  // Retire the old one first, so the one-live-tag rule is never momentarily
-  // violated even if the insert below were to fail.
-  old.status = "replaced";
-  old.revokedAt = now;
-  old.revokedReason = trimmed;
-
-  const replacement: NfcTag = {
-    id: newId(),
-    petId: old.petId,
-    tokenHash: hashTagToken(token),
-    status: "issued",
-    issuedAt: now,
-    verifiedAt: null,
-    revokedAt: null,
-    revokedReason: null,
-    // Preserves the chain, so the history reads as a sequence rather than a
-    // pile of unrelated tags.
-    replacedTagId: old.id,
-  };
-
-  store().tags.push(replacement);
+  /*
+    Retiring the old tag and issuing its replacement is ONE operation. The
+    order matters as much as the atomicity: the partial unique index allows one
+    live tag per animal, so inserting first would violate it, and retiring
+    without inserting would leave an animal with no tag and no record of why.
+  */
+  const replaced = await replaceTagRecord(tagId, hashTagToken(token), trimmed);
+  if (!replaced.ok) {
+    if (replaced.reason === "not_found") {
+      return { status: "error", message: "That tag could not be found." };
+    }
+    return { status: "error", message: "That tag is already inactive." };
+  }
+  const replacement = replaced.value;
 
   await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
@@ -238,15 +236,14 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
     };
   }
 
-  const tag = store().tags.find((t) => t.id === tagId);
-  if (!tag) return { status: "error", message: "That tag could not be found." };
-  if (tag.status === "replaced" || tag.status === "revoked") {
+  const deactivated = await deactivateTagRecord(tagId, trimmed);
+  if (!deactivated.ok) {
+    if (deactivated.reason === "not_found") {
+      return { status: "error", message: "That tag could not be found." };
+    }
     return { status: "error", message: "That tag is already inactive." };
   }
-
-  tag.status = "revoked";
-  tag.revokedAt = new Date().toISOString();
-  tag.revokedReason = trimmed;
+  const tag = deactivated.value;
 
   await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
