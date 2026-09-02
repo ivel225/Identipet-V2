@@ -224,3 +224,8 @@ export async function getVaccination(id: string): Promise<VaccinationRecord | nu
 export async function getTag(id: string): Promise<NfcTag | null> {
   return store().tags.find((t) => t.id === id) ?? null;
 }
+
+/** One staff record by id. */
+export async function getProfile(id: string): Promise<Profile | null> {
+  return store().profiles.find((p) => p.id === id) ?? null;
+}

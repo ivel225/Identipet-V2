@@ -1,7 +1,16 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
-import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+import type {
+  Capability,
+  NfcTag,
+  Owner,
+  Pet,
+  Profile,
+  RegistrationStatus,
+  UserRole,
+  VaccinationRecord,
+} from "@identipet/domain";
 import type {
   OwnerWriteInput,
   PetWriteInput,
@@ -506,4 +515,169 @@ export async function deactivateTag(tagId: string, reason: string): Promise<Writ
   }
 
   return { ok: true, value: toTag(data as unknown as TagReturned) };
+}
+
+/**
+ * Soft archive and restore.
+ *
+ * The precondition is in the WHERE clause, not in a preceding read: `.is()` on
+ * `archived_at` means the update matches nothing if the record is already in
+ * the state being asked for. A read-then-write would decide that from a
+ * snapshot and then act on it, with a gap in between.
+ *
+ * `archive_reason` is set with `archived_at` and cleared with it, because the
+ * `*_archive_coherent` CHECK constraints refuse a half-archived row — a
+ * timestamp with no reason is how an archive becomes unauditable.
+ */
+export async function setArchiveState(
+  table: "owners" | "pets",
+  id: string,
+  archived: boolean,
+  reason: string | null,
+): Promise<WriteOutcome<Owner | Pet>> {
+  const supabase = await createClient();
+  const returning = table === "owners" ? OWNER_RETURNING : PET_RETURNING;
+
+  const query = supabase
+    .from(table)
+    .update({
+      archived_at: archived ? new Date().toISOString() : null,
+      archive_reason: archived ? reason : null,
+    })
+    .eq("id", id);
+
+  const { data, error } = await (
+    archived ? query.is("archived_at", null) : query.not("archived_at", "is", null)
+  )
+    .select(returning)
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+
+  if (!data) {
+    const { data: existing } = await supabase.from(table).select("id").eq("id", id).maybeSingle();
+    if (!existing) return { ok: false, reason: "not_found" };
+    return {
+      ok: false,
+      reason: "refused",
+      message: archived ? "already archived" : "not archived",
+    };
+  }
+
+  return table === "owners"
+    ? { ok: true, value: toOwner(data as unknown as OwnerReturned) }
+    : { ok: true, value: toPet(data as unknown as PetReturned) };
+}
+
+export async function setProfileRole(
+  profileId: string,
+  role: UserRole,
+): Promise<WriteOutcome<Profile>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ role })
+    .eq("id", profileId)
+    .select("id, display_name, role, active, created_at")
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!data) return { ok: false, reason: "not_found" };
+
+  return {
+    ok: true,
+    value: {
+      id: data.id,
+      displayName: data.display_name,
+      role: data.role,
+      active: data.active,
+      createdAt: data.created_at,
+    },
+  };
+}
+
+export async function setProfileActive(
+  profileId: string,
+  active: boolean,
+): Promise<WriteOutcome<Profile>> {
+  const supabase = await createClient();
+
+  /*
+    `deactivated_at` moves with `active`, because `profiles_deactivation_coherent`
+    refuses any other combination — an inactive account with no record of when,
+    or an active one still carrying a deactivation date. The schema-invariant
+    suite proves both are rejected.
+  */
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ active, deactivated_at: active ? null : new Date().toISOString() })
+    .eq("id", profileId)
+    .select("id, display_name, role, active, created_at")
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!data) return { ok: false, reason: "not_found" };
+
+  return {
+    ok: true,
+    value: {
+      id: data.id,
+      displayName: data.display_name,
+      role: data.role,
+      active: data.active,
+      createdAt: data.created_at,
+    },
+  };
+}
+
+/**
+ * One exception per person per capability, enforced by the database.
+ *
+ * `onConflict` targets the UNIQUE constraint from migration 001 so a second
+ * grant REPLACES the first rather than failing or stacking. Two rows for the
+ * same pair would make "why can this person not do X" unanswerable, which is
+ * the question the grant record exists to answer.
+ */
+export async function upsertCapabilityGrant(grant: {
+  profileId: string;
+  capability: Capability;
+  granted: boolean;
+  reason: string;
+  expiresAt: string | null;
+}): Promise<WriteOutcome<null>> {
+  const supabase = await createClient();
+
+  const { error } = await supabase.from("profile_capability_grants").upsert(
+    {
+      profile_id: grant.profileId,
+      capability: grant.capability,
+      granted: grant.granted,
+      reason: grant.reason,
+      expires_at: grant.expiresAt,
+    },
+    { onConflict: "profile_id,capability" },
+  );
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  return { ok: true, value: null };
+}
+
+export async function removeCapabilityGrant(
+  profileId: string,
+  capability: Capability,
+): Promise<WriteOutcome<{ granted: boolean }>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("profile_capability_grants")
+    .delete()
+    .eq("profile_id", profileId)
+    .eq("capability", capability)
+    .select("granted")
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!data) return { ok: false, reason: "not_found" };
+  return { ok: true, value: { granted: data.granted } };
 }

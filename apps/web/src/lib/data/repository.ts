@@ -166,3 +166,8 @@ export async function getVaccination(id: string): Promise<VaccinationRecord | nu
 export async function getTag(id: string): Promise<NfcTag | null> {
   return backend().getTag(id);
 }
+
+/** One staff record by id. */
+export async function getProfile(id: string): Promise<Profile | null> {
+  return backend().getProfile(id);
+}

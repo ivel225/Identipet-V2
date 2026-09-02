@@ -2,7 +2,17 @@ import "server-only";
 
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
-import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+import type {
+  Capability,
+  CapabilityGrant,
+  NfcTag,
+  Owner,
+  Pet,
+  Profile,
+  RegistrationStatus,
+  UserRole,
+  VaccinationRecord,
+} from "@identipet/domain";
 import type {
   OwnerWriteInput,
   PetWriteInput,
@@ -314,4 +324,123 @@ export async function deactivateTag(tagId: string, reason: string): Promise<Writ
   tag.revokedAt = new Date().toISOString();
   tag.revokedReason = reason;
   return { ok: true, value: tag };
+}
+
+/**
+ * Soft archive and restore.
+ *
+ * The status is set in a single conditional write rather than read-then-write.
+ * "Already archived" and "not archived" are the outcomes the caller reports,
+ * and deciding them from a prior read leaves a gap in which somebody else
+ * archives the same record — the Supabase backend closes that gap in the WHERE
+ * clause, and this one matches its shape so the two behave the same.
+ */
+export async function setArchiveState(
+  table: "owners" | "pets",
+  id: string,
+  archived: boolean,
+  reason: string | null,
+): Promise<WriteOutcome<Owner | Pet>> {
+  const rows: (Owner | Pet)[] = table === "owners" ? store().owners : store().pets;
+  const row = rows.find((r) => r.id === id);
+
+  if (!row) return { ok: false, reason: "not_found" };
+
+  const alreadyInState = archived ? row.archivedAt !== null : row.archivedAt === null;
+  if (alreadyInState) {
+    return {
+      ok: false,
+      reason: "refused",
+      message: archived ? "already archived" : "not archived",
+    };
+  }
+
+  const now = new Date().toISOString();
+  row.archivedAt = archived ? now : null;
+  row.archiveReason = archived ? reason : null;
+  row.updatedAt = now;
+  row.version += 1;
+
+  return { ok: true, value: row };
+}
+
+export async function setProfileRole(
+  profileId: string,
+  role: UserRole,
+): Promise<WriteOutcome<Profile>> {
+  const profile = store().profiles.find((p) => p.id === profileId);
+  if (!profile) return { ok: false, reason: "not_found" };
+
+  profile.role = role;
+  return { ok: true, value: profile };
+}
+
+export async function setProfileActive(
+  profileId: string,
+  active: boolean,
+): Promise<WriteOutcome<Profile>> {
+  const profile = store().profiles.find((p) => p.id === profileId);
+  if (!profile) return { ok: false, reason: "not_found" };
+
+  profile.active = active;
+  return { ok: true, value: profile };
+}
+
+/**
+ * One exception per person per capability.
+ *
+ * A second grant REPLACES the first rather than stacking, matching the UNIQUE
+ * constraint in migration 001. Two rows for the same pair would make "why can
+ * this person not do X" unanswerable, which is the question the whole grant
+ * record exists to answer.
+ */
+export async function upsertCapabilityGrant(grant: {
+  profileId: string;
+  capability: Capability;
+  granted: boolean;
+  reason: string;
+  expiresAt: string | null;
+}): Promise<WriteOutcome<null>> {
+  const grants = store().capabilityGrants;
+  const index = grants.findIndex(
+    (g) => g.profileId === grant.profileId && g.capability === grant.capability,
+  );
+
+  /*
+    The stored row carries more than the input does — who granted it and when.
+    In PostgreSQL those are defaults and a trigger; here they are filled in,
+    and `grantedByName` is looked up rather than passed so the two backends
+    take the same arguments.
+  */
+  const row: CapabilityGrant = {
+    id: index === -1 ? newId() : grants[index]!.id,
+    profileId: grant.profileId,
+    capability: grant.capability,
+    granted: grant.granted,
+    reason: grant.reason,
+    grantedBy: "",
+    grantedByName: "",
+    createdAt: new Date().toISOString(),
+    expiresAt: grant.expiresAt,
+  };
+
+  if (index === -1) grants.push(row);
+  else grants[index] = row;
+
+  return { ok: true, value: null };
+}
+
+export async function removeCapabilityGrant(
+  profileId: string,
+  capability: Capability,
+): Promise<WriteOutcome<{ granted: boolean }>> {
+  const grants = store().capabilityGrants;
+  const index = grants.findIndex((g) => g.profileId === profileId && g.capability === capability);
+  if (index === -1) return { ok: false, reason: "not_found" };
+
+  const [removed] = grants.splice(index, 1);
+  // Only `granted` is returned, because that is all the caller needs: it
+  // decides whether removing the exception reads as a grant or a revocation
+  // in the audit trail.
+  return { ok: true, value: { granted: removed!.granted } };
 }

@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { store } from "@/lib/data/store";
+import { getActiveTagForPet, getOwner, getPet, listPetsForOwner } from "@/lib/data/repository";
+import { deactivateTag, setArchiveState } from "@/lib/data/writes";
 import { actorFrom, record } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import { archiveSchema, can, fieldErrorsFrom, type FormState } from "@identipet/domain";
@@ -74,15 +75,11 @@ export async function archiveOwner(
     };
   }
 
-  const owner = store().owners.find((o) => o.id === ownerId);
-  if (!owner) return { status: "error", message: "That owner record could not be found." };
-  if (owner.archivedAt) return { status: "error", message: "That record is already archived." };
-
   // Referential integrity, mirroring `on delete restrict` on pets.owner_id.
   // An archived owner with live pets leaves those animals attached to a
   // household that no longer appears anywhere — findable by scan, but with no
   // reachable owner record.
-  const livePets = store().pets.filter((p) => p.ownerId === ownerId && !p.archivedAt);
+  const livePets = await listPetsForOwner(ownerId);
   if (livePets.length > 0) {
     return {
       status: "error",
@@ -92,10 +89,13 @@ export async function archiveOwner(
     };
   }
 
-  owner.archivedAt = new Date().toISOString();
-  owner.archiveReason = parsed.data.reason;
-  owner.updatedAt = owner.archivedAt;
-  owner.version += 1;
+  const archived = await setArchiveState("owners", ownerId, true, parsed.data.reason);
+  if (!archived.ok) {
+    if (archived.reason === "not_found") {
+      return { status: "error", message: "That owner record could not be found." };
+    }
+    return { status: "error", message: "That record is already archived." };
+  }
 
   await record({
     actor: actorFrom(allowed.viewer),
@@ -119,15 +119,19 @@ export async function restoreOwner(ownerId: string): Promise<FormState> {
   const allowed = await guard();
   if (!allowed.ok) return allowed.state;
 
-  const owner = store().owners.find((o) => o.id === ownerId);
-  if (!owner) return { status: "error", message: "That owner record could not be found." };
-  if (!owner.archivedAt) return { status: "error", message: "That record is not archived." };
+  // Read first for the audit entry, which records the reason the record HAD
+  // been archived — the restore clears it, so afterwards there is nothing left
+  // to say why it was ever put away.
+  const owner = await getOwner(ownerId);
+  const previousReason = owner?.archiveReason ?? null;
 
-  const previousReason = owner.archiveReason;
-  owner.archivedAt = null;
-  owner.archiveReason = null;
-  owner.updatedAt = new Date().toISOString();
-  owner.version += 1;
+  const restored = await setArchiveState("owners", ownerId, false, null);
+  if (!restored.ok) {
+    if (restored.reason === "not_found") {
+      return { status: "error", message: "That owner record could not be found." };
+    }
+    return { status: "error", message: "That record is not archived." };
+  }
 
   await record({
     actor: actorFrom(allowed.viewer),
@@ -161,25 +165,23 @@ export async function archivePet(
     };
   }
 
-  const pet = store().pets.find((p) => p.id === petId);
+  const pet = await getPet(petId);
   if (!pet) return { status: "error", message: "That pet record could not be found." };
-  if (pet.archivedAt) return { status: "error", message: "That record is already archived." };
 
-  pet.archivedAt = new Date().toISOString();
-  pet.archiveReason = parsed.data.reason;
-  pet.updatedAt = pet.archivedAt;
-  pet.version += 1;
+  const archivedPet = await setArchiveState("pets", petId, true, parsed.data.reason);
+  if (!archivedPet.ok) {
+    if (archivedPet.reason === "not_found") {
+      return { status: "error", message: "That pet record could not be found." };
+    }
+    return { status: "error", message: "That record is already archived." };
+  }
 
   // A live tag on an archived animal would still resolve and open a record
   // nobody can find. Revoke it as part of the same action rather than leaving
   // it to be noticed later.
-  const liveTag = store().tags.find(
-    (t) => t.petId === petId && (t.status === "issued" || t.status === "active"),
-  );
+  const liveTag = await getActiveTagForPet(petId);
   if (liveTag) {
-    liveTag.status = "revoked";
-    liveTag.revokedAt = pet.archivedAt;
-    liveTag.revokedReason = `Pet archived: ${parsed.data.reason}`;
+    await deactivateTag(liveTag.id, `Pet archived: ${parsed.data.reason}`);
 
     await record({
       actor: actorFrom(allowed.viewer),
@@ -219,13 +221,13 @@ export async function restorePet(petId: string): Promise<FormState> {
   const allowed = await guard();
   if (!allowed.ok) return allowed.state;
 
-  const pet = store().pets.find((p) => p.id === petId);
+  const pet = await getPet(petId);
   if (!pet) return { status: "error", message: "That pet record could not be found." };
   if (!pet.archivedAt) return { status: "error", message: "That record is not archived." };
 
   // Restoring into an archived household would recreate the orphan the archive
   // guard exists to prevent.
-  const owner = store().owners.find((o) => o.id === pet.ownerId);
+  const owner = await getOwner(pet.ownerId);
   if (owner?.archivedAt) {
     return {
       status: "error",
@@ -234,10 +236,14 @@ export async function restorePet(petId: string): Promise<FormState> {
   }
 
   const previousReason = pet.archiveReason;
-  pet.archivedAt = null;
-  pet.archiveReason = null;
-  pet.updatedAt = new Date().toISOString();
-  pet.version += 1;
+
+  const restoredPet = await setArchiveState("pets", petId, false, null);
+  if (!restoredPet.ok) {
+    if (restoredPet.reason === "not_found") {
+      return { status: "error", message: "That pet record could not be found." };
+    }
+    return { status: "error", message: "That record is not archived." };
+  }
 
   await record({
     actor: actorFrom(allowed.viewer),

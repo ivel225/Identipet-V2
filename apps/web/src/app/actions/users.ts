@@ -1,7 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { newId, store } from "@/lib/data/store";
+import { getProfile } from "@/lib/data/repository";
+import type { Capability } from "@identipet/domain";
+import {
+  removeCapabilityGrant,
+  setProfileActive,
+  setProfileRole,
+  upsertCapabilityGrant,
+} from "@/lib/data/writes";
 import { actorFrom, record } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import {
@@ -10,7 +17,6 @@ import {
   capabilityGrantSchema,
   fieldErrorsFrom,
   roleChangeSchema,
-  type CapabilityGrant,
   type FormState,
 } from "@identipet/domain";
 
@@ -91,7 +97,7 @@ export async function changeRole(_prev: FormState, formData: FormData): Promise<
     };
   }
 
-  const profile = store().profiles.find((p) => p.id === profileId);
+  const profile = await getProfile(profileId);
   if (!profile) return { status: "error", message: "That staff record could not be found." };
 
   const previous = profile.role;
@@ -99,7 +105,10 @@ export async function changeRole(_prev: FormState, formData: FormData): Promise<
     return { status: "error", message: `${profile.displayName} already holds that role.` };
   }
 
-  profile.role = role;
+  const changed = await setProfileRole(profileId, role);
+  if (!changed.ok) {
+    return { status: "error", message: "That staff record could not be found." };
+  }
 
   await record({
     actor: actorFrom(allowed.viewer),
@@ -141,13 +150,16 @@ export async function setActive(_prev: FormState, formData: FormData): Promise<F
     };
   }
 
-  const profile = store().profiles.find((p) => p.id === profileId);
+  const profile = await getProfile(profileId);
   if (!profile) return { status: "error", message: "That staff record could not be found." };
   if (profile.active === active) {
     return { status: "error", message: "That account is already in that state." };
   }
 
-  profile.active = active;
+  const changed = await setProfileActive(profileId, active);
+  if (!changed.ok) {
+    return { status: "error", message: "That staff record could not be found." };
+  }
 
   await record({
     actor: actorFrom(allowed.viewer),
@@ -197,30 +209,22 @@ export async function setCapability(_prev: FormState, formData: FormData): Promi
     };
   }
 
-  const profile = store().profiles.find((p) => p.id === profileId);
+  const profile = await getProfile(profileId);
   if (!profile) return { status: "error", message: "That staff record could not be found." };
 
-  const grants = store().capabilityGrants;
   // One exception per person per capability, matching the UNIQUE constraint in
   // migration 001. A second grant replaces the first rather than stacking.
-  const existingIndex = grants.findIndex(
-    (g) => g.profileId === profileId && g.capability === capability,
-  );
-
-  const grant: CapabilityGrant = {
-    id: newId(),
+  const written = await upsertCapabilityGrant({
     profileId,
     capability,
     granted,
     reason,
-    grantedBy: allowed.viewer.profile.id,
-    grantedByName: allowed.viewer.profile.displayName,
-    createdAt: new Date().toISOString(),
     expiresAt,
-  };
+  });
 
-  if (existingIndex === -1) grants.push(grant);
-  else grants[existingIndex] = grant;
+  if (!written.ok) {
+    return { status: "error", message: "That exception could not be recorded." };
+  }
 
   await record({
     actor: actorFrom(allowed.viewer),
@@ -251,11 +255,10 @@ export async function clearCapability(_prev: FormState, formData: FormData): Pro
   const profileId = String(formData.get("profileId") ?? "");
   const capability = String(formData.get("capability") ?? "");
 
-  const grants = store().capabilityGrants;
-  const index = grants.findIndex((g) => g.profileId === profileId && g.capability === capability);
-  if (index === -1) return { status: "error", message: "That exception no longer exists." };
+  const removal = await removeCapabilityGrant(profileId, capability as Capability);
+  if (!removal.ok) return { status: "error", message: "That exception no longer exists." };
 
-  const [removed] = grants.splice(index, 1);
+  const removed = removal.value;
 
   await record({
     actor: actorFrom(allowed.viewer),

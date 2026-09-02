@@ -611,3 +611,24 @@ export async function getTag(id: string): Promise<NfcTag | null> {
     replacedTagId: r.replaced_tag_id,
   };
 }
+
+/** One staff record by id. */
+export async function getProfile(id: string): Promise<Profile | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, display_name, role, active, created_at")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) throw new Error(`getProfile: ${error.message}`);
+  if (!data) return null;
+
+  return {
+    id: data.id,
+    displayName: data.display_name,
+    role: data.role,
+    active: data.active,
+    createdAt: data.created_at,
+  };
+}

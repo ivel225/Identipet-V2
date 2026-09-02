@@ -3,7 +3,16 @@ import "server-only";
 import { DATA_SOURCE } from "./source";
 import * as fixtures from "./writes.fixtures";
 import * as supabase from "./writes.supabase";
-import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+import type {
+  Capability,
+  NfcTag,
+  Owner,
+  Pet,
+  Profile,
+  RegistrationStatus,
+  UserRole,
+  VaccinationRecord,
+} from "@identipet/domain";
 import type {
   OwnerWriteInput,
   PetWriteInput,
@@ -104,4 +113,45 @@ export async function replaceTag(
 
 export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
   return backend().deactivateTag(tagId, reason);
+}
+
+/** Soft archive or restore an owner or a pet. Never a hard delete. */
+export async function setArchiveState(
+  table: "owners" | "pets",
+  id: string,
+  archived: boolean,
+  reason: string | null,
+): Promise<WriteOutcome<Owner | Pet>> {
+  return backend().setArchiveState(table, id, archived, reason);
+}
+
+export async function setProfileRole(
+  profileId: string,
+  role: UserRole,
+): Promise<WriteOutcome<Profile>> {
+  return backend().setProfileRole(profileId, role);
+}
+
+export async function setProfileActive(
+  profileId: string,
+  active: boolean,
+): Promise<WriteOutcome<Profile>> {
+  return backend().setProfileActive(profileId, active);
+}
+
+export async function upsertCapabilityGrant(grant: {
+  profileId: string;
+  capability: Capability;
+  granted: boolean;
+  reason: string;
+  expiresAt: string | null;
+}): Promise<WriteOutcome<null>> {
+  return backend().upsertCapabilityGrant(grant);
+}
+
+export async function removeCapabilityGrant(
+  profileId: string,
+  capability: Capability,
+): Promise<WriteOutcome<{ granted: boolean }>> {
+  return backend().removeCapabilityGrant(profileId, capability);
 }
