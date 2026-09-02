@@ -991,24 +991,30 @@ Ordered. Do not skip.
        client bundle. Run `pnpm check:bundle` **in the deployment environment**, with the real
        variables set — its strongest rule matches the VALUES of the secrets actually present, so on
        a machine with an empty environment it silently proves less. It says so in its own output.
-10. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
+10. [ ] **Move the scan rate limiter to a shared store** (Redis, or a Postgres table) before
+        running more than one instance. It currently holds its windows in process memory, which is
+        honest for a single-instance pilot and wrong beyond it: each instance would grant its own
+        full allowance, multiplying the effective limit by the instance count, and a restart
+        forgets every window. `SCAN_RATE_LIMIT` and `SlidingWindowRateLimiter` are in
+        `packages/domain/src/rate-limit.ts`; only the storage changes, not the decision logic.
+11. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
         is used — `headers()` is not emitted by a static export, and neither are Route Handlers or
         Server Actions.
-11. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
+12. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
         context, so four separate features fail quietly without it.
-12. [ ] Load real barangay boundary geometry for Cagayan de Oro. Until then
+13. [ ] Load real barangay boundary geometry for Cagayan de Oro. Until then
         `is_within_pilot_area()` returns false for every point and pilot-area validation is not
         running — deliberately failing closed, but not running.
-13. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware.
-14. [ ] Build the mobile app as a custom dev build and exercise capture, photographs and location on
+14. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware.
+15. [ ] Build the mobile app as a custom dev build and exercise capture, photographs and location on
         a real device. Expo Go cannot reach NFC, and none of the mobile screens has automated
         coverage.
-15. [ ] Measure the acceptance targets on the real pilot network, not a laptop.
-16. [ ] Agree a backup and restore procedure, and rehearse a restore.
-17. [ ] Agree a data-retention and deletion policy with the City Veterinary Office before any real
+16. [ ] Measure the acceptance targets on the real pilot network, not a laptop.
+17. [ ] Agree a backup and restore procedure, and rehearse a restore.
+18. [ ] Agree a data-retention and deletion policy with the City Veterinary Office before any real
         owner data is entered. Photographs need their own answer: replacing one deletes the previous
         bytes outright, which is the only hard delete in the system.
-18. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
+19. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
         Three separate consents exist — household location, photographs, and registration itself.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**

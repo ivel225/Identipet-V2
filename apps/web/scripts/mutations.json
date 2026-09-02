@@ -2,7 +2,7 @@
   {
     "id": "scan-auth",
     "guard": "/api/scan/resolve must fail closed for an unauthenticated caller",
-    "why": "getViewer() defaults to administrator when no cookie is set. Routing an API request through it serves an anonymous caller as an admin \u2014 which shipped once on the scan endpoint and returned 200 with full administrator data. getApiViewer() is now the single place this can go wrong.",
+    "why": "getViewer() defaults to administrator when no cookie is set. Routing an API request through it serves an anonymous caller as an admin — which shipped once on the scan endpoint and returned 200 with full administrator data. getApiViewer() is now the single place this can go wrong.",
     "file": "src/lib/session/viewer.ts",
     "spec": "e2e/api-scan.spec.ts",
     "edits": [
@@ -16,7 +16,7 @@
   {
     "id": "sync-auth",
     "guard": "/api/sync must fail closed for an unauthenticated caller",
-    "why": "getViewer() defaults to administrator when no cookie is set. Routing an API request through it serves an anonymous caller as an admin \u2014 which shipped once on the scan endpoint and returned 200 with full administrator data. getApiViewer() is now the single place this can go wrong.",
+    "why": "getViewer() defaults to administrator when no cookie is set. Routing an API request through it serves an anonymous caller as an admin — which shipped once on the scan endpoint and returned 200 with full administrator data. getApiViewer() is now the single place this can go wrong.",
     "file": "src/lib/session/viewer.ts",
     "spec": "e2e/api-sync.spec.ts",
     "edits": [
@@ -117,7 +117,7 @@
   {
     "id": "catalog-species-filter",
     "guard": "The vaccine picker offers only vaccines applicable to the species",
-    "why": "A feline vaccine offered for a dog is a mis-click that produces a record looking perfectly valid forever after \u2014 no later report can detect it.",
+    "why": "A feline vaccine offered for a dog is a mis-click that produces a record looking perfectly valid forever after — no later report can detect it.",
     "file": "../../packages/domain/src/vaccines.ts",
     "edits": [
       {
@@ -147,7 +147,7 @@
   {
     "id": "sync-owner-ref",
     "guard": "pet_draft and household_location resolve their owner through the operation ledger",
-    "why": "Offline, a household has no server id until sync returns. If the reference stops resolving, field staff can register a household but none of its animals \u2014 silently, because the pet is simply rejected.",
+    "why": "Offline, a household has no server id until sync returns. If the reference stops resolving, field staff can register a household but none of its animals — silently, because the pet is simply rejected.",
     "file": "src/lib/sync/apply.ts",
     "edits": [
       {
@@ -162,7 +162,7 @@
   {
     "id": "sync-location-entitlement",
     "guard": "Registering a household does not license pinning every other one",
-    "why": "Field Personnel earn exact-location access per household by scanning its animals. If the sync path skips that, a device can attach coordinates to any household in the register \u2014 and coordinates are the most sensitive field in the system.",
+    "why": "Field Personnel earn exact-location access per household by scanning its animals. If the sync path skips that, a device can attach coordinates to any household in the register — and coordinates are the most sensitive field in the system.",
     "file": "src/lib/sync/apply.ts",
     "edits": [
       {
@@ -192,7 +192,7 @@
   {
     "id": "photo-exif-strip",
     "guard": "A stored photograph does not carry the household's coordinates",
-    "why": "A phone writes GPS into EXIF unasked. Exact location is revoked at the column level, gated behind a capability or an earned scan, and kept out of the audit trail \u2014 and a photo any active staff member may view would undo all of it at once.",
+    "why": "A phone writes GPS into EXIF unasked. Exact location is revoked at the column level, gated behind a capability or an earned scan, and kept out of the audit trail — and a photo any active staff member may view would undo all of it at once.",
     "file": "../../packages/domain/src/image-sanitise.ts",
     "edits": [
       {
@@ -237,7 +237,7 @@
   {
     "id": "proxy-excludes-api",
     "guard": "The dev-session proxy never mints a session for an API request",
-    "why": "The proxy gives a first-time browser an explicit session so pages and API routes agree about who the caller is. If its matcher stopped excluding /api, an anonymous API client would be handed an administrator session on its first request \u2014 the exact defect getExplicitViewer exists to prevent, reintroduced from the other end.",
+    "why": "The proxy gives a first-time browser an explicit session so pages and API routes agree about who the caller is. If its matcher stopped excluding /api, an anonymous API client would be handed an administrator session on its first request — the exact defect getExplicitViewer exists to prevent, reintroduced from the other end.",
     "file": "src/proxy.ts",
     "edits": [
       {
@@ -303,5 +303,33 @@
     ],
     "spec": "e2e/smoke.spec.ts",
     "grep": "content security policy"
+  },
+  {
+    "id": "scan-rate-limit",
+    "guard": "/api/scan/resolve refuses a caller past its per-staff budget",
+    "why": "`rate_limited` was a modelled outcome in the ScanResult union, the scan contract, the scan panel, the dashboard and the audit log, and nothing in the application could produce it — three files carried branches that looked like coverage and were unreachable. Removing the check restores that state: every request is served, so the flood the limit defends against fills the audit trail unimpeded.",
+    "file": "src/app/api/scan/resolve/route.ts",
+    "spec": "e2e/rate-limit.spec.ts",
+    "edits": [
+      {
+        "find": "  const budget = scanLimiter.check(viewer.id, Date.now());\n  if (!budget.allowed) {",
+        "replace": "  const budget = scanLimiter.check(viewer.id, Date.now());\n  if (false && !budget.allowed) {",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "scan-rate-limit-per-staff",
+    "guard": "the scan budget is per staff member, not global",
+    "why": "A global counter lets one misbehaving handset deny tag resolution to every other officer in the field, turning an abuse problem into an outage. Keying every caller to the same bucket is the mutation, and it must fail the test asserting that a refused caller does not spend anyone else's budget.",
+    "file": "src/app/api/scan/resolve/route.ts",
+    "spec": "e2e/rate-limit.spec.ts",
+    "edits": [
+      {
+        "find": "scanLimiter.check(viewer.id, Date.now())",
+        "replace": "scanLimiter.check(\"everyone\", Date.now())",
+        "occurrences": 1
+      }
+    ]
   }
 ]

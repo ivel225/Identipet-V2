@@ -77,11 +77,18 @@ export default defineConfig({
         viewport. Running it twice would double the noise and the runtime for
         the same number.
       */
+      /*
+        rate-limit.spec spends a real per-staff budget on the shared server.
+        Run on both projects, the second meets a budget the first already
+        exhausted and its "allowed" assertions fail. It asserts a server-side
+        guard and an HTTP status, not layout.
+      */
       testIgnore: [
         "**/users.spec.ts",
         "**/duplicates.spec.ts",
         "**/hydration.spec.ts",
         "**/performance.spec.ts",
+        "**/rate-limit.spec.ts",
       ],
     },
     /*
