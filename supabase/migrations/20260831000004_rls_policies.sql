@@ -55,8 +55,90 @@ alter table public.nfc_tags                  force row level security;
 -- ---------------------------------------------------------------------------
 
 -- Even a user who may read an owner row may NOT read these columns directly.
-revoke select (household_location, location_accuracy_m)
-  on public.owners from authenticated;
+--
+-- This was written as
+--
+--   revoke select (household_location, location_accuracy_m)
+--     on public.owners from authenticated;
+--
+-- and it did NOTHING. In PostgreSQL a table-level SELECT grant subsumes
+-- column-level ones, so revoking a column privilege while the table privilege
+-- stands removes nothing at all. Supabase's default privileges grant ALL on
+-- every new table in `public` to anon, authenticated and service_role, so the
+-- table grant was always there.
+--
+-- The consequence was not theoretical, and it was measured rather than
+-- reasoned about: a field_personnel account with `has_capability(
+-- 'view_exact_location')` = false, for whom `get_household_location()`
+-- correctly returned zero rows, could still run
+--
+--   select household_location from public.owners;
+--
+-- and read every household's exact point — 124.6412, 8.4761 for the probe
+-- household. The capability gate was bypassable by anyone able to issue a
+-- query, and the bypass left NO audit record, because the logging lives inside
+-- the function being sidestepped.
+--
+-- The static lint checked that the revoke statement was present. It was
+-- present. Presence is not effect, and nothing could tell the difference until
+-- the SQL actually ran.
+--
+-- The correct shape: drop the table-level grant, then grant back exactly the
+-- columns that may be read.
+revoke select on public.owners from authenticated;
+
+do $$
+declare
+  v_columns text;
+begin
+  /*
+    Generated rather than typed out. Twenty-two column names in a hand-written
+    list is a transcription error waiting to happen, and the failure mode of
+    that error is a column silently becoming unreadable — or, far worse, the
+    two protected ones silently being included.
+
+    A column added to this table LATER is not granted, so it is unreadable
+    until someone comes back here. That is deliberate: fail-closed is the right
+    default for the table holding household addresses.
+  */
+  select string_agg(quote_ident(column_name), ', ' order by ordinal_position)
+    into v_columns
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name   = 'owners'
+    and column_name not in ('household_location', 'location_accuracy_m');
+
+  execute format('grant select (%s) on public.owners to authenticated', v_columns);
+end $$;
+
+/*
+  The migration proves its own effect.
+
+  The whole defect above was a statement that looked right and did nothing, so
+  this one refuses to leave that possible a second time: it asks the catalogue
+  whether `authenticated` can still select the two protected columns, and
+  aborts the migration if it can. A privilege check is cheap; discovering this
+  in a pilot is not.
+*/
+do $$
+declare
+  v_leaked text;
+begin
+  select string_agg(column_name, ', ')
+    into v_leaked
+  from information_schema.column_privileges
+  where table_schema   = 'public'
+    and table_name     = 'owners'
+    and grantee        = 'authenticated'
+    and privilege_type = 'SELECT'
+    and column_name in ('household_location', 'location_accuracy_m');
+
+  if v_leaked is not null then
+    raise exception
+      'owners.% is still selectable by authenticated — the exact household point is exposed',
+      v_leaked;
+  end if;
+end $$;
 
 -- How recently a scan still justifies seeing an exact location.
 create or replace function public.location_scan_window()

@@ -104,15 +104,60 @@ const RULES = [
   },
   {
     id: "column-revoke",
-    describe: "sensitive location columns are revoked at the column level",
-    // No regex. This pattern needs backslashes, and every attempt to write it
-    // as one produced a check that was quietly wrong about a revoke sitting in
-    // plain sight. String scanning has no escaping layer to get wrong.
+    describe: "the exact household point is not readable by `authenticated`",
+    /*
+      This rule used to look for
+
+        revoke select (household_location, location_accuracy_m)
+          on public.owners from authenticated;
+
+      and it found it, every time, and the statement it found DID NOTHING.
+
+      In PostgreSQL a table-level SELECT grant subsumes column-level ones, so
+      revoking a column privilege while the table privilege stands removes
+      nothing — and Supabase's default privileges grant ALL on every new table
+      in `public` to `authenticated`. A field_personnel account holding no
+      capability, for whom `get_household_location()` correctly returned
+      nothing, could read every household's exact point with a plain
+      `select household_location from public.owners`, leaving no audit record.
+
+      The old rule was not badly written. It was a careful, well-commented
+      check of the wrong thing: it verified that a statement was PRESENT, and
+      presence is not effect. Nothing in a static lint can tell the difference,
+      which is why `node supabase/run-rls-matrix.mjs` now exists and executes
+      the SQL against a real database.
+
+      What this can still usefully do is insist on the shape that works: drop
+      the table-level grant, then grant back the permitted columns. It cannot
+      prove the outcome, and it no longer claims to.
+    */
     run(code, fail) {
       const flat = code.replace(/\s+/g, " ").toLowerCase();
+
+      if (!flat.includes("revoke select on public.owners from authenticated")) {
+        fail(
+          "owners never has its table-level SELECT revoked from `authenticated`. " +
+            "A column-level revoke alone is a no-op while the table grant stands — " +
+            "see run-rls-matrix.mjs, which checks the privilege rather than the text.",
+        );
+      }
+
+      if (!flat.includes("grant select (") || !flat.includes("on public.owners to authenticated")) {
+        fail(
+          "owners has no column-level SELECT grant back to `authenticated`, so either " +
+            "the table is unreadable or the protection was removed entirely.",
+        );
+      }
+
+      /*
+        The two protected columns must not be granted back. Checked separately
+        from the two rules above, because the dangerous mistake is not omitting
+        the grant — it is writing a correct-looking grant that happens to
+        include the columns being protected.
+      */
       for (const column of ["household_location", "location_accuracy_m"]) {
-        const revoked = flat
-          .split("revoke select (")
+        const grantedBack = flat
+          .split("grant select (")
           .slice(1)
           .some((tail) => {
             const close = tail.indexOf(")");
@@ -122,9 +167,13 @@ const RULES = [
               .split(",")
               .map((c) => c.trim());
             const target = tail.slice(close + 1).trimStart();
-            return columns.includes(column) && target.startsWith("on public.owners");
+            return (
+              columns.includes(column) && target.startsWith("on public.owners to authenticated")
+            );
           });
-        if (!revoked) fail(`owners.${column} is never revoked at the column level`);
+        if (grantedBack) {
+          fail(`owners.${column} is granted back to \`authenticated\` — it must never be readable`);
+        }
       }
     },
   },
@@ -174,7 +223,10 @@ if (process.argv.includes("--self-test")) {
     "create table public.owners (id uuid primary key);",
     "alter table public.owners enable row level security;",
     "create policy owners_read on public.owners for select to authenticated using (true);",
-    "revoke select (household_location, location_accuracy_m) on public.owners from authenticated;",
+    // The shape that actually removes the privilege: drop the table-level
+    // grant, then grant back only the columns that may be read.
+    "revoke select on public.owners from authenticated;",
+    "grant select (id, first_name, last_name) on public.owners to authenticated;",
     "create function public.f() returns boolean language sql security definer",
     "set search_path = public, pg_temp as $$ select extensions.ST_X(null) is null $$;",
   ].join("\n");
@@ -192,7 +244,19 @@ if (process.argv.includes("--self-test")) {
         "\ncreate function public.g() returns int language sql security definer as $$ select 1 $$;",
     ],
     ["postgis-qualified", BASE.replace("extensions.ST_X", "ST_X")],
-    ["column-revoke", BASE.replace("revoke select (household_location,", "revoke select (")],
+    /*
+      The violation fixture is the real historical defect: a column-level
+      revoke with the table grant left standing. It reads as protection and is
+      a no-op, and this rule existed for a long time while happily accepting
+      it.
+    */
+    [
+      "column-revoke",
+      BASE.replace(
+        "revoke select on public.owners from authenticated;",
+        "revoke select (household_location, location_accuracy_m) on public.owners from authenticated;",
+      ),
+    ],
     ["tag-hash-only", BASE.replace("  token_hash bytea not null", "  token text not null")],
     ["no-password-column", BASE + "\ncreate table public.bad (\n  password text\n);"],
   ];
