@@ -1019,9 +1019,34 @@ rather than by inspection:
   and the reason rendered at the top of a form they then had to shift-tab back
   through. `role="alert"` announced the text, but announcing is not arriving.
 
+A later pass with a UI/UX reference database closed a third gap and found two
+defects that no compliance check would have reported, because the app passes
+every rule involved:
+
+- **Three status axes read as one.** A pet carries a registration status, a
+  vaccination standing and a collar-tag state, all drawn as identical pills
+  from one palette — so a row could show "Verified" beside "Up to date", two
+  green badges, or "Pending" beside "Due soon", two amber ones. Every one had a
+  text label, so the "never convey meaning by colour alone" rule was satisfied;
+  the labels were simply ambiguous unless you already knew which axis each
+  belonged to. A filled dot now means a decided state of the record and a ring
+  means a standing that lapses, and each badge is preceded by hidden text
+  naming its axis.
+
+- **A skeleton nobody could ever see.** `ListSkeleton` was written, commented,
+  and wired to nothing — no `Suspense`, no `loading.tsx`, no reference in the
+  application. Since every route is `force-dynamic` for the CSP nonce, that
+  meant each navigation held the previous page on screen until the whole
+  payload arrived. Fixed on /owners, /pets and /audit.
+
 **Still unchecked by a person:** screen-reader phrasing, and whether an error
 message actually helps someone finish the task. Neither is machine-checkable
 and neither should be claimed until somebody has sat with a screen reader.
+
+**Also unaudited by axe:** the loading state itself. The skeleton exists only
+mid-stream, so the 22 axe states never encounter it. Its `aria-busy` and
+`aria-live` semantics are asserted in `e2e/streaming.spec.ts` instead, against
+the markup immediately around the fallback rather than anywhere in the page.
 
 ### 10.7 The intermittent test failure — identified, and what it was hiding
 
