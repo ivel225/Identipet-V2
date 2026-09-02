@@ -87,5 +87,5 @@ database is running that file's bodies become Supabase queries and no screen cha
 apps/web/        Next.js 16 — the staff application
 apps/mobile/     Expo — the field app (offline capture, tag scanning)
 packages/domain/ rules both apps must agree on; duplicating any of it is how they drift
-supabase/        migrations and a static lint over them — NEVER EXECUTED
+supabase/        migrations, a static lint, and the database test suites (pnpm check:db)
 ```

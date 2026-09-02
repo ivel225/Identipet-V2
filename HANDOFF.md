@@ -32,7 +32,7 @@ that renders the form — a Server Action is a callable endpoint.
 2. The route and the action refuse the request — so a direct URL gets a clear refusal.
 3. Row Level Security refuses the _data_, regardless of how it was asked for.
 
-Layer 3 is the one that actually protects anything. **Layer 3 is written but has never executed.**
+Layer 3 is the one that actually protects anything. **Layer 3 now executes and is verified — 36 policy probes and 23 schema invariants against a real database — but the application does not yet read through it.** See §10.1, including the hole that running it exposed.
 See §10.
 
 ---
@@ -61,7 +61,7 @@ See §10.
 | Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting   |
 | Mobile app             | 🟡 Scan, then household → animals (with photographs) → location as one visit, queue. **No NFC** — see §8 |
 | Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                         |
-| Database               | ⛔ **Migrations written, never executed.** See §10                                                       |
+| Database               | 🟡 **Migrations applied and policies verified; the app still reads fixtures.** See §10.1                 |
 
 Archive behaviour worth knowing before the pilot, because it is deliberate rather than incidental:
 
@@ -152,7 +152,9 @@ IdentiPet/
 │                                   types, schemas, capabilities, scan + sync contracts,
 │                                   tag tokens, vaccine catalog, similarity, EXIF stripping,
 │                                   rate limits, GPS accuracy thresholds
-├── supabase/migrations/             6 files — NEVER EXECUTED
+├── supabase/migrations/             6 files — applied and verified (§10.1)
+├── supabase/tests/                  RLS matrix + schema invariants (pnpm check:db)
+├── supabase/run-db-tests.mjs        runs every suite in tests/ against the container
 ├── supabase/check-migrations.mjs    static invariant lint + self-test (pnpm check:sql)
 ├── docs/related-literature/
 ├── PLAN.md                          chunk plan + progress log
@@ -166,26 +168,43 @@ database is running, that file's bodies become Supabase queries and no screen ch
 
 ## 4. Prerequisites
 
-| Requirement    | Version used here | Notes                                          |
-| -------------- | ----------------- | ---------------------------------------------- |
-| Node.js        | 20+               |                                                |
-| pnpm           | 11.24.0           | `corepack enable` or `npm i -g pnpm`           |
-| Docker Desktop | 29.7.2 installed  | **Engine cannot start — WSL missing.** See §10 |
-| WSL2           | **NOT INSTALLED** | Required by Docker Desktop                     |
-| Supabase CLI   | not installed     | Blocked behind a working engine                |
-| Android Studio | not installed     | Only needed for mobile NFC (§8)                |
+| Requirement    | Version used here | Notes                                                       |
+| -------------- | ----------------- | ----------------------------------------------------------- |
+| Node.js        | 20+               |                                                             |
+| pnpm           | 11.24.0           | `corepack enable` or `npm i -g pnpm`                        |
+| Docker Desktop | 29.7.2, running   | Engine up on WSL2. Needed for `pnpm check:db`               |
+| WSL2           | Installed         | Required by Docker Desktop; `docker-desktop` distro running |
+| Supabase CLI   | not installed     | Blocked behind a working engine                             |
+| Android Studio | not installed     | Only needed for mobile NFC (§8)                             |
 
-### Unblocking the database
+### Bringing the database up
 
-Both Windows features (`VirtualMachinePlatform`, `Microsoft-Windows-Subsystem-Linux`) are already
-enabled and a hypervisor is present. Only the WSL kernel package is missing. In an **Administrator**
-PowerShell:
+Docker's engine is working, so this is now a normal two-command start rather
+than a blocker. From the repository root:
 
 ```powershell
-wsl --install --no-distribution
+npx supabase start
 ```
 
-Reboot, start Docker Desktop, confirm with `docker info`, then follow §5.
+First run pulls about a dozen images and takes a few minutes; afterwards it is
+seconds. It applies every migration in `supabase/migrations/` as it goes.
+
+```powershell
+pnpm check:db
+```
+
+Runs every suite in `supabase/tests/` against the container — the RLS policy
+matrix and the schema invariants. This is the project's hard gate and it is the
+one check that cannot be faked without a database; see §10.1.
+
+To re-apply the migrations from scratch after editing one:
+
+```powershell
+npx supabase db reset
+```
+
+If the engine is ever down, `pnpm check:db` says so and exits 2 rather than
+reporting success — a skipped gate must not look like a passed one.
 
 ---
 
@@ -735,7 +754,7 @@ build.
 
 `public.sync_entity` declared `location_capture`. `syncEntitySchema` accepted
 `household_location`. Same concept, two spellings, written months apart in two
-languages — and because **the SQL has never executed**, nothing in the project
+languages — and at the time this was written **the SQL had never executed**, so nothing in the project
 was capable of noticing.
 
 The consequence was not cosmetic. The mobile outbox queues offline household
@@ -842,7 +861,7 @@ sweep checks the literal, and neither of them can see a harness pointed at the
 wrong binary.
 
 **This does not cover the database.** Every guard above is application-level. RLS is the layer that
-actually protects the data and it has still never executed — section 10.1.
+actually protects the data. It now executes and is verified separately by `pnpm check:db` — see section 10.1, and note that running it found a real hole.
 
 ---
 
@@ -850,48 +869,116 @@ actually protects the data and it has still never executed — section 10.1.
 
 **Read this section as the caveat on everything above.**
 
-### 10.1 The database has never run — the largest risk in the project
+### 10.1 The database has now run, and running it found a hole
 
-Six migrations exist in `supabase/migrations/`. **Not one line has been executed.** No
-`supabase db reset` has run, because Docker's engine cannot start without WSL.
+**This section previously said the database had never been executed and that
+this was the largest risk in the project. That is no longer true, and what
+happened when it finally ran is the reason the section is worth reading.**
 
-Consequently:
+Docker's engine now starts, so all six migrations in `supabase/migrations/`
+have been applied against a real PostgreSQL. What the database actually
+contains, verified by querying the catalogue rather than by reading the DDL:
 
-- The SQL is **unverified**. Syntax, constraints, triggers and RLS policies are all unproven.
-- **The Chunk 9 policy test matrix has never run.** The project's own plan names it an absolute gate
-  before any feature UI. That gate was not met — feature work proceeded past it deliberately, because
-  the alternative was no progress at all, but the debt is real.
-- Every access rule enforced today is enforced in **TypeScript that mirrors the SQL**. The mirror is
-  written carefully and tested, but a mirror is not the thing. Until the policies execute, treat every
-  security property in this document as _asserted_, not _proven_.
+- 13 tables, RLS **enabled** on every one, and `force row level security` on
+  the four holding PII — owners, pets, nfc_tags, vaccination_records.
+- 27 policies, matching the 27 `create policy` statements in migration 004.
+- PostGIS 3.3.7, and `household_location` as a real
+  `geography(Point,4326)` with its GiST index.
+- All 14 functions, each with the volatility its comment claims — including
+  `get_household_location` as `VOLATILE`, which is what lets it record that
+  coordinates were viewed.
 
-The application's own layers are genuinely tested — 286 E2E tests including raw-HTML assertions that
-coordinates never reach an unauthorised viewer, and a mutation sweep proving those tests fail when
-the guards are broken (section 9b). But those test the second layer. The third is absent.
+#### The hole
 
-**What can be checked without a database, and is.** `pnpm check:sql` runs a static lint over the
-migrations for structural rules the project committed to: RLS enabled on every table created, at
-least one policy per RLS-enabled table, `search_path` pinned on every `SECURITY DEFINER` function,
-PostGIS calls schema-qualified (`search_path` is pinned to `public, pg_temp`, which excludes
-`extensions`, so an unqualified `ST_*` call would resolve in psql and fail inside a definer
-function), the sensitive location columns revoked at column level, no plaintext tag token column,
-and no password column anywhere. All seven hold.
+```sql
+revoke select (household_location, location_accuracy_m)
+  on public.owners from authenticated;
+```
 
-That lint says nothing about whether any policy EXPRESSION is right — only that these structures are
-not silently missing. It runs its own `--self-test` first, feeding each rule a deliberately broken
-schema, because two of its rules were originally written wrong and passed anyway.
+That statement did **nothing**. In PostgreSQL a table-level `SELECT` grant
+subsumes column-level ones, so revoking a column privilege while the table
+privilege stands removes nothing at all — and Supabase's default privileges
+grant ALL on every new table in `public` to `authenticated`, so the table
+grant was always there.
 
-**One defect it found by reading, not running.** `get_household_location` was marked `STABLE` while
-its comment claimed it recorded that the coordinates had been viewed. A `STABLE` function cannot
-write, so the read was untracked while the code said otherwise. It is now `VOLATILE` and records
-both successful and refused reads — the basis for entitlement, never the coordinates themselves.
-Consequence for callers: PostgREST runs `GET /rpc/` in a read-only transaction, so it must be
-invoked as **POST** `/rpc/get_household_location`.
+Measured, not reasoned about. A `field_personnel` account with
+`has_capability('view_exact_location')` = false, for whom
+`get_household_location()` correctly returned zero rows, ran:
 
-The TypeScript mirror deliberately does **not** log this. Its only caller is a page render, where
-prefetches and re-renders would inflate the trail with reads that never reached a person. If that
-logging is wanted before the database lands, it belongs at a request boundary, not in the read
-helper.
+```sql
+select household_location from public.owners;
+```
+
+and received `124.6412, 8.4761` — a household's exact point. **The capability
+gate was bypassable by anyone able to issue a query, and the bypass left no
+audit record**, because the logging lives inside the function being sidestepped.
+
+The fix drops the table-level grant and grants back exactly the permitted
+columns, generated from the catalogue rather than typed as a 22-name list. The
+migration then asks the catalogue whether the two protected columns are still
+selectable and **aborts if they are**: the defect was a statement that looked
+right and did nothing, so the replacement proves its own effect.
+
+#### Why the static lint did not catch it
+
+`pnpm check:sql` had a rule for exactly this, and it passed. It verified that
+the revoke statement was **present**. It was present. Presence is not effect,
+and no static lint can tell the difference — which is the whole argument for
+executing the SQL.
+
+That rule is now rewritten to insist on the shape that works, and it says
+plainly that it cannot prove the outcome. Its violation fixture is the real
+historical defect.
+
+#### What is proven now
+
+```powershell
+pnpm check:db
+```
+
+Two suites, against the running database:
+
+- **`supabase/tests/rls-matrix.sql`** — 36 probes across `anon`, the three
+  staff roles and a deactivated account. It separates the two kinds of refusal,
+  which are not interchangeable: a row a policy hides returns zero rows and
+  raises nothing, while a forbidden write or a revoked column raises 42501. A
+  test that only looked for an error would have passed while reading
+  everything. The field-personnel entitlement is covered in both directions —
+  granted by a scan, expired after the 60-minute window, not extended to a
+  household that was not scanned, and not granted at all by a scan that failed
+  to resolve. Testing only the refusal would have left the grant unproven, and
+  a policy that refused everyone would have passed.
+- **`supabase/tests/schema-invariants.sql`** — 23 probes over the constraints,
+  triggers and partial indexes. One live tag per pet including the `issued`
+  state, with the retired tag still on file; a plaintext tag payload refused as
+  a hash; the audit trail refusing both UPDATE and DELETE; `version` refusing
+  to be written backwards; coordinates refused without a recorded source or
+  consent. These run as `postgres` deliberately — they are constraints, not
+  policies, and must bind a migration or a maintenance script as well as the
+  application.
+
+Both were shown to fail before being trusted. Granting the protected column
+back turns 4 policy probes red; dropping the audit immutability trigger turns 2
+invariant probes red.
+
+`check:db` is deliberately **not** part of `pnpm verify`. Verify has to run on
+a machine with no Docker, and a gate that is skipped when a daemon is down
+reports success for the wrong reason.
+
+#### What is still not proven
+
+- **The application does not use this database.** Every screen still reads
+  `src/lib/data/repository.ts` and its in-memory fixtures. So the policies are
+  real and currently unexercised by the app: the third layer exists and is
+  verified, but the second layer is not yet standing on it. Wiring the
+  repository to Supabase is the remaining piece, and the acceptance criterion
+  "RLS enabled on every exposed table **before its UI consumes it**" is met
+  only in the sense that nothing consumes it yet.
+- **A local database is not the deployed one.** These policies are proven
+  against `supabase start`. A hosted project has its own roles, its own
+  default privileges and its own extensions schema — and the defect above was
+  caused precisely by a default privilege. Re-run `pnpm check:db` against any
+  environment before trusting it there.
 
 ### 10.2 There is no authentication
 
@@ -1131,7 +1218,7 @@ so it stays visible.
 ## 12. Deployment checklist — **DO NOT RUN UNTIL APPROVED**
 
 **Nothing here has been executed. Do not execute any of it without written approval from the pilot
-owner. This application is not ready to deploy, and §10.1 is the reason.**
+owner. This application is not ready to deploy — but the reason has changed: the database layer is now verified, and what remains is that the application does not yet read through it, plus real authentication. See §10.1 and §10.2.**
 
 Ordered. Do not skip.
 
