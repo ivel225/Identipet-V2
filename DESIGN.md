@@ -23,13 +23,26 @@ The test for any change: does it help someone find a record faster, or does it d
 
 ## Type stack
 
-- Display, body and UI: **Geist** (`next/font/google`, variable)
-- Numerals, identifiers, coordinates, timestamps: **Geist Mono**
-- Optical features: `font-feature-settings: "ss01"` on `body` — the single-storey `a` and
-  straighter terminals hold up better at the 12–14px this interface mostly runs at.
+- Display, body, UI **and all quantities**: **Geist** (`next/font/google`, variable)
+- **Geist Mono only for strings read character by character**: tag tokens, error digests, raw
+  coordinates, anything meant to be compared or copied.
+
+  The dividing line is how the figure is read, not whether it is a number. A count of pets is read
+  as a _quantity_ — it belongs in the same family as the label above it. A 32-character tag token
+  is read as a _sequence_ — mono earns its place there. Mono was originally used for the dashboard
+  counts and it was wrong twice over: it put a visibly second typeface beside sans labels, and
+  Geist Mono's slashed zero made a count of none look like an error code.
+
+- No stylistic set is enabled. `ss01` was applied to `body` on the reasoning that its letterforms
+  read better small; compared side by side at the sizes this interface actually uses, they did not.
+  An alternate set changes every glyph in the application and needs a stronger reason than taste.
+- Both faces declare an explicit `fallback` stack. `next/font/google` fetches at BUILD time, so a
+  build without network access silently ships an application with no webfont; without a stack the
+  fallback is the browser default, which on Windows is a serif.
 - Tabular lining figures on every numeric surface (`.tabular-nums`, `table`, `time`, `code`,
   `.font-mono`). Every figure here is a count, a date, a coordinate or an identifier, and all four
-  are read in columns — proportional digits make the column jitter as values change.
+  are read in columns — proportional digits make the column jitter as values change. This is what
+  actually bought the column stability that mono was being used for.
 
 Two families, no more. **Banned:** Inter, Roboto, Arial, system-ui, and any serif — this is a
 dashboard.

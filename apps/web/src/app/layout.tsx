@@ -3,14 +3,31 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ServiceWorkerRegistrar } from "@/components/pwa/service-worker";
 
+/*
+  An explicit fallback stack on both faces.
+
+  `next/font/google` fetches these at BUILD time and self-hosts the result, so
+  a build on a machine without network access, or behind a proxy that blocks
+  fonts.gstatic.com, produces an application whose text falls back. Without a
+  stack named here that fallback is the browser default — which on Windows is a
+  serif, and turns every screen in the app into something that looks broken
+  rather than something that looks plain.
+
+  The listed faces are the closest widely-installed neutrals per platform, and
+  next/font computes a size-adjust for them so the swap does not reflow.
+*/
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
+  display: "swap",
+  fallback: ["Segoe UI Variable Text", "Segoe UI", "system-ui", "Roboto", "sans-serif"],
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  display: "swap",
+  fallback: ["Cascadia Mono", "Consolas", "ui-monospace", "Menlo", "monospace"],
 });
 
 export const metadata: Metadata = {

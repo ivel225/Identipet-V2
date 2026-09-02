@@ -182,9 +182,10 @@ html {
 body {
   background: var(--surface);
   color: var(--text);
-  /* ss01 gives Geist its single-storey 'a' and straighter terminals, which
-     hold up better at the small sizes this interface runs at. */
-  font-feature-settings: "ss01";
+  /* No stylistic set is enabled, deliberately. An alternate set changes
+     letterforms across the whole application, so it needs a reason stronger
+     than taste — and at the sizes this interface actually runs at, the default
+     Geist letterforms were the more legible of the two. */
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }

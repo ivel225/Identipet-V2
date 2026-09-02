@@ -104,7 +104,27 @@ export default defineConfig({
       // a reliable reference, particularly for offline behaviour.
       command: `pnpm build && pnpm start --port ${PORT}`,
       url: baseURL,
-      reuseExistingServer: !process.env.CI,
+      /*
+        NEVER reuse a server here, even locally.
+
+        Reuse looks like a free speed-up and is actually a correctness hole. The
+        command builds and then serves; adopting a server someone already has on
+        this port skips the build, so the suite runs against whatever that
+        server was started from. Edit code, re-run, and every test passes
+        against the PREVIOUS build — a green suite that proves nothing about the
+        change being tested.
+
+        This is not hypothetical. It happened during development: a `pnpm start`
+        was already holding 3200, a fresh `pnpm build` overwrote .next
+        underneath it, and the old process kept answering — serving HTML that
+        referenced chunks no longer on disk, so fonts and stylesheets 500'd
+        while the page still returned 200.
+
+        With reuse off, an occupied port is a loud startup failure instead of a
+        silent lie. Anything wanting a server to poke at by hand should take a
+        different port; this one belongs to the suite.
+      */
+      reuseExistingServer: false,
       timeout: 180_000,
     },
     {

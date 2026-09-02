@@ -34,8 +34,13 @@ const SCAN_RESULT_TONE = {
  * they are one continuous instrument panel. Rules between them do the
  * separating that boxes were doing, at a fraction of the visual weight.
  *
- * The figure is set in mono at a size that lets the whole row be read in one
- * pass, and `tabular-nums` keeps the column from jittering as counts change.
+ * The figure is set in the same family as the rest of the interface, at a size
+ * that lets the whole row be read in one pass. It is NOT set in mono: mono is
+ * reserved here for things read character by character — a tag token, a digest,
+ * a coordinate — and a count is read as a quantity. `tabular-nums` gives the
+ * column the stability that was the real reason to reach for mono, without the
+ * second typeface or the slashed zero that makes a count of none look like a
+ * code.
  */
 function Stat({ label, value, emphasis }: { label: string; value: number; emphasis?: boolean }) {
   return (
@@ -44,7 +49,7 @@ function Stat({ label, value, emphasis }: { label: string; value: number; emphas
         {label}
       </p>
       <p
-        className={`mt-1.5 font-mono text-[1.75rem] leading-none tracking-tight tabular-nums ${
+        className={`mt-1.5 text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums ${
           emphasis && value > 0
             ? "text-warning"
             : value === 0
