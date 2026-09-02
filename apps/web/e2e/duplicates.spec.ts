@@ -145,7 +145,7 @@ test.describe("what does not get flagged", () => {
     await page.getByRole("button", { name: "Archive this owner" }).click();
     await page.getByLabel("Reason").fill("Duplicate of an existing household record.");
     await page.getByRole("button", { name: "Archive", exact: true }).click();
-    await expect(page.getByText("This record is archived")).toBeVisible();
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
 
     await page.goto(`/owners/${second}`);
     await expect(warning(page)).toHaveCount(0);

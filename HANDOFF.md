@@ -484,6 +484,31 @@ exact coordinates `location.spec.ts` asserts against; and a refusal tested
 against that same seeded owner passed only until another spec's scan earned that
 Field person entitlement to it. Build your own household with a unique name.
 
+### A production build and a dev server must not share an origin
+
+This cost real time twice, and the symptom is misleading enough to be worth writing down.
+
+A service worker outlives the server that registered it — it is scoped to the origin, not the
+build. Serve a production build once on `localhost:3000`, to check something or take a screenshot,
+and it installs a worker that caches `/_next/static/` **cache-first**. Point that port back at
+`next dev` and the worker is still there, still answering, still handing over the production chunks
+it cached.
+
+What you see is a hydration error whose diff shows the **client** holding older markup than the
+server — and it survives a server restart and `rm -rf .next`, because neither touches the Cache API.
+It looks exactly like a stale build and it is a stale worker.
+
+Cache-first is correct in production, where every `/_next/static/` name carries a content hash, so a
+changed asset is a different URL. Turbopack's development chunk names are stable, so the same
+strategy pins the first version the browser ever saw.
+
+`ServiceWorkerRegistrar` now **unregisters** any worker and deletes any `identipet-` cache outside
+production, rather than merely declining to install one. Declining is not enough when the worker
+came from somewhere else. Verified end to end: a production visit leaves `identipet-shell-v1`, and
+the next development visit leaves nothing.
+
+The suite no longer contributes to this either, since it builds and serves on 3200.
+
 ### Keyboard operation
 
 axe cannot see any of this. It checks the markup an element has, not whether a person can reach it,

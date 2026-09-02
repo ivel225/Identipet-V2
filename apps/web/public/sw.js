@@ -118,8 +118,21 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (isCacheableAsset(url)) {
-    // Static assets are content-hashed or versioned, so cache-first is safe and
-    // is what makes a cold offline load fast.
+    /*
+      Cache-first, which is safe here and ONLY here.
+
+      It rests on every name under `/_next/static/` carrying a content hash, so
+      a changed asset is a different URL and the cached copy is simply never
+      requested again. That holds for a production build, which is the only
+      build this worker is ever registered by.
+
+      It does NOT hold for a development build — Turbopack's chunk names are
+      stable, so cache-first would pin the first version the browser ever saw.
+      That is why `ServiceWorkerRegistrar` unregisters this worker and deletes
+      its caches outside production, rather than just declining to install it:
+      a worker left behind by a production build served on the same origin
+      keeps answering after that origin goes back to `next dev`.
+    */
     event.respondWith(
       (async () => {
         const cached = await caches.match(request);

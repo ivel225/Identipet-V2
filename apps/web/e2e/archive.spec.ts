@@ -79,6 +79,19 @@ async function createPet(
   return (await res.json()).outcomes[0].entityId;
 }
 
+/*
+  A Server Action round trip, not a render.
+
+  Archiving runs the action, mutates the store, writes an audit entry and
+  revalidates two paths before this text can appear. Alone that is well under a
+  second; under the full suite — 456 tests in parallel against a production
+  build, with a dev server alongside for the hydration project — it
+  occasionally passes 5s and the default assertion timeout expires.
+
+  Nothing is wrong with the behaviour, only with how long the test is prepared
+  to wait, so the wait is what changes. A blanket increase would hide genuine
+  slowness elsewhere; this is scoped to the assertions that follow a write.
+*/
 async function archive(page: Page, kind: "owner" | "pet", reason: string) {
   await page.getByRole("button", { name: `Archive this ${kind}` }).click();
   await page.getByLabel("Reason").fill(reason);
@@ -123,11 +136,11 @@ test.describe("referential integrity", () => {
 
     await page.goto(`/pets/${petId}`);
     await archive(page, "pet", "Animal deceased, reported by the household.");
-    await expect(page.getByText("This record is archived")).toBeVisible();
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
 
     await page.goto(`/owners/${ownerId}`);
     await archive(page, "owner", "Household moved out of the pilot area.");
-    await expect(page.getByText("This record is archived")).toBeVisible();
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
   });
 
   test("an animal cannot be restored into an archived household", async ({
@@ -166,7 +179,7 @@ test.describe("archived records are retained, not deleted", () => {
     await page.goto(`/owners/${ownerId}`);
     await archive(page, "owner", reason);
 
-    await expect(page.getByText("This record is archived")).toBeVisible();
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(reason)).toBeVisible();
 
     // A 404 here would make the record unrestorable — reachable by direct URL
@@ -185,7 +198,7 @@ test.describe("archived records are retained, not deleted", () => {
 
     await page.goto(`/owners/${ownerId}`);
     await archive(page, "owner", "Registered in error during a training session.");
-    await expect(page.getByText("This record is archived")).toBeVisible();
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
 
     await page.goto(`/owners?q=${label}`);
     await expect(page.getByText("No matches")).toBeVisible();
@@ -240,7 +253,7 @@ test.describe("archiving is audited", () => {
     await viewAs(page, "administrator");
     await page.goto(`/owners/${ownerId}`);
     await archive(page, "owner", reason);
-    await expect(page.getByText("This record is archived")).toBeVisible();
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
 
     await page.goto("/audit");
     const entry = page
