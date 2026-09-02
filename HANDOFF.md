@@ -362,7 +362,9 @@ Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, 
 - [ ] Chrome for Android reports NFC as supported (the unsupported banner does not appear)
 - [ ] Pressing "Start NFC scan" prompts for permission
 - [ ] Denying permission shows the permission-denied state, not a crash
-- [ ] Writing an issued payload to a blank NTAG215 succeeds
+- [ ] Pressing "Write to tag" on a freshly issued payload writes a blank NTAG215
+- [ ] Writing refuses a tag that already carries data, rather than replacing it
+- [ ] The written tag scans back and verifies, moving `issued` to `active`
 - [ ] Scanning that tag back verifies it and moves it `issued` → `active`
 - [ ] Scanning a registered tag opens the correct pet
 - [ ] Scanning an unregistered tag reports "unknown", offering a draft
@@ -373,6 +375,23 @@ Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, 
 - [ ] Field Personnel see no owner contact details in the scan result
 - [ ] Time from tap to visible pet status is under 2 seconds on the pilot network
 - [ ] Desktop and iOS show the unsupported message with the code-entry fallback
+
+### Locking a tag is NOT possible from the browser
+
+Web NFC exposes `scan()` and `write()`. There is no call to make a tag
+read-only and no raw access to an NTAG215's lock bytes, so the web app writes
+tags and cannot lock them — it says so on the screen rather than offering a
+control the platform cannot honour.
+
+Locking needs the field app, which reaches the tag through a native library
+(`ndefHandler.makeReadOnly`). That path is NOT built: the field app has no
+tag-provisioning screen and no way to obtain a freshly issued token, which
+would need an issue endpoint the web app currently reaches as a Server Action.
+
+The decision to make before that is built, because it is irreversible per tag:
+a locked tag cannot be rewritten, so a tag on a deregistered animal is scrap
+rather than stock. Locking is the right default for a municipal register --
+nobody can overwrite a collar in the field -- but it is the pilot owner's call.
 
 ### The mobile app's own NFC checks
 

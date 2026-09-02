@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { deactivateTag, issueTag, replaceTag, verifyTag } from "@/app/actions/tags";
 import type { TagActionResult } from "@/app/actions/tags";
 import { Card, TagBadge } from "@/components/ui/primitives";
+import { TagWriter } from "@/components/tags/tag-writer";
 import type { NfcTag } from "@identipet/domain";
 
 /**
@@ -80,6 +81,15 @@ export function TagSection({
           >
             {result.payload}
           </code>
+          {/*
+            The write itself, where the payload is — not on a later screen.
+
+            The value is shown exactly once and cannot be recovered, so any
+            step that involves carrying it somewhere else is a step where a
+            tag gets lost.
+          */}
+          <TagWriter payload={result.payload} />
+
           <p className="text-text-subtle mt-2 text-xs">
             Print the same value as a QR code on the tag so it can still be identified when NFC is
             unavailable.

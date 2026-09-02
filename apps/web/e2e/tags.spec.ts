@@ -265,3 +265,114 @@ test.describe("replacement", () => {
     await expect(page.getByText(/at least 10 characters/)).toBeVisible();
   });
 });
+
+/**
+ * Writing the payload onto a blank tag.
+ *
+ * The office buys empty NTAG215s, so provisioning one is part of the product
+ * rather than something staff do in another app. Playwright has no NDEFReader,
+ * so the supported path is exercised against an injected stub — which is the
+ * only way to assert WHAT gets written, and that is the part worth asserting:
+ * a tag written with the wrong record type, or with anything beyond the opaque
+ * token, is a tag this system cannot resolve or must not have produced.
+ */
+test.describe("writing a tag", () => {
+  /** A stand-in for Web NFC that records what it was asked to write. */
+  async function stubNfc(page: Page) {
+    await page.addInitScript(() => {
+      const calls: unknown[] = [];
+      (window as unknown as { __nfcWrites: unknown[] }).__nfcWrites = calls;
+
+      class FakeNDEFReader {
+        async scan() {}
+        async write(message: unknown, options?: unknown) {
+          calls.push({ message, options });
+        }
+        addEventListener() {}
+        removeEventListener() {}
+      }
+
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+  }
+
+  test("a device without NFC is told so, and offered no button", async ({ page }, testInfo) => {
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(page.request, label(testInfo));
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Issue a tag" }).click();
+    await readIssuedPayload(page);
+
+    // Playwright ships no NDEFReader, so this is the real unsupported path.
+    await expect(page.getByText("This device cannot write tags")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Write to tag" })).toHaveCount(0);
+  });
+
+  test("writes the issued payload as a text record, and refuses to overwrite", async ({
+    page,
+  }, testInfo) => {
+    await stubNfc(page);
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(page.request, label(testInfo));
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Issue a tag" }).click();
+    const payload = await readIssuedPayload(page);
+
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText("Written.")).toBeVisible();
+
+    const writes = await page.evaluate(
+      () => (window as unknown as { __nfcWrites: unknown[] }).__nfcWrites,
+    );
+    expect(writes).toHaveLength(1);
+
+    const [{ message, options }] = writes as [
+      {
+        message: { records: { recordType: string; data: string }[] };
+        options: { overwrite: boolean };
+      },
+    ];
+
+    /*
+      A `text` record, because that is what the scan side reads first. Writing
+      any other record type produces a tag that reads as unregistered — which
+      looks exactly like faulty hardware.
+    */
+    expect(message.records).toHaveLength(1);
+    expect(message.records[0].recordType).toBe("text");
+    expect(message.records[0].data).toBe(payload);
+
+    /*
+      The token and NOTHING else. A tag answers any phone that comes near it,
+      with no authentication, so anything identifying written here is readable
+      by whoever picks up a lost collar.
+    */
+    expect(message.records[0].data).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
+
+    // Blank tags only: a tag that already carries data belongs to something.
+    expect(options.overwrite).toBe(false);
+  });
+
+  /*
+    Locking is not offered here, and its absence is the assertion.
+
+    Web NFC exposes `scan()` and `write()` and nothing else — no call to make a
+    tag read-only, and no raw access to the lock bytes. A button implying
+    otherwise would be a promise the platform cannot keep, so the interface says
+    where locking actually lives instead.
+  */
+  test("says plainly that a browser cannot lock a tag", async ({ page }, testInfo) => {
+    await stubNfc(page);
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(page.request, label(testInfo));
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Issue a tag" }).click();
+    await readIssuedPayload(page);
+
+    await expect(page.getByText("Writing does not lock the tag")).toBeVisible();
+    await expect(page.getByRole("button", { name: /lock/i })).toHaveCount(0);
+  });
+});

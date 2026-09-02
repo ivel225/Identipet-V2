@@ -124,7 +124,16 @@ test.describe("choosing a theme", () => {
       document-order test, which has no timing in it at all.
     */
     await expect.poll(() => stamped(page)).toBe("dark");
-    expect(await background(page)).toBe(dark);
+
+    /*
+      Polled as well, for the same reason.
+
+      Reading the background once, straight after the attribute settles, still
+      caught the hydration window on the slower Android profile — the attribute
+      was back but the style recalculation had not landed. Both halves of this
+      assertion are about where the page ENDS UP, so both wait for it.
+    */
+    await expect.poll(() => background(page)).toBe(dark);
   });
 
   /*

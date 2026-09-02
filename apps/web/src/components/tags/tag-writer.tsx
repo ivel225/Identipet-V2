@@ -1,0 +1,164 @@
+"use client";
+
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+
+/**
+ * Write a freshly issued payload onto a blank NTAG215.
+ *
+ * The tags the office buys arrive empty. Until this existed the interface
+ * showed the payload and said "write this to the tag now", leaving staff to
+ * copy a 45-character string into a third-party NFC app — which is a
+ * transcription step, on a value that is shown exactly once, for a record
+ * nobody can recover if it goes wrong.
+ *
+ * ## What actually goes on the tag
+ *
+ * `identipet:v1:<128 random bits>` and nothing else. No name, no owner, no
+ * contact number, no address, no database id. An NFC tag answers ANY phone
+ * that comes near it with no authentication whatsoever, so a collar found in
+ * the street — or simply passed in a market — hands its contents to whoever is
+ * holding the reader. The token means nothing without an authenticated session
+ * against this register, and a database id would mean something and be
+ * enumerable besides.
+ *
+ * ## Why there is no "lock" button here
+ *
+ * Web NFC exposes `scan()` and `write()`. That is the whole API — there is no
+ * call to make a tag read-only and no raw access to the lock bytes that would
+ * let one be written by hand. Locking an NTAG215 is possible only from the
+ * field app, which talks to the tag through a native library. The copy below
+ * says so rather than leaving somebody hunting for a control that cannot
+ * exist in a browser.
+ */
+
+type Phase =
+  { kind: "idle" } | { kind: "writing" } | { kind: "written" } | { kind: "error"; message: string };
+
+type Support = "checking" | "supported" | "unsupported";
+
+/*
+  Availability is a browser fact that differs between server and device and
+  never changes once the page is running — the same reasoning, and the same
+  tool, as the scan panel's check.
+*/
+const NEVER_CHANGES = () => () => {};
+
+function useNfcSupport(): Support {
+  return useSyncExternalStore<Support>(
+    NEVER_CHANGES,
+    () => ("NDEFReader" in window ? "supported" : "unsupported"),
+    () => "checking",
+  );
+}
+
+export function TagWriter({ payload }: { payload: string }) {
+  const support = useNfcSupport();
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const abortRef = useRef<AbortController | null>(null);
+
+  const write = useCallback(async () => {
+    setPhase({ kind: "writing" });
+
+    try {
+      const writer = new NDEFReader();
+      const controller = new AbortController();
+      abortRef.current?.abort();
+      abortRef.current = controller;
+
+      /*
+        A `text` record, matching what the scan side reads.
+
+        The reader takes the first text record and falls back to a URI; writing
+        anything else would produce a tag this system could not resolve, which
+        is the one failure that looks exactly like a faulty tag.
+
+        `overwrite: false` refuses a tag that already carries data. Blank tags
+        are what the office buys, so anything already written is either a tag
+        belonging to another animal or one from a different system entirely —
+        and silently replacing it would orphan whatever record pointed at it.
+      */
+      await writer.write(
+        { records: [{ recordType: "text", data: payload }] },
+        { overwrite: false, signal: controller.signal },
+      );
+
+      setPhase({ kind: "written" });
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : "";
+
+      setPhase({
+        kind: "error",
+        message:
+          name === "NotAllowedError"
+            ? "Permission to use NFC was refused. Allow it and try again."
+            : name === "NotSupportedError"
+              ? "This tag already carries data, so it was left alone. Use a blank tag."
+              : "The tag could not be written. Hold the phone flat against it and try again.",
+      });
+    }
+  }, [payload]);
+
+  const cancel = useCallback(() => {
+    abortRef.current?.abort();
+    setPhase({ kind: "idle" });
+  }, []);
+
+  if (support === "unsupported") {
+    return (
+      <p className="text-text-subtle mt-2 text-xs">
+        This device cannot write tags — that needs Chrome on an NFC-capable Android phone. Copy the
+        payload above into the field app, or write it from a phone that can.
+      </p>
+    );
+  }
+
+  return (
+    <div className="mt-3">
+      {phase.kind === "writing" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-text text-sm font-medium">
+            Hold the blank tag against the back of the phone.
+          </p>
+          <button
+            type="button"
+            onClick={cancel}
+            className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void write()}
+          disabled={support === "checking"}
+          className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
+        >
+          {phase.kind === "written" ? "Write another tag" : "Write to tag"}
+        </button>
+      )}
+
+      {phase.kind === "written" ? (
+        <p role="status" className="text-success mt-2 text-sm font-medium">
+          Written. Now scan it back below to verify it — until that succeeds the tag stays issued,
+          not active.
+        </p>
+      ) : null}
+
+      {phase.kind === "error" ? (
+        <p role="alert" className="text-danger mt-2 text-sm">
+          {phase.message}
+        </p>
+      ) : null}
+
+      {/*
+        Said here rather than left to be discovered. Locking an NTAG215 is
+        permanent and is not something a browser can do at all.
+      */}
+      <p className="text-text-subtle mt-2 text-xs">
+        Writing does not lock the tag. Making a tag permanently read-only is not possible from a
+        browser — it needs the field app.
+      </p>
+    </div>
+  );
+}
