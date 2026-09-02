@@ -225,6 +225,19 @@ Public lost/found marketplace · pet-owner portal · payments · appointments ·
 - `typecheck` runs `next typegen && tsc --noEmit` — Next 16 emits `LayoutProps`/`PageProps` into `.next/types`, so bare `tsc` fails on a clean tree.
 - **Vitest cannot test `async` Server Components** (per this version's own docs). Those must be covered by Playwright. This matters from Chunk 10 onward, where most RLS-protected reads live in async Server Components.
 - **Service worker deliberately deferred to Chunk 18.** The manifest makes the app installable; a half-built SW risked violating the "never cache protected responses or map tiles" rule before that policy is written.
+- **The schema and the application disagreed and nothing could tell.** `public.sync_entity` said
+  `location_capture`; `syncEntitySchema` said `household_location`. Every offline location the
+  mobile outbox had queued would have been refused by the enum on the day the database was
+  attached. `tests/unit/enum-parity.test.ts` now compares every SQL enum against its TypeScript
+  union in both directions, with guarded allowlists for the two legitimate asymmetries.
+
+- **Reserved union members are now annotated as such.** `LocationSource.address_lookup` (geocoding
+  needs an external service the brief forbids) and `SyncStatus.processing` (the endpoint applies
+  within the request; the value backs a partial index and becomes reachable behind a worker) are
+  both unproducible on purpose. That is different from `rate_limited`, which was promised and
+  unproducible — a defect. Neither may be deleted to silence a "never assigned" warning: the
+  database can return them, and a narrower union turns a legitimate row into a type error.
+
 - **The mutation checker had the defect it exists to find.** A stale `-g` entry selected zero
   tests and the clean exit was read as SURVIVED, and `shell: true` re-split every multi-word grep
   into a `-g` plus a list of file filters — 14 of 15 entries. Verdicts were mostly right by luck.

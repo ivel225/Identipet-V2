@@ -48,7 +48,17 @@ create type public.sync_status as enum (
 create type public.sync_entity as enum (
   'owner_draft',
   'pet_draft',
-  'location_capture',
+  -- Spelled to match `syncEntitySchema` in packages/domain/src/sync-contract.ts.
+  -- It was 'location_capture' here and 'household_location' there, which nothing
+  -- caught because the database has never run: every offline location the mobile
+  -- outbox queued would have been refused by this enum at the moment of
+  -- migration, taking the whole offline capture flow with it. The name is
+  -- referenced once — here — while the other spelling appears thirteen times
+  -- across the outbox, the sync apply path and the contract, so this side moved.
+  'household_location',
+  -- Reserved. The database can queue an offline scan; the first release's
+  -- contract deliberately does not, per the comment on syncEntitySchema. A
+  -- parity test allows this one value to exist on the SQL side alone.
   'scan_event'
 );
 

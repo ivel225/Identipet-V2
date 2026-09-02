@@ -21,12 +21,40 @@ export type Capability =
 export type PetSpecies = "dog" | "cat" | "other";
 export type PetSex = "male" | "female" | "unknown";
 export type RegistrationStatus = "draft" | "pending" | "verified" | "rejected";
+/**
+ * How a household's coordinates were obtained.
+ *
+ * `address_lookup` is RESERVED, not missing. Nothing in the application
+ * produces it and nothing is expected to: geocoding an address means calling
+ * an external service, and the brief permits no cloud resources. The value
+ * exists because `public.location_source` declares it, and a TypeScript union
+ * narrower than its database enum is a runtime error waiting for the first row
+ * that uses the extra value.
+ *
+ * Distinguish this from a value that is PROMISED but unproducible, which is a
+ * defect — `rate_limited` sat in ScanResult that way, giving several files
+ * branches that looked like coverage and could never run. A reservation is
+ * fine as long as it says so, which is what this comment is for.
+ */
 export type LocationSource = "device_gps" | "manual_pin" | "address_lookup";
 export type TagStatus = "issued" | "active" | "replaced" | "revoked";
 
 export type ScanResult =
   "known" | "unknown" | "inactive" | "unauthorized" | "malformed" | "rate_limited";
 
+/**
+ * Where a queued operation has got to.
+ *
+ * `processing` is RESERVED. The current sync endpoint applies an operation
+ * within the request that carries it, so nothing is ever observed mid-flight.
+ * The value is in `public.sync_status` and is load-bearing there — the partial
+ * index over the outbox covers `status in ('pending', 'processing')` — so it
+ * must stay, and it becomes reachable the moment application moves to a worker.
+ *
+ * Do not remove it to satisfy a "this value is never assigned" warning. The
+ * database can hand it back, and a union that cannot represent it turns a
+ * legitimate row into a type error at the boundary.
+ */
 export type SyncStatus = "pending" | "processing" | "applied" | "conflict" | "failed";
 
 export interface Profile {

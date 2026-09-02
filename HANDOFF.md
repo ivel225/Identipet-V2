@@ -680,6 +680,47 @@ The E2E test was kept, broadened to the privileged routes, and its docstring now
 states plainly what it cannot prove. It covers the wire; the script covers the
 build.
 
+### The schema and the application disagreed, and nothing could tell
+
+`public.sync_entity` declared `location_capture`. `syncEntitySchema` accepted
+`household_location`. Same concept, two spellings, written months apart in two
+languages — and because **the SQL has never executed**, nothing in the project
+was capable of noticing.
+
+The consequence was not cosmetic. The mobile outbox queues offline household
+locations under the TypeScript name. On the day the database is attached, every
+one of those queued operations is refused by the enum, and the offline location
+capture flow — one of the features the pilot exists to test — fails at exactly
+the moment it first matters. It would have looked like a sync bug introduced by
+the migration rather than a naming mismatch present since the schema was
+written.
+
+`location_capture` was referenced once, in the enum declaration, by no policy
+and no function. `household_location` appears thirteen times across the
+outbox, the sync apply path, the repository, the reports route and the
+contract. The SQL was the outlier and moved.
+
+`tests/unit/enum-parity.test.ts` now parses every `create type ... as enum` in
+the migrations and every union in `packages/domain/src`, and compares them in
+BOTH directions — a value only in SQL is a row the application cannot
+represent, a value only in TypeScript is a write the database will refuse.
+Verified by reverting the SQL to `location_capture`, which fails it.
+
+Two escape hatches, both guarded:
+
+- `SQL_ONLY` allows a value the database knows and the application
+  deliberately does not. `sync_entity.scan_event` is the only entry: offline
+  scans are recorded as telemetry on reconnect rather than replayed as
+  operations. A further test asserts every entry names a value that still
+  exists and carries a real reason, so a parity failure cannot be resolved by
+  quietly adding the offending value to the allowlist.
+- `NO_TS_COUNTERPART` lists SQL enums with no named union. `scan_source` is
+  modelled inline on `ScanEvent`, and is checked against that inline union
+  rather than skipped.
+
+The suite also asserts it parsed something. A migration format change that made
+both parsers return nothing would otherwise turn every case green.
+
 ### The mutation checker had the defect it exists to find
 
 Mutation testing is this project's answer to "is that assertion real". It ran
