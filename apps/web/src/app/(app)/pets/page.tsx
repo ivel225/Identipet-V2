@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import {
   ButtonLink,
   Card,
@@ -6,7 +7,7 @@ import {
   RegistrationBadge,
   VaccinationBadge,
 } from "@/components/ui/primitives";
-import { EmptyState, NoResultsState } from "@/components/ui/states";
+import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
 import { getOwner, listPets, listVaccinationsForPet } from "@/lib/data/repository";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
@@ -25,11 +26,20 @@ function asSpecies(value: unknown): PetSpecies | undefined {
   return value === "dog" || value === "cat" || value === "other" ? value : undefined;
 }
 
-export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
-  const params = await searchParams;
-  const query = typeof params.q === "string" ? params.q : undefined;
-  const species = asSpecies(params.species);
-
+/**
+ * The part of this page that waits on data.
+ *
+ * Split out so the header and the search form paint immediately while the
+ * records stream in behind a skeleton.
+ *
+ * Every route here is `force-dynamic` — the CSP nonce requires it — so each
+ * navigation is a server round trip. Without a Suspense boundary, Next holds
+ * the PREVIOUS page on screen until the whole payload arrives, so a tap
+ * appears to do nothing at all. On a laptop that is imperceptible; on the
+ * network this pilot actually runs on it is the exact failure the brief's
+ * two-second budget exists to prevent.
+ */
+async function PetResults({ query, species }: { query?: string; species?: PetSpecies }) {
   const pets = await listPets({ search: query, species });
 
   const rows = await Promise.all(
@@ -39,6 +49,67 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
       standing: vaccinationStanding(await listVaccinationsForPet(pet.id)),
     })),
   );
+
+  if (rows.length === 0) {
+    return query || species ? (
+      <NoResultsState query={query} />
+    ) : (
+      <EmptyState
+        title="No pets registered yet"
+        description="Registered animals will appear here once staff or field personnel add them."
+      />
+    );
+  }
+
+  return (
+    <>
+      <p aria-live="polite" className="text-text-subtle mb-2 text-xs">
+        {rows.length} {rows.length === 1 ? "pet" : "pets"}
+      </p>
+
+      {/* One list, rules between records — see the note in owners/page.tsx. */}
+      <Card className="!p-0" elevation="resting">
+        <ul className="divide-border-base divide-y">
+          {rows.map(({ pet, owner, standing }) => (
+            <li key={pet.id}>
+              <Link
+                href={`/pets/${pet.id}`}
+                className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <span className="group-hover:text-primary font-medium transition-colors">
+                      {pet.name}
+                    </span>
+                    <RegistrationBadge status={pet.registrationStatus} />
+                    <VaccinationBadge standing={standing} />
+                  </div>
+                  <p className="text-text-muted mt-1 truncate text-sm">
+                    {[pet.breed, pet.color, formatAge(pet.birthDate)].filter(Boolean).join(" · ")}
+                  </p>
+                  {owner ? (
+                    <p className="text-text-subtle mt-0.5 truncate text-xs">
+                      Owner: {owner.fullName}
+                    </p>
+                  ) : null}
+                </div>
+                <ChevronRightMark
+                  size={16}
+                  className="text-text-subtle group-hover:text-primary shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </>
+  );
+}
+
+export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
+  const params = await searchParams;
+  const query = typeof params.q === "string" ? params.q : undefined;
+  const species = asSpecies(params.species);
 
   return (
     <>
@@ -85,60 +156,15 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         </button>
       </form>
 
-      {rows.length === 0 ? (
-        query || species ? (
-          <NoResultsState query={query} />
-        ) : (
-          <EmptyState
-            title="No pets registered yet"
-            description="Registered animals will appear here once staff or field personnel add them."
-          />
-        )
-      ) : (
-        <>
-          <p aria-live="polite" className="text-text-subtle mb-2 text-xs">
-            {rows.length} {rows.length === 1 ? "pet" : "pets"}
-          </p>
-
-          {/* One list, rules between records — see the note in owners/page.tsx. */}
-          <Card className="!p-0" elevation="resting">
-            <ul className="divide-border-base divide-y">
-              {rows.map(({ pet, owner, standing }) => (
-                <li key={pet.id}>
-                  <Link
-                    href={`/pets/${pet.id}`}
-                    className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        <span className="group-hover:text-primary font-medium transition-colors">
-                          {pet.name}
-                        </span>
-                        <RegistrationBadge status={pet.registrationStatus} />
-                        <VaccinationBadge standing={standing} />
-                      </div>
-                      <p className="text-text-muted mt-1 truncate text-sm">
-                        {[pet.breed, pet.color, formatAge(pet.birthDate)]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                      {owner ? (
-                        <p className="text-text-subtle mt-0.5 truncate text-xs">
-                          Owner: {owner.fullName}
-                        </p>
-                      ) : null}
-                    </div>
-                    <ChevronRightMark
-                      size={16}
-                      className="text-text-subtle group-hover:text-primary shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
-                    />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </>
-      )}
+      {/*
+        Keyed on the query, so changing the search re-suspends and shows the
+        skeleton again. Without the key React keeps the previous results on
+        screen for the whole of the next fetch, which reads as a search that
+        silently ignored you.
+      */}
+      <Suspense key={`${query ?? ""}|${species ?? ""}`} fallback={<ListSkeleton />}>
+        <PetResults query={query} species={species} />
+      </Suspense>
     </>
   );
 }

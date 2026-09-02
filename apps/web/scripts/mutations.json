@@ -420,5 +420,20 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "owners-streams-a-skeleton",
+    "guard": "The owners list streams a skeleton instead of blocking on its query",
+    "why": "Every route is force-dynamic because the CSP nonce requires it, so each navigation is a server round trip. Without a Suspense boundary Next holds the previous page on screen until the whole payload lands, so a tap appears to do nothing — the failure the two-second budget exists to prevent. Owner search is also the slowest read here, since duplicate detection runs a trigram comparison against every household. Awaiting the data in the page body instead restores the blocking render.",
+    "file": "src/app/(app)/owners/page.tsx",
+    "spec": "e2e/streaming.spec.ts",
+    "grep": "sends the skeleton ahead of its records",
+    "edits": [
+      {
+        "find": "      <Suspense key={query ?? \"\"} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} />\n      </Suspense>",
+        "replace": "      <OwnerResults query={query} />",
+        "occurrences": 1
+      }
+    ]
   }
 ]

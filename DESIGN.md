@@ -69,9 +69,21 @@ Three rules the tokens encode:
 1. **Semantic, never literal.** Components reference `surface` / `border` / `danger`. The dark
    theme is ~20 redefinitions, not an audit of every component.
 2. **Nothing is pure.** No `#fff`, no `#000`. Every neutral carries the slate hue.
-3. **Colour is never the only signal.** Every status badge carries a text label as well as a tone.
+3. **A slow page shows its shape, not the previous page.** Every route is `force-dynamic` — the
+   CSP nonce requires it — so each navigation is a server round trip. With no Suspense boundary,
+   Next holds the page you came from on screen until the whole payload lands, and a tap looks like
+   it did nothing. The list routes render header and search form immediately and stream their
+   records behind `ListSkeleton`, keyed on the query so a new search re-suspends rather than
+   leaving stale results up.
 
-4. **A badge's MARK names which axis it belongs to.** A pet carries three independent statuses —
+   The skeleton mirrors the row it replaces — uneven name bars, a detail line, a chevron. One that
+   does not match produces a jump at the moment content lands, which reads as the layout breaking
+   rather than as loading finishing. It carries `aria-busy` and a "Loading…" text alternative, so
+   the wait is audible as well as visible.
+
+4. **Colour is never the only signal.** Every status badge carries a text label as well as a tone.
+
+5. **A badge's MARK names which axis it belongs to.** A pet carries three independent statuses —
    registration, vaccination standing, and collar-tag state — drawn as identical pills from one
    palette. So a row can read "Verified" beside "Up to date", two green badges, or "Pending" beside
    "Due soon", two amber ones. The shared palette actively misleads: it implies the two are the same
