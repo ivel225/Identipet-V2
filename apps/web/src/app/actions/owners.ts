@@ -2,18 +2,16 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { BARANGAYS } from "@/lib/data/fixtures";
-import { newId, store, updateWithVersion } from "@/lib/data/store";
+
 import { can } from "@identipet/domain";
-import {
-  fieldErrorsFrom,
-  ownerInputSchema,
-  type FormState,
-  type OwnerInput,
-} from "@identipet/domain";
+import { fieldErrorsFrom, ownerInputSchema, type FormState } from "@identipet/domain";
 import { actorFrom, diffFields, record } from "@/lib/audit/record";
+import {
+  createOwner as createOwnerRecord,
+  updateOwner as updateOwnerRecord,
+} from "@/lib/data/writes";
+import { getOwner } from "@/lib/data/repository";
 import { getExplicitViewer } from "@/lib/session/viewer";
-import type { Owner } from "@identipet/domain";
 
 /**
  * Owner create/update.
@@ -35,14 +33,6 @@ function readOwnerForm(formData: FormData) {
     addressLine: String(formData.get("addressLine") ?? ""),
     barangayId: String(formData.get("barangayId") ?? ""),
   };
-}
-
-function composeNames(input: OwnerInput) {
-  const fullName = [input.firstName, input.middleName, input.lastName]
-    .filter((part): part is string => Boolean(part))
-    .join(" ");
-  const barangay = BARANGAYS.find((b) => b.id === input.barangayId) ?? null;
-  return { fullName, barangayName: barangay?.name ?? null };
 }
 
 export async function createOwner(_prevState: FormState, formData: FormData): Promise<FormState> {
@@ -73,37 +63,26 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
   }
 
   const input = parsed.data;
-  const { fullName, barangayName } = composeNames(input);
-  const now = new Date().toISOString();
 
   // Field personnel capture drafts. Staff who may amend verified records can
   // submit straight to pending. Nothing is created as `verified` — that is a
   // deliberate second step by a human.
   const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
 
-  const owner: Owner = {
-    id: newId(),
-    firstName: input.firstName,
-    middleName: input.middleName,
-    lastName: input.lastName,
-    fullName,
-    contactNumber: input.contactNumber,
-    email: input.email,
-    addressLine: input.addressLine,
-    barangayId: input.barangayId,
-    barangayName,
-    hasHouseholdLocation: false,
-    locationSource: null,
-    locationVerifiedAt: null,
-    registrationStatus,
-    createdAt: now,
-    updatedAt: now,
-    version: 1,
-    archivedAt: null,
-    archiveReason: null,
-  };
-
-  store().owners.push(owner);
+  const created = await createOwnerRecord(input, registrationStatus);
+  if (!created.ok) {
+    /*
+      The only failure a create can have here is a refusal — there is no row to
+      be missing and no version to be stale. It reaches the person as a
+      sentence rather than a constraint name, because "owners_contact_number_check"
+      is not something a clerk at a barangay hall can act on.
+    */
+    return {
+      status: "error",
+      message: "That record could not be saved. Check the details and try again.",
+    };
+  }
+  const owner = created.value;
 
   await record({
     actor: actorFrom(viewer),
@@ -137,7 +116,7 @@ export async function updateOwner(
     return { status: "error", message: "Your session is not active. Sign in again." };
   }
 
-  const existing = store().owners.find((o) => o.id === ownerId);
+  const existing = await getOwner(ownerId);
   if (!existing) {
     return { status: "error", message: "That owner record no longer exists." };
   }
@@ -161,25 +140,18 @@ export async function updateOwner(
   }
 
   const input = parsed.data;
-  const { fullName, barangayName } = composeNames(input);
 
-  const result = updateWithVersion(store().owners, ownerId, baseVersion, (current) => ({
-    ...current,
-    firstName: input.firstName,
-    middleName: input.middleName,
-    lastName: input.lastName,
-    fullName,
-    contactNumber: input.contactNumber,
-    email: input.email,
-    addressLine: input.addressLine,
-    barangayId: input.barangayId,
-    barangayName,
-    updatedAt: new Date().toISOString(),
-  }));
+  const result = await updateOwnerRecord(ownerId, baseVersion, input);
 
   if (!result.ok) {
     if (result.reason === "not_found") {
       return { status: "error", message: "That owner record no longer exists." };
+    }
+    if (result.reason === "refused") {
+      return {
+        status: "error",
+        message: "That change could not be saved. Check the details and try again.",
+      };
     }
     // Stale write. Refused, surfaced, never merged.
     return {

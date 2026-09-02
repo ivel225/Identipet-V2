@@ -1,0 +1,61 @@
+import "server-only";
+
+import { DATA_SOURCE } from "./source";
+import * as fixtures from "./writes.fixtures";
+import * as supabase from "./writes.supabase";
+import type { Owner, Pet, RegistrationStatus } from "@identipet/domain";
+import type { OwnerWriteInput, PetWriteInput, WriteOutcome } from "./writes.types";
+
+/**
+ * Write-side data access. The seam for everything that changes a record.
+ *
+ * Mirrors `repository.ts` on the read side, for the same reason: a Server
+ * Action should express the RULE — who may do this, what counts as valid, what
+ * gets audited — without also containing the storage. Those rules are the part
+ * that must not differ between backends, and inline store mutations made them
+ * impossible to share.
+ *
+ * What stays in the actions: validation, the capability check, the audit
+ * entry, and revalidation. What moves here: the write itself.
+ *
+ * The capability check remains in the action even though the database enforces
+ * the same thing, and that duplication is deliberate. The policy is what makes
+ * a refusal true; the check is what turns it into a sentence a clerk can act
+ * on rather than a constraint violation.
+ */
+
+export type { OwnerWriteInput, PetWriteInput, WriteFailure, WriteOutcome } from "./writes.types";
+
+function backend() {
+  return DATA_SOURCE === "supabase" ? supabase : fixtures;
+}
+
+export async function createOwner(
+  input: OwnerWriteInput,
+  status: RegistrationStatus,
+): Promise<WriteOutcome<Owner>> {
+  return backend().createOwner(input, status);
+}
+
+export async function updateOwner(
+  id: string,
+  baseVersion: number,
+  input: OwnerWriteInput,
+): Promise<WriteOutcome<Owner>> {
+  return backend().updateOwner(id, baseVersion, input);
+}
+
+export async function createPet(
+  input: PetWriteInput,
+  status: RegistrationStatus,
+): Promise<WriteOutcome<Pet>> {
+  return backend().createPet(input, status);
+}
+
+export async function updatePet(
+  id: string,
+  baseVersion: number,
+  input: PetWriteInput,
+): Promise<WriteOutcome<Pet>> {
+  return backend().updatePet(id, baseVersion, input);
+}
