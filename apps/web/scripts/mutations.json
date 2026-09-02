@@ -390,5 +390,35 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "badge-text-is-only-the-label",
+    "guard": "A status badge element contains exactly its label, nothing else",
+    "why": "The three status axes name themselves for screen readers with visually hidden text, and that text must sit OUTSIDE the badge. Moving it inside changes the badge element text content, and the suite locates these with getByText(label, { exact: true }) — four end-to-end tests failed on exactly that when the axis name was first added inside. This mutation restores that mistake.",
+    "file": "src/components/ui/primitives.tsx",
+    "spec": "tests/unit/status-badges.test.tsx",
+    "grep": "the badge element contains exactly",
+    "edits": [
+      {
+        "find": "      <span className=\"sr-only\">Registration: </span>\n      <Badge tone={REGISTRATION_TONE[status]} mark=\"dot\" data-registration-status={status}>\n        {REGISTRATION_LABEL[status]}",
+        "replace": "      <Badge tone={REGISTRATION_TONE[status]} mark=\"dot\" data-registration-status={status}>\n        <span className=\"sr-only\">Registration: </span>\n        {REGISTRATION_LABEL[status]}",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "badge-axes-have-different-marks",
+    "guard": "The vaccination axis is drawn with a ring, not the same filled dot as the others",
+    "why": "Registration Verified and Vaccination Up to date are both success-toned, so tone cannot be what separates them. A filled dot means a decided state of the record; a ring means a standing that lapses with time. Making the ring a filled dot again collapses the two axes back into identical pills.",
+    "file": "src/components/ui/primitives.tsx",
+    "spec": "tests/unit/status-badges.test.tsx",
+    "grep": "vaccination uses a ring",
+    "edits": [
+      {
+        "find": "<Badge tone={STANDING_TONE[standing]} mark=\"ring\"",
+        "replace": "<Badge tone={STANDING_TONE[standing]} mark=\"dot\"",
+        "occurrences": 1
+      }
+    ]
   }
 ]

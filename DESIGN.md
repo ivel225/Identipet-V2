@@ -71,6 +71,25 @@ Three rules the tokens encode:
 2. **Nothing is pure.** No `#fff`, no `#000`. Every neutral carries the slate hue.
 3. **Colour is never the only signal.** Every status badge carries a text label as well as a tone.
 
+4. **A badge's MARK names which axis it belongs to.** A pet carries three independent statuses —
+   registration, vaccination standing, and collar-tag state — drawn as identical pills from one
+   palette. So a row can read "Verified" beside "Up to date", two green badges, or "Pending" beside
+   "Due soon", two amber ones. The shared palette actively misleads: it implies the two are the same
+   kind of thing.
+
+   A **filled dot** marks a decided state of the record — registration, tag. A **ring** marks a
+   standing that lapses with time, which is exactly what a vaccination schedule does. Learnable in
+   one sitting rather than guessed, and it survives colour-blindness because it is a shape.
+
+   Each badge is also preceded by visually hidden text naming its axis, so a screen reader hears
+   "Registration: Verified" and "Vaccination: Due soon" rather than two bare adjectives.
+
+   **That hidden text sits OUTSIDE the badge element, and must stay there.** Putting it inside
+   changes the badge's own text content, and the suite locates these with
+   `getByText(label, { exact: true })` — four end-to-end tests failed the first time it went in.
+   `tests/unit/status-badges.test.tsx` holds the whole contract, and both halves are
+   mutation-tested.
+
 **Two hard-won constraints:**
 
 - **`--border-strong` must clear 3:1** against `surface-raised`. On an input, the border is the

@@ -104,6 +104,16 @@ const DOT_CLASSES: Record<Tone, string> = {
   primary: "bg-primary",
 };
 
+/** Ring form of the same dot, for the second status axis. See Badge. */
+const RING_CLASSES: Record<Tone, string> = {
+  neutral: "border-text-subtle",
+  success: "border-success",
+  warning: "border-warning",
+  danger: "border-danger",
+  info: "border-info",
+  primary: "border-primary",
+};
+
 /**
  * A status badge.
  *
@@ -111,18 +121,39 @@ const DOT_CLASSES: Record<Tone, string> = {
  * beside it already carries the meaning, and announcing a bullet before every
  * status would be noise. Colour is never the only signal here — that is why
  * the label is not optional.
+ *
+ * `mark` distinguishes the two status AXES a pet carries.
+ *
+ * A record can show "Verified" beside "Up to date" — two green pills — or
+ * "Pending" beside "Due soon", two amber ones. Same shape, same colour,
+ * completely different subjects: one is what the office has decided about the
+ * record, the other is where the animal stands against a vaccination
+ * schedule. Read quickly in a list, they are indistinguishable, and the tone
+ * makes it worse rather than better by giving both axes the same palette.
+ *
+ * A filled dot marks a decided state of the RECORD. A ring marks a standing
+ * that decays with time, which is what a vaccination schedule does. The
+ * mapping is meant to be learnable in one sitting, not guessed.
  */
 export function Badge({
   tone = "neutral",
+  mark = "dot",
   children,
   ...rest
-}: { tone?: Tone; children: ReactNode } & HTMLAttributes<HTMLSpanElement>) {
+}: { tone?: Tone; mark?: "dot" | "ring"; children: ReactNode } & HTMLAttributes<HTMLSpanElement>) {
   return (
     <span
       {...rest}
       className={`inline-flex items-center gap-1.5 rounded-full border py-1 pr-2.5 pl-2 text-xs font-medium tracking-[-0.005em] ${TONE_CLASSES[tone]}`}
     >
-      <span aria-hidden="true" className={`size-1.5 rounded-full ${DOT_CLASSES[tone]}`} />
+      <span
+        aria-hidden="true"
+        className={
+          mark === "ring"
+            ? `size-1.5 rounded-full border-[1.5px] ${RING_CLASSES[tone]}`
+            : `size-1.5 rounded-full ${DOT_CLASSES[tone]}`
+        }
+      />
       {children}
     </span>
   );
@@ -153,9 +184,25 @@ const REGISTRATION_LABEL: Record<RegistrationStatus, string> = {
  */
 export function RegistrationBadge({ status }: { status: RegistrationStatus }) {
   return (
-    <Badge tone={REGISTRATION_TONE[status]} data-registration-status={status}>
-      {REGISTRATION_LABEL[status]}
-    </Badge>
+    <>
+      {/*
+        Names the AXIS for anyone who cannot see the two badges sitting in
+        different positions. "Verified" alone is ambiguous when the badge next
+        to it says "Up to date" in the same colour; "Registration: Verified" is
+        not. Hidden visually, because a sighted reader gets the same
+        information from the filled-versus-ring mark and from position.
+
+        OUTSIDE the badge, deliberately. Putting it inside changes the badge's
+        own text content, and the suite locates these with
+        `getByText("Active", { exact: true })` — four tests failed on exactly
+        that. A sibling names the axis for a screen reader while leaving the
+        badge's text the single word it has always been.
+      */}
+      <span className="sr-only">Registration: </span>
+      <Badge tone={REGISTRATION_TONE[status]} mark="dot" data-registration-status={status}>
+        {REGISTRATION_LABEL[status]}
+      </Badge>
+    </>
   );
 }
 
@@ -174,7 +221,19 @@ const STANDING_LABEL: Record<VaccinationStanding, string> = {
 };
 
 export function VaccinationBadge({ standing }: { standing: VaccinationStanding }) {
-  return <Badge tone={STANDING_TONE[standing]}>{STANDING_LABEL[standing]}</Badge>;
+  return (
+    <>
+      {/*
+        "Up to date" and "Due soon" say nothing about WHAT is up to date until
+        you already know this screen. Naming the axis costs a screen-reader
+        user two words and removes the guess.
+      */}
+      <span className="sr-only">Vaccination: </span>
+      <Badge tone={STANDING_TONE[standing]} mark="ring" data-vaccination-standing={standing}>
+        {STANDING_LABEL[standing]}
+      </Badge>
+    </>
+  );
 }
 
 const TAG_TONE: Record<TagStatus, Tone> = {
@@ -192,7 +251,20 @@ const TAG_LABEL: Record<TagStatus, string> = {
 };
 
 export function TagBadge({ status }: { status: TagStatus }) {
-  return <Badge tone={TAG_TONE[status]}>{TAG_LABEL[status]}</Badge>;
+  return (
+    <>
+      {/*
+        The third axis, and the one most easily confused with the first: a pet
+        detail page shows "Verified" for the record and "Active" for its collar
+        tag, both green. A filled mark, like registration, because a tag status
+        is a decided fact rather than something that lapses with time.
+      */}
+      <span className="sr-only">Tag: </span>
+      <Badge tone={TAG_TONE[status]} mark="dot" data-tag-status={status}>
+        {TAG_LABEL[status]}
+      </Badge>
+    </>
+  );
 }
 
 export function ButtonLink({
