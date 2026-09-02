@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Household location and the exact-location privacy rule.
@@ -27,9 +28,7 @@ const SEEDED_LON_DISPLAY = "124.630000";
 const SEEDED_LAT_DISPLAY = "8.470000";
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 function uniqueLabel(testInfo: { testId: string }, prefix: string) {

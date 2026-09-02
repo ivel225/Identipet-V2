@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Offline sync endpoint.
@@ -690,9 +691,7 @@ test.describe("household location, captured offline", () => {
 
     await page
       .context()
-      .addCookies([
-        { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
-      ]);
+      .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
     await page.goto("/audit");
     const html = await page.content();
 

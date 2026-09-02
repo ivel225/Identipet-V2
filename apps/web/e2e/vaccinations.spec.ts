@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { OTHER_VACCINE } from "@identipet/domain";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Pick a vaccine that is not in the catalog.
@@ -29,9 +30,7 @@ async function fillOtherVaccine(scope: Page | Locator, name: string) {
 const BANTAY = "/pets/d0000000-0000-4000-8000-000000000001";
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 /**

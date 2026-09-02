@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Soft archive and restore.
@@ -14,9 +15,7 @@ import { test, expect, type APIRequestContext, type Page } from "@playwright/tes
 const ADMIN_HEADER = { "x-identipet-dev-role": "administrator" };
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 function unique(testInfo: { testId: string }, prefix: string) {

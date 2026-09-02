@@ -1,15 +1,25 @@
 import { defineConfig, devices } from "@playwright/test";
-
-const PORT = 3000;
-const baseURL = `http://localhost:${PORT}`;
+import { APP_ORIGIN, DEV_ORIGIN } from "./e2e/support/origins";
 
 /**
- * The development server, used by the hydration project alone.
+ * Ports.
  *
- * A separate port so it can run alongside the production build the rest of the
- * suite uses, rather than the two fighting over 3000.
+ * The suite deliberately avoids 3000, which is where `pnpm dev` lives.
+ *
+ * It used to use it, with `reuseExistingServer`, and that had two costs. Any
+ * dev server someone had open was silently adopted as the target — so the
+ * suite tested `next dev` with whatever the in-memory store had accumulated,
+ * instead of the clean production build it intends to test, and produced
+ * failures that were not real. And running the suite meant killing that server
+ * first, so whoever was looking at the app in a browser watched it die.
+ *
+ * Two dedicated ports cost nothing and remove both problems: the app stays up
+ * at 3000 all day, and every run starts from a build of its own.
  */
-const devURL = "http://localhost:3100";
+const PORT = Number(new URL(APP_ORIGIN).port);
+const baseURL = APP_ORIGIN;
+
+const devURL = DEV_ORIGIN;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -82,15 +92,22 @@ export default defineConfig({
     {
       // Next.js docs recommend E2E against a production build; dev mode is not
       // a reliable reference, particularly for offline behaviour.
-      command: "pnpm build && pnpm start",
+      command: `pnpm build && pnpm start --port ${PORT}`,
       url: baseURL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
     },
     {
-      // The dev server, for the hydration project only. React reports a
-      // server/client mismatch here and nowhere else.
-      command: "pnpm dev --port 3100",
+      /*
+        The dev server, for the hydration project only. React reports a
+        server/client mismatch here and nowhere else.
+
+        Reused when one is already running, unlike the production server above.
+        Next refuses to start a second `next dev` for the same project on any
+        port, so there is no dedicated port to take — and reuse costs nothing
+        here, because a stale in-memory store cannot cause a render mismatch.
+      */
+      command: "pnpm dev",
       url: devURL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,

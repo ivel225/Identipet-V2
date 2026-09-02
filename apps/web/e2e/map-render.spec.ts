@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Does the map actually paint and load data on FIRST render?
@@ -19,9 +20,7 @@ test.describe("household map renders", () => {
   test.beforeEach(async ({ page }) => {
     await page
       .context()
-      .addCookies([
-        { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
-      ]);
+      .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
   });
 
   test("serves the MapLibre worker as JavaScript, not an HTML 404", async ({ page }) => {

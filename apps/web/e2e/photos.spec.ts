@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Pet photographs.
@@ -252,9 +253,7 @@ test.describe("replacing and removing", () => {
 
     await page
       .context()
-      .addCookies([
-        { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
-      ]);
+      .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
     await page.goto("/audit");
     await expect(
       page.getByTestId("audit-entry").filter({ hasText: "photograph removed" }).first(),
@@ -276,9 +275,7 @@ test.describe("on the pet record", () => {
     page: Page,
     role: "administrator" | "veterinary_staff" | "field_personnel",
   ) {
-    await page
-      .context()
-      .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+    await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
   }
 
   test("uploading through the browser says what was stripped", async ({

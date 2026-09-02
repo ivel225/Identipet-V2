@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Collar tag lifecycle.
@@ -13,9 +14,7 @@ const ROLE_HEADER = "x-identipet-dev-role";
 const STAFF = { [ROLE_HEADER]: "veterinary_staff" };
 
 async function viewAs(page: Page, role: "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 /** Creates an owner and a pet, returning the pet id. */

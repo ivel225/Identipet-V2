@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Automated accessibility audit.
@@ -19,9 +20,7 @@ import AxeBuilder from "@axe-core/playwright";
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 async function audit(page: Page) {

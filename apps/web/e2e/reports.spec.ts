@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { OTHER_VACCINE } from "@identipet/domain";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * CSV exports and the audit trail.
@@ -10,9 +11,7 @@ import { OTHER_VACCINE } from "@identipet/domain";
  */
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 test.describe("who may export", () => {

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 type Role = "administrator" | "veterinary_staff" | "field_personnel";
 
@@ -15,7 +16,7 @@ async function viewAs(page: Page, role: Role) {
     {
       name: "identipet_dev_role",
       value: role,
-      url: "http://localhost:3000",
+      url: APP_ORIGIN,
     },
   ]);
 }

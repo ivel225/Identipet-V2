@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Staff administration.
@@ -30,15 +31,13 @@ const SPARE_FIELD = "Lorna Vergara";
 const SPARE_FIELD_ID = "a0000000-0000-4000-8000-000000000004";
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 async function viewAsSpare(page: Page) {
   await page.context().addCookies([
-    { name: "identipet_dev_role", value: "field_personnel", url: "http://localhost:3000" },
-    { name: "identipet_dev_profile", value: SPARE_FIELD_ID, url: "http://localhost:3000" },
+    { name: "identipet_dev_role", value: "field_personnel", url: APP_ORIGIN },
+    { name: "identipet_dev_profile", value: SPARE_FIELD_ID, url: APP_ORIGIN },
   ]);
 }
 

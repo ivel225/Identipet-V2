@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 test("app shell responds", async ({ page }) => {
   const response = await page.goto("/");
@@ -139,9 +140,7 @@ test.describe("the CSP does not block the app itself", () => {
     test(`${name} loads every script it asks for`, async ({ page }) => {
       await page
         .context()
-        .addCookies([
-          { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
-        ]);
+        .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
 
       const refused: string[] = [];
       page.on("console", (message) => {

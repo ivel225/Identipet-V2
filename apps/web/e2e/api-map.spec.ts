@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { CDO_STREETS } from "../src/lib/data/fixtures";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * The household map data endpoint.
@@ -14,9 +15,7 @@ const PATH = "/api/map/households";
 const BOX = "west=124.5&south=8.4&east=124.8&north=8.6";
 
 async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 test.describe("refusals", () => {

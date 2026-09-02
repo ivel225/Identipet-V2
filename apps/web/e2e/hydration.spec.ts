@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { DEV_ORIGIN } from "./support/origins";
 
 /**
  * Server and client must render the same thing.
@@ -58,9 +59,7 @@ test.describe("server and client agree", () => {
 
       await page
         .context()
-        .addCookies([
-          { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3100" },
-        ]);
+        .addCookies([{ name: "identipet_dev_role", value: "administrator", url: DEV_ORIGIN }]);
 
       await page.goto(path, { waitUntil: "networkidle" });
       // Hydration is reported after the client render, which networkidle does

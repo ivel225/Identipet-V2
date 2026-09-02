@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 433 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 457 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -202,16 +202,22 @@ Run the end-to-end suite (builds and starts a production server itself):
 pnpm run test:e2e
 ```
 
-**Stop `pnpm run dev` before running the suite.** `reuseExistingServer` is on outside CI, so a dev
-server already listening on port 3000 is reused instead of the production build the suite intends to
-test — and its in-memory store still holds whatever the previous session seeded. That produced two
-misleading runs here: one with 20 failures against stale fixture coordinates, and one that quietly
-ran a different number of tests. Neither was a real regression. If a result looks strange, check
-what is on port 3000 first:
+**You can leave `pnpm run dev` running.** The suite uses port **3200** for the production build it
+tests, so it no longer competes with the app at 3000.
 
-```powershell
-Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue
-```
+It used to, with `reuseExistingServer`, and that cost twice over. A dev server someone had open was
+silently adopted as the target, so the suite tested `next dev` with whatever its in-memory store had
+accumulated rather than the clean build it intends to test — which produced two misleading runs
+here, one with 20 failures against stale coordinates and one that quietly ran a different number of
+tests. And running the suite meant killing that server, so whoever was looking at the app watched it
+die.
+
+Ports now: **3000** the app you are working in, **3200** the production build under test, and
+**3000 again** for the hydration project, which reuses your dev server. That last one is a
+deliberate exception — Next refuses to start a second `next dev` for the same project on any port,
+and a stale store cannot cause a render mismatch, so reuse costs nothing there. All three live in
+`e2e/support/origins.ts`; a spec that hardcodes a port stops authenticating the moment one moves,
+and the failure reads as an authorization bug rather than a wrong constant.
 
 Unit tests only:
 
@@ -477,6 +483,30 @@ failures. A location written onto seeded owner `c0000000-…0001` overwrote the
 exact coordinates `location.spec.ts` asserts against; and a refusal tested
 against that same seeded owner passed only until another spec's scan earned that
 Field person entitlement to it. Build your own household with a unique name.
+
+### Keyboard operation
+
+axe cannot see any of this. It checks the markup an element has, not whether a person can reach it,
+get past it, or tell where they are — and those are the failures that stop someone working. This
+handoff said for most of the project's life that keyboard order and focus management had not been
+checked. `keyboard.spec.ts` checks them.
+
+- The skip link is the FIRST tab stop and actually lands in `main`. One reached after the
+  navigation has already failed at its only job.
+- Every visible, enabled control on eight routes is tabbable. This catches a control built from a
+  div with a click handler, or one given `tabindex="-1"` to tidy the tab order — reachable by mouse
+  and by nothing else.
+- Tabbing thirty times through the registration form never stops moving. A keyboard trap is the
+  worst defect there is: someone who cannot use a mouse has no way out of the page.
+- The mobile overflow menu opens and can be left by keyboard.
+- A focused control draws a visible ring. Removing an outline without replacing it is the most
+  common regression in a restyle, and it is invisible to everyone using a mouse — including whoever
+  made the change.
+
+Two of these were checked by breaking them: removing the `:focus-visible` outline fails the ring
+test, and putting `tabindex="-1"` on `ButtonLink` fails four route tests.
+
+Still unchecked by a person: screen-reader phrasing, and whether an error message actually helps.
 
 ### One spec runs against the DEV server, and has to
 

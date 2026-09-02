@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Offline support and the service worker caching policy.
@@ -12,9 +13,7 @@ import { test, expect, type Page } from "@playwright/test";
  */
 
 async function viewAs(page: Page, role: "administrator" | "field_personnel") {
-  await page
-    .context()
-    .addCookies([{ name: "identipet_dev_role", value: role, url: "http://localhost:3000" }]);
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
 /** Waits for the worker to control the page, then returns every cached URL. */
@@ -103,7 +102,7 @@ test.describe("caching policy", () => {
     await page.waitForTimeout(3000);
 
     const urls = await cachedUrls(page);
-    const foreign = urls.filter((u) => !u.startsWith("http://localhost:3000"));
+    const foreign = urls.filter((u) => !u.startsWith(APP_ORIGIN));
 
     expect(foreign).toEqual([]);
   });

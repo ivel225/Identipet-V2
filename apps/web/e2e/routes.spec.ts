@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
 
 /**
  * Every route, loaded and looked at.
@@ -36,7 +37,7 @@ const ROUTES = [
   ["offline fallback", "/offline"],
 ] as const;
 
-const ORIGIN = "http://localhost:3000";
+const ORIGIN = APP_ORIGIN;
 
 /**
  * Noise that is not the application's fault.
@@ -109,9 +110,7 @@ test.describe("every route", () => {
   test.beforeEach(async ({ page }) => {
     await page
       .context()
-      .addCookies([
-        { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
-      ]);
+      .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
   });
 
   for (const [name, path] of ROUTES) {
