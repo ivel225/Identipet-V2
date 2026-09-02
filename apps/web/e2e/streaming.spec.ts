@@ -35,6 +35,18 @@ const CASES = [
     header: "Registered animals",
     resolved: "pets",
   },
+  {
+    /*
+      Two independent boundaries on this one — the audit trail and the scan
+      history are separate reads, so a single boundary around both would hold
+      whichever finished first hostage to the slower one. The audit trail is
+      also the section that grows without bound: every registration,
+      correction, tag change and export adds a row.
+    */
+    route: "/audit",
+    header: "Who changed what",
+    resolved: "Scan history",
+  },
 ] as const;
 
 test.describe("list pages stream a skeleton first", () => {
