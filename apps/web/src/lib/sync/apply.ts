@@ -92,12 +92,12 @@ function unreachableOwner(clientOperationId: string): SyncOperationOutcome {
   };
 }
 
-export function applyOperation(
+export async function applyOperation(
   operation: SyncOperation,
   // Retained in the signature: actor attribution lands here when the database
   // is attached and created_by has somewhere to go. Unused until then.
   viewer: ScanViewer,
-): SyncOperationOutcome {
+): Promise<SyncOperationOutcome> {
   const { clientOperationId } = operation;
 
   // ---- The idempotency check. Everything depends on this happening first. ----
@@ -215,7 +215,7 @@ export function applyOperation(
       // The coordinates themselves never reach the audit trail: view_audit_log
       // is a weaker bar than view_exact_location, so logging the values would
       // route round the gate that protects them.
-      record({
+      await record({
         actor: actorFor(viewer),
         action: "location.captured",
         entityTable: "owners",
@@ -279,11 +279,23 @@ export function applyOperation(
   }
 }
 
-export function applyBatch(
+export async function applyBatch(
   operations: SyncOperation[],
   viewer: ScanViewer,
-): SyncOperationOutcome[] {
-  // Sequential on purpose: a pet_draft may depend on an owner_draft applied
-  // earlier in the same batch, and the device queues them in capture order.
-  return operations.map((operation) => applyOperation(operation, viewer));
+): Promise<SyncOperationOutcome[]> {
+  /*
+    Sequential on purpose, and now sequential in a second sense.
+
+    A pet_draft may depend on an owner_draft applied earlier in the same batch,
+    and the device queues them in capture order — so the operations cannot be
+    reordered. They also cannot be run concurrently: recording an audit entry
+    is now awaited, and `Promise.all` over these would interleave the
+    dependency resolution with entries for operations that had not landed yet.
+    A for-of keeps both guarantees.
+  */
+  const outcomes: SyncOperationOutcome[] = [];
+  for (const operation of operations) {
+    outcomes.push(await applyOperation(operation, viewer));
+  }
+  return outcomes;
 }

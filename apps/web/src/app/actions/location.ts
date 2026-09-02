@@ -118,7 +118,7 @@ export async function captureHouseholdLocation(
   // Coordinates are NOT written to the audit trail — only that they changed.
   // view_audit_log is a weaker bar than view_exact_location, so logging the
   // values would route round the very gate that protects them.
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: previous ? "location.updated" : "location.captured",
     entityTable: "owners",

@@ -165,7 +165,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     }
   }
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "report.exported",
     entityTable: "reports",

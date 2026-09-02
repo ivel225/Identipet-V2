@@ -98,7 +98,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const outcomes = applyBatch(parsed.data.operations, viewer);
+  const outcomes = await applyBatch(parsed.data.operations, viewer);
 
   return Response.json({ outcomes }, { status: 200, headers: { "Cache-Control": "no-store" } });
 }

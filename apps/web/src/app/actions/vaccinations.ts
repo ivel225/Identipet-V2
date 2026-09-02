@@ -128,7 +128,7 @@ export async function createVaccination(
 
   store().vaccinations.push(record);
 
-  recordAudit({
+  await recordAudit({
     actor: actorFrom(allowed.viewer),
     action: "vaccination.created",
     entityTable: "vaccination_records",
@@ -223,7 +223,7 @@ export async function correctVaccination(
     archiveReason: null,
   });
 
-  recordAudit({
+  await recordAudit({
     actor: actorFrom(allowed.viewer),
     action: "vaccination.corrected",
     entityTable: "vaccination_records",

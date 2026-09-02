@@ -102,7 +102,7 @@ export async function issueTag(petId: string): Promise<TagActionResult> {
   store().tags.push(tag);
 
   // NOTE: the token itself is never logged — only that a tag was issued.
-  recordAudit({
+  await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
     action: "tag.issued",
     entityTable: "nfc_tags",
@@ -148,7 +148,7 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
   tag.status = "active";
   tag.verifiedAt = new Date().toISOString();
 
-  recordAudit({
+  await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
     action: "tag.verified",
     entityTable: "nfc_tags",
@@ -204,7 +204,7 @@ export async function replaceTag(tagId: string, reason: string): Promise<TagActi
 
   store().tags.push(replacement);
 
-  recordAudit({
+  await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
     action: "tag.replaced",
     entityTable: "nfc_tags",
@@ -248,7 +248,7 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
   tag.revokedAt = new Date().toISOString();
   tag.revokedReason = trimmed;
 
-  recordAudit({
+  await recordAudit({
     actor: actorFrom(await getExplicitViewer()),
     action: "tag.deactivated",
     entityTable: "nfc_tags",

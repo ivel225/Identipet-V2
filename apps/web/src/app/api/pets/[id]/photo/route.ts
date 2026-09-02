@@ -98,7 +98,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   pet.updatedAt = stored.uploadedAt;
   pet.version += 1;
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "pet.updated",
     entityTable: "pets",
@@ -163,7 +163,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   pet.updatedAt = new Date().toISOString();
   pet.version += 1;
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "pet.updated",
     entityTable: "pets",

@@ -1,5 +1,7 @@
 import "server-only";
 import { store } from "@/lib/data/store";
+import { DATA_SOURCE } from "@/lib/data/source";
+import * as supabaseAudit from "./record.supabase";
 import type { AuditAction, AuditChange, AuditEvent, UserRole } from "@identipet/domain";
 
 /**
@@ -95,14 +97,36 @@ export function actorFrom(
   return { id: viewer.profile.id, name: viewer.profile.displayName, role: viewer.role };
 }
 
-export function record(input: {
+/**
+ * Append one entry.
+ *
+ * Async because one of the two backends is a database. Every caller awaits it,
+ * and that is deliberate rather than incidental: a write whose audit entry is
+ * still in flight when the request ends is a write that may go unrecorded.
+ *
+ * `actor` is still taken for the fixture backend, which has no session to ask.
+ * The Supabase path ignores it and lets `record_audit` derive the actor from
+ * `auth.uid()` — attribution that comes from the session rather than from the
+ * code being audited.
+ */
+export async function record(input: {
   actor: AuditActor | null;
   action: AuditAction;
   entityTable: string;
   entityId: string | null;
   reason?: string | null;
   changes?: AuditChange[];
-}): void {
+}): Promise<void> {
+  if (DATA_SOURCE === "supabase") {
+    return supabaseAudit.record({
+      action: input.action,
+      entityTable: input.entityTable,
+      entityId: input.entityId,
+      reason: input.reason,
+      changes: input.changes,
+    });
+  }
+
   const events = store().auditEvents;
 
   events.push(
@@ -129,7 +153,12 @@ export interface AuditFilters {
   entityId?: string;
 }
 
-export function listAuditEvents(filters: AuditFilters = {}, limit = 100): AuditEvent[] {
+export async function listAuditEvents(
+  filters: AuditFilters = {},
+  limit = 100,
+): Promise<AuditEvent[]> {
+  if (DATA_SOURCE === "supabase") return supabaseAudit.listAuditEvents(filters, limit);
+
   return store()
     .auditEvents.filter((e) => {
       if (filters.action && e.action !== filters.action) return false;

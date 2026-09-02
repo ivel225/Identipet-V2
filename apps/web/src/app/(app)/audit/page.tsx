@@ -80,7 +80,7 @@ function when(iso: string): string {
  * registration, correction, tag change and export adds a row here.
  */
 async function AuditTrail() {
-  const events = listAuditEvents({}, 100);
+  const events = await listAuditEvents({}, 100);
 
   if (events.length === 0) {
     return (

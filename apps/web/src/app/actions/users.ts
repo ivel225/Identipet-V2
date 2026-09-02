@@ -101,7 +101,7 @@ export async function changeRole(_prev: FormState, formData: FormData): Promise<
 
   profile.role = role;
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: "user.role_changed",
     entityTable: "profiles",
@@ -149,7 +149,7 @@ export async function setActive(_prev: FormState, formData: FormData): Promise<F
 
   profile.active = active;
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: active ? "user.activated" : "user.deactivated",
     entityTable: "profiles",
@@ -222,7 +222,7 @@ export async function setCapability(_prev: FormState, formData: FormData): Promi
   if (existingIndex === -1) grants.push(grant);
   else grants[existingIndex] = grant;
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: granted ? "capability.granted" : "capability.revoked",
     entityTable: "profile_capability_grants",
@@ -257,7 +257,7 @@ export async function clearCapability(_prev: FormState, formData: FormData): Pro
 
   const [removed] = grants.splice(index, 1);
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: removed!.granted ? "capability.revoked" : "capability.granted",
     entityTable: "profile_capability_grants",

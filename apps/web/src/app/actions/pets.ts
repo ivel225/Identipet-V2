@@ -87,7 +87,7 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
 
   store().pets.push(pet);
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "pet.created",
     entityTable: "pets",
@@ -169,7 +169,7 @@ export async function updatePet(
     };
   }
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "pet.updated",
     entityTable: "pets",

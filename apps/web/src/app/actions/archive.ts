@@ -97,7 +97,7 @@ export async function archiveOwner(
   owner.updatedAt = owner.archivedAt;
   owner.version += 1;
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: "owner.archived",
     entityTable: "owners",
@@ -129,7 +129,7 @@ export async function restoreOwner(ownerId: string): Promise<FormState> {
   owner.updatedAt = new Date().toISOString();
   owner.version += 1;
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: "owner.restored",
     entityTable: "owners",
@@ -181,7 +181,7 @@ export async function archivePet(
     liveTag.revokedAt = pet.archivedAt;
     liveTag.revokedReason = `Pet archived: ${parsed.data.reason}`;
 
-    record({
+    await record({
       actor: actorFrom(allowed.viewer),
       action: "tag.deactivated",
       entityTable: "nfc_tags",
@@ -191,7 +191,7 @@ export async function archivePet(
     });
   }
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: "pet.archived",
     entityTable: "pets",
@@ -239,7 +239,7 @@ export async function restorePet(petId: string): Promise<FormState> {
   pet.updatedAt = new Date().toISOString();
   pet.version += 1;
 
-  record({
+  await record({
     actor: actorFrom(allowed.viewer),
     action: "pet.restored",
     entityTable: "pets",

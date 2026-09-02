@@ -105,7 +105,7 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
 
   store().owners.push(owner);
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "owner.created",
     entityTable: "owners",
@@ -190,7 +190,7 @@ export async function updateOwner(
     };
   }
 
-  record({
+  await record({
     actor: actorFrom(viewer),
     action: "owner.updated",
     entityTable: "owners",
