@@ -17,7 +17,8 @@
     "check:sql": "node supabase/check-migrations.mjs --self-test && node supabase/check-migrations.mjs",
     "check:assertions": "node apps/web/scripts/check-negative-assertions.mjs --self-test && node apps/web/scripts/check-negative-assertions.mjs",
     "check:contrast": "node apps/web/scripts/check-contrast.mjs --self-test && node apps/web/scripts/check-contrast.mjs",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build"
+    "check:bundle": "node apps/web/scripts/check-bundle-secrets.mjs --self-test && node apps/web/scripts/check-bundle-secrets.mjs",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build && pnpm check:bundle"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

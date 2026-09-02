@@ -36,7 +36,31 @@ test("security headers are applied", async ({ request }) => {
   expect(headers["permissions-policy"]).toContain("geolocation=(self)");
 });
 
-test("no service-role key or secret leaks into the client bundle", async ({ page }) => {
+/**
+ * No secret reaches the browser.
+ *
+ * This covers the DELIVERY path — what a real browser is handed over the wire,
+ * with the server and the CSP in play. On its own it is much weaker than it
+ * reads, in two ways worth stating rather than discovering later:
+ *
+ *   - It only sees the routes it visits. Next code-splits per route, so a
+ *     secret in a chunk that no visited route loads is never fetched here. It
+ *     now walks the privileged screens rather than just the dashboard.
+ *   - It matches variable NAMES. A key assigned to an innocently-named
+ *     constant is inlined by the bundler as a bare base64 string, and none of
+ *     these names appear anywhere near it. That was demonstrated rather than
+ *     assumed: a service_role JWT planted on a NEXT_PUBLIC_ variable shipped
+ *     into a chunk every page loads, and all three assertions below passed.
+ *
+ * `pnpm check:bundle` is what actually enforces the brief's constraint. It
+ * walks every emitted asset in `.next/static` regardless of route, decodes JWT
+ * payloads instead of searching for the word "service_role", and matches the
+ * VALUES of secret-shaped variables in the environment.
+ *
+ * Both are kept deliberately: this one proves the wire, that one proves the
+ * build.
+ */
+test("no service-role key or secret leaks over the wire", async ({ page }) => {
   const scriptBodies: string[] = [];
 
   page.on("response", async (response) => {
@@ -46,9 +70,25 @@ test("no service-role key or secret leaks into the client bundle", async ({ page
     }
   });
 
-  await page.goto("/", { waitUntil: "networkidle" });
+  await page
+    .context()
+    .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
+
+  /*
+    Signed in as an administrator and across several routes, because the chunks
+    behind a capability gate are the ones most likely to reference a
+    server-only value by mistake, and they are exactly the chunks an anonymous
+    visit to "/" never downloads.
+  */
+  for (const route of ["/", "/map", "/reports", "/users", "/audit"]) {
+    await page.goto(route, { waitUntil: "networkidle" });
+  }
 
   const haystack = scriptBodies.join("\n");
+  expect(scriptBodies.length, "no scripts were captured, so this proved nothing").toBeGreaterThan(
+    0,
+  );
+
   // These must never be compiled into browser-delivered JavaScript.
   expect(haystack).not.toContain("SUPABASE_SERVICE_ROLE_KEY");
   expect(haystack).not.toContain("service_role");

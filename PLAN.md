@@ -225,6 +225,13 @@ Public lost/found marketplace · pet-owner portal · payments · appointments ·
 - `typecheck` runs `next typegen && tsc --noEmit` — Next 16 emits `LayoutProps`/`PageProps` into `.next/types`, so bare `tsc` fails on a clean tree.
 - **Vitest cannot test `async` Server Components** (per this version's own docs). Those must be covered by Playwright. This matters from Chunk 10 onward, where most RLS-protected reads live in async Server Components.
 - **Service worker deliberately deferred to Chunk 18.** The manifest makes the app installable; a half-built SW risked violating the "never cache protected responses or map tiles" rule before that policy is written.
+- **A name check is not a secret check.** The E2E test guarding "no service key in the client
+  bundle" searched for variable NAMES on a single route. A service_role JWT carries its claim as
+  base64, so the string `service_role` never appears; planting a real one on a `NEXT_PUBLIC_`
+  variable shipped it to every browser with all three assertions passing. `pnpm check:bundle` now
+  walks every emitted asset, decodes JWT payloads, and matches the VALUES of secret-shaped
+  environment variables. Runs at the end of `verify`, after `build`, because it needs build output.
+
 - **`vite-tsconfig-paths` emits a deprecation warning** on every Vitest run (Vite now resolves tsconfig paths natively). Left in place because this Next version's own testing guide still prescribes it. Low-priority cleanup.
 
 ## 5. Offline design revision (from this version's docs)

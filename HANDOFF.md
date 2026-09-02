@@ -633,6 +633,87 @@ Re-run the sweep after touching any of these paths:
 node apps\web\scripts\mutation-check.mjs
 ```
 
+### A name check is not a secret check
+
+The brief's rule is that no service-role key or secret may reach the client
+bundle. There was a test for it, and for most of this project's life it was
+counted as covering that rule. It did not.
+
+It loaded `/`, gathered the JavaScript that page happened to fetch, and asserted
+three variable names were absent: `SUPABASE_SERVICE_ROLE_KEY`, `service_role`,
+`SUPABASE_DB_URL`. Two holes, and the second is the serious one.
+
+Next code-splits per route, so a secret compiled into the chunk for `/map` or
+`/reports` was never downloaded by a visit to `/` and never entered the
+haystack. But more importantly, a name is not a value. A Supabase service key
+is a JWT — its `"role":"service_role"` claim is base64 inside the middle
+segment, so the characters `service_role` do not appear anywhere in the file.
+
+This was demonstrated rather than argued. A real service_role JWT was put on a
+`NEXT_PUBLIC_ANALYTICS_KEY` variable and referenced from a component in the root
+layout, so the bundler inlined it into a chunk **every page loads**. The key
+shipped to every browser. All three assertions passed:
+
+```
+poisoned chunk: 3hibkyad6i8wx.js
+  E2E finds nothing for: SUPABASE_SERVICE_ROLE_KEY
+  E2E finds nothing for: service_role
+  E2E finds nothing for: SUPABASE_DB_URL
+```
+
+`pnpm check:bundle` (`apps/web/scripts/check-bundle-secrets.mjs`) is what
+enforces the constraint now. It walks all 31 emitted assets in `.next/static`
+rather than what one page fetched, source maps included — a secret stripped
+from a chunk can still sit in the `.map` beside it. It decodes JWT payloads
+instead of searching for the word. It matches Postgres URLs carrying passwords
+and `sb_secret_` keys while deliberately leaving `anon` JWTs and
+`sb_publishable_` keys alone, since those are meant to ship. And it matches the
+VALUES of secret-shaped variables in the environment, which is the only rule
+that can catch a key inlined under an innocent name.
+
+Eight self-test cases prove each rule fires and each stays quiet. The value rule
+is the one to watch on handover: it can only match secrets that are actually in
+the environment, so the script reports when there were none rather than
+returning a clean bill of health it did not earn.
+
+The E2E test was kept, broadened to the privileged routes, and its docstring now
+states plainly what it cannot prove. It covers the wire; the script covers the
+build.
+
+### A third way: the suite testing a build that is not the one you changed
+
+Both sections above assume the tests ran against the code in front of you. That
+assumption had a hole in it, and it was worth more than either.
+
+The Playwright production project runs `pnpm build && pnpm start --port 3200`,
+and it carried `reuseExistingServer: !process.env.CI`. Reuse looks like a free
+speed-up. What it actually does is skip the **build half of that command** when
+something is already listening on the port — so the suite exercises whatever
+that process was started from. Edit application code, re-run, and all 462 tests
+pass against the previous build. Green, fast, and meaningless.
+
+This was not found by reasoning about the config. It was found by being bitten:
+a `pnpm start` was already holding 3200 when a fresh `pnpm build` replaced
+`.next` underneath it. The old process kept answering, serving HTML that
+referenced chunks no longer on disk — so every stylesheet and font returned
+**HTTP 500 while the page itself still returned 200**. Measured through a
+browser, the application appeared to render in Times New Roman with no CSS at
+all. The obvious reading was that the fonts were broken. The actual fault was
+that the thing being measured was a corpse.
+
+Two things follow, and both are now in place:
+
+- `reuseExistingServer` is `false` for the production project. An occupied port
+  is a loud startup failure instead of a silent substitution. Port 3200 belongs
+  to the suite; anything wanting a server to inspect by hand takes another port.
+- The dev server for the hydration project still reuses, and should. It
+  recompiles from source on every request, so it cannot serve a stale build.
+
+The general shape is worth carrying: **a passing test proves nothing until you
+know what it ran against.** Mutation testing checks the assertion, the assertion
+sweep checks the literal, and neither of them can see a harness pointed at the
+wrong binary.
+
 **This does not cover the database.** Every guard above is application-level. RLS is the layer that
 actually protects the data and it has still never executed — section 10.1.
 
@@ -907,7 +988,9 @@ Ordered. Do not skip.
 8. [ ] Invoke `get_household_location` as **POST** `/rpc/`, not GET. It is VOLATILE because it
        records the access; PostgREST runs GET in a read-only transaction and will reject it.
 9. [ ] Verify no `NEXT_PUBLIC_*` variable contains a secret, and that no service key appears in the
-       client bundle. An automated check exists; re-run it against the production build.
+       client bundle. Run `pnpm check:bundle` **in the deployment environment**, with the real
+       variables set — its strongest rule matches the VALUES of the secrets actually present, so on
+       a machine with an empty environment it silently proves less. It says so in its own output.
 10. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
         is used — `headers()` is not emitted by a static export, and neither are Route Handlers or
         Server Actions.
