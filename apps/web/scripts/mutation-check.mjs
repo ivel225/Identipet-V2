@@ -62,9 +62,33 @@ if (selected.length === 0) {
 }
 
 /**
+ * The port the mutation runs actually use.
+ *
+ * Read from `e2e/support/origins.ts` rather than written here, because the
+ * defect described below was two copies of a port number drifting apart.
+ */
+const SUITE_PORT = (() => {
+  const origins = readFileSync(join(here, "..", "e2e", "support", "origins.ts"), "utf8");
+  const port = /APP_ORIGIN\s*=\s*"http:\/\/localhost:(\d+)"/.exec(origins)?.[1];
+  if (!port) throw new Error("could not read APP_ORIGIN's port from e2e/support/origins.ts");
+  return port;
+})();
+
+/**
  * Each mutation leaves the in-memory store in whatever state the broken run
  * produced — one of them genuinely demotes the seeded administrator. Restart
  * between runs so no mutation can influence the next one's verdict.
+ *
+ * This killed port 3000 for most of its life, and therefore did NOTHING it
+ * claimed. Mutations run `--project=chromium`, which targets the suite's own
+ * port; 3000 is `pnpm dev`, which these runs never touch. So the isolation
+ * promised here never existed — the demoted-administrator state named above as
+ * the reason for it was carried from one mutation into the next — and the one
+ * thing the function did reliably was kill whatever server someone had open in
+ * a browser, which is exactly what moving the suite off 3000 was meant to stop.
+ *
+ * It was written when the suite did use 3000. The port moved and this did not,
+ * which is why the number is now read from one place instead of typed twice.
  */
 function stopServer() {
   try {
@@ -72,7 +96,7 @@ function stopServer() {
     const pids = new Set(
       out
         .split("\n")
-        .filter((l) => l.includes(":3000") && l.includes("LISTENING"))
+        .filter((l) => l.includes(`:${SUITE_PORT}`) && l.includes("LISTENING"))
         .map((l) => l.trim().split(/\s+/).pop())
         .filter((p) => p && p !== "0"),
     );
