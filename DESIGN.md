@@ -181,11 +181,16 @@ Three checks, plus one audit that has to be run by hand.
   and refuses to score them. `--fit` prints reachable replacements.
 - `pnpm test:e2e` — 22 rendered states audited with axe on desktop and Pixel 7, plus a test that
   the CSP does not refuse the application's own scripts.
-- A full visual sweep — 14 routes × 2 themes × 2 viewports — is not automated. It found the one
-  defect the suite could not: `/offline` was statically prerendered, so its build-time HTML had no
-  nonce for the per-request CSP to match, and **every script on it was refused**. The markup still
-  read correctly, which is why nothing failed. It is `force-dynamic` now, and
-  `smoke.spec.ts` asserts the CSP blocks nothing on four representative routes.
+- `e2e/routes.spec.ts` — every route, on both device projects: it answers 200, logs no error,
+  fails no same-origin request, and does not scroll sideways. This is the manual sweep turned into
+  a test, after that sweep found the one defect the suite could not — `/offline` was statically
+  prerendered, so its build-time HTML had no nonce for the per-request CSP to match and **every
+  script on it was refused**. The markup still read correctly, which is why nothing failed.
+
+  It judges by origin and status, not by the console line. Chromium logs "Failed to load resource"
+  with no URL, so a tile the map host does not have at some zoom is indistinguishable there from a
+  broken asset of our own — and failing the build on someone else's missing tile is how a sweep
+  becomes something people re-run instead of read.
 
 **Any new statically prerendered page has this problem.** If you add one, either make it dynamic or
 exclude it from the proxy matcher.
