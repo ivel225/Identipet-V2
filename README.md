@@ -1,36 +1,91 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# IdentiPet
 
-## Getting Started
+A pet registry for a City Veterinary Office, built for a pilot in **Cagayan de Oro City**. Staff
+register households and their animals, issue NFC collar tags, record vaccinations, and identify a
+found animal by tapping its tag.
 
-First, run the development server:
+> ## Do not deploy this.
+>
+> This is a localhost-only MVP. It creates no cloud resources, and it is not to be deployed,
+> published, or pointed at real personal data.
+>
+> `HANDOFF.md` §12 holds a deployment checklist explicitly labelled **DO NOT RUN UNTIL APPROVED**.
+> It is a description of what would have to be true before anyone deploys — not an invitation.
+>
+> _(This section replaced the `create-next-app` "Deploy on Vercel" boilerplate, which offered a
+> one-click deploy button on the front page of a project whose first constraint is not to deploy.)_
+
+## What state it is in
+
+Working, against **in-memory fixtures**. Every screen and API route runs; none of them has ever
+talked to a database.
+
+**The database has never been executed.** Six migrations are written — schema, Row Level Security
+policies, capabilities, audit trail, seeds — and not one line of that SQL has run, because Docker
+cannot start on the development machine (WSL is not installed). RLS is the layer that actually
+protects household addresses and contact details, so **the project's own hard gate is not met**.
+`HANDOFF.md` §10.1 is honest about what that means and what it does not.
+
+Physical NFC is likewise unverified: it needs an Android phone and an NTAG215 tag, and the claim
+is not being made until someone has held one.
+
+## Running it
+
+Requires Node 20+ and pnpm.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+```bash
+pnpm dev
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Then open <http://localhost:3000>. There is no login: a development session picks a role for you,
+and a banner says so on every page. Use the role switcher in the header to see the application as
+an administrator, veterinary staff, or field personnel — the differences are enforced on the
+server, not by hiding buttons.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Checking it
 
-## Learn More
+```bash
+pnpm verify
+```
 
-To learn more about Next.js, take a look at the following resources:
+Format, lint, typecheck, the SQL / assertion / contrast checks, unit tests, a production build, and
+a scan of the built client bundle for secrets.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+pnpm test:e2e
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The end-to-end suite, against a production build on port 3200. Port 3000 stays yours.
 
-## Deploy on Vercel
+```bash
+node apps/web/scripts/mutation-check.mjs
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Breaks each security and correctness guard in turn and checks its tests actually fail. Run it
+alone — it writes broken code to disk and restores it, so nothing else may touch the tree while it
+runs. It is not part of `verify` for that reason.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Where to read next
+
+| File         | What is in it                                                            |
+| ------------ | ------------------------------------------------------------------------ |
+| `HANDOFF.md` | Architecture, how to run everything, known limitations, what is unproven |
+| `PLAN.md`    | The chunk plan and its progress log                                      |
+| `DESIGN.md`  | Aesthetic direction, tokens, and the rules the interface follows         |
+| `AGENTS.md`  | Notes for coding agents — this Next.js version has breaking changes      |
+
+`apps/web/src/lib/data/repository.ts` is the seam. Every screen reads through it, so when the
+database is running that file's bodies become Supabase queries and no screen changes.
+
+## Layout
+
+```
+apps/web/        Next.js 16 — the staff application
+apps/mobile/     Expo — the field app (offline capture, tag scanning)
+packages/domain/ rules both apps must agree on; duplicating any of it is how they drift
+supabase/        migrations and a static lint over them — NEVER EXECUTED
+```
