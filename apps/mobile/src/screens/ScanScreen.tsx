@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { STANDING_LABELS, type UserRole } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Field, Hint, styles } from "../components/ui";
+import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { resolveTag, type ScanRequestOutcome } from "../api";
-import { theme } from "../theme";
+import { useTheme } from "../use-theme";
 
 export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const [code, setCode] = useState("");
@@ -25,9 +25,23 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
     <View style={{ gap: 16 }}>
       <Card>
         <CardTitle>Identify a pet</CardTitle>
+        {/*
+          This screen has ONE way in, and the hint says so.
+
+          It previously read "Enter the code printed on the collar tag, or scan
+          its QR", and offered neither a QR scanner nor a tap-to-scan control —
+          because this app has neither. Copy that promises a capability the
+          screen does not have sends a field officer hunting for a button that
+          was never built, at a doorstep, with a dog in their other hand.
+
+          Tap-to-scan is real on the WEB app, which uses Web NFC behind an
+          explicit start button. It is not in this one: Expo Go cannot do NFC
+          at all, and a development build with it must be proven against a
+          physical NTAG215 before this app claims it works.
+        */}
         <Hint>
-          Enter the code printed on the collar tag, or scan its QR. NFC tapping needs a development
-          build and cannot work in Expo Go.
+          Type the code printed on the collar tag. Tap-to-scan is not available in this app — use
+          the web app on an NFC phone for that.
         </Hint>
 
         <Field
@@ -47,6 +61,8 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
 }
 
 function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
+  const styles = useStyles();
+  const theme = useTheme();
   if (!outcome) return null;
 
   if (outcome.kind === "offline") {

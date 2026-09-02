@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { ownerInputSchema, fieldErrorsFrom } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Field, Hint, styles } from "../components/ui";
+import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
 import { PetCaptureScreen } from "./PetCaptureScreen";
 
@@ -27,6 +27,7 @@ const EMPTY = {
  * wait for a network round trip, because there frequently is not one.
  */
 export function CaptureScreen({ onCaptured }: { onCaptured: () => void }) {
+  const styles = useStyles();
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [saved, setSaved] = useState(false);

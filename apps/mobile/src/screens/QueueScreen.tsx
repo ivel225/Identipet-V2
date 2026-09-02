@@ -1,9 +1,11 @@
-import { Text, View } from "react-native";
-import { Banner, Button, Card, CardTitle, Hint, styles } from "../components/ui";
+import { useMemo } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
 import { clearCompleted, type QueueItem } from "../outbox";
 import { referencedPetOperations } from "../photos";
 import { STATUS_TEXT, type OutboxState } from "../useOutbox";
-import { theme } from "../theme";
+import { useTheme } from "../use-theme";
+import type { Theme } from "../theme";
 
 /**
  * The outbox, made visible.
@@ -13,6 +15,9 @@ import { theme } from "../theme";
  * noticing until an audit.
  */
 export function QueueScreen({ outbox }: { outbox: OutboxState }) {
+  const styles = useStyles();
+  const theme = useTheme();
+  const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
   const { snapshot: snap, status, online, syncing } = outbox;
 
   const live = snap.items.filter((i) => i.status !== "done");
@@ -83,7 +88,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 
         {done.length > 0 ? (
           <>
-            <Text style={rowStyles.sectionLabel}>SENT</Text>
+            <Text style={rowStyles.sectionLabel}>Sent</Text>
             {done.map((item) => (
               <QueueRow key={item.operation.clientOperationId} item={item} />
             ))}
@@ -95,6 +100,8 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 }
 
 function QueueRow({ item }: { item: QueueItem }) {
+  const theme = useTheme();
+  const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
   /*
     What this queued item is, in the words the person captured it in.
 
@@ -140,21 +147,34 @@ function QueueRow({ item }: { item: QueueItem }) {
   );
 }
 
-const rowStyles = {
-  row: {
-    flexDirection: "row" as const,
-    alignItems: "center" as const,
-    paddingVertical: theme.space(3),
-    borderBottomWidth: 1,
-    borderBottomColor: theme.color.border,
-  },
-  name: { fontWeight: "600" as const, color: theme.color.text },
-  status: { fontSize: 12, marginTop: 2 },
-  error: { fontSize: 12, color: theme.color.textSubtle, marginTop: 2 },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: "700" as const,
-    color: theme.color.textSubtle,
-    marginTop: theme.space(4),
-  },
-};
+/**
+ * The queue's own rows, built from the theme like every other sheet here.
+ *
+ * This was a plain object evaluated once at module scope against the light
+ * palette, so a dark-mode phone drew a light divider and near-black text on a
+ * near-black card. The tone colours below have the same problem for the same
+ * reason, which is why they are read from the hook rather than the constant.
+ */
+function makeRowStyles(t: Theme) {
+  return StyleSheet.create({
+    row: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingVertical: t.space(3),
+      borderBottomWidth: 1,
+      borderBottomColor: t.color.border,
+    },
+    name: { fontWeight: "600", color: t.color.text },
+    status: { fontSize: 12, marginTop: 2 },
+    error: { fontSize: 12, color: t.color.textSubtle, marginTop: 2 },
+    /* The shared micro-label voice, same as the web's SectionLabel. */
+    sectionLabel: {
+      fontSize: t.label.fontSize,
+      fontWeight: t.label.fontWeight,
+      letterSpacing: t.label.letterSpacing,
+      textTransform: t.label.textTransform,
+      color: t.color.textSubtle,
+      marginTop: t.space(4),
+    },
+  });
+}

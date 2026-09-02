@@ -2,9 +2,9 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Location from "expo-location";
 import { accuracyAdvice } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Hint, styles } from "../components/ui";
+import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
-import { theme } from "../theme";
+import { useTheme } from "../use-theme";
 
 /**
  * Record where a household is, standing at its door, with no signal.
@@ -37,6 +37,8 @@ export function LocationCaptureScreen({
   householdName: string;
   onDone: () => void;
 }) {
+  const styles = useStyles();
+  const theme = useTheme();
   const [consent, setConsent] = useState(false);
   const [reading, setReading] = useState<{
     longitude: number;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Pressable,
   SafeAreaView,
@@ -10,13 +10,14 @@ import {
 } from "react-native";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 
-import { Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
+import { Card, CardTitle, Chip, Field, Hint, SectionLabel } from "./src/components/ui";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
 import { QueueScreen } from "./src/screens/QueueScreen";
 import { ScanScreen } from "./src/screens/ScanScreen";
 import { DEFAULT_API_URL } from "./src/api";
 import { STATUS_TEXT, useOutbox } from "./src/useOutbox";
-import { theme } from "./src/theme";
+import { useTheme } from "./src/use-theme";
+import type { Theme } from "./src/theme";
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
 
@@ -30,6 +31,15 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export default function App() {
+  const theme = useTheme();
+  /*
+    Rebuilt only when the appearance changes. The shell used to call
+    StyleSheet.create once at module scope with the light palette baked in, so
+    a phone set to dark got a light app — which is the single most visible way
+    a field tool reads as unfinished beside the web app it belongs to.
+  */
+  const styles = useMemo(() => makeAppStyles(theme), [theme.scheme]);
+
   const [tab, setTab] = useState<Tab>("scan");
   const [baseUrl, setBaseUrl] = useState(DEFAULT_API_URL);
   const [role, setRole] = useState<UserRole>("field_personnel");
@@ -49,7 +59,16 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.screen}>
-      <StatusBar barStyle="light-content" backgroundColor={theme.color.primary} />
+      {/*
+        The status bar follows the header it sits against, not the app's mood.
+        In dark mode the header's teal is light enough that white icons on it
+        disappear, so the bar takes dark content there and light content in the
+        light theme -- the opposite pairing to the one you would guess.
+      */}
+      <StatusBar
+        barStyle={theme.scheme === "dark" ? "dark-content" : "light-content"}
+        backgroundColor={theme.color.primary}
+      />
 
       <View style={styles.header}>
         <Text style={styles.headerTitle}>IdentiPet Field</Text>
@@ -133,51 +152,53 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: theme.color.surface },
+function makeAppStyles(theme: Theme) {
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: theme.color.surface },
 
-  header: {
-    backgroundColor: theme.color.primary,
-    paddingHorizontal: theme.space(4),
-    paddingVertical: theme.space(3),
-  },
-  headerTitle: { color: theme.color.primaryFg, fontSize: 18, fontWeight: "700" },
-  headerSub: { color: theme.color.primarySoft, fontSize: 12, marginTop: 2 },
+    header: {
+      backgroundColor: theme.color.primary,
+      paddingHorizontal: theme.space(4),
+      paddingVertical: theme.space(3),
+    },
+    headerTitle: { color: theme.color.primaryFg, fontSize: 18, fontWeight: "700" },
+    headerSub: { color: theme.color.primarySoft, fontSize: 12, marginTop: 2 },
 
-  statusBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.space(2),
-    paddingHorizontal: theme.space(4),
-    paddingVertical: theme.space(2),
-    backgroundColor: theme.color.surfaceRaised,
-    borderBottomWidth: 2,
-  },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { fontSize: 12, color: theme.color.text, flex: 1 },
-  statusCount: { fontSize: 12, fontWeight: "600", color: theme.color.textMuted },
+    statusBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.space(2),
+      paddingHorizontal: theme.space(4),
+      paddingVertical: theme.space(2),
+      backgroundColor: theme.color.surfaceRaised,
+      borderBottomWidth: 2,
+    },
+    statusDot: { width: 8, height: 8, borderRadius: 4 },
+    statusText: { fontSize: 12, color: theme.color.text, flex: 1 },
+    statusCount: { fontSize: 12, fontWeight: "600", color: theme.color.textMuted },
 
-  body: { padding: theme.space(4), paddingBottom: theme.space(10) },
+    body: { padding: theme.space(4), paddingBottom: theme.space(10) },
 
-  roleRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: theme.space(2),
-    marginTop: theme.space(3),
-  },
+    roleRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: theme.space(2),
+      marginTop: theme.space(3),
+    },
 
-  tabBar: {
-    flexDirection: "row",
-    borderTopWidth: 1,
-    borderTopColor: theme.color.border,
-    backgroundColor: theme.color.surfaceRaised,
-  },
-  tab: {
-    flex: 1,
-    minHeight: theme.touchTarget + 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tabLabel: { fontSize: 12, color: theme.color.textSubtle },
-  tabLabelActive: { color: theme.color.primary, fontWeight: "700" },
-});
+    tabBar: {
+      flexDirection: "row",
+      borderTopWidth: 1,
+      borderTopColor: theme.color.border,
+      backgroundColor: theme.color.surfaceRaised,
+    },
+    tab: {
+      flex: 1,
+      minHeight: theme.touchTarget + 8,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    tabLabel: { fontSize: 12, color: theme.color.textSubtle },
+    tabLabelActive: { color: theme.color.primary, fontWeight: "700" },
+  });
+}

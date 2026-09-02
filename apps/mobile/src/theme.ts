@@ -1,42 +1,44 @@
 /**
  * Mobile design tokens.
  *
- * Values are kept in step with the web app's CSS custom properties in
- * apps/web/src/app/globals.css. They are duplicated rather than shared because
- * the two platforms have genuinely different styling systems — Tailwind CSS
- * variables cannot be consumed by React Native's StyleSheet — and inventing an
- * abstraction over both would cost more than it saves at this size.
- *
- * If these drift far enough to matter, the fix is a design-token package that
- * generates both, not a runtime shim.
+ * Colours live in `palette.ts`, which imports nothing — see the note there.
+ * This module holds what depends on the platform, plus the scale tokens that
+ * do not change with the lights.
  */
 
 import { Platform } from "react-native";
-export const theme = {
-  color: {
-    surface: "#f8fafc",
-    surfaceRaised: "#ffffff",
-    surfaceSunken: "#f1f5f9",
-    border: "#e2e8f0",
-    borderStrong: "#cbd5e1",
+import { palettes, type Palette, type Scheme } from "./palette";
 
-    text: "#0f172a",
-    textMuted: "#475569",
-    textSubtle: "#64748b",
+export { palettes };
+export type { Palette, Scheme };
 
-    primary: "#0f766e",
-    primaryFg: "#ffffff",
-    primarySoft: "#ccfbf1",
-
-    success: "#15803d",
-    successSoft: "#dcfce7",
-    warning: "#b45309",
-    warningSoft: "#fef3c7",
-    danger: "#b91c1c",
-    dangerSoft: "#fee2e2",
-  },
+/**
+ * Everything that is not a colour, and so is the same in both schemes.
+ *
+ * Spacing, radius and type scale do not change with the lights.
+ */
+export const tokens = {
   space: (n: number) => n * 4,
-  radius: { sm: 8, md: 12, lg: 16 },
+
+  /** Matches the web's 4 / 6 / 10 / 14 scale. 10 is the working default. */
+  radius: { xs: 4, sm: 6, md: 10, lg: 14 },
+
+  /**
+   * The micro-label voice, shared with the web.
+   *
+   * `SectionLabel`, field labels and strip labels are one treatment there:
+   * small, semibold, widely tracked, uppercase, in the subtle text colour.
+   * Restating it here is what stops the two halves of the system looking like
+   * two products — it is the single most recognisable thing about either
+   * screen.
+   */
+  label: {
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 1.3,
+    textTransform: "uppercase",
+  },
+
   /**
    * Minimum one-handed touch target.
    *
@@ -53,3 +55,18 @@ export const theme = {
    */
   touchTarget: Platform.OS === "ios" ? 44 : 48,
 } as const;
+
+/**
+ * The light theme, as a plain object.
+ *
+ * Kept because a few things are read outside React — and because `touchTarget`
+ * is asserted by `tests/theme.test.ts`, which mocks `react-native` down to
+ * `Platform` alone and would break if this module reached for a hook. Anything
+ * rendering should use `useTheme()` instead, so it follows the system setting.
+ */
+export const theme = {
+  ...tokens,
+  color: palettes.light,
+} as const;
+
+export type Theme = typeof tokens & { color: Palette; scheme: Scheme };

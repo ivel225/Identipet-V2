@@ -80,8 +80,22 @@ export function ArchivePanel({
 
   if (!canArchive) return null;
 
+  /*
+    A hairline above, and only here.
+
+    The trigger is one bordered button sitting under a stack of cards, so
+    without a rule the page stopped rather than ended — the control read as
+    something left behind rather than as the last thing on the record. The rule
+    is `--border`, the decorative token, because it separates regions; it is
+    not a control boundary and must not borrow that weight.
+
+    Still no heading, and no danger styling. Archiving is not deletion: the
+    record is kept, its history stays intact, and it can be brought back.
+    Dressing it in red would make people hesitate to use it correctly and panic
+    when they do.
+  */
   return (
-    <section aria-labelledby="archive" className="mt-6">
+    <section aria-labelledby="archive" className="border-border-base mt-8 border-t pt-6">
       <h2 id="archive" className="sr-only">
         Archive
       </h2>

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { fieldErrorsFrom, petInputSchema } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Chip, Field, Hint, styles } from "../components/ui";
+import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
 import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
 import { LocationCaptureScreen } from "./LocationCaptureScreen";
@@ -74,6 +74,7 @@ export function PetCaptureScreen({
   householdName: string;
   onDone: () => void;
 }) {
+  const styles = useStyles();
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);

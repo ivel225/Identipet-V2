@@ -189,6 +189,62 @@ Custom only. No shadcn, no component library.
 **Micro-label treatment** (`SectionLabel`, `Field` labels, strip labels) is one voice:
 `text-[0.6875rem] font-semibold tracking-[0.12em] uppercase text-text-subtle`.
 
+## The field app
+
+`apps/mobile` is the same system on a phone, and it has to look like it. It is used by the same
+staff, on the same records, sometimes minutes apart from the web app — so the two disagreeing about
+their own brand colour is not a detail nobody notices, it is the first thing anybody notices.
+
+### One palette, converted rather than re-picked
+
+`apps/mobile/src/palette.ts` holds the exact sRGB rendering of every token in `globals.css`, in
+both schemes. React Native's StyleSheet cannot read OKLCH and cannot consume Tailwind variables,
+so the values are duplicated — but they are _derived_, not chosen again. If they drift far enough
+to matter the fix is a token package that generates both, not a runtime shim.
+
+It was previously stock Tailwind slate and teal: close enough to look deliberate in a screenshot,
+and wrong in the two ways that count. `surfaceRaised` was `#ffffff`, which the "nothing is pure"
+rule above forbids for the web and had never been applied here; and the accent was a different
+teal entirely.
+
+### Dark mode is not optional on the phone
+
+There was no dark palette at all. Field personnel work at doorsteps in daylight and in a clinic
+back office at night, and a phone honouring the system setting everywhere except the app the
+office issued reads as unfinished.
+
+The dark values are the web's dark theme, **not a mechanical inversion**. An inversion gets the
+greys right and every accent wrong: `#027369` on `#161c26` is 1.6:1 — a shape, not text. Resolve
+it through `useTheme()`; a `StyleSheet.create` at module scope bakes in whichever palette was
+imported and silently ignores the setting, which is exactly what it used to do.
+
+`useColorScheme` returns null before the setting is known. Light is the answer then — this is used
+outdoors in Cagayan de Oro daylight, where a dark screen is the harder one to read.
+
+### What the two platforms share, precisely
+
+- **The micro-label voice.** 11px, semibold, 1.3 letter-spacing, uppercase, `textSubtle`. The
+  single most recognisable thing about either screen, and so the one treatment that must match
+  exactly.
+- **The radius scale.** 4 / 6 / 10 / 14, with 10 the working default.
+- **Press feedback as a scale**, not an opacity fade. A control that dims under the thumb reads as
+  disabled, which on a phone in daylight is the one thing it must not.
+
+### What they deliberately do NOT share
+
+**The minimum touch target.** The web's 44px is WCAG's rule. Android's is 48dp, and Android is the
+only real deployment target — Web NFC and the NFC dev build both require it. Copying one
+platform's minimum to the other because the numbers look tidy is how a control ends up 4dp too
+small for the thumb of somebody holding a dog with their other hand.
+`tests/theme.test.ts` asserts they are never the same number.
+
+### The floor is enforced, not asserted
+
+`apps/mobile/tests/palette.test.ts` is the phone's `check:contrast`: it computes WCAG contrast for
+every text-on-surface pair in both schemes, holds control boundaries to 3:1, refuses any pure
+black or white, and fails if the two palettes share a single value — which is what a "dark theme"
+that is really the light one behind a flag looks like. All four assertions are mutation-checked.
+
 ## Project-specific bans
 
 - **No emojis.** Seven were replaced with `ui/icons.tsx`; they rendered differently on every
@@ -252,6 +308,14 @@ Three checks, plus one audit that has to be run by hand.
 exclude it from the proxy matcher.
 
 ## Last updated
+
+2026-09-03 — Brought the field app onto the web's palette and gave it dark mode. Its colours were
+stock Tailwind in one scheme; they are now the exact sRGB rendering of every `globals.css` token in
+both, resolved per-render through `useTheme()` so the app follows the system setting. Added the
+shared micro-label voice, scale-based press feedback, and `tests/palette.test.ts` as the phone's
+contrast gate. On the web, fixed the dashboard strip's `first:pl-0` — it zeroed the padding on the
+first grid CHILD, so "Owners" was the only row-leading label out of line once the grid wrapped —
+and gave the archive section a hairline so record pages end rather than stop.
 
 2026-09-02 — Reworked the scan screen so the usable path leads: the NFC card is rendered only
 where NFC can work, and the code entry takes primary weight where it cannot.
