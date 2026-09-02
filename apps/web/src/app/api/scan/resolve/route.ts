@@ -113,7 +113,7 @@ export async function POST(request: NextRequest) {
       at all, which is not acceptable in a register whose value is that it is
       auditable. The limiter decides which refusals earn a row.
     */
-    if (budget.isFirstRefusalInWindow) recordRateLimitedScan(viewer.id);
+    if (budget.isFirstRefusalInWindow) await recordRateLimitedScan(viewer.id);
 
     return Response.json(
       { result: "rate_limited", retryAfterSeconds: budget.retryAfterSeconds } satisfies Extract<

@@ -10,6 +10,7 @@ import type {
   Pet,
   Profile,
   RegistrationStatus,
+  ScanResult,
   UserRole,
   VaccinationRecord,
 } from "@identipet/domain";
@@ -443,4 +444,21 @@ export async function removeCapabilityGrant(
   // decides whether removing the exception reads as a grant or a revocation
   // in the audit trail.
   return { ok: true, value: { granted: removed!.granted } };
+}
+
+export async function recordScanEvent(input: {
+  actorId: string | null;
+  petId: string | null;
+  result: ScanResult;
+}): Promise<WriteOutcome<null>> {
+  const events = store().scanEvents;
+  events.push({
+    id: String(events.length + 1),
+    occurredAt: new Date().toISOString(),
+    petId: input.petId,
+    actorId: input.actorId,
+    result: input.result,
+    source: "online",
+  });
+  return { ok: true, value: null };
 }

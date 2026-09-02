@@ -10,6 +10,7 @@ import type {
   Pet,
   Profile,
   RegistrationStatus,
+  ScanResult,
   UserRole,
   VaccinationRecord,
 } from "@identipet/domain";
@@ -154,4 +155,13 @@ export async function removeCapabilityGrant(
   capability: Capability,
 ): Promise<WriteOutcome<{ granted: boolean }>> {
   return backend().removeCapabilityGrant(profileId, capability);
+}
+
+/** Telemetry for one tag resolution. Every outcome, not just the good ones. */
+export async function recordScanEvent(input: {
+  actorId: string | null;
+  petId: string | null;
+  result: ScanResult;
+}): Promise<WriteOutcome<null>> {
+  return backend().recordScanEvent(input);
 }

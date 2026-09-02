@@ -1,5 +1,6 @@
 import { listVaccinationsForPet } from "@/lib/data/repository";
-import { store } from "@/lib/data/store";
+import { findTagByTokenHash, getOwner, getPet } from "@/lib/data/repository";
+import { recordScanEvent } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
 import { parseTagPayload, toTagPayload, vaccinationStanding } from "@identipet/domain";
 import type { ScanResolution, ScannedPetSummary, UserRole } from "@identipet/domain";
@@ -58,20 +59,12 @@ export function toScanViewer(
  * feeds the rule that lets Field Personnel see an exact household location
  * only after a valid scan of that household's pet.
  */
-function recordScan(input: {
+async function recordScan(input: {
   actorId: string | null;
   petId: string | null;
   result: ScanResolution["result"];
-}): void {
-  const events = store().scanEvents;
-  events.push({
-    id: String(events.length + 1),
-    occurredAt: new Date().toISOString(),
-    petId: input.petId,
-    actorId: input.actorId,
-    result: input.result,
-    source: "online",
-  });
+}): Promise<void> {
+  await recordScanEvent(input);
 }
 
 /**
@@ -87,8 +80,8 @@ function recordScan(input: {
  * register and leave no trace at all in a system whose purpose is to be
  * auditable. The limiter decides which refusals are worth a row.
  */
-export function recordRateLimitedScan(actorId: string): void {
-  recordScan({ actorId, petId: null, result: "rate_limited" });
+export async function recordRateLimitedScan(actorId: string): Promise<void> {
+  await recordScan({ actorId, petId: null, result: "rate_limited" });
 }
 
 export async function resolveScan(
@@ -96,7 +89,7 @@ export async function resolveScan(
   viewer: ScanViewer | null,
 ): Promise<ScanResolution> {
   if (!viewer || !viewer.active) {
-    recordScan({ actorId: viewer?.id ?? null, petId: null, result: "unauthorized" });
+    await recordScan({ actorId: viewer?.id ?? null, petId: null, result: "unauthorized" });
     return { result: "unauthorized" };
   }
 
@@ -105,7 +98,7 @@ export async function resolveScan(
   // identically rather than depending on a well-behaved client.
   const parsed = parseTagPayload(toTagPayload(payload));
   if (!parsed.ok) {
-    recordScan({ actorId: viewer.id, petId: null, result: "malformed" });
+    await recordScan({ actorId: viewer.id, petId: null, result: "malformed" });
     return { result: "malformed", detail: parsed.detail };
   }
 
@@ -114,15 +107,15 @@ export async function resolveScan(
   // leaked database yields nothing writable to a blank tag.
   // TODO(Chunk 6): apply the rate limit once the resolver is an RPC.
   const tokenHash = hashTagToken(parsed.token);
-  const tag = store().tags.find((t) => t.tokenHash === tokenHash);
+  const tag = await findTagByTokenHash(tokenHash);
 
   if (!tag) {
-    recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
+    await recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
     return { result: "unknown" };
   }
 
   if (tag.status === "replaced" || tag.status === "revoked") {
-    recordScan({ actorId: viewer.id, petId: tag.petId, result: "inactive" });
+    await recordScan({ actorId: viewer.id, petId: tag.petId, result: "inactive" });
     return {
       result: "inactive",
       detail:
@@ -132,15 +125,15 @@ export async function resolveScan(
     };
   }
 
-  const pet = store().pets.find((p) => p.id === tag.petId);
+  const pet = await getPet(tag.petId);
   if (!pet) {
-    recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
+    await recordScan({ actorId: viewer.id, petId: null, result: "unknown" });
     return { result: "unknown" };
   }
 
-  recordScan({ actorId: viewer.id, petId: pet.id, result: "known" });
+  await recordScan({ actorId: viewer.id, petId: pet.id, result: "known" });
 
-  const owner = store().owners.find((o) => o.id === pet.ownerId) ?? null;
+  const owner = await getOwner(pet.ownerId);
   const standing = vaccinationStanding(await listVaccinationsForPet(pet.id));
 
   const includeOwner = viewer.role !== "field_personnel";

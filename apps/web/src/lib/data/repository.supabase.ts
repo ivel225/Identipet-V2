@@ -632,3 +632,46 @@ export async function getProfile(id: string): Promise<Profile | null> {
     createdAt: data.created_at,
   };
 }
+
+/**
+ * The tag whose stored digest matches, if any.
+ *
+ * Lookup is BY DIGEST, never by token. `token_hash` is UNIQUE and indexed, so
+ * this is a single index probe rather than a scan — which matters on the one
+ * path the brief puts a two-second budget on.
+ */
+export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("nfc_tags")
+    .select(TAG_COLUMNS)
+    .eq("token_hash", tokenHash)
+    .maybeSingle();
+
+  if (error) throw new Error(`findTagByTokenHash: ${error.message}`);
+  if (!data) return null;
+
+  const r = data as unknown as {
+    id: string;
+    pet_id: string;
+    token_hash: string;
+    status: NfcTag["status"];
+    issued_at: string;
+    verified_at: string | null;
+    revoked_at: string | null;
+    revoked_reason: string | null;
+    replaced_tag_id: string | null;
+  };
+
+  return {
+    id: r.id,
+    petId: r.pet_id,
+    tokenHash: r.token_hash,
+    status: r.status,
+    issuedAt: r.issued_at,
+    verifiedAt: r.verified_at,
+    revokedAt: r.revoked_at,
+    revokedReason: r.revoked_reason,
+    replacedTagId: r.replaced_tag_id,
+  };
+}

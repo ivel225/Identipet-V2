@@ -171,3 +171,8 @@ export async function getTag(id: string): Promise<NfcTag | null> {
 export async function getProfile(id: string): Promise<Profile | null> {
   return backend().getProfile(id);
 }
+
+/** The tag whose stored digest matches. Lookup is by digest, never by token. */
+export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | null> {
+  return backend().findTagByTokenHash(tokenHash);
+}

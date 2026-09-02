@@ -229,3 +229,14 @@ export async function getTag(id: string): Promise<NfcTag | null> {
 export async function getProfile(id: string): Promise<Profile | null> {
   return store().profiles.find((p) => p.id === id) ?? null;
 }
+
+/**
+ * The tag whose stored digest matches, if any.
+ *
+ * Lookup is BY DIGEST, never by token. The plaintext is hashed by the caller
+ * and only the hash reaches storage, so a database that leaks cannot be used
+ * to forge a tag — that would mean inverting SHA-256.
+ */
+export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | null> {
+  return store().tags.find((t) => t.tokenHash === tokenHash) ?? null;
+}

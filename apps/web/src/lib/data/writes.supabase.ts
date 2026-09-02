@@ -8,6 +8,7 @@ import type {
   Pet,
   Profile,
   RegistrationStatus,
+  ScanResult,
   UserRole,
   VaccinationRecord,
 } from "@identipet/domain";
@@ -680,4 +681,36 @@ export async function removeCapabilityGrant(
   if (error) return { ok: false, reason: "refused", message: error.message };
   if (!data) return { ok: false, reason: "not_found" };
   return { ok: true, value: { granted: data.granted } };
+}
+
+/**
+ * Telemetry for one tag resolution.
+ *
+ * EVERY outcome is recorded, not just the successful ones. Repeated `unknown`
+ * results from one device is precisely the signal worth having — it is what a
+ * stack of cloned or counterfeit tags looks like from the server side. It also
+ * feeds the rule that lets field personnel see an exact household location for
+ * a while after a valid scan, which is why the row must land before that
+ * entitlement is next evaluated.
+ *
+ * `actor_id` is passed rather than derived from `auth.uid()`, because the
+ * mobile client resolves through an API route whose viewer is established
+ * there. The row is still subject to `scan_events` policies.
+ */
+export async function recordScanEvent(input: {
+  actorId: string | null;
+  petId: string | null;
+  result: ScanResult;
+}): Promise<WriteOutcome<null>> {
+  const supabase = await createClient();
+
+  const { error } = await supabase.from("scan_events").insert({
+    pet_id: input.petId,
+    actor_id: input.actorId,
+    result: input.result,
+    source: "online",
+  });
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  return { ok: true, value: null };
 }
