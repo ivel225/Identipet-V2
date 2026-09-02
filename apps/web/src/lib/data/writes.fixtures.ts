@@ -462,3 +462,17 @@ export async function recordScanEvent(input: {
   });
   return { ok: true, value: null };
 }
+
+export async function setPetPhotoPath(
+  petId: string,
+  photoPath: string | null,
+): Promise<WriteOutcome<{ updatedAt: string }>> {
+  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
+  if (!pet) return { ok: false, reason: "not_found" };
+
+  pet.photoPath = photoPath;
+  pet.updatedAt = new Date().toISOString();
+  pet.version += 1;
+
+  return { ok: true, value: { updatedAt: pet.updatedAt } };
+}

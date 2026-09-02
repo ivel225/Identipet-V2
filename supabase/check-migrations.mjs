@@ -85,9 +85,21 @@ const RULES = [
     describe: "every SECURITY DEFINER function pins search_path",
     run(code, fail) {
       const total = (code.match(/security\s+definer/gi) ?? []).length;
-      const pinned = [...code.matchAll(/security\s+definer([\s\S]{0,200}?)as\s+\$\$/gi)].filter(
-        (m) => /set\s+search_path\s*=/i.test(m[1]),
-      ).length;
+      /*
+        Any dollar-quote TAG, not just the bare `$$`.
+
+        This looked for `as $$` literally and so could not recognise a
+        correctly-pinned `as $fn$` function — it counted such a function in the
+        total and not in the pinned, and reported a violation against code that
+        had none. The failure direction was safe, but a rule that cries wolf on
+        correct work is a rule people learn to override.
+
+        Tagged quoting is not a stylistic flourish: a function whose body
+        itself contains `$$` cannot be written with `$$` delimiters at all.
+      */
+      const pinned = [
+        ...code.matchAll(/security\s+definer([\s\S]{0,200}?)as\s+\$[A-Za-z_]*\$/gi),
+      ].filter((m) => /set\s+search_path\s*=/i.test(m[1])).length;
       if (pinned !== total) {
         fail(`${total} SECURITY DEFINER function(s), only ${pinned} pin search_path`);
       }
@@ -242,6 +254,17 @@ if (process.argv.includes("--self-test")) {
       "definer-search-path",
       BASE +
         "\ncreate function public.g() returns int language sql security definer as $$ select 1 $$;",
+    ],
+    /*
+      The same violation behind a TAGGED dollar quote. Without this fixture the
+      widened regex above is only proven to accept correct code, not to keep
+      rejecting incorrect code — and widening a rule until it stops complaining
+      is exactly how a check quietly stops meaning anything.
+    */
+    [
+      "definer-search-path",
+      BASE +
+        "\ncreate function public.h() returns int language sql security definer as $fn$ select 1 $fn$;",
     ],
     ["postgis-qualified", BASE.replace("extensions.ST_X", "ST_X")],
     /*

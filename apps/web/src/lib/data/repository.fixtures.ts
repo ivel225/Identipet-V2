@@ -251,3 +251,8 @@ export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
 export async function listActiveTags(): Promise<NfcTag[]> {
   return store().tags.filter((t) => t.status === "active");
 }
+
+/** The live pet whose photograph this is, if any. */
+export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
+  return store().pets.find((p) => p.photoPath === photoPath && !p.archivedAt) ?? null;
+}

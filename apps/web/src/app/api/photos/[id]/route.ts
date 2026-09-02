@@ -1,4 +1,4 @@
-import { store } from "@/lib/data/store";
+import { getPetByPhotoPath } from "@/lib/data/repository";
 import { getPhoto } from "@/lib/photos/store";
 import { getApiViewer } from "@/lib/session/viewer";
 import type { NextRequest } from "next/server";
@@ -30,7 +30,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const photo = getPhoto(id);
+  const photo = await getPhoto(id);
 
   /*
     One answer for "no such photo" and for "that animal is archived".
@@ -39,7 +39,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     are real, which is the enumeration this route's unguessable ids exist to
     prevent.
   */
-  const pet = photo ? store().pets.find((p) => p.id === photo.petId && !p.archivedAt) : null;
+  const pet = photo ? await getPetByPhotoPath(id) : null;
 
   if (!photo || !pet) {
     return Response.json({ error: "not_found" }, { status: 404 });

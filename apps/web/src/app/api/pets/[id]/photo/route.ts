@@ -1,4 +1,5 @@
-import { store } from "@/lib/data/store";
+import { getPet } from "@/lib/data/repository";
+import { setPetPhotoPath } from "@/lib/data/writes";
 import { actorFrom, record } from "@/lib/audit/record";
 import { deletePhoto, putPhoto } from "@/lib/photos/store";
 import { getApiViewer } from "@/lib/session/viewer";
@@ -46,8 +47,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     );
   }
 
-  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
-  if (!pet) {
+  const pet = await getPet(petId);
+  if (!pet || pet.archivedAt) {
     return Response.json(
       { error: "not_found", message: "That animal was not found." },
       { status: 404 },
@@ -85,18 +86,36 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   // references it, but keeping a superseded photograph of someone's animal is
   // the worse outcome. The audit entry recording the change survives.
   const previous = pet.photoPath;
-  if (previous) deletePhoto(previous);
 
-  const stored = putPhoto({
+  /*
+    Store the new bytes BEFORE forgetting the old ones, and point the row at
+    them before deleting anything.
+
+    Deleting first would mean a failed upload leaves the animal with no
+    photograph at all, having destroyed the one it had. This order can leave an
+    orphaned object if the row update fails, which is a wasted few hundred
+    kilobytes rather than a lost identification photograph.
+  */
+  const stored = await putPhoto({
     petId,
     format: result.format,
     bytes: result.bytes,
     uploadedBy: viewer.profile.id,
   });
 
-  pet.photoPath = stored.id;
-  pet.updatedAt = stored.uploadedAt;
-  pet.version += 1;
+  const linked = await setPetPhotoPath(petId, stored.id);
+  if (!linked.ok) {
+    // The row did not take the new path, so nothing points at these bytes.
+    // Remove them rather than leaving an unreferenced photograph behind.
+    await deletePhoto(stored.id);
+    return Response.json(
+      { error: "not_found", message: "That animal was not found." },
+      { status: 404 },
+    );
+  }
+
+  // Only now is the old photograph unreachable, and only now is it forgotten.
+  if (previous) await deletePhoto(previous);
 
   await record({
     actor: actorFrom(viewer),
@@ -143,8 +162,8 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     );
   }
 
-  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
-  if (!pet) {
+  const pet = await getPet(petId);
+  if (!pet || pet.archivedAt) {
     return Response.json(
       { error: "not_found", message: "That animal was not found." },
       { status: 404 },
@@ -158,10 +177,18 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   }
 
   const previous = pet.photoPath;
-  deletePhoto(previous);
-  pet.photoPath = null;
-  pet.updatedAt = new Date().toISOString();
-  pet.version += 1;
+
+  // The row first, then the bytes. If the delete fails after the row is
+  // cleared the photograph is already unreachable, which is the outcome that
+  // was asked for; the reverse order could serve bytes the record says are gone.
+  const cleared = await setPetPhotoPath(petId, null);
+  if (!cleared.ok) {
+    return Response.json(
+      { error: "not_found", message: "That animal was not found." },
+      { status: 404 },
+    );
+  }
+  await deletePhoto(previous);
 
   await record({
     actor: actorFrom(viewer),

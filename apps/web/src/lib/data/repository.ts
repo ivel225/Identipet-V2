@@ -187,3 +187,8 @@ export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
 export async function listActiveTags(): Promise<NfcTag[]> {
   return backend().listActiveTags();
 }
+
+/** The live pet whose photograph this is, if any. */
+export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
+  return backend().getPetByPhotoPath(photoPath);
+}

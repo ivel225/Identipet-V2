@@ -741,3 +741,25 @@ export async function listActiveTags(): Promise<NfcTag[]> {
     replacedTagId: r.replaced_tag_id,
   }));
 }
+
+/**
+ * The live pet whose photograph this is, if any.
+ *
+ * Archived animals are excluded here rather than in the caller, because the
+ * caller's only remaining question is whether to serve the bytes and "the
+ * animal is archived" must produce the same 404 as "no such photo". Answers
+ * that can be told apart let somebody with a list of ids learn which are real,
+ * which is what the unguessable ids exist to prevent.
+ */
+export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("pets")
+    .select(PET_COLUMNS)
+    .eq("photo_path", photoPath)
+    .is("archived_at", null)
+    .maybeSingle();
+
+  if (error) throw new Error(`getPetByPhotoPath: ${error.message}`);
+  return data ? toPet(data as unknown as PetRow) : null;
+}

@@ -714,3 +714,36 @@ export async function recordScanEvent(input: {
   if (error) return { ok: false, reason: "refused", message: error.message };
   return { ok: true, value: null };
 }
+
+/**
+ * Point a pet at its photograph, or at none.
+ *
+ * No `baseVersion`, and unlike every other update in this file that is
+ * deliberate. Optimistic concurrency exists to stop one person's edit
+ * overwriting another's without either noticing — but the bytes have already
+ * been written to storage by the time this runs, so a refusal here would leave
+ * an orphaned object and an animal still showing the old picture. Last write
+ * wins, and the audit trail records both attempts with who made them.
+ *
+ * The row is still matched on `archived_at is null`: attaching a photograph to
+ * an archived animal is a different mistake, and one worth refusing.
+ */
+export async function setPetPhotoPath(
+  petId: string,
+  photoPath: string | null,
+): Promise<WriteOutcome<{ updatedAt: string }>> {
+  const supabase = await createClient();
+
+  const { data, error } = await supabase
+    .from("pets")
+    .update({ photo_path: photoPath })
+    .eq("id", petId)
+    .is("archived_at", null)
+    .select("updated_at")
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!data) return { ok: false, reason: "not_found" };
+
+  return { ok: true, value: { updatedAt: data.updated_at } };
+}

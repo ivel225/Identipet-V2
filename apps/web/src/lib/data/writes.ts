@@ -165,3 +165,11 @@ export async function recordScanEvent(input: {
 }): Promise<WriteOutcome<null>> {
   return backend().recordScanEvent(input);
 }
+
+/** Point a pet at its photograph, or at none. */
+export async function setPetPhotoPath(
+  petId: string,
+  photoPath: string | null,
+): Promise<WriteOutcome<{ updatedAt: string }>> {
+  return backend().setPetPhotoPath(petId, photoPath);
+}
