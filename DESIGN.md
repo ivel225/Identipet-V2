@@ -173,7 +173,28 @@ Not aspirational — enforced by two automated checks and a browser audit.
 **387 end-to-end tests assert on accessible names, roles and testids.** A visual change must not
 alter them. Restyle freely; renaming a button or dropping a `data-testid` is a breaking change.
 
+## Verification
+
+Three checks, plus one audit that has to be run by hand.
+
+- `pnpm check:contrast` — every declared token pair, both themes, ~1s. Flags out-of-gamut tokens
+  and refuses to score them. `--fit` prints reachable replacements.
+- `pnpm test:e2e` — 22 rendered states audited with axe on desktop and Pixel 7, plus a test that
+  the CSP does not refuse the application's own scripts.
+- A full visual sweep — 14 routes × 2 themes × 2 viewports — is not automated. It found the one
+  defect the suite could not: `/offline` was statically prerendered, so its build-time HTML had no
+  nonce for the per-request CSP to match, and **every script on it was refused**. The markup still
+  read correctly, which is why nothing failed. It is `force-dynamic` now, and
+  `smoke.spec.ts` asserts the CSP blocks nothing on four representative routes.
+
+**Any new statically prerendered page has this problem.** If you add one, either make it dynamic or
+exclude it from the proxy matcher.
+
 ## Last updated
+
+2026-09-02 — Aligned owner detail, the audit log and pet detail to the record-list and
+micro-label rules after a visual sweep found them drifting; made `/offline` dynamic so the CSP
+stops refusing its scripts; made the axe helper wait for a settled document.
 
 2026-09-02 — Established the design system. Moved the palette to OKLCH with gamut checking, added
 an elevation and radius scale, replaced seven emojis with a drawn icon set, converted the owners

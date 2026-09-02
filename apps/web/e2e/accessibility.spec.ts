@@ -25,6 +25,19 @@ async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "
 }
 
 async function audit(page: Page) {
+  /*
+    Wait for the document to be settled before scanning.
+
+    axe reads the DOM as it finds it. Run mid-navigation it reports things that
+    are true for a few milliseconds and false thereafter — a missing <title>
+    while the next document is still assembling, most often. That produced an
+    intermittent `document-title` failure on a test that archives a record and
+    re-renders, which is a flake in the harness rather than a defect in the
+    page, and a flaky audit is one people learn to re-run instead of read.
+  */
+  await page.waitForLoadState("domcontentloaded");
+  await expect.poll(async () => (await page.title()).length, { timeout: 5_000 }).toBeGreaterThan(0);
+
   return new AxeBuilder({ page }).withTags(WCAG).analyze();
 }
 

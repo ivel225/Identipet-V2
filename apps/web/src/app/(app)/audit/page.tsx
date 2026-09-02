@@ -1,4 +1,4 @@
-import { Badge, Card, PageHeader } from "@/components/ui/primitives";
+import { Badge, Card, PageHeader, SectionLabel } from "@/components/ui/primitives";
 import { EmptyState, PermissionDeniedState } from "@/components/ui/states";
 import { listRecentScans } from "@/lib/data/repository";
 import { listAuditEvents } from "@/lib/audit/record";
@@ -88,9 +88,7 @@ export default async function AuditPage() {
       />
 
       <section aria-labelledby="audit-trail" className="mb-8">
-        <h2 id="audit-trail" className="mb-2 text-sm font-semibold">
-          Audit trail
-        </h2>
+        <SectionLabel id="audit-trail">Audit trail</SectionLabel>
 
         {events.length === 0 ? (
           <EmptyState
@@ -152,9 +150,7 @@ export default async function AuditPage() {
       </section>
 
       <section aria-labelledby="scan-history">
-        <h2 id="scan-history" className="mb-2 text-sm font-semibold">
-          Scan history
-        </h2>
+        <SectionLabel id="scan-history">Scan history</SectionLabel>
 
         {/*
           tabIndex + role/label: the table is wider than a phone viewport, so

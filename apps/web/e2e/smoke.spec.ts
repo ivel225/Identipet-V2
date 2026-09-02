@@ -115,3 +115,48 @@ test.describe("content security policy", () => {
     expect(policy).toContain("form-action 'self'");
   });
 });
+
+/**
+ * The policy must not block the application's own scripts.
+ *
+ * Adding the CSP broke exactly one page and no test noticed. `/offline` was
+ * the only statically prerendered route, so its HTML was built once with no
+ * nonce to stamp, and every script on it was refused — the page arrived with
+ * no JavaScript at all. The markup still read correctly, which is why 387
+ * passing tests said nothing: the failure lived in the console.
+ *
+ * This asserts the absence of that, on the routes most likely to regress: the
+ * one that broke, a server-rendered page, and the two that carry the heaviest
+ * client components.
+ */
+test.describe("the CSP does not block the app itself", () => {
+  for (const [name, path] of [
+    ["the offline fallback", "/offline"],
+    ["the dashboard", "/"],
+    ["the household map", "/map"],
+    ["a pet record", "/pets/d0000000-0000-4000-8000-000000000001"],
+  ] as const) {
+    test(`${name} loads every script it asks for`, async ({ page }) => {
+      await page
+        .context()
+        .addCookies([
+          { name: "identipet_dev_role", value: "administrator", url: "http://localhost:3000" },
+        ]);
+
+      const refused: string[] = [];
+      page.on("console", (message) => {
+        const text = message.text();
+        if (message.type() === "error" && text.includes("Content Security Policy")) {
+          refused.push(text.slice(0, 160));
+        }
+      });
+      page.on("requestfailed", (request) => {
+        if (request.failure()?.errorText === "csp") refused.push(`blocked: ${request.url()}`);
+      });
+
+      await page.goto(path, { waitUntil: "networkidle" });
+
+      expect(refused, `${path} had scripts refused by the CSP`).toEqual([]);
+    });
+  }
+});

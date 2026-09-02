@@ -4,6 +4,27 @@ import type { Metadata } from "next";
 export const metadata: Metadata = { title: "Offline" };
 
 /**
+ * Rendered per request, not prerendered.
+ *
+ * `src/proxy.ts` attaches a Content Security Policy with a per-request nonce,
+ * and Next stamps that nonce onto its own inline and chunk scripts as it
+ * renders. A page built once at compile time has no nonce to stamp, so every
+ * script on it is refused by the policy and the page arrives with no
+ * JavaScript at all.
+ *
+ * That is precisely what happened: this was the only statically prerendered
+ * page in the app, and it was the only one broken. The end-to-end suite did
+ * not notice, because the content here is server-rendered and reads correctly
+ * with scripts dead — the failure was invisible in the markup and obvious in
+ * the console.
+ *
+ * The service worker is unaffected either way: it fetches this page over the
+ * network at install time, so the copy it caches carries a policy and a nonce
+ * that already agree.
+ */
+export const dynamic = "force-dynamic";
+
+/**
  * The offline fallback.
  *
  * Served by the service worker when a navigation cannot reach the network and

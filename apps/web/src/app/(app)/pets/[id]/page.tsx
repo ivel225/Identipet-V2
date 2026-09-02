@@ -5,6 +5,7 @@ import {
   Card,
   Field,
   PageHeader,
+  SectionLabel,
   RegistrationBadge,
   VaccinationBadge,
 } from "@/components/ui/primitives";
@@ -65,9 +66,7 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section aria-labelledby="identity">
-          <h2 id="identity" className="mb-2 text-sm font-semibold">
-            Identification
-          </h2>
+          <SectionLabel id="identity">Identification</SectionLabel>
           <Card>
             <dl className="grid grid-cols-2 gap-4">
               <Field label="Species">{SPECIES_LABEL[pet.species]}</Field>

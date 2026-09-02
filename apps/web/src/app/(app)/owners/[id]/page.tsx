@@ -6,8 +6,10 @@ import {
   Field,
   PageHeader,
   RegistrationBadge,
+  SectionLabel,
   VaccinationBadge,
 } from "@/components/ui/primitives";
+import { ChevronRightMark } from "@/components/ui/icons";
 import { EmptyState } from "@/components/ui/states";
 import {
   findPossibleDuplicateOwners,
@@ -103,9 +105,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section aria-labelledby="contact">
-          <h2 id="contact" className="mb-2 text-sm font-semibold">
-            Contact
-          </h2>
+          <SectionLabel id="contact">Contact</SectionLabel>
           <Card>
             <dl className="grid grid-cols-2 gap-4">
               <Field label="Status">
@@ -120,9 +120,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
         </section>
 
         <section aria-labelledby="household">
-          <h2 id="household" className="mb-2 text-sm font-semibold">
-            Registered household location
-          </h2>
+          <SectionLabel id="household">Registered household location</SectionLabel>
           <Card>
             <LocationCapture
               ownerId={owner.id}
@@ -134,9 +132,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
       </div>
 
       <section aria-labelledby="pets" className="mt-6">
-        <h2 id="pets" className="mb-2 text-sm font-semibold">
-          Pets in this household
-        </h2>
+        <SectionLabel id="pets">Pets in this household</SectionLabel>
 
         {petsWithStanding.length === 0 ? (
           <EmptyState
@@ -144,30 +140,41 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
             description="This household has no registered animals yet."
           />
         ) : (
-          <ul className="space-y-2">
-            {petsWithStanding.map(({ pet, standing }) => (
-              <li key={pet.id}>
-                <Link href={`/pets/${pet.id}`} className="block rounded-xl">
-                  <Card className="hover:border-border-strong transition-colors">
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-medium">{pet.name}</span>
-                      <RegistrationBadge status={pet.registrationStatus} />
-                      <VaccinationBadge standing={standing} />
+          <Card className="!p-0" elevation="resting">
+            <ul className="divide-border-base divide-y">
+              {petsWithStanding.map(({ pet, standing }) => (
+                <li key={pet.id}>
+                  <Link
+                    href={`/pets/${pet.id}`}
+                    className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="group-hover:text-primary font-medium transition-colors">
+                          {pet.name}
+                        </span>
+                        <RegistrationBadge status={pet.registrationStatus} />
+                        <VaccinationBadge standing={standing} />
+                      </div>
+                      <p className="text-text-muted mt-1 truncate text-sm">
+                        {[
+                          pet.species === "other" ? "Other" : pet.species,
+                          pet.breed,
+                          formatAge(pet.birthDate),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
                     </div>
-                    <p className="text-text-muted mt-1 text-sm">
-                      {[
-                        pet.species === "other" ? "Other" : pet.species,
-                        pet.breed,
-                        formatAge(pet.birthDate),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </p>
-                  </Card>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                    <ChevronRightMark
+                      size={16}
+                      className="text-text-subtle group-hover:text-primary shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                    />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
         )}
       </section>
 
