@@ -3,6 +3,14 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = 3000;
 const baseURL = `http://localhost:${PORT}`;
 
+/**
+ * The development server, used by the hydration project alone.
+ *
+ * A separate port so it can run alongside the production build the rest of the
+ * suite uses, rather than the two fighting over 3000.
+ */
+const devURL = "http://localhost:3100";
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
@@ -28,7 +36,12 @@ export default defineConfig({
   },
   projects: [
     // Desktop administration profile.
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+      // hydration.spec runs against the dev server on its own project below.
+      testIgnore: ["**/hydration.spec.ts"],
+    },
     // Android field-personnel profile. Note: Web NFC cannot be exercised here —
     // Playwright has no NDEFReader implementation. Physical NFC verification is
     // tracked separately as a hardware checklist (see PLAN.md Chunk 15).
@@ -49,15 +62,38 @@ export default defineConfig({
       // household is left alone" fails against a warning that is technically
       // correct. It asserts a server-side similarity score and a line of text,
       // not layout.
-      testIgnore: ["**/users.spec.ts", "**/duplicates.spec.ts"],
+      testIgnore: ["**/users.spec.ts", "**/duplicates.spec.ts", "**/hydration.spec.ts"],
+    },
+    /*
+      Hydration, against the DEVELOPMENT server.
+
+      Its own project because it needs its own baseURL. A production build
+      cannot see a hydration mismatch: React discards the server subtree and
+      re-renders on the client with no console error. Verified, not assumed —
+      a deliberately planted mismatch passed the production sweep.
+    */
+    {
+      name: "hydration",
+      testMatch: ["**/hydration.spec.ts"],
+      use: { ...devices["Desktop Chrome"], baseURL: devURL },
     },
   ],
-  webServer: {
-    // Next.js docs recommend E2E against a production build; dev mode is not a
-    // reliable reference, particularly for offline behaviour.
-    command: "pnpm build && pnpm start",
-    url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-  },
+  webServer: [
+    {
+      // Next.js docs recommend E2E against a production build; dev mode is not
+      // a reliable reference, particularly for offline behaviour.
+      command: "pnpm build && pnpm start",
+      url: baseURL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+    },
+    {
+      // The dev server, for the hydration project only. React reports a
+      // server/client mismatch here and nowhere else.
+      command: "pnpm dev --port 3100",
+      url: devURL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+    },
+  ],
 });

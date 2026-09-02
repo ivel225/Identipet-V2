@@ -86,7 +86,7 @@ every point and pilot-area validation is effectively off. That is deliberate —
 to accept everything just because no polygon is loaded — but it means a household can currently be
 registered at coordinates outside the city with no complaint.
 
-**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 421 end-to-end. `duplicates.spec.ts` and
+**Test counts as of this handoff:** 210 unit (189 web, 21 mobile), 433 end-to-end. `duplicates.spec.ts` and
 `users.spec.ts` run on one device project only; both mutate or create global state that the other
 project's copy of the same test would collide with. Most E2E specs run on both a desktop
 and a Pixel 7 profile; `users.spec.ts` runs on one, because it mutates global staff state and two
@@ -477,6 +477,27 @@ failures. A location written onto seeded owner `c0000000-…0001` overwrote the
 exact coordinates `location.spec.ts` asserts against; and a refusal tested
 against that same seeded owner passed only until another spec's scan earned that
 Field person entitlement to it. Build your own household with a unique name.
+
+### One spec runs against the DEV server, and has to
+
+`hydration.spec.ts` is the only spec that does not use the production build, and the reason is
+that **a production build cannot see the defect it looks for.**
+
+React patches a hydration mismatch silently in production: it discards the server's markup for that
+subtree and re-renders on the client, with no console error. In development it reports the same
+mismatch loudly, with a diff.
+
+This was verified rather than assumed. A deliberate mismatch — a client component rendering
+`typeof window === "undefined"` — was planted and the production route sweep **passed**. The same
+mismatch fails all 12 hydration tests.
+
+It runs as its own Playwright project against a second `next dev` server on port **3100**, so it
+does not fight the production build on 3000. Every other project ignores it.
+
+The cost of a mismatch is not cosmetic: the subtree is thrown away and rebuilt, so content
+flickers, focus and scroll position can be lost, and whatever the server computed is discarded. The
+scan panel uses `useSyncExternalStore` specifically to avoid one — Web NFC availability is a fact
+about the device the server cannot know — and nothing guarded that choice until this existed.
 
 ### Shared state between specs
 

@@ -17,7 +17,7 @@ export function Sidebar({ items }: { items: NavItem[] }) {
   return (
     <nav
       aria-label="Main"
-      className="border-border-base bg-surface-raised hidden w-[15rem] shrink-0 border-r lg:block"
+      className="border-border-base bg-surface-raised hidden w-60 shrink-0 border-r lg:block"
     >
       <ul className="sticky top-0 space-y-0.5 p-3">
         {items.map((item) => {
