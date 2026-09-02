@@ -2,6 +2,7 @@ import "server-only";
 import { store } from "@/lib/data/store";
 import { DATA_SOURCE } from "@/lib/data/source";
 import * as sql from "./access.supabase";
+import type { HouseholdPoints } from "./access.supabase";
 import { can } from "@identipet/domain";
 import type { HouseholdLocation, UserRole } from "@identipet/domain";
 
@@ -168,4 +169,61 @@ export async function locationAccessBasis(
   if (!viewer || !viewer.active) return "none";
   if (can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return "capability";
   return (await canViewExactLocation(ownerId, viewer)) ? "recent_scan" : "none";
+}
+
+export type { HouseholdPoints };
+
+/**
+ * Exact points inside a viewport, for the city-wide map.
+ *
+ * Bulk reads take a different path from `getHouseholdLocation` on purpose. One
+ * audit entry records the whole read rather than one per pin: a map of two
+ * hundred households would otherwise put two hundred entries in the trail for
+ * a single glance at a screen, which does not make the trail more informative,
+ * it makes it unreadable.
+ *
+ * The entitlement is the CAPABILITY, not the scan window. Field personnel earn
+ * one household by scanning its pet; letting that same window open a city-wide
+ * map would convert a single scan into the browsable directory of addresses
+ * this whole design exists to prevent.
+ */
+export async function listHouseholdPointsInBounds(
+  bounds: { west: number; south: number; east: number; north: number },
+  viewer: LocationViewer | null,
+): Promise<HouseholdPoints> {
+  if (!viewer || !viewer.active) return new Map();
+  if (DATA_SOURCE === "supabase") return sql.listHouseholdPointsInBounds(bounds);
+
+  if (!can({ role: viewer.role, active: viewer.active }, "view_aggregate_map")) return new Map();
+  if (!can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return new Map();
+
+  const points: HouseholdPoints = new Map();
+  for (const [ownerId, point] of store().householdLocations) {
+    if (point.latitude < bounds.south || point.latitude > bounds.north) continue;
+    // West > east means the viewport crosses the antimeridian.
+    const inLongitude =
+      bounds.west <= bounds.east
+        ? point.longitude >= bounds.west && point.longitude <= bounds.east
+        : point.longitude >= bounds.west || point.longitude <= bounds.east;
+    if (!inLongitude) continue;
+    points.set(ownerId, { longitude: point.longitude, latitude: point.latitude });
+  }
+  return points;
+}
+
+/** Every exact point, for the CSV export. Gated on export_reports as well. */
+export async function listAllHouseholdPoints(
+  viewer: LocationViewer | null,
+): Promise<HouseholdPoints> {
+  if (!viewer || !viewer.active) return new Map();
+  if (DATA_SOURCE === "supabase") return sql.listAllHouseholdPoints();
+
+  if (!can({ role: viewer.role, active: viewer.active }, "export_reports")) return new Map();
+  if (!can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return new Map();
+
+  const points: HouseholdPoints = new Map();
+  for (const [ownerId, point] of store().householdLocations) {
+    points.set(ownerId, { longitude: point.longitude, latitude: point.latitude });
+  }
+  return points;
 }

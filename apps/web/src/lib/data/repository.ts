@@ -3,6 +3,7 @@ import * as fixtures from "./repository.fixtures";
 import * as supabase from "./repository.supabase";
 import type {
   Barangay,
+  CapabilityGrant,
   NfcTag,
   Owner,
   Pet,
@@ -175,4 +176,14 @@ export async function getProfile(id: string): Promise<Profile | null> {
 /** The tag whose stored digest matches. Lookup is by digest, never by token. */
 export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | null> {
   return backend().findTagByTokenHash(tokenHash);
+}
+
+/** Every per-person permission exception, in both directions. */
+export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
+  return backend().listCapabilityGrants();
+}
+
+/** Every active tag, for reports that would otherwise query once per pet. */
+export async function listActiveTags(): Promise<NfcTag[]> {
+  return backend().listActiveTags();
 }

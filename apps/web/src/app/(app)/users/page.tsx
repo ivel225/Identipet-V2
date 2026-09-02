@@ -1,8 +1,7 @@
 import { PageHeader } from "@/components/ui/primitives";
 import { PermissionDeniedState } from "@/components/ui/states";
 import { UserAdmin } from "@/components/users/user-admin";
-import { listProfiles } from "@/lib/data/repository";
-import { store } from "@/lib/data/store";
+import { listCapabilityGrants, listProfiles } from "@/lib/data/repository";
 import { requireCapability } from "@/lib/session/guard";
 import { getViewer } from "@/lib/session/viewer";
 
@@ -15,8 +14,7 @@ export default async function UsersPage() {
   const viewer = await getViewer();
   if (!viewer) return null;
 
-  const profiles = await listProfiles();
-  const grants = store().capabilityGrants;
+  const [profiles, grants] = await Promise.all([listProfiles(), listCapabilityGrants()]);
 
   return (
     <>

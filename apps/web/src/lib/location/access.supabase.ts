@@ -126,3 +126,60 @@ export async function setHouseholdLocation(
   if (error) return { ok: false, message: error.message };
   return { ok: true };
 }
+
+/** One point per household, keyed by owner id. Coordinates only. */
+export type HouseholdPoints = Map<string, { longitude: number; latitude: number }>;
+
+interface PointRow {
+  owner_id: string;
+  longitude: number;
+  latitude: number;
+}
+
+function toPoints(data: unknown): HouseholdPoints {
+  const points: HouseholdPoints = new Map();
+  if (!Array.isArray(data)) return points;
+  for (const row of data as PointRow[]) {
+    points.set(row.owner_id, { longitude: row.longitude, latitude: row.latitude });
+  }
+  return points;
+}
+
+/**
+ * Exact points inside a viewport, for the city-wide map.
+ *
+ * A POST, like every other coordinate read, because `households_in_bounds` is
+ * VOLATILE — it records the bulk access — and PostgREST runs GET /rpc/ in a
+ * read-only transaction where that write would fail rather than quietly not
+ * happen.
+ *
+ * An empty map on error, which is the same answer the function gives somebody
+ * who is not entitled. Failing closed is the only safe direction here: a
+ * transient fault must render as "no pins" rather than as pins nobody checked.
+ */
+export async function listHouseholdPointsInBounds(bounds: {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}): Promise<HouseholdPoints> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("households_in_bounds", {
+    p_west: bounds.west,
+    p_south: bounds.south,
+    p_east: bounds.east,
+    p_north: bounds.north,
+  });
+
+  if (error) return new Map();
+  return toPoints(data);
+}
+
+/** Every exact point, for the CSV export. Gated on export_reports as well. */
+export async function listAllHouseholdPoints(): Promise<HouseholdPoints> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("household_points_for_export");
+
+  if (error) return new Map();
+  return toPoints(data);
+}

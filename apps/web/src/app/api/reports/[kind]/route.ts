@@ -1,5 +1,10 @@
-import { store } from "@/lib/data/store";
-import { listVaccinationsForPet } from "@/lib/data/repository";
+import {
+  listActiveTags,
+  listOwners,
+  listPets,
+  listVaccinationsForPet,
+} from "@/lib/data/repository";
+import { listAllHouseholdPoints } from "@/lib/location/access";
 import { actorFrom, record } from "@/lib/audit/record";
 import { stampFor, toCsv } from "@/lib/reports/csv";
 import { getApiViewer } from "@/lib/session/viewer";
@@ -62,8 +67,39 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
   }
 
   const includeCoordinates = can(viewer, "view_exact_location");
-  const state = store();
   const now = new Date();
+
+  /*
+    Everything the three reports draw on, in a handful of queries rather than
+    one per row. The vaccination read below is still per pet, because
+    vaccination standing is computed by `vaccinationStanding` and the only way
+    to push it into SQL would be to write the rule a second time.
+
+    `listAllHouseholdPoints` is the only path to exact coordinates: the column
+    is revoked from `authenticated`, and the function behind it re-checks
+    `export_reports` AND `view_exact_location` inside the database and records
+    the bulk read. For anybody without the second capability it returns
+    nothing, which is the same answer `includeCoordinates` produces below —
+    the gate is checked in both places on purpose, because this is the request
+    that hands over every household at once.
+  */
+  const [owners, pets, activeTags, points] = await Promise.all([
+    listOwners(),
+    listPets(),
+    listActiveTags(),
+    includeCoordinates
+      ? listAllHouseholdPoints({ id: viewer.profile.id, role: viewer.role, active: viewer.active })
+      : Promise.resolve(new Map()),
+  ]);
+
+  const ownersById = new Map(owners.map((o) => [o.id, o]));
+  const activeTagPetIds = new Set(activeTags.map((t) => t.petId));
+
+  const petCounts = new Map<string, number>();
+  for (const pet of pets) {
+    if (pet.archivedAt) continue;
+    petCounts.set(pet.ownerId, (petCounts.get(pet.ownerId) ?? 0) + 1);
+  }
 
   let headers: string[];
   let rows: unknown[][];
@@ -79,18 +115,25 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "longitude",
       "latitude",
     ];
-    rows = state.owners
+    rows = owners
       .filter((o) => !o.archivedAt)
       .map((owner) => {
-        const point = state.householdLocations.get(owner.id);
-        const petCount = state.pets.filter((p) => p.ownerId === owner.id && !p.archivedAt).length;
+        const point = points.get(owner.id);
         return [
           owner.id,
           owner.fullName,
           owner.barangayName ?? "",
           owner.registrationStatus,
-          petCount,
-          point ? "yes" : "no",
+          petCounts.get(owner.id) ?? 0,
+          /*
+            Whether a point EXISTS is an ordinary owner column
+            (`has_household_location`), not gated coordinate data — so it is
+            reported truthfully even to somebody who may not see the values.
+            Reading it from `points` instead would have made this column read
+            "no" for every household whenever the caller lacked the
+            capability, which is a different and false statement.
+          */
+          owner.hasHouseholdLocation ? "yes" : "no",
           // The column is always present; only the value is withheld.
           includeCoordinates ? (point?.longitude ?? "") : "restricted",
           includeCoordinates ? (point?.latitude ?? "") : "restricted",
@@ -109,11 +152,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "barangay",
       "has_active_tag",
     ];
-    rows = state.pets
+    rows = pets
       .filter((p) => !p.archivedAt)
       .map((pet) => {
-        const owner = state.owners.find((o) => o.id === pet.ownerId);
-        const activeTag = state.tags.find((t) => t.petId === pet.id && t.status === "active");
+        const owner = ownersById.get(pet.ownerId);
         return [
           pet.id,
           pet.name,
@@ -124,7 +166,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
           pet.registrationStatus,
           owner?.fullName ?? "",
           owner?.barangayName ?? "",
-          activeTag ? "yes" : "no",
+          activeTagPetIds.has(pet.id) ? "yes" : "no",
         ];
       });
   } else {
@@ -138,7 +180,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "vaccination_status",
       "earliest_next_due",
     ];
-    const live = state.pets.filter((p) => !p.archivedAt);
+    const live = pets.filter((p) => !p.archivedAt);
     rows = [];
     for (const pet of live) {
       const records = await listVaccinationsForPet(pet.id);
@@ -147,7 +189,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       // report nobody opens.
       if (standing !== "overdue" && standing !== "due_soon") continue;
 
-      const owner = state.owners.find((o) => o.id === pet.ownerId);
+      const owner = ownersById.get(pet.ownerId);
       const due = records
         .map((r) => r.nextDueDate)
         .filter((d): d is string => d !== null)

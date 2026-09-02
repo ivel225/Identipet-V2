@@ -3,6 +3,7 @@ import { BARANGAYS } from "./fixtures";
 import { store } from "./store";
 import type {
   Barangay,
+  CapabilityGrant,
   NfcTag,
   Owner,
   Pet,
@@ -239,4 +240,14 @@ export async function getProfile(id: string): Promise<Profile | null> {
  */
 export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | null> {
   return store().tags.find((t) => t.tokenHash === tokenHash) ?? null;
+}
+
+/** Every per-person permission exception, in both directions. */
+export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
+  return store().capabilityGrants;
+}
+
+/** Every active tag, for reports that need one lookup per pet. */
+export async function listActiveTags(): Promise<NfcTag[]> {
+  return store().tags.filter((t) => t.status === "active");
 }

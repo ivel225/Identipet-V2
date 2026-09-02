@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { store } from "@/lib/data/store";
-import { listVaccinationsForPet } from "@/lib/data/repository";
+import { listOwners, listPets, listVaccinationsForPet } from "@/lib/data/repository";
+import { listHouseholdPointsInBounds } from "@/lib/location/access";
 import { getApiViewer } from "@/lib/session/viewer";
 import { can, vaccinationStanding } from "@identipet/domain";
 import type { NextRequest } from "next/server";
@@ -57,11 +57,6 @@ function parseNumber(value: string | null): number | null {
   if (value === null || value.trim() === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-/** Handles a viewport that has been panned across the antimeridian. */
-function withinLongitude(lon: number, west: number, east: number): boolean {
-  return west <= east ? lon >= west && lon <= east : lon >= west || lon <= east;
 }
 
 export async function GET(request: NextRequest) {
@@ -131,8 +126,47 @@ export async function GET(request: NextRequest) {
   }
 
   const f = filters.data;
-  const { west, south, east, north } = bounds.data;
-  const state = store();
+
+  /*
+    The points come first, and they come from the entitlement-checked path.
+
+    In Supabase mode `household_location` is revoked from `authenticated`
+    outright, so there is no query this route could compose that would read it;
+    `households_in_bounds` is the only way in, it re-checks both capabilities
+    inside the database, and it records the bulk access as one audit entry
+    rather than one per pin.
+
+    Bounding happens THERE rather than here. Filtering a full set down to a
+    viewport in this process would mean every request had already read every
+    household's coordinates into memory, which is the bulk export this
+    endpoint refuses to be.
+  */
+  const points = await listHouseholdPointsInBounds(bounds.data, {
+    id: viewer.profile.id,
+    role: viewer.role,
+    active: viewer.active,
+  });
+  if (points.size === 0) {
+    return Response.json(
+      { type: "FeatureCollection", features: [] },
+      { headers: { "Cache-Control": "no-store, private" } },
+    );
+  }
+
+  /*
+    Owners and pets are fetched in two queries and joined here rather than one
+    per pin. The vaccination read below is still per pet, which is the shape
+    the pet list uses too; at pilot scale — one city, a few hundred animals in
+    a viewport — that is fine, and making it one query would mean computing
+    vaccination standing in SQL, i.e. a second implementation of the rule.
+  */
+  const [owners, allPets] = await Promise.all([listOwners(), listPets()]);
+  const petsByOwner = new Map<string, typeof allPets>();
+  for (const pet of allPets) {
+    const list = petsByOwner.get(pet.ownerId);
+    if (list) list.push(pet);
+    else petsByOwner.set(pet.ownerId, [pet]);
+  }
 
   const features: {
     type: "Feature";
@@ -140,21 +174,18 @@ export async function GET(request: NextRequest) {
     properties: HouseholdProperties;
   }[] = [];
 
-  for (const owner of state.owners) {
+  for (const owner of owners) {
     if (owner.archivedAt) continue;
 
-    const point = state.householdLocations.get(owner.id);
+    const point = points.get(owner.id);
     if (!point) continue;
-
-    if (!withinLongitude(point.longitude, west, east)) continue;
-    if (point.latitude < south || point.latitude > north) continue;
 
     if (f.barangayId && owner.barangayId !== f.barangayId) continue;
     if (f.status && owner.registrationStatus !== f.status) continue;
     if (f.registeredFrom && owner.createdAt.slice(0, 10) < f.registeredFrom) continue;
     if (f.registeredTo && owner.createdAt.slice(0, 10) > f.registeredTo) continue;
 
-    const pets = state.pets.filter((p) => p.ownerId === owner.id && !p.archivedAt);
+    const pets = petsByOwner.get(owner.id) ?? [];
     if (f.species && !pets.some((p) => p.species === f.species)) continue;
 
     // Worst standing across the household, matching how the pet list reports

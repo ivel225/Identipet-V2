@@ -4,6 +4,8 @@ import { canonicalName, rankByNameSimilarity } from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
 import type {
   Barangay,
+  Capability,
+  CapabilityGrant,
   NfcTag,
   Owner,
   Pet,
@@ -674,4 +676,68 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
     revokedReason: r.revoked_reason,
     replacedTagId: r.replaced_tag_id,
   };
+}
+
+/**
+ * Every per-person permission exception, in both directions.
+ *
+ * `capability_grants_read` restricts this to somebody holding `manage_users`,
+ * which is the same bar the page itself checks. Two reads rather than one
+ * embedded join: the granter's name comes from `listProfiles`, so the query
+ * does not depend on a foreign-key constraint name that a later migration
+ * could rename out from under it.
+ */
+export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("profile_capability_grants")
+    .select("id, profile_id, capability, granted, reason, granted_by, created_at, expires_at")
+    .order("created_at", { ascending: false });
+
+  if (error) throw new Error(`listCapabilityGrants: ${error.message}`);
+  if (!data) return [];
+
+  const names = new Map((await listProfiles()).map((p) => [p.id, p.displayName]));
+
+  return data.map((r) => ({
+    id: r.id,
+    profileId: r.profile_id,
+    capability: r.capability as Capability,
+    granted: r.granted,
+    reason: r.reason,
+    grantedBy: r.granted_by,
+    // An exception whose granter has since been removed still has to render.
+    // A blank name is a worse answer than saying the record is incomplete.
+    grantedByName: names.get(r.granted_by) ?? "Unknown",
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+  }));
+}
+
+/**
+ * Every active tag.
+ *
+ * Exists so an export can answer "does this animal have a tag?" for a few
+ * hundred animals in one query instead of calling `getActiveTagForPet` once
+ * per row. `token_hash` comes back with it, as it does everywhere — it is a
+ * digest, and the report never emits it.
+ */
+export async function listActiveTags(): Promise<NfcTag[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listActiveTags",
+    await supabase.from("nfc_tags").select(TAG_COLUMNS).eq("status", "active"),
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    petId: r.pet_id,
+    tokenHash: r.token_hash,
+    status: r.status,
+    issuedAt: r.issued_at,
+    verifiedAt: r.verified_at,
+    revokedAt: r.revoked_at,
+    revokedReason: r.revoked_reason,
+    replacedTagId: r.replaced_tag_id,
+  }));
 }
