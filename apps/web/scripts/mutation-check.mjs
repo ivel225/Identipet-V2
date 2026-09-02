@@ -16,6 +16,8 @@
  *
  * KILLED   = tests failed while the guard was broken. The guard is covered.
  * SURVIVED = tests passed while the guard was broken. The coverage is fake.
+ * VACUOUS  = the spec/grep matched no tests, so nothing ran and neither verdict
+ *            would have meant anything. The entry is stale.
  *
  * This is a diagnostic, not part of `verify`: it deliberately writes broken
  * code to disk, so it must never run concurrently with anything else touching
@@ -138,7 +140,59 @@ function run(mutation) {
     stopServer();
 
     const args = ["playwright", "test", mutation.spec, "--project=chromium", "--reporter=line"];
-    if (mutation.grep) args.push("-g", mutation.grep);
+    /*
+      QUOTED. `shell: true` joins these args with spaces and hands the string
+      to a shell, which re-splits it on whitespace — so a multi-word grep like
+      "no API route answers a caller with no credential" arrived as `-g no`
+      followed by "API", "route", "answers" as FILE filters.
+
+      Fourteen of the fifteen grep-carrying entries were multi-word, so almost
+      every one of them ran a selection other than the one it named. Most still
+      reported KILLED, which is why it went unnoticed: a wrong selection that
+      happens to include a failing test looks exactly like a right one.
+    */
+    if (mutation.grep) args.push("-g", JSON.stringify(mutation.grep));
+
+    /*
+      Check the selection is non-empty BEFORE trusting its result.
+
+      A `spec` or `grep` that matches nothing makes Playwright exit cleanly
+      having run no tests, which this read as SURVIVED — "tests passed with the
+      guard broken" — when in truth no test ran at all. Both verdicts are
+      meaningless against an empty selection, and the wrong one is dangerous:
+      had the exit code gone the other way it would have reported KILLED and
+      certified a guard that nothing was checking.
+
+      This is not hypothetical. `proxy-excludes-api` named a test that had been
+      renamed out of existence, so the guard on the proxy never minting a
+      session for an API request sat uncovered behind a green-looking entry.
+
+      A mutation checker that cannot detect its own vacuous entries has exactly
+      the defect it exists to find.
+    */
+    let listed = "";
+    try {
+      listed = execFileSync("npx", [...args, "--list"], {
+        cwd: root,
+        stdio: "pipe",
+        shell: true,
+        encoding: "utf8",
+      });
+    } catch (error) {
+      // Playwright exits non-zero on "No tests found", which is exactly the
+      // case being detected — so a throw here means zero, not a malfunction.
+      listed = String(error?.stdout ?? "");
+    }
+    const total = Number(/Total:\s+(\d+)\s+test/.exec(listed)?.[1] ?? "0");
+    if (total === 0) {
+      return {
+        ...mutation,
+        verdict: "VACUOUS",
+        detail: mutation.grep
+          ? `no test in ${mutation.spec} matches -g "${mutation.grep}". The test was renamed or removed; this guard has no coverage.`
+          : `${mutation.spec} selected no tests. The spec was renamed or removed; this guard has no coverage.`,
+      };
+    }
 
     try {
       execFileSync("npx", args, { cwd: root, stdio: "pipe", shell: true });

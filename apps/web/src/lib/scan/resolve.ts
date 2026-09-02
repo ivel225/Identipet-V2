@@ -74,6 +74,23 @@ function recordScan(input: {
   });
 }
 
+/**
+ * Record that a caller was refused for exceeding its budget.
+ *
+ * Separate from `resolveScan` because a refused request must not run any of
+ * the resolution it was refused — no tag lookup, no entitlement grant. It only
+ * leaves the fact that the refusal happened.
+ *
+ * Called at most once per staff member per window. Recording every refusal
+ * would let the flood fill the audit trail, which is most of what the limit is
+ * defending against; recording none would let a rogue device hammer the
+ * register and leave no trace at all in a system whose purpose is to be
+ * auditable. The limiter decides which refusals are worth a row.
+ */
+export function recordRateLimitedScan(actorId: string): void {
+  recordScan({ actorId, petId: null, result: "rate_limited" });
+}
+
 export async function resolveScan(
   payload: string,
   viewer: ScanViewer | null,

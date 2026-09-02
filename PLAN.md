@@ -225,6 +225,12 @@ Public lost/found marketplace · pet-owner portal · payments · appointments ·
 - `typecheck` runs `next typegen && tsc --noEmit` — Next 16 emits `LayoutProps`/`PageProps` into `.next/types`, so bare `tsc` fails on a clean tree.
 - **Vitest cannot test `async` Server Components** (per this version's own docs). Those must be covered by Playwright. This matters from Chunk 10 onward, where most RLS-protected reads live in async Server Components.
 - **Service worker deliberately deferred to Chunk 18.** The manifest makes the app installable; a half-built SW risked violating the "never cache protected responses or map tiles" rule before that policy is written.
+- **The mutation checker had the defect it exists to find.** A stale `-g` entry selected zero
+  tests and the clean exit was read as SURVIVED, and `shell: true` re-split every multi-word grep
+  into a `-g` plus a list of file filters — 14 of 15 entries. Verdicts were mostly right by luck.
+  The grep is now quoted, the selection is counted with `--list` first, and an empty selection is
+  its own failing verdict (VACUOUS). All 23 guards re-run and KILLED against the right selections.
+
 - **A modelled outcome that nothing can produce is not coverage.** `rate_limited` was in the
   `ScanResult` union, the scan contract, the scan panel, the dashboard and the audit log, and no
   code path could reach it. `SlidingWindowRateLimiter` now backs it at 60 requests per minute per

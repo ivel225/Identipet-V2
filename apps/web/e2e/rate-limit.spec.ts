@@ -45,6 +45,15 @@ const KNOWN_TAG = "identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90";
 /** Matches SCAN_RATE_LIMIT.limit in packages/domain/src/rate-limit.ts. */
 const BUDGET = 60;
 
+/**
+ * Refused requests sent past the budget.
+ *
+ * More than one on purpose. With a single refusal, "record every refusal" and
+ * "record the first refusal per window" produce identical audit logs, so the
+ * rule that distinguishes them would be untested.
+ */
+const REFUSALS_SENT = 8;
+
 test.describe.configure({ mode: "serial" });
 
 test.describe("the scan endpoint under a flood", () => {
@@ -89,6 +98,18 @@ test.describe("the scan endpoint under a flood", () => {
 
     // A refusal must not be cached: the answer changes second by second.
     expect(refused.headers()["cache-control"]).toContain("no-store");
+
+    /*
+      Keep flooding. This matters for the audit assertion in the last test:
+      with a single refused request, logging every refusal and logging one per
+      window are indistinguishable, so the difference between them would go
+      untested. REFUSALS_SENT requests past the budget must still produce
+      exactly one row.
+    */
+    for (let i = 1; i < REFUSALS_SENT; i += 1) {
+      const again = await api.post("/api/scan/resolve", { data: { payload: KNOWN_TAG } });
+      expect(again.status(), "every request past the budget should be refused").toBe(429);
+    }
   });
 
   test("a refused caller does not spend anyone else's budget", async ({ page }) => {
@@ -107,14 +128,19 @@ test.describe("the scan endpoint under a flood", () => {
     expect(response.status(), "one caller's flood must not refuse another").toBe(200);
   });
 
-  test("a refused scan writes no telemetry", async ({ page }) => {
+  test("the flood leaves exactly one audit row, not one per request", async ({ page }) => {
     /*
-      Refusing must be cheaper than serving, and specifically must not write an
-      audit row. Inflating the audit trail is most of what the limit is
-      defending against, so a limiter that logged every refusal would hand the
-      flood the outcome it wanted.
+      The bounded middle between two bad options.
 
-      Read as administrator, since Lorna cannot see the audit log.
+      Logging every refusal hands the flood the outcome the limit exists to
+      prevent — an audit trail too noisy to read. Logging none lets a
+      compromised handset hammer the register continuously and leave no trace
+      at all, in a system whose whole value is that it is auditable.
+
+      The test above sent REFUSALS_SENT requests past the budget inside a
+      single window. Exactly one row must exist: eight would mean the flood is
+      writing the audit trail, zero would mean the flood is invisible. Read as
+      administrator, since Lorna cannot see the audit log.
     */
     await page
       .context()
@@ -123,7 +149,7 @@ test.describe("the scan endpoint under a flood", () => {
 
     await expect(
       page.getByRole("main").getByText("Rate limited", { exact: true }),
-      "a refused request should leave no trace in the audit log",
-    ).toHaveCount(0);
+      "the refusal should be recorded once — neither silently nor per-request",
+    ).toHaveCount(1);
   });
 });

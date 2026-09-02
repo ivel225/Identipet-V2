@@ -680,6 +680,41 @@ The E2E test was kept, broadened to the privileged routes, and its docstring now
 states plainly what it cannot prove. It covers the wire; the script covers the
 build.
 
+### The mutation checker had the defect it exists to find
+
+Mutation testing is this project's answer to "is that assertion real". It ran
+23 guards and reported every one KILLED. Two of those reports were worth
+nothing, and the reason generalises.
+
+**A stale entry read as a result.** Each entry names the spec and, usually, a
+`-g` test title to select. `proxy-excludes-api` named a test that had been
+renamed out of existence. Playwright matched nothing, ran nothing, exited
+cleanly — and the checker read a clean exit as SURVIVED, "tests passed with the
+guard broken". Nothing had passed, because nothing had run. Had the exit code
+gone the other way it would have reported KILLED and certified a guard that no
+test was watching.
+
+**Every multi-word selection was being shell-split.** The runner used
+`execFileSync(..., { shell: true })`, which joins its arguments with spaces and
+hands the string to a shell that re-splits it. A grep of
+`no API route answers a caller with no credential` therefore arrived as
+`-g no` followed by `API`, `route`, `answers` and the rest as FILE filters.
+Fourteen of the fifteen grep-carrying entries were multi-word, so nearly every
+one ran a selection other than the one it named.
+
+Most still reported KILLED, which is exactly why it survived review: a wrong
+selection that happens to include a failing test is indistinguishable from a
+right one. The verdicts were mostly correct by luck rather than by construction.
+
+Both are fixed. The grep is quoted, and the selection is counted with
+`--list` before the result is trusted — an empty selection is now its own
+verdict, VACUOUS, which fails the gate and says the entry is stale rather than
+implying the guard is uncovered by a test that ran. All 23 guards were then
+re-run against the selections they actually name, and all 23 are KILLED.
+
+The lesson is the recurring one, applied one level up: **the tool that checks
+whether your tests can fail is itself a test, and needs the same scepticism.**
+
 ### A third way: the suite testing a build that is not the one you changed
 
 Both sections above assume the tests ran against the code in front of you. That

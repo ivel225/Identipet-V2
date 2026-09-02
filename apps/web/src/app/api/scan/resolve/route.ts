@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { SCAN_RATE_LIMIT, SlidingWindowRateLimiter } from "@identipet/domain";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
-import { resolveScan, toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
+import {
+  recordRateLimitedScan,
+  resolveScan,
+  toScanViewer,
+  type ScanViewer,
+} from "@/lib/scan/resolve";
 import type { ScanResolution } from "@identipet/domain";
 import { getApiViewer } from "@/lib/session/viewer";
 import type { NextRequest } from "next/server";
@@ -99,6 +104,17 @@ export async function POST(request: NextRequest) {
   */
   const budget = scanLimiter.check(viewer.id, Date.now());
   if (!budget.allowed) {
+    /*
+      One audit row per staff member per window, not one per refused request.
+
+      Recording every refusal would hand the flood the outcome the limit exists
+      to prevent — an audit trail too noisy to read. Recording none would let a
+      compromised handset hammer the register continuously and leave no trace
+      at all, which is not acceptable in a register whose value is that it is
+      auditable. The limiter decides which refusals earn a row.
+    */
+    if (budget.isFirstRefusalInWindow) recordRateLimitedScan(viewer.id);
+
     return Response.json(
       { result: "rate_limited", retryAfterSeconds: budget.retryAfterSeconds } satisfies Extract<
         ScanResolution,

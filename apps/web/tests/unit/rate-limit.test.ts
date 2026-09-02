@@ -118,6 +118,72 @@ describe("what a refused caller is told", () => {
   });
 });
 
+describe("a flood is auditable without flooding the audit", () => {
+  it("reports only the first refusal in a window", () => {
+    const rl = limiter(1, 1000);
+    rl.check("a", T0);
+
+    const first = rl.check("a", T0 + 10);
+    expect(first.allowed).toBe(false);
+    expect(first.isFirstRefusalInWindow, "the first refusal must be recordable").toBe(true);
+
+    /*
+      Every refusal after it is silent. Recording them all would hand the
+      caller the outcome the limit exists to prevent: an audit trail too noisy
+      to read.
+    */
+    for (let at = T0 + 20; at < T0 + 1000; at += 10) {
+      expect(rl.check("a", at).isFirstRefusalInWindow).toBe(false);
+    }
+  });
+
+  it("reports again in the next window, so a sustained flood keeps leaving a trail", () => {
+    /*
+      The opposite failure to the one above. If a refusal were reported once
+      and never again, a device could hammer the register for hours and leave a
+      single row dated at the start — which reads as a blip rather than an
+      ongoing attack.
+    */
+    const rl = limiter(2, 1000);
+
+    /*
+      The flood has to be CONTINUOUS for the caller to stay refused. Sending
+      one request per window instead lets the earlier hits expire, and the
+      caller is simply allowed again — which is the limiter working, not the
+      reporting rule, and was the mistake in the first version of this test.
+    */
+    let reported = 0;
+    for (let ms = 0; ms < 3000; ms += 50) {
+      if (rl.check("a", T0 + ms).isFirstRefusalInWindow) reported += 1;
+    }
+
+    // Three seconds of flooding across a one-second window: a report roughly
+    // every window, not one for the whole episode and not one per request.
+    expect(reported).toBeGreaterThanOrEqual(2);
+    expect(reported).toBeLessThanOrEqual(4);
+  });
+
+  it("never marks an allowed request as a refusal", () => {
+    const rl = limiter(3);
+    for (let i = 0; i < 3; i += 1) {
+      expect(rl.check("a", T0 + i).isFirstRefusalInWindow).toBe(false);
+    }
+  });
+
+  it("bounds an hour of flooding to roughly one row a minute", () => {
+    const rl = new SlidingWindowRateLimiter(SCAN_RATE_LIMIT);
+    let reported = 0;
+    // Ten requests a second for an hour: 36,000 refusals.
+    for (let ms = 0; ms < 3_600_000; ms += 100) {
+      if (rl.check("rogue", T0 + ms).isFirstRefusalInWindow) reported += 1;
+    }
+    // One window is a minute, so an hour of continuous flooding is ~60 rows,
+    // not 36,000. The bound is what matters, not the exact figure.
+    expect(reported).toBeLessThanOrEqual(61);
+    expect(reported, "a sustained flood must still leave a trail").toBeGreaterThan(50);
+  });
+});
+
 describe("the key table cannot grow without bound", () => {
   it("evicts once past its cap", () => {
     /*

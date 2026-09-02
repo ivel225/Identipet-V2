@@ -247,7 +247,7 @@
       }
     ],
     "spec": "e2e/app.spec.ts",
-    "grep": "never loads a page still gets nothing"
+    "grep": "no API route answers a caller with no credential"
   },
   {
     "id": "reports-anonymous",
@@ -312,8 +312,8 @@
     "spec": "e2e/rate-limit.spec.ts",
     "edits": [
       {
-        "find": "  const budget = scanLimiter.check(viewer.id, Date.now());\n  if (!budget.allowed) {",
-        "replace": "  const budget = scanLimiter.check(viewer.id, Date.now());\n  if (false && !budget.allowed) {",
+        "find": "  if (!budget.allowed) {",
+        "replace": "  if (budget.remaining < 0) { /* MUTANT: never refuses */",
         "occurrences": 1
       }
     ]
@@ -328,6 +328,20 @@
       {
         "find": "scanLimiter.check(viewer.id, Date.now())",
         "replace": "scanLimiter.check(\"everyone\", Date.now())",
+        "occurrences": 1
+      }
+    ]
+  },
+  {
+    "id": "scan-rate-limit-audit-bounded",
+    "guard": "a refused scan is recorded once per window, not once per request",
+    "why": "Two opposite failures sit either side of this. Logging every refusal hands the flood the outcome the limit exists to prevent — an audit trail too noisy to read. Logging none lets a compromised handset hammer the register continuously and leave no trace at all, in a system whose value is that it is auditable. Dropping the isFirstRefusalInWindow guard logs every refusal; the spec asserts exactly one row.",
+    "file": "src/app/api/scan/resolve/route.ts",
+    "spec": "e2e/rate-limit.spec.ts",
+    "edits": [
+      {
+        "find": "if (budget.isFirstRefusalInWindow) recordRateLimitedScan(viewer.id);",
+        "replace": "recordRateLimitedScan(viewer.id);",
         "occurrences": 1
       }
     ]

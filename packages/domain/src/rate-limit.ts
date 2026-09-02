@@ -5,7 +5,7 @@
  * present in the `ScanResult` union, carrying a `retryAfterSeconds` in the
  * scan contract, rendered by the scan panel, labelled on the dashboard and in
  * the audit log — and nothing in the application could produce it. A promised
- * failure mode that cannot occur is worse than an absent one: three files
+ * failure mode that cannot occur is worse than an absent one: several files
  * carried branches that looked like coverage and were unreachable.
  *
  * ## What this is actually protecting
@@ -49,6 +49,21 @@ export interface RateLimitDecision {
   retryAfterSeconds: number;
   /** Requests still available in the current window, after this one. */
   remaining: number;
+  /**
+   * True on the first refusal in a window, false on every refusal after it.
+   *
+   * This is what makes a flood auditable without letting it flood the audit.
+   *
+   * Recording every refusal hands the caller exactly the outcome the limit
+   * exists to prevent: an audit trail too noisy to read. Recording none is
+   * worse in a different way — a rogue device could hammer the register
+   * continuously and leave no trace at all, in a system whose entire purpose
+   * is to be auditable.
+   *
+   * One row per key per window is the bounded middle. The signal survives and
+   * the volume cannot.
+   */
+  isFirstRefusalInWindow: boolean;
 }
 
 export interface RateLimitOptions {
@@ -61,19 +76,26 @@ export interface RateLimitOptions {
    *
    * Without a ceiling this is an unbounded Map keyed by whatever the caller
    * passes, which is a memory leak with a remote trigger. When the cap is
-   * reached the coldest keys are dropped; dropping a key is fail-OPEN for that
-   * caller, which is the correct trade here — the alternative is refusing
-   * legitimate field staff because a flood filled the table.
+   * reached the most disposable keys are dropped; dropping a key is fail-OPEN
+   * for that caller, which is the correct trade here — the alternative is
+   * refusing legitimate field staff because a flood filled the table.
    */
   maxKeys?: number;
+}
+
+/** What is remembered per key. */
+interface CallerWindow {
+  /** Timestamps of the requests still inside the window, ascending. */
+  times: number[];
+  /** When a refusal was last reported for this key, or 0 for never. */
+  reportedAt: number;
 }
 
 export class SlidingWindowRateLimiter {
   readonly #limit: number;
   readonly #windowMs: number;
   readonly #maxKeys: number;
-  /** key -> timestamps of the requests still inside the window, ascending. */
-  readonly #hits = new Map<string, number[]>();
+  readonly #windows = new Map<string, CallerWindow>();
 
   constructor({ limit, windowMs, maxKeys = 10_000 }: RateLimitOptions) {
     if (limit < 1) throw new RangeError("limit must be at least 1");
@@ -86,60 +108,78 @@ export class SlidingWindowRateLimiter {
   /**
    * Record an attempt and decide whether it may proceed.
    *
-   * A refused request is NOT recorded. Recording it would extend the window
-   * every time a client retried, so a caller politely obeying `Retry-After`
-   * could be locked out indefinitely by its own compliance.
+   * A refused request is NOT counted against the window. Counting it would
+   * extend the window every time a client retried, so a caller politely
+   * obeying `Retry-After` could be locked out indefinitely by its own
+   * compliance.
    */
   check(key: string, now: number): RateLimitDecision {
     const cutoff = now - this.#windowMs;
-    const recent = (this.#hits.get(key) ?? []).filter((at) => at > cutoff);
+    const existing = this.#windows.get(key);
+    const times = (existing?.times ?? []).filter((at) => at > cutoff);
+    const reportedAt = existing?.reportedAt ?? 0;
 
-    if (recent.length >= this.#limit) {
+    if (times.length >= this.#limit) {
       // The oldest surviving hit is what has to expire before a slot opens.
-      const oldest = recent[0]!;
+      const oldest = times[0]!;
       const waitMs = oldest + this.#windowMs - now;
-      this.#hits.set(key, recent);
+
+      /*
+        Report at most one refusal per window. A caller flooding for an hour
+        produces roughly one audit row a minute rather than one per request,
+        which keeps the trail readable while still recording that it happened.
+      */
+      const isFirstRefusalInWindow = reportedAt === 0 || now - reportedAt >= this.#windowMs;
+      this.#windows.set(key, { times, reportedAt: isFirstRefusalInWindow ? now : reportedAt });
+
       return {
         allowed: false,
         retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)),
         remaining: 0,
+        isFirstRefusalInWindow,
       };
     }
 
-    recent.push(now);
-    this.#hits.set(key, recent);
+    times.push(now);
+    this.#windows.set(key, { times, reportedAt });
     this.#evictIfCrowded(now);
 
-    return { allowed: true, retryAfterSeconds: 0, remaining: this.#limit - recent.length };
+    return {
+      allowed: true,
+      retryAfterSeconds: 0,
+      remaining: this.#limit - times.length,
+      isFirstRefusalInWindow: false,
+    };
   }
 
   /** Forget a key — used when a session ends, and by the tests. */
   forget(key: string): void {
-    this.#hits.delete(key);
+    this.#windows.delete(key);
   }
 
   /** Distinct keys currently held. Exposed so the eviction can be tested. */
   get size(): number {
-    return this.#hits.size;
+    return this.#windows.size;
   }
 
   /**
-   * Drop keys whose entire window has elapsed, then the coldest keys if the
-   * table is still over its cap.
+   * Drop keys whose entire window has elapsed, then the most disposable keys
+   * if the table is still over its cap.
    *
    * Expiry alone is not enough: a flood of distinct keys arriving faster than
    * the window can retire them still grows without bound, which is why the
    * hard cap exists behind it.
    */
   #evictIfCrowded(now: number): void {
-    if (this.#hits.size <= this.#maxKeys) return;
+    if (this.#windows.size <= this.#maxKeys) return;
 
     const cutoff = now - this.#windowMs;
-    for (const [key, times] of this.#hits) {
-      if (times.length === 0 || times[times.length - 1]! <= cutoff) this.#hits.delete(key);
+    for (const [key, window] of this.#windows) {
+      const last = window.times[window.times.length - 1];
+      if (last === undefined || last <= cutoff) this.#windows.delete(key);
     }
 
-    if (this.#hits.size <= this.#maxKeys) return;
+    if (this.#windows.size <= this.#maxKeys) return;
 
     /*
       Drop the keys with the MOST ALLOWANCE LEFT first.
@@ -165,14 +205,16 @@ export class SlidingWindowRateLimiter {
       fresh keys. Ordering by hits held makes the at-limit key the last thing
       to go, which is the opposite and correct end.
     */
-    const disposable = [...this.#hits.entries()].sort((a, b) => {
-      const spent = a[1].length - b[1].length;
+    const disposable = [...this.#windows.entries()].sort((a, b) => {
+      const spent = a[1].times.length - b[1].times.length;
       if (spent !== 0) return spent;
       // Tie-break on age, so equally-spent keys go oldest first.
-      return (a[1][a[1].length - 1] ?? 0) - (b[1][b[1].length - 1] ?? 0);
+      const lastA = a[1].times[a[1].times.length - 1] ?? 0;
+      const lastB = b[1].times[b[1].times.length - 1] ?? 0;
+      return lastA - lastB;
     });
     for (let i = 0; i < disposable.length - this.#maxKeys; i += 1) {
-      this.#hits.delete(disposable[i]![0]);
+      this.#windows.delete(disposable[i]![0]);
     }
   }
 }
