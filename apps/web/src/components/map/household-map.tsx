@@ -127,7 +127,15 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
 
       const collection = await response.json();
       const source = m.getSource(SOURCE) as GeoJSONSource | undefined;
-      source?.setData(collection);
+
+      /*
+        Awaited. `setData` returns a promise in this version of MapLibre, and
+        without this the panel announced "N households" before the source had
+        actually taken the data — a ready state describing a map that was still
+        empty. Caught by no-floating-promises, not by anything visible on a
+        fast local connection.
+      */
+      await source?.setData(collection);
       setLoad({ kind: "ready", count: collection.features.length });
     } catch {
       setLoad({ kind: "error", message: "The map data could not be loaded." });

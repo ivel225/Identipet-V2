@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { store } from "@/lib/data/store";
-import { canViewExactLocation } from "@/lib/location/access";
+import { getOwner } from "@/lib/data/repository";
+import { canViewExactLocation, setHouseholdLocation } from "@/lib/location/access";
 import { actorFrom, record } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import { can, fieldErrorsFrom, householdLocationSchema, type FormState } from "@identipet/domain";
@@ -61,8 +61,8 @@ export async function captureHouseholdLocation(
     return { status: "error", message: "Your session is not active. Sign in again." };
   }
 
-  const owner = store().owners.find((o) => o.id === ownerId && !o.archivedAt);
-  if (!owner) {
+  const owner = await getOwner(ownerId);
+  if (!owner || owner.archivedAt) {
     return { status: "error", message: "That owner record could not be found." };
   }
 
@@ -71,11 +71,11 @@ export async function captureHouseholdLocation(
   // that governs reading the coordinates back.
   const mayCapture =
     can(viewer, "view_exact_location") ||
-    canViewExactLocation(ownerId, {
+    (await canViewExactLocation(ownerId, {
       id: viewer.profile.id,
       role: viewer.role,
       active: viewer.active,
-    });
+    }));
 
   if (!mayCapture) {
     return {
@@ -95,29 +95,42 @@ export async function captureHouseholdLocation(
   }
 
   const input = parsed.data;
-  const now = new Date().toISOString();
-  const previous = store().householdLocations.get(ownerId) ?? null;
 
-  store().householdLocations.set(ownerId, {
+  /*
+    Whether a point already existed, for the audit entry's sake — "captured"
+    and "changed" are different events and an auditor cares which. Read
+    BEFORE the write, and read as the existence bit rather than the
+    coordinates, because the reason to know is the verb, not the value.
+  */
+  const previous = owner.hasHouseholdLocation;
+
+  const written = await setHouseholdLocation(ownerId, {
     longitude: input.longitude,
     latitude: input.latitude,
     accuracyM: input.accuracyM,
     source: input.source,
-    consentAt: now,
-    // Capturing is not verifying. A separate step by someone with the
-    // capability confirms the point is right.
-    verifiedAt: null,
   });
 
-  owner.hasHouseholdLocation = true;
-  owner.locationSource = input.source;
-  owner.locationVerifiedAt = null;
-  owner.updatedAt = now;
-  owner.version += 1;
+  if (!written.ok) {
+    return {
+      status: "error",
+      message: "That location could not be saved. Try capturing it again.",
+    };
+  }
 
-  // Coordinates are NOT written to the audit trail — only that they changed.
-  // view_audit_log is a weaker bar than view_exact_location, so logging the
-  // values would route round the very gate that protects them.
+  /*
+    Coordinates are NOT written to the audit trail — only that they changed.
+    `view_audit_log` is a weaker bar than `view_exact_location`, so recording
+    the values would route round the very gate that protects them.
+
+    The previous SOURCE is not recorded either, and that is a narrowing from
+    what this used to do. It read the old value out of the in-memory location
+    map, which no longer exists in Supabase mode — the column is revoked, and
+    an application that could read the old point to describe it could read the
+    current one too. What an auditor needs is that a point was captured or
+    changed, by whom, and when; the previous capture method is in the earlier
+    audit entry for that household.
+  */
   await record({
     actor: actorFrom(viewer),
     action: previous ? "location.updated" : "location.captured",
@@ -125,12 +138,8 @@ export async function captureHouseholdLocation(
     entityId: ownerId,
     changes: [
       { field: "householdLocation", before: previous ? "recorded" : null, after: "recorded" },
-      { field: "locationSource", before: previous?.source ?? null, after: input.source },
-      {
-        field: "accuracyM",
-        before: previous?.accuracyM === null || previous === null ? null : "recorded",
-        after: input.accuracyM === null ? null : "recorded",
-      },
+      { field: "locationSource", before: null, after: input.source },
+      { field: "accuracyM", before: null, after: "recorded" },
     ],
   });
 

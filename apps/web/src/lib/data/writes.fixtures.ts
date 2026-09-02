@@ -135,6 +135,10 @@ export async function updatePet(
 ): Promise<WriteOutcome<Pet>> {
   const result = updateWithVersion(store().pets, id, baseVersion, (current) => ({
     ...current,
+    // Reassignable. A pet recorded against the wrong household is a correction
+    // the office has to be able to make, and omitting this here would have
+    // dropped it silently on one backend only.
+    ownerId: input.ownerId,
     name: input.name,
     species: input.species,
     breed: input.breed,

@@ -1,0 +1,128 @@
+import "server-only";
+
+import { createClient } from "@/lib/supabase/server";
+import type { HouseholdLocation, LocationSource } from "@identipet/domain";
+
+/**
+ * Exact household coordinates, decided by the database.
+ *
+ * The TypeScript in `access.ts` is a mirror of the SQL; this is the SQL. Where
+ * both exist the database is the authority, and in Supabase mode the mirror is
+ * not consulted at all — `can_view_exact_location` and
+ * `get_household_location` are asked directly.
+ *
+ * That matters beyond tidiness. `get_household_location` is the only path that
+ * RECORDS the access, including refusals, and it is VOLATILE precisely so it
+ * can. A TypeScript reimplementation reading the column would bypass both the
+ * entitlement check and the record of having asked — and the column revoke
+ * means it could not read it anyway.
+ */
+
+export async function canViewExactLocation(ownerId: string): Promise<boolean> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("can_view_exact_location", { p_owner_id: ownerId });
+
+  /*
+    An error is treated as "no". Failing closed is the only safe direction for
+    a privacy gate: a transient fault must not widen access, and the caller
+    already renders "no location on file" for a refusal, so the outcome is a
+    missing address rather than a broken page.
+  */
+  if (error) return false;
+  return data === true;
+}
+
+export async function getHouseholdLocation(ownerId: string): Promise<HouseholdLocation | null> {
+  const supabase = await createClient();
+
+  /*
+    A POST, which is what `.rpc()` issues, and it has to be.
+
+    `get_household_location` is VOLATILE because it writes an access record.
+    PostgREST runs GET /rpc/ in a read-only transaction, so invoking it that
+    way fails rather than quietly skipping the logging — a distinction the
+    function's own comment records, having been marked STABLE once while
+    claiming to log.
+  */
+  const { data, error } = await supabase.rpc("get_household_location", { p_owner_id: ownerId });
+
+  if (error || !Array.isArray(data) || data.length === 0) {
+    /*
+      Empty for "not entitled" and empty for "no location on file", and the
+      two are indistinguishable on purpose. Telling them apart would let
+      somebody without permission map which households have been surveyed,
+      which is itself information they should not have.
+    */
+    return null;
+  }
+
+  const row = data[0] as { longitude: number; latitude: number; accuracy_m: number | null };
+
+  /*
+    The RPC returns the point and its accuracy, deliberately and nothing else.
+
+    Source, consent and verification are ordinary owner columns that any staff
+    member may read, so they are fetched from the owner row rather than
+    duplicated into the entitlement-checked path. Only the coordinates need
+    gating; when they were taken and whether anybody has checked them do not,
+    and widening the gated function to carry them would mean a second place
+    that has to be kept in step.
+
+    This read is reached only AFTER the RPC returned a point, so it cannot
+    disclose anything a refused caller did not already fail to get.
+  */
+  const { data: provenance } = await supabase
+    .from("owners")
+    .select("location_source, location_consent_at, location_verified_at")
+    .eq("id", ownerId)
+    .maybeSingle();
+
+  return {
+    longitude: row.longitude,
+    latitude: row.latitude,
+    accuracyM: row.accuracy_m,
+    // A point cannot exist without either, per the CHECK constraints the
+    // schema-invariant suite proves — so the fallbacks are unreachable and
+    // exist only to satisfy the non-nullable shape.
+    source: provenance?.location_source ?? "manual_pin",
+    consentAt: provenance?.location_consent_at ?? new Date(0).toISOString(),
+    verifiedAt: provenance?.location_verified_at ?? null,
+  };
+}
+
+/** Whether a capture may be written, which is the same entitlement as reading. */
+export async function setHouseholdLocation(
+  ownerId: string,
+  input: {
+    longitude: number;
+    latitude: number;
+    // Nullable, like the column: a device that reports no accuracy is not
+    // the same as one reporting zero.
+    accuracyM: number | null;
+    source: LocationSource;
+  },
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const supabase = await createClient();
+
+  /*
+    One RPC, not an update composed here.
+
+    The application cannot build the value: `household_location` is revoked
+    from `authenticated`, so a client-side write would mean sending well-known
+    text or hex WKB through PostgREST — two round trips, a serialisation nobody
+    reviews, and the longitude/latitude order restated somewhere new.
+    `capture_household_location` keeps that order in the one place that already
+    documents it, and runs with INVOKER rights so `owners_update` still decides
+    whether this person may amend this household.
+  */
+  const { error } = await supabase.rpc("capture_household_location", {
+    p_owner_id: ownerId,
+    p_longitude: input.longitude,
+    p_latitude: input.latitude,
+    p_accuracy_m: input.accuracyM,
+    p_source: input.source,
+  });
+
+  if (error) return { ok: false, message: error.message };
+  return { ok: true };
+}

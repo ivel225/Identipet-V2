@@ -250,6 +250,74 @@ end;
 $$;
 
 revoke all on function public.get_household_location(uuid) from public, anon;
+
+-- ---------------------------------------------------------------------------
+-- Recording a household point
+-- ---------------------------------------------------------------------------
+
+/*
+  The only sanctioned WRITE path for precise coordinates, mirroring
+  `get_household_location` on the read side.
+
+  It exists because the application cannot construct the value. Migration 004
+  revokes `household_location` from `authenticated`, and a client that composed
+  the geography itself would have to send well-known text or hex-encoded WKB
+  through PostgREST — two round trips, a serialisation nobody reviews, and the
+  longitude/latitude order restated in a second place. `make_household_point`
+  already documents that order; this keeps it the only place it is written.
+
+  SECURITY INVOKER, deliberately and unlike its read-side counterpart. The read
+  needs definer rights to consult scan history the caller cannot see. A write
+  needs no such thing: `owners_update` should decide whether this person may
+  amend this household, and a definer function here would bypass exactly the
+  policy that matters.
+
+  Consent and source are required arguments rather than optional ones, because
+  the CHECK constraints refuse a point without them anyway. Making them
+  parameters means the refusal happens with a name attached instead of as a
+  constraint violation on a column the caller never mentioned.
+*/
+create or replace function public.capture_household_location(
+  p_owner_id    uuid,
+  p_longitude   double precision,
+  p_latitude    double precision,
+  p_accuracy_m  numeric,
+  p_source      public.location_source
+)
+returns void
+language plpgsql
+volatile
+security invoker
+set search_path = public, pg_temp
+as $$
+begin
+  update public.owners
+     set household_location   = public.make_household_point(p_longitude, p_latitude),
+         location_accuracy_m  = p_accuracy_m,
+         location_source      = p_source,
+         location_consent_at  = now(),
+         -- Capturing is not verifying. Someone holding the capability confirms
+         -- the point separately; a capture must never mark itself verified.
+         location_verified_at = null
+   where id = p_owner_id
+     and archived_at is null;
+
+  if not found then
+    -- Covers "no such household", "it is archived", and "the policy refused
+    -- you" without distinguishing them. Which one it was is not something the
+    -- caller is entitled to learn.
+    raise exception 'That household could not be updated.'
+      using errcode = 'no_data_found';
+  end if;
+end;
+$$;
+
+comment on function public.capture_household_location is
+  'Records a household point. INVOKER rights, so owners_update decides.';
+
+revoke all on function
+  public.capture_household_location(uuid, double precision, double precision, numeric, public.location_source)
+  from public, anon;
 grant execute on function public.get_household_location(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------

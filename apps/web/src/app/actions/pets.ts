@@ -2,12 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { newId, store, updateWithVersion } from "@/lib/data/store";
+import { getOwner, getPet } from "@/lib/data/repository";
+import { createPet as createPetRecord, updatePet as updatePetRecord } from "@/lib/data/writes";
 import { can } from "@identipet/domain";
 import { fieldErrorsFrom, petInputSchema, type FormState } from "@identipet/domain";
 import { actorFrom, diffFields, record } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
-import type { Pet } from "@identipet/domain";
 
 /** See the note in owners.ts — authorization is re-checked inside the action. */
 
@@ -53,9 +53,14 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
 
   const input = parsed.data;
 
-  // Referential integrity, which the database FK will enforce for real.
-  const owner = store().owners.find((o) => o.id === input.ownerId && !o.archivedAt);
-  if (!owner) {
+  /*
+    Referential integrity, checked here for the MESSAGE and enforced by the
+    foreign key for real. The check is what puts "Select an existing owner"
+    against the right field; the constraint is what makes it true even when a
+    request arrives from something that is not this form.
+  */
+  const owner = await getOwner(input.ownerId);
+  if (!owner || owner.archivedAt) {
     return {
       status: "error",
       message: "That owner record could not be found.",
@@ -63,29 +68,18 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
     };
   }
 
-  const now = new Date().toISOString();
+  // Field personnel capture drafts; staff who may amend verified records
+  // submit straight to pending. Nothing is created `verified`.
+  const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
 
-  const pet: Pet = {
-    id: newId(),
-    ownerId: input.ownerId,
-    name: input.name,
-    species: input.species,
-    breed: input.breed,
-    sex: input.sex,
-    color: input.color,
-    // Stored as a date only. Age is derived at read time, never persisted.
-    birthDate: input.birthDate,
-    distinguishingMarks: input.distinguishingMarks,
-    photoPath: null,
-    registrationStatus: can(viewer, "edit_verified_records") ? "pending" : "draft",
-    createdAt: now,
-    updatedAt: now,
-    version: 1,
-    archivedAt: null,
-    archiveReason: null,
-  };
-
-  store().pets.push(pet);
+  const created = await createPetRecord(input, registrationStatus);
+  if (!created.ok) {
+    return {
+      status: "error",
+      message: "That animal could not be saved. Check the details and try again.",
+    };
+  }
+  const pet = created.value;
 
   await record({
     actor: actorFrom(viewer),
@@ -121,7 +115,7 @@ export async function updatePet(
     return { status: "error", message: "Your session is not active. Sign in again." };
   }
 
-  const existing = store().pets.find((p) => p.id === petId);
+  const existing = await getPet(petId);
   if (!existing) {
     return { status: "error", message: "That pet record no longer exists." };
   }
@@ -144,22 +138,17 @@ export async function updatePet(
 
   const input = parsed.data;
 
-  const result = updateWithVersion(store().pets, petId, baseVersion, (current) => ({
-    ...current,
-    ownerId: input.ownerId,
-    name: input.name,
-    species: input.species,
-    breed: input.breed,
-    sex: input.sex,
-    color: input.color,
-    birthDate: input.birthDate,
-    distinguishingMarks: input.distinguishingMarks,
-    updatedAt: new Date().toISOString(),
-  }));
+  const result = await updatePetRecord(petId, baseVersion, input);
 
   if (!result.ok) {
     if (result.reason === "not_found") {
       return { status: "error", message: "That pet record no longer exists." };
+    }
+    if (result.reason === "refused") {
+      return {
+        status: "error",
+        message: "That change could not be saved. Check the details and try again.",
+      };
     }
     return {
       status: "error",

@@ -1,5 +1,7 @@
 import "server-only";
 import { store } from "@/lib/data/store";
+import { DATA_SOURCE } from "@/lib/data/source";
+import * as sql from "./access.supabase";
 import { can } from "@identipet/domain";
 import type { HouseholdLocation, UserRole } from "@identipet/domain";
 
@@ -33,8 +35,20 @@ export interface LocationViewer {
   active: boolean;
 }
 
-export function canViewExactLocation(ownerId: string, viewer: LocationViewer | null): boolean {
+export async function canViewExactLocation(
+  ownerId: string,
+  viewer: LocationViewer | null,
+): Promise<boolean> {
   if (!viewer || !viewer.active) return false;
+
+  /*
+    In Supabase mode the database decides, and this mirror is not consulted.
+
+    Both implementations of a rule can only be a liability if one of them is
+    the authority and the other is still asked. The SQL sees the scan history
+    the caller cannot, and it is the version the policy matrix proves.
+  */
+  if (DATA_SOURCE === "supabase") return sql.canViewExactLocation(ownerId);
 
   if (can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return true;
 
@@ -63,12 +77,82 @@ export function canViewExactLocation(ownerId: string, viewer: LocationViewer | n
  * without permission map which households have been surveyed, which is itself
  * information they should not have.
  */
-export function getHouseholdLocation(
+export async function getHouseholdLocation(
   ownerId: string,
   viewer: LocationViewer | null,
-): HouseholdLocation | null {
-  if (!canViewExactLocation(ownerId, viewer)) return null;
+): Promise<HouseholdLocation | null> {
+  /*
+    The Supabase path does NOT pre-check entitlement here.
+
+    `get_household_location` checks it itself, and it is the only path that
+    records the access — including refusals, which are the signal worth having.
+    Short-circuiting on a TypeScript check would skip that record for exactly
+    the attempts most worth knowing about.
+  */
+  if (DATA_SOURCE === "supabase") return sql.getHouseholdLocation(ownerId);
+
+  if (!(await canViewExactLocation(ownerId, viewer))) return null;
   return store().householdLocations.get(ownerId) ?? null;
+}
+
+/** Records a household point through whichever backend is active. */
+export async function setHouseholdLocation(
+  ownerId: string,
+  input: {
+    longitude: number;
+    latitude: number;
+    // Nullable, like the column: a device that reports no accuracy is not
+    // the same as one reporting zero.
+    accuracyM: number | null;
+    source: HouseholdLocation["source"];
+  },
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (DATA_SOURCE === "supabase") {
+    if (input.source === null) {
+      // The CHECK constraint refuses a point with no source, so this is caught
+      // either way — but caught here it has a sentence attached.
+      return { ok: false, message: "A location must record how it was captured." };
+    }
+    return sql.setHouseholdLocation(ownerId, { ...input, source: input.source });
+  }
+
+  const now = new Date().toISOString();
+
+  store().householdLocations.set(ownerId, {
+    longitude: input.longitude,
+    latitude: input.latitude,
+    accuracyM: input.accuracyM,
+    source: input.source,
+    consentAt: now,
+    // Capturing is not verifying.
+    verifiedAt: null,
+  });
+
+  /*
+    And the owner row, which is NOT bookkeeping.
+
+    `hasHouseholdLocation` is what tells the next capture whether it is a
+    capture or a change, and the audit trail says "Location captured" or
+    "Location changed" on the strength of it. In PostgreSQL the flag is a
+    generated column and the version bump is a trigger, so both happen
+    whether anyone remembers them; here they have to be written.
+
+    Missing them is not a cosmetic bug. The first version of this refactor
+    dropped these four lines while moving the write out of the action, and a
+    second capture of the same household went on reporting itself as the
+    first — an audit trail quietly asserting a household had never been
+    located before. `reports.spec.ts` caught it.
+  */
+  const owner = store().owners.find((o) => o.id === ownerId);
+  if (owner) {
+    owner.hasHouseholdLocation = true;
+    owner.locationSource = input.source;
+    owner.locationVerifiedAt = null;
+    owner.updatedAt = now;
+    owner.version += 1;
+  }
+
+  return { ok: true };
 }
 
 /**
@@ -77,11 +161,11 @@ export function getHouseholdLocation(
  * Field staff should know their access came from the scan they just did and
  * will lapse, rather than assuming they can always see this.
  */
-export function locationAccessBasis(
+export async function locationAccessBasis(
   ownerId: string,
   viewer: LocationViewer | null,
-): "capability" | "recent_scan" | "none" {
+): Promise<"capability" | "recent_scan" | "none"> {
   if (!viewer || !viewer.active) return "none";
   if (can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return "capability";
-  return canViewExactLocation(ownerId, viewer) ? "recent_scan" : "none";
+  return (await canViewExactLocation(ownerId, viewer)) ? "recent_scan" : "none";
 }

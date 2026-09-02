@@ -51,8 +51,16 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
     role: viewer.role,
     active: viewer.active,
   };
-  const householdLocation = getHouseholdLocation(owner.id, locationViewer);
-  const accessBasis = locationAccessBasis(owner.id, locationViewer);
+  /*
+    Both awaited, and in parallel. The Supabase path makes each of these a
+    round trip — one of them an RPC that also records the access — so running
+    them in sequence would add a needless hop to a page that already waits on
+    the owner, its pets and their vaccination history.
+  */
+  const [householdLocation, accessBasis] = await Promise.all([
+    getHouseholdLocation(owner.id, locationViewer),
+    locationAccessBasis(owner.id, locationViewer),
+  ]);
 
   // Verified records need the amend capability; drafts and pending do not.
   const canAmend = owner.registrationStatus !== "verified" || can(viewer, "edit_verified_records");

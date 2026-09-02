@@ -177,10 +177,25 @@ export async function applyOperation(
         adding a point to a record they did not make.
       */
       const registeredHere = Boolean(operation.ownerClientOperationId);
+      /*
+        AWAITED. Without it this reads `if (aPromise)`, which is always true —
+        so every caller was entitled, and field personnel could attach a point
+        to any household in the register.
+
+        TypeScript cannot see it: a Promise is a perfectly good truthy value
+        and a condition accepts any type. This was introduced by making
+        canViewExactLocation async and was caught by api-sync.spec, not by the
+        compiler. It is the same hazard as the 23 unawaited audit writes, with
+        a worse blast radius — that one lost records, this one granted access.
+      */
       const entitled =
         registeredHere ||
         can(viewer, "view_exact_location") ||
-        canViewExactLocation(ownerId, { id: viewer.id, role: viewer.role, active: viewer.active });
+        (await canViewExactLocation(ownerId, {
+          id: viewer.id,
+          role: viewer.role,
+          active: viewer.active,
+        }));
 
       if (!entitled) {
         return {
