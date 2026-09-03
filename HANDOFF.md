@@ -1317,10 +1317,16 @@ statically. What it has NOT done is run.
 
 ### 12.0 The single largest risk
 
-**No part of the PostgreSQL path has executed against a live database in the sessions that built
-it.** Docker was not running, so `IDENTIPET_DATA_SOURCE=supabase` has never been set on a server
-that answered a request. Everything below section 12.1 assumes that has been done first and that
-what broke was fixed.
+**The application has never served a request against a live database.**
+
+Stated precisely, because a looser version of this sentence was wrong and the table below
+contradicted it. The SQL _has_ run: the migrations apply, and `pnpm check:db` exercises 36 policy
+probes, 23 schema invariants and the capability parity check against a real PostgreSQL — it refuses
+to run at all when Docker is down, so a pass means a pass. What has never happened is the other
+half: no Next.js server has answered a request with `IDENTIPET_DATA_SOURCE=supabase` set, so no
+application query has ever reached those policies.
+
+Everything below section 12.1 assumes that has been done first and that what broke was fixed.
 
 What stands in for it today, and what each thing does and does not prove:
 
@@ -1333,8 +1339,9 @@ What stands in for it today, and what each thing does and does not prove:
 | `pnpm check:db`          | 36 policy probes and 23 schema invariants, against a live database    | Anything about the application                           |
 | 551 E2E                  | The application's behaviour                                           | Anything about PostgreSQL — every suite runs on fixtures |
 
-The gap those leave is the same one in every row: **application code has never met a real database.**
-That is what 12.1 is for, and nothing after it means much until it passes.
+The gap those leave is the same one in every row: **the application and the database have each
+been exercised, and never together.** That is what 12.1 is for, and nothing after it means much
+until it passes.
 
 ### 12.1 Run it, before anything else
 

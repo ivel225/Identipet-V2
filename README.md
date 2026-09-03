@@ -17,17 +17,27 @@ found animal by tapping its tag.
 
 ## What state it is in
 
-Working, against **in-memory fixtures**. Every screen and API route runs; none of them has ever
-talked to a database.
+Working. Every screen and API route runs, on either of two backends chosen by
+`IDENTIPET_DATA_SOURCE`: in-memory fixtures (the default) or PostgreSQL.
 
-**The database has never been executed.** Six migrations are written — schema, Row Level Security
-policies, capabilities, audit trail, seeds — and not one line of that SQL has run, because Docker
-cannot start on the development machine (WSL is not installed). RLS is the layer that actually
-protects household addresses and contact details, so **the project's own hard gate is not met**.
-`HANDOFF.md` §10.1 is honest about what that means and what it does not.
+**The application and the database have each been exercised, and never together.** Ten migrations
+apply cleanly, and `pnpm check:db` runs 36 Row Level Security probes, 23 schema invariants and a
+capability parity check against a real PostgreSQL — it refuses to run when Docker is down, so a
+pass is a pass. What has never happened is a Next.js server answering a request with
+`IDENTIPET_DATA_SOURCE=supabase` set. Until that has been done, no application query has ever
+reached those policies.
 
-Physical NFC is likewise unverified: it needs an Android phone and an NTAG215 tag, and the claim
-is not being made until someone has held one.
+What stands in for it: `pnpm verify` statically checks that every dispatched call exists in both
+backends, that all 456 column references exist in the schema, and that all 11 RPC calls name a real
+function and pass exactly what it declares. Those catch the mistakes that would otherwise surface
+as a runtime error in the pilot. None of them proves the queries return the right rows.
+
+Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app
+— and has not been exercised against a live server either.
+
+Physical NFC is likewise unverified. Reading, writing and locking a tag are implemented; the claim
+is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md` §8 is
+the checklist for when they do.
 
 ## Running it
 
@@ -41,10 +51,14 @@ pnpm install
 pnpm dev
 ```
 
-Then open <http://localhost:3000>. There is no login: a development session picks a role for you,
-and a banner says so on every page. Use the role switcher in the header to see the application as
-an administrator, veterinary staff, or field personnel — the differences are enforced on the
-server, not by hiding buttons.
+Then open <http://localhost:3000>. On fixtures — the default — there is no login: a development
+session picks a role for you, and a banner says so on every page. Use the role switcher in the
+header to see the application as an administrator, veterinary staff, or field personnel; the
+differences are enforced on the server, not by hiding buttons.
+
+That session disappears the moment `IDENTIPET_DATA_SOURCE=supabase` is set. The switcher, the
+cookies and the `x-identipet-dev-role` header are all gated on one flag, so a build pointed at real
+records has real sign-in and nothing else.
 
 ## Checking it
 
@@ -52,8 +66,16 @@ server, not by hiding buttons.
 pnpm verify
 ```
 
-Format, lint, typecheck, the SQL / assertion / contrast checks, unit tests, a production build, and
-a scan of the built client bundle for secrets.
+Format, lint, typecheck, the SQL / column / RPC / assertion / contrast checks, unit tests, a
+production build, and a scan of the built client bundle for secrets.
+
+```bash
+pnpm check:db
+```
+
+The database gates: 36 Row Level Security probes, 23 schema invariants, and a capability parity
+check. Needs Docker and `npx supabase start`; it refuses to run rather than passing without them,
+which is why it is not part of `verify`.
 
 ```bash
 pnpm test:e2e
@@ -78,8 +100,10 @@ runs. It is not part of `verify` for that reason.
 | `DESIGN.md`  | Aesthetic direction, tokens, and the rules the interface follows         |
 | `AGENTS.md`  | Notes for coding agents — this Next.js version has breaking changes      |
 
-`apps/web/src/lib/data/repository.ts` is the seam. Every screen reads through it, so when the
-database is running that file's bodies become Supabase queries and no screen changes.
+`apps/web/src/lib/data/repository.ts` is the seam. Every screen reads through it and it chooses a
+backend per call, so pointing the application at PostgreSQL is an environment variable rather than
+an edit. The in-memory store throws if anything reaches for it while `IDENTIPET_DATA_SOURCE=supabase`,
+so a path that was never wired fails loudly instead of serving fixture data beside real records.
 
 ## Layout
 
