@@ -154,12 +154,24 @@ on conflict (id) do nothing;
 -- The digest of the development token used by the fixture backend, so the same
 -- test code resolves in both. The plaintext lives only in the app's dev-token
 -- list; only this hash is stored, which is the point.
-
+--
+-- Hashed BARE, with no `identipet:v1:` prefix — that is what `hashTagToken()`
+-- actually hashes (see apps/web/src/lib/tags/token.ts and how
+-- `parseTagPayload` splits the scanned string before it reaches that
+-- function). An earlier version of this file hashed the full prefixed
+-- payload, which is a different digest: the row existed, matched no lookup
+-- the application could ever perform, and every scan of this test code
+-- reported "not recognised" against a live database. It was never caught
+-- because no automated suite scans a real tag against a real digest — the
+-- E2E suite runs on fixtures, and the SQL test suites use their own literal
+-- hashes rather than this seed row. Found by actually signing in and scanning
+-- it, which is the whole reason that exercise belongs in the deployment
+-- checklist rather than being assumed.
 insert into public.nfc_tags (id, pet_id, token_hash, status, issued_by, verified_at, verified_by)
 values (
   'e0000000-0000-4000-8000-000000000001',
   'd0000000-0000-4000-8000-000000000001',
-  encode(extensions.digest('identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90', 'sha256'), 'hex'),
+  encode(extensions.digest('a1b2c3d4e5f60718293a4b5c6d7e8f90', 'sha256'), 'hex'),
   'active',
   'a0000000-0000-4000-8000-000000000001',
   now(),
