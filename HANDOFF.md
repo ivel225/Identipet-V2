@@ -1364,6 +1364,19 @@ until it passes.
        revoke could bite, and a broken upload would otherwise read as a Storage problem rather than
        a grant.
 5. [ ] Repeat the exercise on the field app, signed in, against the same server.
+6. [ ] **Leave a browser tab idle past the access-token lifetime, then use the map.** Supabase
+       refreshes the session in `src/proxy.ts`, whose matcher excludes `/api/*`. That exclusion was
+       written for the development session — minting a role cookie on an API request would hand an
+       anonymous caller an administrator, and it is mutation-tested as `proxy-excludes-api` — but it
+       applies in Supabase mode too, where it means an API call gets no refresh. A tab left open
+       longer than the token lives should still pan the map, upload a photograph and download a
+       report; if it 401s until the page is navigated, this is why.
+
+       Not changed blind, and the trade-off is why. Including `/api/*` would put a `getUser()` round
+           trip to the auth server on every API request, including `/api/scan/resolve`, which carries a
+           two-second budget from the brief. Refreshing on navigation is cheap and probably sufficient
+           for a staff tool people click through; deciding that needs the measurement this step
+           produces, not a guess.
 
 ### 12.2 Remove the development session
 
