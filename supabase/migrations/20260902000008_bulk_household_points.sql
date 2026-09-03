@@ -29,9 +29,15 @@
 -- guarding becomes a second permanent copy of it, readable by anybody holding
 -- the weaker `view_audit_log`.
 --
--- `GET DIAGNOSTICS ... ROW_COUNT` after `return query` is what makes the count
--- honest: it is the number of rows actually handed over, not the number a
--- second identical scan would have found.
+-- The count is accumulated by the loop that returns the rows, NOT read back
+-- from `GET DIAGNOSTICS ... ROW_COUNT` after a `return query`. PostgreSQL
+-- documents `RETURN QUERY` as setting `FOUND` and says nothing about
+-- `ROW_COUNT`, so a count taken that way is an assumption — and one whose
+-- failure mode is silent: every bulk read would be recorded as returning zero
+-- points, in the one record that exists to show how much was disclosed.
+--
+-- A second identical scan would be honest too, but it restates the predicate,
+-- and the predicate is the part with the antimeridian case in it.
 
 create or replace function public.households_in_bounds(
   p_west   double precision,
@@ -67,6 +73,8 @@ begin
     return;
   end if;
 
+  v_count := 0;
+
   /*
     An antimeridian-crossing viewport has west > east, and the naive
     `between west and east` returns nothing for it. Cagayan de Oro is nowhere
@@ -74,7 +82,7 @@ begin
     for a legal input gets diagnosed as "the data is missing" rather than "the
     query is wrong", and that is an expensive afternoon.
   */
-  return query
+  for owner_id, longitude, latitude in
     select
       o.id,
       extensions.ST_X(o.household_location::extensions.geometry),
@@ -91,9 +99,11 @@ begin
             else
               extensions.ST_X(o.household_location::extensions.geometry) >= p_west
               or extensions.ST_X(o.household_location::extensions.geometry) <= p_east
-          end;
-
-  get diagnostics v_count = row_count;
+          end
+  loop
+    v_count := v_count + 1;
+    return next;
+  end loop;
 
   perform public.record_audit(
     'location.bulk_viewed',
@@ -142,16 +152,20 @@ begin
     return;
   end if;
 
-  return query
+  v_count := 0;
+
+  for owner_id, longitude, latitude in
     select
       o.id,
       extensions.ST_X(o.household_location::extensions.geometry),
       extensions.ST_Y(o.household_location::extensions.geometry)
     from public.owners o
     where o.household_location is not null
-      and o.archived_at is null;
-
-  get diagnostics v_count = row_count;
+      and o.archived_at is null
+  loop
+    v_count := v_count + 1;
+    return next;
+  end loop;
 
   perform public.record_audit(
     'location.bulk_exported',
