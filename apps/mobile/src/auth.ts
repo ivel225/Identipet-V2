@@ -39,6 +39,37 @@ export type SignInOutcome =
   /** The server could not be reached at all — distinct from a refusal. */
   | { kind: "offline"; message: string };
 
+/**
+ * Whether a value is a session this app can actually use.
+ *
+ * Applied to what the SERVER sends as well as to what the store returns. The
+ * server is trusted, but "trusted" is not "guaranteed to be the version this
+ * build expects" — a phone in the field can be a release behind the server it
+ * talks to, and a response missing a field this build requires would be stored
+ * and then fail every request, looking exactly like the register being down.
+ *
+ * Checking on the way IN means that failure surfaces at sign-in, where there
+ * is somebody watching and a message to show them.
+ */
+export function isUsableSession(value: unknown): value is DeviceSession {
+  if (typeof value !== "object" || value === null) return false;
+  const s = value as Partial<DeviceSession>;
+
+  return (
+    typeof s.accessToken === "string" &&
+    s.accessToken.length > 0 &&
+    typeof s.refreshToken === "string" &&
+    s.refreshToken.length > 0 &&
+    typeof s.expiresAt === "number" &&
+    Number.isFinite(s.expiresAt) &&
+    typeof s.profileId === "string" &&
+    typeof s.displayName === "string" &&
+    typeof s.role === "string" &&
+    Array.isArray(s.capabilities) &&
+    s.capabilities.every((c) => typeof c === "string")
+  );
+}
+
 async function write(session: DeviceSession | null): Promise<void> {
   try {
     if (session === null) await SecureStore.deleteItemAsync(ACCESS_KEY);
@@ -60,28 +91,19 @@ export async function loadSession(): Promise<DeviceSession | null> {
     const raw = await SecureStore.getItemAsync(ACCESS_KEY);
     if (!raw) return null;
 
-    const parsed = JSON.parse(raw) as Partial<DeviceSession>;
+    const parsed: unknown = JSON.parse(raw);
 
     /*
-      Shape-checked, not trusted. The store is the app's own, but a value
-      written by an older build could be missing fields this one requires, and
-      a half-session is worse than none: it would look signed in and fail every
-      request with no way back except reinstalling.
+      A half-session is worse than none: it would look signed in and fail every
+      request, with no way back short of reinstalling. Discarded rather than
+      repaired, because there is nothing here to repair it from.
     */
-    if (
-      typeof parsed.accessToken !== "string" ||
-      typeof parsed.refreshToken !== "string" ||
-      typeof parsed.expiresAt !== "number" ||
-      typeof parsed.profileId !== "string" ||
-      typeof parsed.displayName !== "string" ||
-      typeof parsed.role !== "string" ||
-      !Array.isArray(parsed.capabilities)
-    ) {
+    if (!isUsableSession(parsed)) {
       await write(null);
       return null;
     }
 
-    return parsed as DeviceSession;
+    return parsed;
   } catch {
     return null;
   }
@@ -114,7 +136,23 @@ async function post(baseUrl: string, body: unknown, timeoutMs = 12_000): Promise
       return { kind: "refused", message };
     }
 
-    const session = (await response.json()) as DeviceSession;
+    const session: unknown = await response.json();
+
+    /*
+      Checked before it is stored, not only when it is read back.
+
+      Storing whatever a 200 carried would mean a response from a server this
+      build does not understand becomes a session that fails every subsequent
+      request — and the person sees it at a doorstep rather than here, where
+      they are already looking at a sign-in form.
+    */
+    if (!isUsableSession(session)) {
+      return {
+        kind: "refused",
+        message: "The server sent a session this app could not read. It may need updating.",
+      };
+    }
+
     await write(session);
     return { kind: "signed_in", session };
   } catch (error) {
