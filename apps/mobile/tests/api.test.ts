@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * How the device classifies what came back from a scan.
+ *
+ * The distinction under test is not cosmetic. Each outcome sends the person
+ * holding the phone somewhere different: `offline` to their signal, `signed_out`
+ * to the Settings tab, `server_error` to whoever runs the server, `resolved` to
+ * the animal. Collapsing any two of them is how a field officer ends up
+ * reporting an outage that never happened.
+ *
+ * `resolveTag` is exercised against a mocked `fetch` rather than a live server
+ * because what is being checked is this app's reading of a status code, not
+ * the server's choice of one — the server side is covered by the web app's own
+ * suites and by `pnpm check:db`.
+ */
+
+const { resolveTag, searchPets, issueTagForPet } = await import("../src/api");
+
+const BASE = "http://localhost:3000";
+const VALID = "identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+function respondWith(status: number, body: unknown) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        json: () => Promise.resolve(body),
+      }),
+    ),
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("resolving a tag", () => {
+  it("returns the resolution the server sent", async () => {
+    respondWith(200, { result: "unknown" });
+
+    const outcome = await resolveTag(VALID, { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome).toEqual({ kind: "resolved", resolution: { result: "unknown" } });
+  });
+
+  /*
+    The defect this file was created for.
+
+    A revoked session, a refused refresh, or an account deactivated mid-shift
+    all arrive as 401 carrying the server's own words — "No session." — which
+    the scan screen rendered under a "Server error" heading. That tells
+    somebody at a doorstep the register is down. It is neither an error nor the
+    server's fault: they need to sign in again, and the message has to say so.
+  */
+  it("reports a 401 as being signed out, not as a server error", async () => {
+    respondWith(401, { error: "unauthorized", message: "No session." });
+
+    const outcome = await resolveTag(VALID, { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome.kind).toBe("signed_out");
+    expect(outcome.kind === "signed_out" && outcome.message).toContain("Settings");
+    // The server's internal phrasing must not reach the person scanning.
+    expect(JSON.stringify(outcome)).not.toContain("No session.");
+  });
+
+  /*
+    403 is not the same as 401 and must not be swept into it. It carries a real
+    resolution body saying the caller is not entitled to this scan, which the
+    screen renders as a refusal rather than as a session problem — signing out
+    and back in would change nothing.
+  */
+  it("still parses a 403 as a resolution, not as being signed out", async () => {
+    respondWith(403, { result: "unauthorized" });
+
+    const outcome = await resolveTag(VALID, { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome).toEqual({ kind: "resolved", resolution: { result: "unauthorized" } });
+  });
+
+  it("reports other failing statuses as a server error, with the status kept", async () => {
+    respondWith(500, { message: "Something broke." });
+
+    const outcome = await resolveTag(VALID, { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome.kind).toBe("server_error");
+    expect(outcome.kind === "server_error" && outcome.status).toBe(500);
+  });
+
+  it("reports an unreachable server as offline rather than as an error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+
+    const outcome = await resolveTag(VALID, { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome.kind).toBe("offline");
+  });
+
+  /*
+    A malformed code never leaves the phone. The server re-validates regardless,
+    so this is a courtesy rather than a control — but it means a mistyped code
+    reports instantly, which at a doorstep is the difference between correcting
+    a typo and waiting on a round trip to be told about it.
+  */
+  it("answers a malformed code locally, without a request", async () => {
+    const spy = vi.fn();
+    vi.stubGlobal("fetch", spy);
+
+    const outcome = await resolveTag("not-a-tag", { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome.kind === "resolved" && outcome.resolution.result).toBe("malformed");
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+/*
+  The tag-assignment endpoints surface whatever the server said, so they leaked
+  the same "No session." on a lapsed session — under "That search was refused",
+  which is no more use to the person than "Server error" was. One sentence
+  covers every endpoint, because it is one event with one remedy.
+*/
+describe("a lapsed session, on the tag-assignment endpoints", () => {
+  it("tells the searcher to sign in again, not that the search was refused", async () => {
+    respondWith(401, { error: "unauthorized", message: "No session." });
+
+    const outcome = await searchPets("bantay", { baseUrl: BASE, role: "veterinary_staff" });
+
+    expect(outcome.kind).toBe("refused");
+    expect(outcome.kind === "refused" && outcome.message).toContain("Settings");
+    expect(JSON.stringify(outcome)).not.toContain("No session.");
+  });
+
+  it("says the same thing when issuing a tag", async () => {
+    respondWith(401, { error: "unauthorized", message: "No session." });
+
+    const outcome = await issueTagForPet("d0000000-0000-4000-8000-000000000001", {
+      baseUrl: BASE,
+      role: "veterinary_staff",
+    });
+
+    expect(outcome.kind).toBe("refused");
+    expect(outcome.kind === "refused" && outcome.message).toContain("Settings");
+    expect(JSON.stringify(outcome)).not.toContain("No session.");
+  });
+
+  /*
+    A refusal that is NOT about the session keeps the server's own words. The
+    server is the only thing that knows why a particular tag could not be
+    issued, and replacing that with a generic sentence would lose it.
+  */
+  it("leaves a genuine refusal's own message alone", async () => {
+    respondWith(403, { error: "forbidden", message: "That pet already has an active tag." });
+
+    const outcome = await issueTagForPet("d0000000-0000-4000-8000-000000000001", {
+      baseUrl: BASE,
+      role: "veterinary_staff",
+    });
+
+    expect(outcome.kind === "refused" && outcome.message).toBe(
+      "That pet already has an active tag.",
+    );
+  });
+});

@@ -428,12 +428,28 @@ stays unchecked below:
 
 - [x] Signing in against a Supabase-backed server succeeds — confirmed in `expo start --web`; a
       **real device** specifically is still unconfirmed
-- [ ] A wrong password and an unknown address give the SAME message, from the mobile app's own form
-- [ ] Ten wrong attempts for one address are refused, and other accounts still sign in
-- [ ] A deactivated account is refused at sign-in, not after
-- [ ] The session survives restarting the app
-- [ ] An expired token refreshes without the person noticing
-- [ ] A refresh the server refuses signs the device out; one that cannot reach the server does not
+- [x] A wrong password and an unknown address give the SAME message, from the mobile app's own form
+      — both produced "That email address and password do not match an account.", word for word
+- [x] Ten wrong attempts for one address are refused, and other accounts still sign in — twelve
+      consecutive failures against one address returned ten 401s then two 429s, and Ana signed in
+      normally throughout. The 429 surfaces in the app under the SAME message as a wrong password,
+      so a locked-out address is not distinguishable from a wrong guess
+- [x] A deactivated account is refused at sign-in, not after — Lorna was deactivated directly in
+      the database (the `profiles_deactivation_coherent` constraint correctly refused an
+      `active = false` with no timestamp, which is worth knowing) and the app showed "This account
+      is deactivated. Ask an administrator to reactivate it." at the sign-in form. Reactivated
+      afterwards
+- [ ] The session survives restarting the app — **not verifiable in web mode, and this pass showed
+      why**: `expo-secure-store` is absent there, `write()`'s catch swallows it exactly as designed,
+      and the session lives in memory only, so a page reload loses it. The graceful degradation is
+      confirmed working; the persistence it degrades from is not
+- [x] An expired token refreshes without the person noticing — with `jwt_expiry` at 60s, a scan
+      performed 71 seconds after sign-in returned the right animal, and the network log shows the
+      refresh POST landing before the resolve. The person saw only their result
+- [x] A refresh the server refuses signs the device out; one that cannot reach the server does not
+      — both halves tested. Relay stopped: the scan said "Cannot reach the server" and the session
+      survived. Refresh tokens deleted server-side: the device signed itself out. **The message
+      shown on that second path was the fourth defect of this section — see §12.0**
 - [ ] Signing out clears the token from the keystore — web mode's `localStorage` shim stands in for
       `expo-secure-store` here, which is not the same code path
 - [ ] Field personnel see no tag-assignment control; veterinary staff do — not itself opened in
@@ -1467,16 +1483,36 @@ through the Capture screen, watched the outbox auto-sync, and confirmed the row 
 instance. Full detail, including the throwaway CORS relay this needed and exactly why, is in §12.1
 item 5.
 
+**What was found, fourth — and only because the app finally ran.** Working through the §8 sign-in
+checklist against the live server surfaced a defect no unit test could have, because `src/api.ts`
+had no test file at all: when a session ends mid-shift — revoked, refresh refused, or the account
+deactivated by an administrator — the scan screen reported **"Server error: No session."** The
+session handling underneath was correct (the device did sign itself out, exactly as designed); the
+sentence was not. "No session." is the server's phrase, correct in a log and useless at a doorstep,
+and putting it under a heading that says the server is broken sends a field officer looking for an
+outage when all they need is the Settings tab. The same phrase leaked through `problemMessage()`
+into the two tag-assignment endpoints as "That search was refused: No session."
+
+Fixed with a distinct `signed_out` outcome carrying one shared sentence — "This phone is no longer
+signed in. Sign in again on the Settings tab." — rendered as a warning rather than an error, and a
+401 check in `problemMessage()` so every endpoint says the same thing about the same event. A
+genuine refusal still keeps the server's own words, since the server is the only thing that knows
+why a particular tag could not be issued. `apps/mobile/tests/api.test.ts` is new and covers all of
+it; each branch was mutation-proven — the 401 checks were broken one at a time and the matching
+tests confirmed failing before being restored. This is the same shape as the second defect above:
+a reachable, ordinary state described in words that were actively wrong.
+
 **What remains is narrower than before, but real**: nothing that actually touches NFC hardware has
 run, `expo-secure-store` was stood in for by a browser's `localStorage` in this pass rather than
 exercised itself, and camera/gallery/GPS permission prompts are still only the simulator's own
 stubs. None of those can be closed without a physical Android phone. `pnpm check:db` still passes 47
-of 47 after this pass (no new probe was needed — nothing broke), and the full 565-test E2E suite,
-`pnpm verify`, and the mobile app's own `pnpm typecheck` and 124-test `pnpm test` all pass clean on
-a fresh run. The database was reset to a clean seeded state after every testing pass in this
-section; nothing from any of it (Bruno's issued tag, Bantay's test photograph and replaced tag and
-corrected vaccination, Carmela's re-captured location, Rosalinda Nacario's mobile-captured
-household and her dog Chichay) was left behind.
+of 47 after this pass (no new probe was needed — nothing in the database broke), and the full
+565-test E2E suite, `pnpm verify`, and the mobile app's own `pnpm typecheck` and now 133-test
+`pnpm test` all pass clean on a fresh run. The database was reset to a clean seeded state after
+every testing pass in this section; nothing from any of it (Bruno's issued tag, Bantay's test
+photograph and replaced tag and corrected vaccination, Carmela's re-captured location, Rosalinda
+Nacario's mobile-captured household and her dog Chichay, Lorna's temporary deactivation) was left
+behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 

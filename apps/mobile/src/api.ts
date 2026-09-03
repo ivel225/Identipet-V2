@@ -22,10 +22,30 @@ import {
 
 export const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
 
+/**
+ * What a 401 says to the person holding the phone.
+ *
+ * One sentence, shared by every endpoint here, because a lapsed session is the
+ * same event whichever screen noticed it and the remedy is the same too. The
+ * server's own phrase for it is "No session." — correct for a log, useless at
+ * a doorstep, and actively misleading when a screen puts it under a heading
+ * about the server being broken.
+ */
+const SIGNED_OUT = "This phone is no longer signed in. Sign in again on the Settings tab.";
+
 export type ScanRequestOutcome =
   | { kind: "resolved"; resolution: ScanResolution }
   /** The device could not reach the server at all — distinct from "unknown tag". */
   | { kind: "offline"; message: string }
+  /**
+   * The session is gone: revoked, expired beyond refreshing, or the account
+   * deactivated mid-shift. Separate from `server_error` because it is neither
+   * the server's fault nor a fault at all — it is an ordinary state with an
+   * obvious remedy, and it was found reporting itself as "Server error: No
+   * session." to somebody standing at a doorstep. That sentence sends a field
+   * officer looking for an outage instead of to the Settings tab.
+   */
+  | { kind: "signed_out"; message: string }
   /** The server answered, but not with a resolution. */
   | { kind: "server_error"; status: number; message: string };
 
@@ -79,6 +99,18 @@ export async function resolveTag(
       body: JSON.stringify({ payload }),
       signal: controller.signal,
     });
+
+    /*
+      401 means this device is no longer signed in — the session was revoked,
+      the refresh was refused, or the account was deactivated during the shift.
+      Reported as its own outcome rather than as a server error, because the
+      server's own words for it ("No session.") reached the scan screen under a
+      "Server error" heading, which tells somebody at a doorstep that the
+      register is down when in fact they simply need to sign in again.
+    */
+    if (response.status === 401) {
+      return { kind: "signed_out", message: SIGNED_OUT };
+    }
 
     // 403 carries a real resolution body ("unauthorized"), so it is parsed
     // rather than treated as a transport failure.
@@ -193,6 +225,17 @@ export async function issueTagForPet(
 
 /** The server's own message when it sent one, else a caller-supplied fallback. */
 async function problemMessage(response: Response, fallback: string): Promise<string> {
+  /*
+    A lapsed session gets the shared sentence rather than the server's.
+
+    `searchPets` and `issueTagForPet` both surface whatever the server said, so
+    without this a revoked session reads as "That search was refused: No
+    session." — which describes neither what happened nor what to do about it.
+    Checked before the body is read, because the status is the reliable part:
+    every 401 from these endpoints means the same thing regardless of wording.
+  */
+  if (response.status === 401) return SIGNED_OUT;
+
   try {
     const body = (await response.json()) as { message?: string };
     return body?.message ?? fallback;

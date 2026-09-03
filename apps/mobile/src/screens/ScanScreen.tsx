@@ -237,6 +237,23 @@ function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
     );
   }
 
+  /*
+    Signed out is a warning, not a failure, and it names the remedy.
+
+    It used to render as "Server error: No session." — the server's own phrase
+    under the heading for something being broken. Nothing is broken: the
+    session ended, which happens when it is revoked or an administrator closes
+    the account mid-shift, and the person needs the Settings tab rather than a
+    fault report.
+  */
+  if (outcome.kind === "signed_out") {
+    return (
+      <Banner tone="warn" title="Signed out">
+        <Text style={styles.bodyText}>{outcome.message}</Text>
+      </Banner>
+    );
+  }
+
   if (outcome.kind === "server_error") {
     return (
       <Banner tone="bad" title="Server error">

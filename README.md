@@ -57,11 +57,20 @@ because the route handler resolving it can write cookies where a page render can
 form for the first time — not `curl` — as field personnel, looked up a tag by hand-typed code and
 got the right animal back with owner contact details correctly withheld, registered a household and
 its animal offline through the Capture screen, and watched the outbox sync for real: the row landed
-in the live database with `registration_status: draft`, exactly as documented. Zero defects found.
+in the live database with `registration_status: draft`, exactly as documented.
+
+Running it found a fourth defect, in the same family as the second: when a session ends mid-shift —
+revoked, or the account deactivated by an administrator — the scan screen reported "Server error: No
+session." The session handling underneath was right; the sentence was not. That is the server's
+phrase, correct in a log and useless at a doorstep, under a heading claiming the server is broken —
+so a field officer goes looking for an outage instead of to the Settings tab. Fixed, with the same
+sentence now shared by every device endpoint, and covered by a new test file (`api.ts` had none),
+each branch mutation-proven.
+
 What a browser genuinely cannot stand in for is what remains: any operation that touches NFC
-hardware, the real `expo-secure-store` path (web substitutes `localStorage`), and camera/gallery/GPS
-permission prompts, which still only run through the simulator's own stubs. `HANDOFF.md` §12.0 and
-§12.1 item 5 have the full account.
+hardware, the real `expo-secure-store` path (web substitutes `localStorage`, so session persistence
+across a restart is untestable there), and camera/gallery/GPS permission prompts, which still only
+run through the simulator's own stubs. `HANDOFF.md` §12.0 and §12.1 item 5 have the full account.
 
 What stands in for the rest: `pnpm verify` statically checks that every dispatched call exists in
 both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
