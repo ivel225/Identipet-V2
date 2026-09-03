@@ -11,8 +11,8 @@ import { fileURLToPath } from "node:url";
  * type-checks perfectly and fails at runtime, and it fails only when
  * `IDENTIPET_DATA_SOURCE=supabase` — which no test in this repository sets,
  * because the whole suite runs on fixtures for determinism. So a typo in any of
- * the several hundred column names across `*.supabase.ts` ships silently and
- * surfaces as a broken screen in the pilot.
+ * the several hundred hand-written column names ships silently and surfaces as a
+ * broken screen in the pilot.
  *
  * `backend-parity.test.ts` closes the same class of hole one level up, at the
  * function boundary. This is the level below it.
@@ -21,8 +21,15 @@ import { fileURLToPath } from "node:url";
  *
  * The migrations are the schema of record. Column names are taken from every
  * `create table`, plus any `alter table ... add column`, and compared against
- * every column reference the backends make: select lists, filters, ordering,
- * and the keys of insert and update payloads.
+ * every reference made by any file that builds a Supabase client: select lists
+ * including concatenated ones, embedded resources, foreign-key hints, filters,
+ * ordering, and the keys of insert and update payloads.
+ *
+ * Which files those are is decided by BEHAVIOUR, not by the `.supabase.ts`
+ * naming convention. The convention covers the six backend modules and misses
+ * `session/supabase-session.ts`, which resolves who a caller is and what they
+ * may do — a file whose two queries went unchecked for exactly as long as the
+ * convention was the rule.
  *
  * ## What it deliberately does not do
  *
@@ -37,6 +44,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = join(HERE, "../../../supabase/migrations");
 const LIB = join(HERE, "../src/lib");
+const APP = join(HERE, "../src/app");
 
 /* -------------------------------------------------------------------------- */
 /* The schema                                                                  */
@@ -338,11 +346,33 @@ export function parseReferences(source) {
 
 /* -------------------------------------------------------------------------- */
 
-function backendFiles(dir, out = []) {
+/**
+ * Every file that queries PostgreSQL, not just the ones named `.supabase.ts`.
+ *
+ * The naming convention covers the six backend modules and misses anything
+ * else — `session/supabase-session.ts` among them, which resolves WHO a caller
+ * is and WHAT they may do from two queries this check never saw. A convention
+ * is a good way to organise code and a bad way to decide what to inspect.
+ *
+ * The test is behavioural: the file builds a Supabase client. That admits any
+ * future module wherever it lands, and excludes `Array.from(...)` in something
+ * unrelated, which a bare search for `.from(` would not.
+ */
+function queryFiles(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) backendFiles(full, out);
-    else if (entry.name.endsWith(".supabase.ts")) out.push(full);
+
+    if (entry.isDirectory()) {
+      queryFiles(full, out);
+      continue;
+    }
+
+    if (!entry.name.endsWith(".ts") && !entry.name.endsWith(".tsx")) continue;
+
+    const source = readFileSync(full, "utf8");
+    if (/from\s+["']@\/lib\/supabase\/server["']|from\s+["']@supabase\//.test(source)) {
+      out.push(full);
+    }
   }
   return out;
 }
@@ -529,9 +559,9 @@ if (tables.size < 10) {
   process.exit(1);
 }
 
-const files = backendFiles(LIB);
-if (files.length < 4) {
-  console.error(`Only ${files.length} PostgreSQL backend files found. The path is wrong.`);
+const files = [...queryFiles(LIB), ...queryFiles(APP)];
+if (files.length < 6) {
+  console.error(`Only ${files.length} files query PostgreSQL. The path is wrong.`);
   process.exit(1);
 }
 
@@ -579,7 +609,7 @@ for (const file of files) {
   }
 }
 
-console.log(`Checked ${checked} table and column references across ${files.length} backend files.`);
+console.log(`Checked ${checked} table and column references across ${files.length} files.`);
 
 if (problems.length) {
   console.error("\nNames that do not exist in the schema:\n");
