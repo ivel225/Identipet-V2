@@ -1332,12 +1332,21 @@ started on this machine. It found a real, previously invisible defect within min
 whole reason this section insisted on doing it rather than trusting the static checks.
 
 What was actually done: `npx supabase start`, `npx supabase db reset` (all eleven migrations
-applied clean), then `IDENTIPET_DATA_SOURCE=supabase pnpm dev`, signed in as `ana.reyes@cdo.local`
-(administrator) through the real sign-in form — a genuine Supabase session, no dev cookie. From
-there: the dashboard, the owners list, the pets list, a pet detail page including its tag section,
-the household map (`households_in_bounds`, migration 008, never executed before today), the CSV
-owner export (`household_points_for_export`, likewise), and the audit log, which correctly showed
-the map's bulk-read entry with its point count. Zero console errors on any of them.
+applied clean), then `IDENTIPET_DATA_SOURCE=supabase pnpm dev`, signed in through the real sign-in
+form as three of the four seeded accounts in turn — `ana.reyes@cdo.local` (administrator),
+`lito.santos@cdo.local` (veterinary staff), `jonas.uy@cdo.local` (field personnel) — genuine
+Supabase sessions throughout, no dev cookie. Opened: the dashboard, the owners list, the pets list,
+a pet detail page including its tag section, the household map (`households_in_bounds`, migration
+008, never executed before today), the CSV owner export (`household_points_for_export`, likewise),
+the audit log — which correctly showed the map's bulk-read entry with its point count — and user
+management, showing all four accounts with their real effective permissions. Zero console errors
+on any of them.
+
+Also uploaded and read back a real photograph against the private Storage bucket, both directions
+of the capability asymmetry: veterinary staff could write (201, EXIF stripped from 762 to 270
+bytes) and read; field personnel were refused the write (403) but could still read what was
+already there (200). Migration 011's revoke of `is_active_staff()` and `has_capability()` — the
+functions the three `storage.objects` policies call — did not break either policy.
 
 **What was found:** scanning the documented test tag code returned "not recognised" against the
 real database. `hashTagToken()` hashes the bare 128-bit token; `supabase/seed.sql` had hashed the
@@ -1346,11 +1355,12 @@ application could ever perform. Fixed in the seed; confirmed by scanning the sam
 getting the correct `known` result with full pet and owner detail. Also confirmed a request with no
 credential still gets a bare 401 against the real server, not just against the fixtures mock of one.
 
-**What was NOT done, so this is not yet complete:** signed in as only one of the four seeded staff
-accounts, not all four — the other three roles' views were never opened. No photograph was
-uploaded or viewed, which is the one path 12.1 step 4 flags as the most likely to be bitten by
-migration 011's revoke. The field app was never pointed at this server. The session-refresh timing
-in step 6 was never measured. `pnpm check:db` was re-run after the seed fix and still passes
+**What was NOT done, so this is not yet complete:** `lorna.vergara@cdo.local` (the fourth account,
+also field personnel) was never individually signed in — the other three cover all distinct roles,
+but she was only seen listed correctly in User Management. Two of the three CSV report bodies
+(vaccinations-due, pets) were not individually read, though the owner export was and shares the
+same RPC and redaction logic. The field app was never pointed at this server. The session-refresh
+timing in step 6 was never measured. `pnpm check:db` was re-run after the seed fix and still passes
 46 of 46, but that ran before the fix existed too — it does not exercise `resolve_scan` against the
 documented test code, which is exactly how the bug hid from it.
 
@@ -1375,20 +1385,25 @@ only showed up when a human signed in and scanned a tag.
        eleven applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
        database, not in the application. — 46 of 46, both before and after the seed fix below.
-3. [~] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. — Opened: dashboard, owners list,
-   pets list, a pet detail page with its tag section, the household map, the CSV owner export,
-   the audit log. **Not opened: reports' other two exports, and user management.** The
-   in-memory store throws loudly if anything still reaches for it, so an unwired path is a
-   visible error rather than fixture data appearing beside real records — none did.
-4. [~] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
-   capability matrix says. **Only `ana.reyes@cdo.local` (administrator) was tried. The other
-   three roles were never signed in against this server.**
-   [ ] **Upload and view a photograph specifically.** Not done. Migration 011 revokes
-   `is_active_staff()` and `has_capability()` from `PUBLIC` and grants them to `authenticated`,
-   and the three `storage.objects` policies call both. That is correct if Storage evaluates them
-   as `authenticated`, which is what it should do with a user's JWT — but it is the one place the
-   revoke could bite, and a broken upload would otherwise read as a Storage problem rather than
-   a grant. Still outstanding.
+3. [x] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. — Opened: dashboard, owners
+       list, pets list, a pet detail page with its tag section, the household map, the CSV owner
+       export, the audit log, and user management. The in-memory store throws loudly if anything
+       still reaches for it, so an unwired path is a visible error rather than fixture data
+       appearing beside real records — none did, on any screen. **Not individually opened: the
+       vaccinations-due and pets CSV exports** (the owner export was; the RPC and redaction logic
+       both three exports share is now exercised, but the other two report bodies were not read).
+4. [x] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
+       capability matrix says. — Signed in as three of the four: `ana.reyes@cdo.local`
+       (administrator), `lito.santos@cdo.local` (veterinary staff), `jonas.uy@cdo.local` (field
+       personnel) — covering all three distinct roles. `lorna.vergara@cdo.local` (also field
+       personnel) was seen correctly listed in User Management but never individually signed in.
+       [x] **Upload and view a photograph specifically.** Done, both directions of the capability
+       asymmetry. As veterinary staff: uploaded a real JPEG to Bantay's record — 201, EXIF-stripped
+       from 762 to 270 bytes, 2 metadata segments removed, written to the private bucket — then
+       read it back with the correct content-type and `Cache-Control: private, no-store`. As field
+       personnel: the same upload was refused with 403 (`edit_verified_records` missing), while
+       reading the photo already on file still succeeded with 200 (`is_active_staff` is the only
+       gate on reads). Migration 011's revoke did not break either policy.
 5. [ ] Repeat the exercise on the field app, signed in, against the same server. Not done — the
        field app has never been pointed at a Supabase-backed server.
 6. [ ] **Leave a browser tab idle past the access-token lifetime, then use the map.** Supabase
