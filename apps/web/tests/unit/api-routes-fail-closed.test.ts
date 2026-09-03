@@ -188,3 +188,47 @@ describe("collar tag actions are all behind the capability guard", () => {
     );
   });
 });
+
+/**
+ * Nothing that serves a request may use the service-role client.
+ *
+ * `createAdminClient` bypasses every policy in migration 004. That is what the
+ * key is for — seeding, and writing the `auth.users` row Supabase Auth owns —
+ * and it is exactly why it must not appear on a path a browser or a phone can
+ * reach. A route that reaches for it to "see all the rows" turns Row Level
+ * Security into decoration for that endpoint.
+ *
+ * The module's own doc names two guards: `server-only`, which stops a CLIENT
+ * import, and `check:bundle`, which stops the KEY shipping. Neither stops a
+ * server-side route from calling it, and the doc says so — "silently, with no
+ * failing test". This is that test.
+ *
+ * Scoped to `src/app`, which is every route, action, page and layout. Scripts
+ * and seeds live outside it and are the legitimate callers.
+ */
+describe("the service-role client stays off every request path", () => {
+  const APP_DIR = join(import.meta.dirname, "../../src/app");
+
+  const served = filesNamed(APP_DIR, (name) => name.endsWith(".ts") || name.endsWith(".tsx")).map(
+    (path) => ({
+      name: path.split(sep).slice(-3).join("/"),
+      source: readFileSync(path, "utf8"),
+    }),
+  );
+
+  it("finds the request-path files, rather than passing over an empty list", () => {
+    expect(served.length).toBeGreaterThan(20);
+  });
+
+  it.each(served.map((f) => [f.name, f] as const))("%s", (_name, file) => {
+    /*
+      Both spellings. The import path catches the module, and the function name
+      catches a re-export routed through somewhere else — which is how this
+      would actually arrive, since nobody writes the scary import directly.
+    */
+    expect(file.source, `${file.name} imports the service-role client`).not.toMatch(
+      /from\s+["'][^"']*supabase\/admin["']/,
+    );
+    expect(file.source, `${file.name} calls createAdminClient`).not.toMatch(/createAdminClient/);
+  });
+});

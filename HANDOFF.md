@@ -1406,9 +1406,9 @@ it is not the right thing to ship.
         count, and a restart forgets every window.
 
         Sign-in is the one where that matters most, because it is the only limiter standing between
-            a guessable address and an unlimited number of password attempts. Two instances behind a
-            load balancer double the guesses per window; a deploy resets them entirely. Only the
-            storage changes, not the decision logic.
+                a guessable address and an unlimited number of password attempts. Two instances behind a
+                load balancer double the guesses per window; a deploy resets them entirely. Only the
+                storage changes, not the decision logic.
 
 14. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
         context, so four separate features fail quietly without it.
