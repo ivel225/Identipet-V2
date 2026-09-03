@@ -365,7 +365,11 @@ Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, 
 - [ ] Pressing "Write to tag" on a freshly issued payload writes a blank NTAG215
 - [ ] Writing refuses a tag that already carries data, rather than replacing it
 - [ ] The written tag scans back and verifies, moving `issued` to `active`
-- [ ] Scanning that tag back verifies it and moves it `issued` → `active`
+- [ ] Scanning a BLANK tag reports "This tag is blank", not "unreadable"
+- [ ] A blank scan offers **Assign this tag to a pet** to staff
+- [ ] A blank scan does NOT offer it to field personnel
+- [ ] Assigning from the scan screen issues and writes without retyping the payload
+- [ ] A pet that already holds a live tag is shown as such, before the tag is presented
 - [ ] Scanning a registered tag opens the correct pet
 - [ ] Scanning an unregistered tag reports "unknown", offering a draft
 - [ ] Scanning a replaced tag reports "inactive", not "unknown"
@@ -415,6 +419,16 @@ of native modules and `react-native-nfc-manager` is not among them. The app stil
 path stands alone. A local build needs Android Studio, the Android SDK and JDK 17 (~8–12 GB, first
 compile 10–20 minutes). EAS Build is the usual alternative but is a cloud service, which this
 project's constraints exclude.
+
+**Locking is not built, on either platform.** A tag written by this system can be rewritten by
+anybody with a phone. Web NFC cannot lock at all — `scan()` and `write()` are the entire API, with no
+call for read-only and no raw access to the lock bytes — so locking could only ever live in the field
+app, and the field app currently only reads. The web interface says exactly that rather than
+directing anyone to a feature that does not exist.
+
+Whether to lock at all is a decision for the pilot owner, not a missing implementation: a locked
+NTAG215 is permanently read-only, so a tag can never be reused if the animal is deregistered or the
+tag is recovered.
 
 **The library is a pre-release.** `react-native-nfc-manager@4.0.0-beta.7` is used rather than the
 stable `3.17.2` because v3 supports only React Native's legacy architecture, and Expo SDK 57 (React
