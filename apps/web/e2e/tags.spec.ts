@@ -192,6 +192,38 @@ test.describe("the issued token actually resolves", () => {
     expect(body.pet.petId).toBe(petId);
   });
 
+  /*
+    Found by actually issuing a tag and scanning it back against a live
+    database, which no suite here had ever done before: a freshly issued,
+    unverified tag reported "This tag was deactivated" — false, since nobody
+    deactivated anything. `resolve_scan` correctly answers `inactive` for any
+    non-active status, issued included, so the branch was reachable in theory
+    the whole time; the message it produced was simply wrong, and nothing
+    checked the WORDS on this specific path before now.
+  */
+  test("an issued but unverified tag says so, not that it was deactivated", async ({
+    page,
+    request,
+  }, testInfo) => {
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(request, label(testInfo));
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Issue a tag" }).click();
+    const payload = await readIssuedPayload(page);
+
+    // Scanned before the verification step below is ever reached.
+    const res = await request.post("/api/scan/resolve", {
+      headers: STAFF,
+      data: { payload },
+    });
+    const body = await res.json();
+
+    expect(body.result).toBe("inactive");
+    expect(body.detail).toMatch(/issued but not yet verified/i);
+    expect(body.detail).not.toMatch(/deactivated/i);
+  });
+
   test("a deactivated tag scans as inactive, not unknown", async ({ page, request }, testInfo) => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));

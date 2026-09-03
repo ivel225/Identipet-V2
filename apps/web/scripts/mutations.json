@@ -495,5 +495,20 @@
     ],
     "spec": "tests/unit/scan-outcome.test.ts",
     "grep": "archived animal"
+  },
+  {
+    "id": "scan-issued-not-deactivated",
+    "guard": "An issued but unverified tag reports its true state, not that it was deactivated",
+    "why": "Found by issuing a real tag and scanning it back against a live database: an issued, unverified tag fell through to the revoked branch and told the person holding the collar it had been deactivated, which is false -- nobody deactivated anything, staff simply have not finished writing and verifying it. The sentence a person reads at a doorstep has to name the actual situation.",
+    "file": "src/lib/scan/resolve.ts",
+    "edits": [
+      {
+        "find": "        tag?.status === \"issued\"\n          ? \"This tag has been issued but not yet verified. It may not have been written to a collar.\"\n          : tag?.status === \"replaced\"",
+        "replace": "        tag?.status === \"replaced\" /* MUTANT: issued branch removed */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/tags.spec.ts",
+    "grep": "an issued but unverified tag says so"
   }
 ]

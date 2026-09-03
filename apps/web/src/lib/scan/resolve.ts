@@ -140,12 +140,23 @@ export async function resolveScan(
       already recorded, so it cannot change what was logged.
     */
     const tag = await findTagByTokenHash(tokenHash);
+    /*
+      Three genuinely different situations, found to have been collapsed into
+      one wrong sentence by actually issuing a tag and scanning it back: a
+      freshly issued, unverified tag reported "This tag was deactivated,"
+      which is simply false — nobody deactivated anything, staff just have not
+      finished writing and confirming it yet. `issued` gets the sentence that
+      matches what is actually true, rather than falling through to the
+      revoked branch with no reason to show for it.
+    */
     return {
       result: "inactive",
       detail:
-        tag?.status === "replaced"
-          ? "This tag has been replaced by a newer one. Check the pet's current collar tag."
-          : `This tag was deactivated. ${tag?.revokedReason ?? ""}`.trim(),
+        tag?.status === "issued"
+          ? "This tag has been issued but not yet verified. It may not have been written to a collar."
+          : tag?.status === "replaced"
+            ? "This tag has been replaced by a newer one. Check the pet's current collar tag."
+            : `This tag was deactivated. ${tag?.revokedReason ?? ""}`.trim(),
     };
   }
 
