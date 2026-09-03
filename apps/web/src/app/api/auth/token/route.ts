@@ -1,13 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { DATA_SOURCE } from "@/lib/data/source";
 import { getSupabaseViewer } from "@/lib/session/supabase-session";
-import {
-  AUTH_RATE_LIMIT,
-  SlidingWindowRateLimiter,
-  capabilitiesFor,
-  deviceAuthRequestSchema,
-  type DeviceSession,
-} from "@identipet/domain";
+import { mayAttemptSignIn, recordFailedSignIn } from "@/lib/auth/attempts";
+import { capabilitiesFor, deviceAuthRequestSchema, type DeviceSession } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -38,25 +33,21 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 /*
-  Keyed by EMAIL, and spent by FAILURES rather than by attempts.
+  The budget lives in `lib/auth/attempts.ts`, shared with the browser's sign-in
+  action.
 
-  Keyed by email because the attack worth stopping is somebody working through
-  passwords for one account. An IP limit would put the whole office behind a
-  single municipal NAT address on one budget — so one person mistyping twice
-  locks out the front desk — while an attacker on a phone network moves to a
-  new address for free.
+  A limiter owned by this route alone is not a limit, it is a preference:
+  somebody working through passwords would use the web form, which had none.
+  Keying by email means the budget follows the ACCOUNT rather than the client,
+  so ten failures close it however they were spread across the two doors.
 
-  Spent by failures because a shared field phone is signed in and out through a
-  shift. Charging every attempt means correct use exhausts the allowance and
-  somebody is refused at a doorstep for no reason at all.
-
-  The trade-off this keeps, stated rather than hidden: ten wrong guesses at one
-  address will lock that address out for five minutes, so somebody who knows an
-  address can deny it to its owner for that long. Against a four-person office
-  with guessable addresses, stopping the guessing is worth a five-minute
-  nuisance — and the alternative key makes the nuisance office-wide.
+  The trade-off per-email keying accepts, stated rather than hidden: ten wrong
+  guesses at one address locks that address out for five minutes, so somebody
+  who knows an address can deny it to its owner for that long. Against a
+  four-person office with guessable addresses, stopping the guessing is worth a
+  five-minute nuisance — and keying by IP instead makes the nuisance
+  office-wide, since a municipal NAT puts everyone on one budget.
 */
-const attempts = new SlidingWindowRateLimiter(AUTH_RATE_LIMIT);
 
 /** One message for every failure. See the note above. */
 const REFUSED = "That email address and password do not match an account.";
@@ -127,12 +118,8 @@ export async function POST(request: NextRequest) {
 
   const email = parsed.data.email.toLowerCase();
 
-  /*
-    Peeked, not consumed. The budget is spent below, only if the password was
-    wrong — but it has to be CONSULTED first, or it is a tally rather than a
-    limit and an unlimited number of guesses can be in flight at once.
-  */
-  const budget = attempts.peek(email, Date.now());
+  // Consulted, not spent. See `lib/auth/attempts.ts`.
+  const budget = mayAttemptSignIn(email);
   if (!budget.allowed) {
     /*
       A refusal, and deliberately the SAME message as a wrong password.
@@ -160,7 +147,7 @@ export async function POST(request: NextRequest) {
 
   if (error || !data.session || !data.user) {
     // The failure is what the budget is for.
-    attempts.check(email, Date.now(), 1);
+    recordFailedSignIn(email);
     return refuse(401, REFUSED);
   }
 

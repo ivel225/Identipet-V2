@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { mayAttemptSignIn, recordFailedSignIn } from "@/lib/auth/attempts";
 import type { FormState } from "@identipet/domain";
 
 /**
@@ -15,6 +16,17 @@ import type { FormState } from "@identipet/domain";
  * tell who was asking.
  */
 
+/**
+ * One message for every failure, shared with the device route word for word.
+ *
+ * "No account with that email" and "wrong password" are separately useful to
+ * somebody signing in, and jointly useful to somebody working out which of the
+ * office's addresses exist. The staff list is small and the addresses are
+ * guessable from names, so that enumeration is cheap and worth denying. The
+ * specific reason is still in the auth service's log.
+ */
+const REFUSED = "That email address and password do not match an account.";
+
 export async function signIn(_previous: FormState, formData: FormData): Promise<FormState> {
   const email = String(formData.get("email") ?? "").trim();
   const password = String(formData.get("password") ?? "");
@@ -23,25 +35,28 @@ export async function signIn(_previous: FormState, formData: FormData): Promise<
     return { status: "error", message: "Enter your email address and password." };
   }
 
+  /*
+    The same budget the field app's sign-in route spends.
+
+    This action had no limit at all while that route had one, which made the
+    limit decorative: anybody working through passwords would simply use this
+    form. Keyed by email, so it follows the account rather than the door.
+
+    A refusal wears the SAME message as a wrong password. "Too many attempts
+    for this account" would confirm the account exists, which is the one thing
+    the single message below is for.
+  */
+  if (!mayAttemptSignIn(email).allowed) {
+    return { status: "error", message: REFUSED };
+  }
+
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
 
   if (error) {
-    /*
-      One message for every failure, deliberately.
-
-      "No account with that email" and "wrong password" are separately useful
-      to somebody signing in, and jointly useful to somebody working out which
-      of the office's addresses exist. The staff list is small and the emails
-      are guessable from names, so that enumeration is cheap and worth denying.
-
-      The specific reason is still in the auth service's log, for whoever is
-      actually administering the system.
-    */
-    return {
-      status: "error",
-      message: "That email address and password do not match an account.",
-    };
+    // Spent on failure only, so signing in and out all day costs nothing.
+    recordFailedSignIn(email);
+    return { status: "error", message: REFUSED };
   }
 
   /*
