@@ -153,6 +153,62 @@ const RULES = [
     },
   },
   {
+    id: "definer-not-public",
+    describe: "every SECURITY DEFINER function is revoked from public and anon",
+    /*
+      PostgreSQL grants EXECUTE on a new function to PUBLIC, and `anon` belongs
+      to PUBLIC. PostgREST publishes everything in the exposed schema as
+      `/rpc/<name>`. So a SECURITY DEFINER function is, by default, a way for an
+      unauthenticated caller to run privileged code.
+
+      That is not hypothetical here: six helpers written as internals for
+      policies were reachable that way, `record_audit` among them — a function
+      whose entire purpose is writing to a table with no INSERT policy.
+
+      The rule looks for a revoke naming the function. It cannot check the
+      argument types line up, so a revoke against the wrong overload would
+      still satisfy it; that is the gap `pnpm check:db` closes by executing.
+    */
+    run(code, fail) {
+      /*
+        Bounded by the function's own body delimiter, not by a character
+        budget. A window of "the next 800 characters" reaches past the end of a
+        short function into the next one's `security definer`, and reports the
+        wrong name — it flagged `tg_audit_events_immutable`, a trigger function
+        that is not a definer at all. `[^$]*?` stops at the `as $tag$` that
+        opens the body, so each header is read on its own.
+      */
+      const definers = [
+        ...code.matchAll(
+          /create\s+or\s+replace\s+function\s+public\.(\w+)\s*\(([^$]*?)\bas\s+\$/gi,
+        ),
+      ]
+        .filter((m) => /\bsecurity\s+definer\b/i.test(m[2]))
+        /*
+          A trigger function is exempt, and not as a convenience. PostgREST
+          will not call a function returning `trigger`, and PostgreSQL refuses
+          to execute one outside a trigger context, so an EXECUTE grant on it
+          reaches nothing.
+        */
+        .filter((m) => !/\breturns\s+trigger\b/i.test(m[2]))
+        .map((m) => m[1].toLowerCase());
+
+      const revoked = new Set(
+        [
+          ...code.matchAll(/revoke\s+(?:all|execute)[\s\S]{0,40}?on function\s+public\.(\w+)/gi),
+        ].map((m) => m[1].toLowerCase()),
+      );
+
+      for (const fn of new Set(definers)) {
+        if (!revoked.has(fn)) {
+          fail(
+            `public.${fn}() is SECURITY DEFINER but never revoked from public/anon. PostgREST exposes it as /rpc/${fn} to unauthenticated callers.`,
+          );
+        }
+      }
+    },
+  },
+  {
     id: "postgis-qualified",
     describe: "PostGIS calls are schema-qualified",
     run(code, fail) {
@@ -286,8 +342,10 @@ if (process.argv.includes("--self-test")) {
     // grant, then grant back only the columns that may be read.
     "revoke select on public.owners from authenticated;",
     "grant select (id, first_name, last_name) on public.owners to authenticated;",
-    "create function public.f() returns boolean language sql security definer",
+    "create or replace function public.f() returns boolean language sql security definer",
     "set search_path = public, pg_temp as $$ select extensions.ST_X(null) is null $$;",
+    "revoke all on function public.f() from public, anon;",
+    "grant execute on function public.f() to authenticated;",
   ].join("\n");
 
   const cases = [
@@ -337,6 +395,15 @@ if (process.argv.includes("--self-test")) {
       writer there is no conflict to miss. It surfaces as a record that quietly
       loses an edit.
     */
+    /*
+      A SECURITY DEFINER function with no revoke — which is simply what writing
+      one and stopping there produces, since PostgreSQL grants EXECUTE to
+      PUBLIC on its own.
+    */
+    [
+      "definer-not-public",
+      BASE.replace("revoke all on function public.f() from public, anon;", ""),
+    ],
     [
       "version-bump-trigger",
       BASE +
