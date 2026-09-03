@@ -1403,12 +1403,10 @@ it is not the right thing to ship.
         running more than one instance — scanning, syncing, and sign-in. They hold their windows in
         process memory, which is honest for a single-instance pilot and wrong beyond it: each
         instance grants its own full allowance, multiplying the effective limit by the instance
-        count, and a restart forgets every window.
-
-        Sign-in is the one where that matters most, because it is the only limiter standing between
-                a guessable address and an unlimited number of password attempts. Two instances behind a
-                load balancer double the guesses per window; a deploy resets them entirely. Only the
-                storage changes, not the decision logic.
+        count, and a restart forgets every window. Sign-in is where that matters most, because it is
+        the only thing standing between a guessable address and unlimited password attempts — two
+        instances double the guesses per window, and a deploy resets them. Only the storage changes,
+        not the decision logic.
 
 14. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
         context, so four separate features fail quietly without it.
