@@ -1,10 +1,16 @@
 /**
- * Static invariant checks for migrations that have never been executed.
+ * Structural invariant checks over the migrations, read as text.
  *
- * This is a LINT, not a substitute for running the policies. It cannot tell
- * you whether a policy expression is CORRECT — only that structural rules the
- * project committed to are not silently missing. The RLS policy matrix still
- * has to be executed against a real database before anyone trusts it; see
+ * A LINT, and not a substitute for running the policies. It cannot tell you
+ * whether a policy expression is CORRECT — only that structural rules the
+ * project committed to are not silently missing: RLS enabled, every exposed
+ * table carrying policies, definers pinning `search_path`, versioned tables
+ * bumping their version, the column revoke being real rather than described.
+ *
+ * The policies themselves ARE executed, by `pnpm check:db`, which runs the
+ * matrix probes and schema invariants against a real PostgreSQL and refuses to
+ * run at all when Docker is down. This runs in `pnpm verify` because it needs
+ * nothing installed; that one does not, because it needs a database. See
  * HANDOFF.md section 10.1.
  *
  *   node supabase/check-migrations.mjs             # check the migrations
@@ -75,6 +81,47 @@ const RULES = [
         if (!withPolicy.has(table) && !DELIBERATELY_DENY_ALL.has(table)) {
           fail(
             `${table} has RLS enabled but no policy. If denying everything is intended, add it to DELIBERATELY_DENY_ALL with a reason.`,
+          );
+        }
+      }
+    },
+  },
+  {
+    id: "version-bump-trigger",
+    describe: "every table with a version column bumps it on update",
+    /*
+      Optimistic concurrency is `.eq("version", baseVersion)` in the UPDATE
+      itself, so it detects a lost update only if something increments that
+      column. If a versioned table has no bump trigger, every row stays at
+      version 1 forever, every conditional update matches, and two people
+      saving the same record silently overwrite each other.
+
+      Nothing else notices. The application code is identical either way, the
+      types are identical, and the tests pass — because with one writer there
+      is no conflict to miss. It surfaces as a record that quietly loses an
+      edit, months later, with no error anywhere.
+    */
+    run(code, fail) {
+      const versioned = [
+        ...code.matchAll(
+          /create\s+table\s+(?:if\s+not\s+exists\s+)?public\.(\w+)\s*\(([\s\S]*?)\n\);/gi,
+        ),
+      ]
+        .filter((m) => /^\s*version\s+integer/m.test(m[2]))
+        .map((m) => m[1].toLowerCase());
+
+      const bumps = new Set(
+        [
+          ...code.matchAll(
+            /create\s+trigger\s+\w+\s+before\s+update\s+on\s+public\.(\w+)\s+for\s+each\s+row\s+execute\s+function\s+public\.tg_bump_version\(\)/gi,
+          ),
+        ].map((m) => m[1].toLowerCase()),
+      );
+
+      for (const table of versioned) {
+        if (!bumps.has(table)) {
+          fail(
+            `public.${table} has a version column but no tg_bump_version trigger. Optimistic concurrency would never detect a conflict on it.`,
           );
         }
       }
@@ -282,6 +329,21 @@ if (process.argv.includes("--self-test")) {
     ],
     ["tag-hash-only", BASE.replace("  token_hash bytea not null", "  token text not null")],
     ["no-password-column", BASE + "\ncreate table public.bad (\n  password text\n);"],
+    /*
+      A versioned table with no bump trigger.
+
+      The violation is invisible in every other way: the application code is
+      identical, the types are identical, and the tests pass, because with one
+      writer there is no conflict to miss. It surfaces as a record that quietly
+      loses an edit.
+    */
+    [
+      "version-bump-trigger",
+      BASE +
+        "\ncreate table public.unversioned (\n  id uuid primary key,\n  version integer not null default 1\n);" +
+        "\nalter table public.unversioned enable row level security;" +
+        "\ncreate policy u_read on public.unversioned for select to authenticated using (true);",
+    ],
   ];
 
   let failures = 0;
