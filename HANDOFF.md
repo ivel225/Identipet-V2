@@ -1328,8 +1328,9 @@ statically. What it has NOT done is run.
 ### 12.0 The single largest risk — partially closed today
 
 **The application served requests against a live database for the first time today**, once Docker
-started on this machine. It found a real, previously invisible defect within minutes, which is the
-whole reason this section insisted on doing it rather than trusting the static checks.
+started on this machine. It found two real, previously invisible defects — one within minutes, the
+second while exercising the field app's server-side endpoints — which is the whole reason this
+section insisted on doing it rather than trusting the static checks.
 
 What was actually done: `npx supabase start`, `npx supabase db reset` (all eleven migrations
 applied clean), then `IDENTIPET_DATA_SOURCE=supabase pnpm dev`, signed in through the real sign-in
@@ -1348,21 +1349,37 @@ bytes) and read; field personnel were refused the write (403) but could still re
 already there (200). Migration 011's revoke of `is_active_staff()` and `has_capability()` — the
 functions the three `storage.objects` policies call — did not break either policy.
 
-**What was found:** scanning the documented test tag code returned "not recognised" against the
-real database. `hashTagToken()` hashes the bare 128-bit token; `supabase/seed.sql` had hashed the
-full `identipet:v1:`-prefixed payload — a different digest, so the seeded row matched no lookup the
-application could ever perform. Fixed in the seed; confirmed by scanning the same code again and
-getting the correct `known` result with full pet and owner detail. Also confirmed a request with no
-credential still gets a bare 401 against the real server, not just against the fixtures mock of one.
+**What was found, first:** scanning the documented test tag code returned "not recognised" against
+the real database. `hashTagToken()` hashes the bare 128-bit token; `supabase/seed.sql` had hashed
+the full `identipet:v1:`-prefixed payload — a different digest, so the seeded row matched no lookup
+the application could ever perform. Fixed in the seed; confirmed by scanning the same code again
+and getting the correct `known` result with full pet and owner detail. Also confirmed a request
+with no credential still gets a bare 401 against the real server, not just against the fixtures
+mock of one.
+
+**What was found, second:** exercising the field app's endpoints directly — `POST
+/api/auth/token`, `GET /api/pets/search`, `POST /api/tags/issue`, all with real bearer tokens
+against the live database — issuing a tag for a real pet and scanning it back BEFORE verifying it
+(the ordinary state of every tag between those two steps) returned "This tag was deactivated,"
+which is false. `resolve_scan`'s outcome was correct — any non-active status answers `inactive` by
+design — but `resolve.ts`'s sentence for that outcome only distinguished `replaced` from
+everything else, so `issued` fell through to wording that invents a revocation that never
+happened. Fixed with a third branch; confirmed by re-issuing and re-scanning. Neither the E2E
+suite nor any manual pass had ever scanned a tag in that specific gap before today.
 
 **What was NOT done, so this is not yet complete:** `lorna.vergara@cdo.local` (the fourth account,
 also field personnel) was never individually signed in — the other three cover all distinct roles,
 but she was only seen listed correctly in User Management. Two of the three CSV report bodies
 (vaccinations-due, pets) were not individually read, though the owner export was and shares the
-same RPC and redaction logic. The field app was never pointed at this server. The session-refresh
-timing in step 6 was never measured. `pnpm check:db` was re-run after the seed fix and still passes
-46 of 46, but that ran before the fix existed too — it does not exercise `resolve_scan` against the
-documented test code, which is exactly how the bug hid from it.
+same RPC and redaction logic. **The Expo app itself never ran** — its server-side endpoints were
+called directly with `curl`, which confirmed the HTTP contract but proves nothing about
+`expo-secure-store`, the sign-in and provisioning screens, or any NFC operation. The
+session-refresh timing in step 6 was never measured. `pnpm check:db` was re-run after both fixes
+below and still passes 46 of 46, but it passed before either fix existed too — it does not
+exercise `resolve_scan` against the documented test code or against a tag scanned between issuing
+and verifying, which is exactly how both bugs hid from it. The database was reset to a clean seeded
+state after this testing; nothing from these sessions (Bruno's issued tag, Bantay's test
+photograph) was left behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 
@@ -1404,8 +1421,13 @@ only showed up when a human signed in and scanned a tag.
        personnel: the same upload was refused with 403 (`edit_verified_records` missing), while
        reading the photo already on file still succeeded with 200 (`is_active_staff` is the only
        gate on reads). Migration 011's revoke did not break either policy.
-5. [ ] Repeat the exercise on the field app, signed in, against the same server. Not done — the
-       field app has never been pointed at a Supabase-backed server.
+5. [~] Repeat the exercise on the field app, signed in, against the same server. — The field app's
+   three server-side endpoints (sign-in, pet search, tag issue) were all called directly with
+   real bearer tokens against the live database — a tag was issued for a real pet, and scanning
+   it back before verification surfaced the wrong scan message fixed above. **The Expo app
+   itself has never run against this server** — no device, no simulator, no NFC hardware were
+   involved. `expo-secure-store`, the sign-in screen, the provisioning UI, and every NFC
+   operation remain entirely unverified.
 6. [ ] **Leave a browser tab idle past the access-token lifetime, then use the map.** Supabase
        refreshes the session in `src/proxy.ts`, whose matcher excludes `/api/*`. That exclusion was
        written for the development session — minting a role cookie on an API request would hand an

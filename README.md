@@ -28,14 +28,21 @@ both lists, a pet detail page, the household map, a CSV export, the audit log an
 with zero console errors. A photograph was uploaded and read back against the private Storage
 bucket in both directions of its capability check.
 
-Doing that found a real defect that no static check could have: the seed's test tag was hashed with
-the wrong input, so scanning the documented test code returned "not recognised" against a live
-database despite every policy, column and RPC signature being correct and every static check
-passing. Fixed and reconfirmed. It is the reason this section does not say "verified" — this run
-proves the mechanism works for the paths it walked, not that every path has been. The fourth staff
-account was never individually signed in, two of three report bodies were not read, and the field
-app has never been pointed at this server. `HANDOFF.md` §12.0 has the exact list of what was and
-was not covered.
+Doing that found two real defects that no static check could have. First, the seed's test tag was
+hashed with the wrong input, so scanning the documented test code returned "not recognised" against
+a live database despite every policy, column and RPC signature being correct. Second, the field
+app's endpoints were called directly with real bearer tokens — issuing a tag, then scanning it back
+before verifying it, the ordinary state of every tag between those two steps — and the response
+claimed the tag had been deactivated, which was simply false. Both fixed and reconfirmed. Neither
+would have been caught by opening the browser and looking; both needed the actual sequence a person
+in the field follows.
+
+It is the reason this section does not say "verified" — this run proves the mechanism works for the
+paths it walked, not that every path has been. The fourth staff account was never individually
+signed in, two of three report bodies were not read, the Expo app itself never ran (its endpoints
+were exercised with `curl`, which says nothing about the sign-in screen, `expo-secure-store`, or any
+NFC operation), and session-refresh timing was never measured. `HANDOFF.md` §12.0 has the exact
+list.
 
 What stands in for the rest: `pnpm verify` statically checks that every dispatched call exists in
 both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
