@@ -289,7 +289,7 @@ It is deliberately **not** part of `pnpm verify`: it writes broken code to disk,
 touch the tree while it runs. Every mutation is restored in a `finally` block and the script refuses
 to exit quietly if the working tree is left dirty. Each guard costs a full production rebuild, so
 the whole sweep takes several minutes; pass an id (`node apps\web\scripts\mutation-check.mjs
-scan-auth`) to run just one. Last full sweep: **30 of 30 KILLED**.
+scan-auth`) to run just one. Last full sweep: **30 of 30 KILLED**, plus three guards added since and killed individually — 33 in the manifest.
 
 Being outside `verify` is also how the manifest rots. A mutant whose `find` string no longer matches
 is a no-op that reports whatever the unmutated suite reports — green, with the guard uncovered.

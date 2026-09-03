@@ -450,5 +450,50 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "photo-id-whitelist",
+    "guard": "A photo id is matched against its exact shape, not its file extension",
+    "why": "The id comes straight from the URL and becomes an object key in Supabase Storage. A suffix check admits ../../elsewhere.png, handing a caller-supplied path to the object store. Nothing is known to escape a bucket that way, which is exactly why the defence must not rest on that: the set of valid ids is tiny and exactly describable.",
+    "file": "src/lib/photos/store.types.ts",
+    "edits": [
+      {
+        "find": "  if (!PHOTO_ID.test(id)) return null;",
+        "replace": "  if (!id.endsWith(\".png\") && !id.endsWith(\".jpeg\")) return null; /* MUTANT: suffix check */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/photo-id.test.ts",
+    "grep": "rejects"
+  },
+  {
+    "id": "signin-budget-refuses",
+    "guard": "The sign-in budget actually refuses once it is spent",
+    "why": "It is the only thing standing between a guessable municipal address and unlimited password attempts, and it is shared by the web form and the field app so neither door is an unlimited one. A budget that records failures but never refuses is a tally, and reads as protection.",
+    "file": "src/lib/auth/attempts.ts",
+    "edits": [
+      {
+        "find": "  return attempts.peek(normalise(email), now);",
+        "replace": "  return { allowed: true, retryAfterSeconds: 0 }; /* MUTANT: never refuses */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/sign-in-attempts.test.ts",
+    "grep": "closes after ten failures"
+  },
+  {
+    "id": "scan-archived-pet-is-unknown",
+    "guard": "An active tag on an archived animal resolves to unknown, naming nothing",
+    "why": "`inactive` NAMES a pet. Answering it for an archived animal tells whoever is holding the collar that a withdrawn record still exists, which is what archiving is for. It is the easiest of the four branches to write wrong, because the tag genuinely is still active.",
+    "file": "../../packages/domain/src/scan-contract.ts",
+    "edits": [
+      {
+        "find": "  if (!petIsLive) return { result: \"unknown\", petId: null };",
+        "replace": "  if (!petIsLive) return { result: \"inactive\", petId: tag.petId }; /* MUTANT: names an archived animal */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/scan-outcome.test.ts",
+    "grep": "archived animal"
   }
 ]
