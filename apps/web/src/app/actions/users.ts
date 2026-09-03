@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { getProfile } from "@/lib/data/repository";
 import type { Capability } from "@identipet/domain";
 import {
+  createStaffAccount,
   removeCapabilityGrant,
+  resetStaffPassword,
   setProfileActive,
   setProfileRole,
   upsertCapabilityGrant,
@@ -12,11 +14,14 @@ import {
 import { actorFrom, record } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import {
+  ROLE_LABELS,
   activationSchema,
   can,
   capabilityGrantSchema,
   fieldErrorsFrom,
+  passwordResetSchema,
   roleChangeSchema,
+  staffAccountSchema,
   type FormState,
 } from "@identipet/domain";
 
@@ -271,4 +276,148 @@ export async function clearCapability(_prev: FormState, formData: FormData): Pro
 
   revalidatePath("/users");
   return { status: "success", message: "Exception removed. The role default applies again." };
+}
+
+/**
+ * Create a staff account.
+ *
+ * This is the action the sign-in page has always promised — "accounts are
+ * created by an administrator" — and which, until now, no administrator could
+ * actually perform. Adding the fifth member of the office meant editing
+ * `supabase/seed.sql` or opening Supabase Studio, neither of which is a thing
+ * a City Veterinary Office should have to do to hire somebody.
+ *
+ * The password is generated, returned once, and never stored by this
+ * application: `auth.users.encrypted_password` holds the bcrypt digest and
+ * that is the only copy. It is deliberately absent from the audit entry —
+ * "who created this account, when, and why" is what an audit needs, and the
+ * credential itself would turn the log into the thing worth stealing.
+ */
+export async function createAccount(_prev: FormState, formData: FormData): Promise<FormState> {
+  const allowed = await guard();
+  if (!allowed.ok) return allowed.state;
+
+  const parsed = staffAccountSchema.safeParse({
+    email: String(formData.get("email") ?? ""),
+    displayName: String(formData.get("displayName") ?? ""),
+    role: String(formData.get("role") ?? ""),
+    reason: String(formData.get("reason") ?? ""),
+  });
+
+  if (!parsed.success) {
+    return {
+      status: "error",
+      message: "Check the highlighted fields.",
+      fieldErrors: fieldErrorsFrom(parsed.error),
+    };
+  }
+
+  const { email, displayName, role, reason } = parsed.data;
+
+  const created = await createStaffAccount({ email, displayName, role });
+  if (!created.ok) {
+    return {
+      status: "error",
+      message:
+        created.reason === "refused"
+          ? created.message
+          : "That account could not be created. Try again.",
+    };
+  }
+
+  const { profile, temporaryPassword } = created.value;
+
+  await record({
+    actor: actorFrom(allowed.viewer),
+    action: "user.account_created",
+    entityTable: "profiles",
+    entityId: profile.id,
+    reason,
+    /*
+      The email and role are recorded; the password is not, and must never be.
+      An audit log that carries credentials is a credential store with worse
+      access control than the one it is auditing.
+    */
+    changes: [
+      { field: "email", before: null, after: email },
+      { field: "role", before: null, after: role },
+    ],
+  });
+
+  revalidatePath("/users");
+
+  return {
+    status: "success",
+    message: `${displayName} can now sign in as ${ROLE_LABELS[role].toLowerCase()}.`,
+    oneTimeSecret: {
+      label: `One-time password for ${email}`,
+      value: temporaryPassword,
+    },
+  };
+}
+
+/**
+ * Reset somebody else's password.
+ *
+ * For the ordinary case — a staff member who cannot get in — and the urgent
+ * one, where somebody else may have had the old password. Supabase Auth
+ * revokes the account's existing sessions when the password changes, so this
+ * also signs that person out of every device they are on, which is the
+ * behaviour the urgent case needs.
+ *
+ * An administrator may reset their own password here too. There is no
+ * self-guard on this one, unlike demotion and deactivation: resetting your own
+ * password locks nobody out, because the new one is on the screen in front of
+ * you.
+ */
+export async function resetPassword(_prev: FormState, formData: FormData): Promise<FormState> {
+  const allowed = await guard();
+  if (!allowed.ok) return allowed.state;
+
+  const parsed = passwordResetSchema.safeParse({
+    profileId: String(formData.get("profileId") ?? ""),
+    reason: String(formData.get("reason") ?? ""),
+  });
+
+  if (!parsed.success) {
+    return {
+      status: "error",
+      message: "Check the highlighted fields.",
+      fieldErrors: fieldErrorsFrom(parsed.error),
+    };
+  }
+
+  const { profileId, reason } = parsed.data;
+
+  const profile = await getProfile(profileId);
+  if (!profile) return { status: "error", message: "That staff record could not be found." };
+
+  const reset = await resetStaffPassword(profileId);
+  if (!reset.ok) {
+    return {
+      status: "error",
+      message: reset.reason === "refused" ? reset.message : "That staff record could not be found.",
+    };
+  }
+
+  await record({
+    actor: actorFrom(allowed.viewer),
+    action: "user.password_reset",
+    entityTable: "profiles",
+    entityId: profileId,
+    reason,
+    // No before, no after: there is nothing about a password that belongs here.
+    changes: [{ field: "password", before: null, after: "reset" }],
+  });
+
+  revalidatePath("/users");
+
+  return {
+    status: "success",
+    message: `${profile.displayName} has been signed out everywhere and needs the password below.`,
+    oneTimeSecret: {
+      label: `One-time password for ${profile.displayName}`,
+      value: reset.value,
+    },
+  };
 }

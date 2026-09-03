@@ -1,6 +1,8 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { generateTemporaryPassword } from "@identipet/domain";
 import type {
   Capability,
   NfcTag,
@@ -15,6 +17,8 @@ import type {
 import type {
   OwnerWriteInput,
   PetWriteInput,
+  StaffAccountCreated,
+  StaffAccountInput,
   TagIssueInput,
   VaccinationWriteInput,
   WriteOutcome,
@@ -570,6 +574,153 @@ export async function setArchiveState(
     : { ok: true, value: toPet(data as unknown as PetReturned) };
 }
 
+/**
+ * Create a staff account.
+ *
+ * ## Which client does what, and why it is split
+ *
+ * The credential goes through the ADMIN client, because `auth.users` belongs
+ * to Supabase Auth and no application role may write it — the policy matrix
+ * proves an administrator is refused there, so there is no version of this
+ * that RLS could carry.
+ *
+ * The profile row goes through the CALLER'S OWN client, and that is the part
+ * worth being careful about. `profiles_admin_insert` is gated on
+ * `has_capability('manage_users')`, so inserting as the caller means the
+ * database decides whether this person may create staff — not this function,
+ * and not the check in the action above it. Using the admin client for both
+ * would have been one line shorter and would have made that policy decorative:
+ * anybody who reached this code would create accounts, capability or not.
+ *
+ * ## What happens when the second write fails
+ *
+ * There is no transaction spanning the two systems, so the failure that
+ * matters is an `auth.users` row created and a profile that never lands. That
+ * leaves an account that can authenticate and is nobody — `getSupabaseViewer`
+ * returns null for a token with no profile — which is a confusing state to be
+ * in and an unpleasant one to clean up by hand.
+ *
+ * So the auth user is deleted again. It is a compensating action rather than a
+ * rollback, and it is best-effort by nature: if the delete also fails there is
+ * nothing further this code can do, and it says so plainly rather than
+ * reporting a success it did not achieve.
+ */
+export async function createStaffAccount(
+  input: StaffAccountInput,
+): Promise<WriteOutcome<StaffAccountCreated>> {
+  const admin = createAdminClient();
+  const temporaryPassword = generateTemporaryPassword();
+
+  const { data: created, error: authError } = await admin.auth.admin.createUser({
+    email: input.email,
+    password: temporaryPassword,
+    /*
+      Confirmed on creation. The office issues these accounts in person and
+      there is no mail server in this deployment; leaving them unconfirmed
+      would produce an account that cannot sign in and no way to fix it from
+      inside the application.
+    */
+    email_confirm: true,
+    user_metadata: { display_name: input.displayName },
+  });
+
+  if (authError || !created.user) {
+    /*
+      The one refusal worth naming, because it is the one an administrator can
+      act on. Everything else keeps the auth service's own words, which are
+      more use to whoever reads the log than a sentence invented here.
+    */
+    const duplicate =
+      authError?.code === "email_exists" ||
+      /already (been )?registered|already exists/i.test(authError?.message ?? "");
+
+    return {
+      ok: false,
+      reason: "refused",
+      message: duplicate
+        ? "An account already exists for that email address."
+        : (authError?.message ?? "That account could not be created."),
+    };
+  }
+
+  const supabase = await createClient();
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .insert({ id: created.user.id, display_name: input.displayName, role: input.role })
+    .select("id, display_name, role, active, created_at")
+    .maybeSingle();
+
+  if (profileError || !profile) {
+    const { error: cleanupError } = await admin.auth.admin.deleteUser(created.user.id);
+
+    return {
+      ok: false,
+      reason: "refused",
+      message: cleanupError
+        ? "That account was partly created and could not be cleaned up. " +
+          `Ask a developer to remove the auth user ${created.user.id}.`
+        : (profileError?.message ?? "That account could not be created."),
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      profile: {
+        id: profile.id,
+        displayName: profile.display_name,
+        role: profile.role,
+        active: profile.active,
+        createdAt: profile.created_at,
+      },
+      temporaryPassword,
+    },
+  };
+}
+
+/**
+ * Replace somebody's password with a fresh one-time password.
+ *
+ * The profile is read through the CALLER'S client first, so
+ * `profiles_staff_read` decides whether this person is visible at all before
+ * the admin client is touched — a reset for a profile id the caller could not
+ * otherwise see is refused as `not_found`, which is the same answer RLS gives
+ * for a row that does not exist. The capability itself is enforced by the
+ * action above and, for anything the caller could then change, by
+ * `profiles_admin_update`.
+ *
+ * Supabase Auth revokes the account's existing sessions when its password
+ * changes, so a reset also signs the person out everywhere — which is the
+ * behaviour wanted when the reason for the reset is that somebody else may
+ * have had the old one.
+ */
+export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<string>> {
+  const supabase = await createClient();
+
+  const { data: profile, error } = await supabase
+    .from("profiles")
+    .select("id")
+    .eq("id", profileId)
+    .maybeSingle();
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!profile) return { ok: false, reason: "not_found" };
+
+  const temporaryPassword = generateTemporaryPassword();
+  const admin = createAdminClient();
+
+  const { error: updateError } = await admin.auth.admin.updateUserById(profileId, {
+    password: temporaryPassword,
+  });
+
+  if (updateError) {
+    return { ok: false, reason: "refused", message: updateError.message };
+  }
+
+  return { ok: true, value: temporaryPassword };
+}
+
 export async function setProfileRole(
   profileId: string,
   role: UserRole,
@@ -770,4 +921,39 @@ export async function setPetPhotoPath(
   if (!data) return { ok: false, reason: "not_found" };
 
   return { ok: true, value: { updatedAt: data.updated_at } };
+}
+
+/**
+ * Change the signed-in person's own password.
+ *
+ * No admin client anywhere near this. `auth.updateUser` acts as whoever the
+ * request's token says they are, so this can only ever change the caller's own
+ * credential — there is no profile id to get wrong and no capability to check,
+ * because the operation is incapable of touching anybody else.
+ *
+ * Supabase Auth keeps the CURRENT session alive when a user changes their own
+ * password, and revokes the others. That is the behaviour wanted: the person
+ * doing it stays signed in where they are, and a second device holding the old
+ * password's session is cut off.
+ */
+export async function changeOwnPassword(newPassword: string): Promise<WriteOutcome<null>> {
+  const supabase = await createClient();
+
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+
+  if (error) {
+    /*
+      Supabase refuses a password identical to the current one. Worth naming,
+      because "nothing happened" after typing a password twice reads as the
+      form being broken rather than as the change being a no-op.
+    */
+    const same = /same.*password|should be different/i.test(error.message);
+    return {
+      ok: false,
+      reason: "refused",
+      message: same ? "That is already your password. Choose a different one." : error.message,
+    };
+  }
+
+  return { ok: true, value: null };
 }

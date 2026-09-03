@@ -2,7 +2,7 @@ import "server-only";
 
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
-import { resolveScanOutcome } from "@identipet/domain";
+import { generateTemporaryPassword, resolveScanOutcome } from "@identipet/domain";
 import type {
   Capability,
   CapabilityGrant,
@@ -18,6 +18,8 @@ import type {
 import type {
   OwnerWriteInput,
   PetWriteInput,
+  StaffAccountCreated,
+  StaffAccountInput,
   TagIssueInput,
   VaccinationWriteInput,
   WriteOutcome,
@@ -366,6 +368,63 @@ export async function setArchiveState(
   return { ok: true, value: row };
 }
 
+/**
+ * A staff account, in memory.
+ *
+ * There is no auth service here, so there is no credential to create — the
+ * fixture store holds staff metadata and nothing else, exactly as
+ * `public.profiles` does. The temporary password is generated and returned so
+ * the screen has the same shape to render and the end-to-end suite exercises
+ * the same flow, but nothing checks it against anything, because in this
+ * backend there is nothing to sign in to.
+ *
+ * The duplicate-email refusal is reproduced deliberately. It is the one
+ * failure an administrator will actually hit, and a backend that cheerfully
+ * accepts a second Ana Reyes would let the interface be built against a
+ * success that PostgreSQL will not give it.
+ */
+export async function createStaffAccount(
+  input: StaffAccountInput,
+): Promise<WriteOutcome<StaffAccountCreated>> {
+  const taken = store().profiles.some(
+    (p) => p.displayName.toLowerCase() === input.displayName.trim().toLowerCase(),
+  );
+  if (taken) {
+    return {
+      ok: false,
+      reason: "refused",
+      message: "An account already exists for that email address.",
+    };
+  }
+
+  const profile: Profile = {
+    id: newId(),
+    displayName: input.displayName,
+    role: input.role,
+    active: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  store().profiles.push(profile);
+
+  return { ok: true, value: { profile, temporaryPassword: generateTemporaryPassword() } };
+}
+
+/**
+ * A reset, with nothing to reset.
+ *
+ * The profile must exist — that check is real and is what the screen depends
+ * on — but the password it returns opens nothing, because this backend has no
+ * credentials. Returning one anyway keeps the two backends the same shape,
+ * which is what `backend-parity.test.ts` is for.
+ */
+export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<string>> {
+  const profile = store().profiles.find((p) => p.id === profileId);
+  if (!profile) return { ok: false, reason: "not_found" };
+
+  return { ok: true, value: generateTemporaryPassword() };
+}
+
 export async function setProfileRole(
   profileId: string,
   role: UserRole,
@@ -511,4 +570,21 @@ export async function resolveTagDigest(
 /** Records a scan refused before any lookup. Never carries a pet. */
 export async function recordScanRefusal(actorId: string | null, result: ScanResult): Promise<void> {
   await recordScanEvent({ actorId, petId: null, result });
+}
+
+/**
+ * Changing your own password, where there are no passwords.
+ *
+ * This backend has no auth service, so there is nothing to change and
+ * pretending otherwise would let the screen be built against a success that
+ * only fixtures give it. It refuses in the same words the device sign-in route
+ * uses for the same situation, so the answer is at least consistent.
+ */
+export async function changeOwnPassword(_newPassword: string): Promise<WriteOutcome<null>> {
+  return {
+    ok: false,
+    reason: "refused",
+    message:
+      "This server runs on fixture data and has no accounts. Set IDENTIPET_DATA_SOURCE=supabase to change a password.",
+  };
 }

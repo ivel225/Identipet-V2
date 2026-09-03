@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/ui/primitives";
 import { PermissionDeniedState } from "@/components/ui/states";
-import { UserAdmin } from "@/components/users/user-admin";
+import { CreateAccountForm, UserAdmin } from "@/components/users/user-admin";
 import { listCapabilityGrants, listProfiles } from "@/lib/data/repository";
 import { requireCapability } from "@/lib/session/guard";
 import { getViewer } from "@/lib/session/viewer";
@@ -22,6 +22,8 @@ export default async function UsersPage() {
         title="User management"
         description="Roles, activation, and per-person permission exceptions. Every change is audited."
       />
+
+      <CreateAccountForm />
 
       <UserAdmin profiles={profiles} grants={grants} currentUserId={viewer.profile.id} />
 

@@ -27,3 +27,4 @@ export * from "./scan-contract";
 export * from "./sync-contract";
 export * from "./location-quality";
 export * from "./rate-limit";
+export * from "./temporary-password";

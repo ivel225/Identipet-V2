@@ -1314,7 +1314,58 @@ harness rather than the app buckling. `playwright.config.ts` allows one local
 retry for it; Playwright reports a retried test as **flaky** rather than passed,
 so it stays visible.
 
-### 10.8 Other
+### 10.8 Staff accounts, and what is still missing from them
+
+An administrator can now create a staff account and reset somebody's password,
+and any signed-in person can change their own. Before this, the sign-in page
+told people "accounts are created by an administrator" while no administrator
+could: adding the fifth member of the office meant editing `supabase/seed.sql`
+or opening Supabase Studio, and a forgotten password had no route back at all.
+
+How it is put together, because the split is the security-relevant part:
+
+- The `auth.users` row is created through the ADMIN client, because Supabase
+  Auth owns that table and no application role may write it. That is the case
+  `lib/supabase/admin.ts` was written for and its doc comment already named.
+- The `public.profiles` row is inserted through the CALLER'S OWN client, so
+  `profiles_admin_insert` decides whether this person may create staff. Using
+  the admin client for both would have been shorter and would have made that
+  policy decorative. Verified directly: a `veterinary_staff` caller attempting
+  the insert is refused with "new row violates row-level security policy", while
+  an administrator gets past RLS and fails only on the foreign key to a
+  non-existent auth user — so the policy discriminates rather than blocking
+  everyone.
+- There is no transaction across the two systems. If the profile insert fails,
+  the auth user is deleted again — a compensating action, not a rollback, and
+  best-effort by nature. If that cleanup also fails the message says so and
+  names the orphaned id rather than reporting a success.
+- Passwords are generated, never chosen by the administrator, shown once, and
+  absent from the audit log. Checked against the live database: no audit row
+  contains any part of an issued password.
+- Changing your own password uses `auth.updateUser` through the caller's own
+  session, so it is incapable of touching another account — there is no id to
+  pass and none to get wrong.
+
+**What is still missing, and should be decided before a pilot:**
+
+- **No email anywhere.** There is no mail server in this deployment, so there
+  is no "forgot password" a staff member can start themselves. Recovery is an
+  administrator resetting the password and handing it over in person. For a
+  four-person office that is arguably correct; for a larger roll-out it is not,
+  and it is a decision rather than an oversight.
+- **A one-time password is not forced to be changed.** The screen tells the
+  person to replace it and gives them somewhere to do it, but nothing stops
+  them ignoring that indefinitely. Forcing it needs a "must change" flag and an
+  interception on every request, which is a larger change than this one.
+- **Email addresses cannot be corrected in the application.** A typo in an
+  address means creating a second account and deactivating the first, because
+  changing it is an `auth.users` write with its own confirmation semantics.
+- **No account is ever deleted**, including one created by mistake. That is the
+  existing soft-archive rule applied consistently — audit and scan history
+  reference profiles — but it means a mistyped account stays in the list,
+  deactivated.
+
+### 10.9 Other
 
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
 - Barangay boundary validation is written in SQL but unexecuted, so pilot-area checks are not enforced.
@@ -1344,6 +1395,9 @@ checked.**
 | Mobile capture on a real device             | 🟡 The Capture screen ran and synced for real in a browser; camera, gallery and GPS permission prompts are still only exercised through the simulator's own stubs, not a phone's                |
 | Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 6                                                                                                                                               |
 | `expo-secure-store` specifically            | ⛔ Web mode substitutes a `localStorage` shim; the real Keychain/Keystore path is untested                                                                                                      |
+| Creating a staff account                    | ✅ Verified against a live database — account created, signed in with the generated password, RLS refusal for non-admins confirmed — see §10.8                                                  |
+| Resetting / changing a password             | ✅ Verified live: old password dead, new one works, other sessions revoked (4 → 1), nothing logged — see §10.8                                                                                  |
+| Password recovery by the staff member       | ⛔ No email in this deployment, so recovery is an administrator reset handed over in person — see §10.8                                                                                         |
 
 **Still open, and the only item of substance left**: any operation that actually touches NFC
 hardware, and the small set of things a browser cannot stand in for (the real `expo-secure-store`

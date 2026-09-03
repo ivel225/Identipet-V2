@@ -82,6 +82,16 @@ the application against the database, rather than only checking each side of it 
 Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app.
 Both halves are now confirmed against a live server; only a physical device is not.
 
+Staff accounts are administered from inside the application: an administrator can create an account
+and reset a password, and anybody signed in can change their own. That closes a gap where the
+sign-in page told people "accounts are created by an administrator" while no administrator could —
+adding the fifth member of the office meant editing a seed file, and a forgotten password had no
+route back at all. Credentials are generated rather than chosen, shown once, and never written to
+the audit log. The `auth.users` row needs the service-role key and the profile row deliberately does
+not: it is inserted as the caller so the `manage_users` policy, not the application, decides who may
+create staff. There is still no email in this deployment, so a staff member cannot start their own
+recovery — `HANDOFF.md` §10.8 has that and the other open decisions.
+
 Physical NFC is likewise unverified. Reading, writing and locking a tag are implemented; the claim
 is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md` §8 is
 the checklist for when they do.

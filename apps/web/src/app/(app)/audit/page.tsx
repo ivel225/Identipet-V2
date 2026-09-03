@@ -44,6 +44,9 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "user.role_changed": "Role changed",
   "user.activated": "Account activated",
   "user.deactivated": "Account deactivated",
+  "user.account_created": "Account created",
+  "user.password_reset": "Password reset",
+  "user.password_changed": "Password changed",
   "capability.granted": "Permission granted",
   "capability.revoked": "Permission revoked",
   "owner.archived": "Owner archived",
@@ -62,6 +65,10 @@ const NOTABLE: ReadonlySet<AuditAction> = new Set<AuditAction>([
   // Anything that changes who can do what is what an auditor looks for first.
   "user.role_changed",
   "user.deactivated",
+  // Creating an account and resetting a password both hand somebody a way
+  // into the register, which is precisely what an auditor came to check.
+  "user.account_created",
+  "user.password_reset",
   "capability.granted",
   "capability.revoked",
   "owner.archived",

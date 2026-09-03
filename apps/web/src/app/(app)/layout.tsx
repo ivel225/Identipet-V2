@@ -90,6 +90,18 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
           <ThemeToggle />
 
+          {/*
+            Reachable from every page and by every role, unlike user
+            management. Field Personnel cannot administer anybody and must
+            still be able to replace a one-time password they were handed.
+          */}
+          <Link
+            href="/account"
+            className="border-border-strong hover:bg-surface-sunken flex min-h-11 items-center rounded-lg border px-3 text-xs font-medium"
+          >
+            Your account
+          </Link>
+
           {viewer.isDevSession ? <DevRoleSwitcher current={viewer.role} /> : <SignOutButton />}
         </div>
 

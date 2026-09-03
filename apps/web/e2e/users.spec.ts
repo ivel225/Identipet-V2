@@ -319,3 +319,158 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
     }
   });
 });
+
+/**
+ * Creating accounts and resetting passwords.
+ *
+ * The sign-in page has always told staff that "accounts are created by an
+ * administrator". Until these existed, no administrator could — adding the
+ * fifth person to the office meant editing a seed file. These check the parts
+ * that are this application's decisions rather than Supabase Auth's: who is
+ * allowed to do it, that a reason is required, that a refusal leaves nothing
+ * behind, and that the one-time password is shown exactly once.
+ *
+ * What they cannot check, on fixtures: that the credential works. There is no
+ * auth service behind this backend. Signing in with a generated password was
+ * verified against a live database by hand — see HANDOFF.md §12.0.
+ */
+/**
+ * The create-account form, and the server's answer inside it.
+ *
+ * Scoped rather than page-wide for two reasons: Next renders its own route
+ * announcer with role="alert", so a bare getByRole("alert") is a strict-mode
+ * violation that has nothing to do with this form; and the submit button
+ * shares its label with nothing else only while the panel is open.
+ */
+function createPanel(page: Page) {
+  return page.locator("form").filter({ hasText: "Create account" });
+}
+
+/**
+ * A name nothing else in the run has used.
+ *
+ * The fixture store is shared and lives for the whole run, including retries,
+ * so a fixed name passes once and then refuses itself as a duplicate on the
+ * second attempt — which looks exactly like the feature being broken.
+ */
+function uniqueStaff(suffix: string) {
+  const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+  return { name: `Marisol Ibañez ${suffix}${stamp}`, email: `marisol.${suffix}${stamp}@cdo.local` };
+}
+
+test.describe("creating a staff account", () => {
+  test("the form is not offered to staff who cannot administer users", async ({ page }) => {
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/users");
+
+    await expect(page.getByText("You do not have access")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add account" })).toHaveCount(0);
+  });
+
+  test("an account is created and its password shown once", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const staff = uniqueStaff("a");
+
+    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill(staff.name);
+    await page.getByLabel("Email address").fill(staff.email);
+    await page.getByLabel("Role").selectOption("field_personnel");
+    await page
+      .getByLabel("Reason")
+      .fill("Joining the barangay survey team for the pilot's second month.");
+
+    await createPanel(page).getByRole("button", { name: "Create account" }).click();
+
+    await expect(createPanel(page).getByRole("alert")).toContainText(/can now sign in/);
+
+    /*
+      The credential is shown, and shown as a credential — the same warning
+      card the tag payload uses, so somebody who has met one recognises the
+      other. Asserting on the shape rather than the value, because the value
+      is random by design.
+    */
+    const secret = page.getByLabel(`One-time password for ${staff.email}`);
+    await expect(secret).toBeVisible();
+    await expect(secret).toHaveText(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/);
+
+    // And the person is now in the list, with the role they were given.
+    await expect(card(page, staff.name)).toContainText("Field Personnel");
+  });
+
+  test("a second account for the same person is refused, and adds nobody", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const staff = uniqueStaff("b");
+
+    // Create them once, so the duplicate below is genuinely a duplicate
+    // rather than depending on another test having run first.
+    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill(staff.name);
+    await page.getByLabel("Email address").fill(staff.email);
+    await page.getByLabel("Reason").fill("First registration of this staff member.");
+    await createPanel(page).getByRole("button", { name: "Create account" }).click();
+    await expect(createPanel(page).getByRole("alert")).toContainText(/can now sign in/);
+
+    const before = await page.getByRole("listitem").count();
+
+    await page.getByLabel("Name").fill(staff.name);
+    await page.getByLabel("Email address").fill(staff.email);
+    await page.getByLabel("Reason").fill("Deliberate duplicate, to check the refusal is clean.");
+    await createPanel(page).getByRole("button", { name: "Create account" }).click();
+
+    await expect(createPanel(page).getByRole("alert")).toContainText(/already exists/);
+    // No half-created account: the list is exactly as long as it was.
+    await expect(page.getByRole("listitem")).toHaveCount(before);
+  });
+
+  test("a reason is required, as it is for every other change here", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const staff = uniqueStaff("c");
+
+    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill(staff.name);
+    await page.getByLabel("Email address").fill(staff.email);
+    await page.getByLabel("Reason").fill("why");
+    await createPanel(page).getByRole("button", { name: "Create account" }).click();
+
+    await expect(page.getByText(/at least 10 characters/)).toBeVisible();
+  });
+});
+
+test.describe("resetting a password", () => {
+  test("issues a new one-time password and says it ends their sessions", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const target = card(page, SPARE_FIELD);
+    await target.getByRole("button", { name: "Reset password" }).click();
+
+    // The consequence is stated before the button is pressed, not after.
+    await expect(target).toContainText(/signs them out everywhere/);
+
+    await target.getByLabel("Reason").fill("They forgot it and cannot get in this morning.");
+    await submitIn(page, SPARE_FIELD, "Reset password").click();
+
+    await expect(refusalIn(page, SPARE_FIELD)).toContainText(/signed out everywhere/);
+    await expect(target.getByLabel(new RegExp(`One-time password for ${SPARE_FIELD}`))).toHaveText(
+      /^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/,
+    );
+  });
+
+  test("a reset without a substantive reason is refused", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const target = card(page, SPARE_FIELD);
+    await target.getByRole("button", { name: "Reset password" }).click();
+    await target.getByLabel("Reason").fill("lost");
+    await submitIn(page, SPARE_FIELD, "Reset password").click();
+
+    await expect(page.getByText(/at least 10 characters/)).toBeVisible();
+  });
+});

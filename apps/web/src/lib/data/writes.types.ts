@@ -1,4 +1,4 @@
-import type { Owner, Pet, RegistrationStatus } from "@identipet/domain";
+import type { Owner, Pet, Profile, RegistrationStatus } from "@identipet/domain";
 
 /**
  * The write-side contract, shared by both backends.
@@ -26,6 +26,25 @@ export type WriteFailure =
   | { ok: false; reason: "refused"; message: string };
 
 export type WriteOutcome<T> = { ok: true; value: T } | WriteFailure;
+
+export interface StaffAccountInput {
+  email: string;
+  displayName: string;
+  role: Profile["role"];
+}
+
+/**
+ * A new account, and the one moment its password is knowable.
+ *
+ * `temporaryPassword` is returned, never stored and never logged — the same
+ * arrangement as an issued tag's payload, for the same reason. If it is lost
+ * between this response and the person it belongs to, it is reset rather than
+ * recovered, because there is nothing to recover it from.
+ */
+export interface StaffAccountCreated {
+  profile: Profile;
+  temporaryPassword: string;
+}
 
 export interface OwnerWriteInput {
   firstName: string;

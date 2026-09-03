@@ -1,7 +1,14 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { changeRole, clearCapability, setActive, setCapability } from "@/app/actions/users";
+import {
+  changeRole,
+  clearCapability,
+  createAccount,
+  resetPassword,
+  setActive,
+  setCapability,
+} from "@/app/actions/users";
 import { FormMessage } from "@/components/forms/fields";
 import { Badge, Card } from "@/components/ui/primitives";
 import {
@@ -76,7 +83,9 @@ function UserCard({
   grants: CapabilityGrant[];
   isSelf: boolean;
 }) {
-  const [panel, setPanel] = useState<"none" | "role" | "activation" | "capability">("none");
+  const [panel, setPanel] = useState<"none" | "role" | "activation" | "capability" | "password">(
+    "none",
+  );
 
   const effective = new Set(
     capabilitiesFor({
@@ -164,11 +173,17 @@ function UserCard({
           active={panel === "capability"}
           onClick={() => setPanel(panel === "capability" ? "none" : "capability")}
         />
+        <PanelButton
+          label="Reset password"
+          active={panel === "password"}
+          onClick={() => setPanel(panel === "password" ? "none" : "password")}
+        />
       </div>
 
       {panel === "role" ? <RoleForm profile={profile} isSelf={isSelf} /> : null}
       {panel === "activation" ? <ActivationForm profile={profile} isSelf={isSelf} /> : null}
       {panel === "capability" ? <CapabilityForm profile={profile} /> : null}
+      {panel === "password" ? <PasswordResetForm profile={profile} /> : null}
     </Card>
   );
 }
@@ -402,6 +417,186 @@ function CapabilityForm({ profile }: { profile: Profile }) {
 
       <ReasonField id={`cap-reason-${profile.id}`} errors={state.fieldErrors?.reason} />
       <SubmitButton pending={pending} label="Save exception" />
+    </form>
+  );
+}
+
+/**
+ * A credential, on screen for exactly as long as this render lasts.
+ *
+ * Deliberately the same shape as the issued-tag payload on the pet screen: a
+ * warning-toned card, a monospace block, and a sentence saying plainly that
+ * nothing can recover it. The two are the only places in this application
+ * where a secret is visible, and making them look alike is how somebody
+ * learns to treat both the same way.
+ *
+ * `aria-label` names what the block holds, because a screen reader announcing
+ * sixteen unrelated characters with no context is not usable, and this is the
+ * one string in the interface that must be transcribed exactly.
+ */
+function OneTimeSecret({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="border-warning/50 bg-warning-soft mt-3 rounded-lg border p-3">
+      <p className="text-warning text-sm font-semibold">Give this to them now</p>
+      <p className="text-text-muted mt-1 text-xs">
+        Shown once and never again. Only a hash of it is stored, so it cannot be looked up later —
+        if it is lost, reset the password and issue another.
+      </p>
+      <code
+        className="border-border-base bg-surface-sunken mt-2 block overflow-x-auto rounded-lg border p-3 font-mono text-sm tracking-wider break-all"
+        tabIndex={0}
+        aria-label={label}
+      >
+        {value}
+      </code>
+      <p className="text-text-muted mt-2 text-xs">
+        They should change it once they are in. Until they do, anyone who saw this screen can sign
+        in as them.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Create a staff account.
+ *
+ * The sign-in page has always told people that accounts are created by an
+ * administrator. Until this existed, no administrator could: adding the fifth
+ * member of the office meant a developer editing a seed file.
+ *
+ * Collapsed by default. This screen's ordinary business is adjusting the
+ * people already in it, and a permanently open creation form on a four-person
+ * register puts the rarest action at the top of every visit.
+ */
+export function CreateAccountForm() {
+  const [open, setOpen] = useState(false);
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    createAccount,
+    IDLE_FORM_STATE,
+  );
+
+  return (
+    <Card className="mb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-medium">Add a staff account</p>
+          <p className="text-text-muted text-sm">
+            Creates the sign-in and the staff record together. There is no self-registration.
+          </p>
+        </div>
+        <PanelButton
+          label={open ? "Cancel" : "Add account"}
+          active={open}
+          onClick={() => setOpen(!open)}
+        />
+      </div>
+
+      {open ? (
+        <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+          <FormMessage status={state.status} message={state.message} />
+
+          <div>
+            <label htmlFor="new-account-name" className="mb-1 block text-sm font-medium">
+              Name
+            </label>
+            <input
+              id="new-account-name"
+              name="displayName"
+              autoComplete="off"
+              aria-invalid={state.fieldErrors?.displayName?.length ? true : undefined}
+              className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
+            />
+            {state.fieldErrors?.displayName?.length ? (
+              <p className="text-danger mt-1 text-xs">{state.fieldErrors.displayName.join(" ")}</p>
+            ) : null}
+          </div>
+
+          <div>
+            <label htmlFor="new-account-email" className="mb-1 block text-sm font-medium">
+              Email address
+            </label>
+            <p className="text-text-subtle mb-1 text-xs">
+              What they sign in with. It cannot be changed here afterwards.
+            </p>
+            <input
+              id="new-account-email"
+              name="email"
+              type="email"
+              autoComplete="off"
+              aria-invalid={state.fieldErrors?.email?.length ? true : undefined}
+              className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
+            />
+            {state.fieldErrors?.email?.length ? (
+              <p className="text-danger mt-1 text-xs">{state.fieldErrors.email.join(" ")}</p>
+            ) : null}
+          </div>
+
+          <div>
+            <label htmlFor="new-account-role" className="mb-1 block text-sm font-medium">
+              Role
+            </label>
+            <select
+              id="new-account-role"
+              name="role"
+              defaultValue="field_personnel"
+              className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
+            >
+              {ROLES.map((role) => (
+                <option key={role} value={role}>
+                  {ROLE_LABELS[role]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <ReasonField id="new-account-reason" errors={state.fieldErrors?.reason} />
+          <SubmitButton pending={pending} label="Create account" />
+        </form>
+      ) : null}
+
+      {/*
+        Outside the collapsible, so closing the form does not take the password
+        with it. Somebody who has just created an account and clicked the wrong
+        thing should not lose the only copy of the credential.
+      */}
+      {state.oneTimeSecret ? (
+        <OneTimeSecret label={state.oneTimeSecret.label} value={state.oneTimeSecret.value} />
+      ) : null}
+    </Card>
+  );
+}
+
+/**
+ * Reset somebody's password.
+ *
+ * Changing the password revokes that account's existing sessions, so this also
+ * signs them out of every device — which is the point when the reason for the
+ * reset is that somebody else may have had the old one. The form says so,
+ * because an administrator helping a colleague who is merely locked out should
+ * know it will also end that colleague's session on the phone in their pocket.
+ */
+function PasswordResetForm({ profile }: { profile: Profile }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    resetPassword,
+    IDLE_FORM_STATE,
+  );
+
+  return (
+    <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+      <input type="hidden" name="profileId" value={profile.id} />
+      <FormMessage status={state.status} message={state.message} />
+
+      <p className="text-text-muted text-sm">
+        Replaces {profile.displayName}&apos;s password with a new one, shown once. It also signs
+        them out everywhere, including any phone they are signed in on.
+      </p>
+
+      <ReasonField id={`reset-reason-${profile.id}`} errors={state.fieldErrors?.reason} />
+      <SubmitButton pending={pending} label="Reset password" />
+
+      {state.oneTimeSecret ? (
+        <OneTimeSecret label={state.oneTimeSecret.label} value={state.oneTimeSecret.value} />
+      ) : null}
     </form>
   );
 }

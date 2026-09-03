@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { MIN_PASSWORD_LENGTH } from "./temporary-password";
+
 /**
  * Shared validation, used by BOTH the client form and the Server Action.
  *
@@ -245,6 +247,76 @@ export const activationSchema = z.object({
 });
 
 /**
+ * A new staff account.
+ *
+ * The password is NOT here, and that is the point: nobody types an initial
+ * password for somebody else. The server generates one, shows it once, and
+ * stores only what Supabase Auth stores — a bcrypt digest in
+ * `auth.users.encrypted_password`. An administrator choosing the password
+ * would mean it exists in their head, in the form they typed it into, and
+ * probably in a message they sent to the new staff member.
+ *
+ * The email is not checked against a municipal domain. The pilot's addresses
+ * are `@cdo.local` today and there is no promise they stay that way; a rule
+ * guessed here becomes a rule somebody has to work around later.
+ */
+export const staffAccountSchema = z.object({
+  email: trimmed(254)
+    .min(1, "Email address is required")
+    .pipe(z.email("Enter a valid email address"))
+    .transform((v) => v.toLowerCase()),
+  displayName: requiredText("Name", 120),
+  role: z.enum(["administrator", "veterinary_staff", "field_personnel"]),
+  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain why this account is being created, in at least 10 characters",
+  }),
+});
+
+/**
+ * Resetting somebody else's password.
+ *
+ * Takes no password either, for the same reason, and takes a reason because
+ * "who reset this person's password, and why" is precisely the question an
+ * audit asks after an account is misused.
+ */
+export const passwordResetSchema = z.object({
+  profileId: z.uuid(),
+  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
+    message: "Explain why the password is being reset, in at least 10 characters",
+  }),
+});
+
+/**
+ * Changing your own password.
+ *
+ * No reason field, unlike everything else on the staff-administration screen.
+ * A reason exists there because somebody is acting on another person's
+ * account and an auditor will one day ask why; choosing your own password is
+ * nobody else's business, and demanding an explanation for it would be theatre.
+ * The event is still audited — who changed their password and when — because
+ * that is the part an auditor actually needs.
+ *
+ * The confirmation field is checked here rather than only in the browser. A
+ * typo in a password nobody can read back is the one mistake that locks a
+ * person out of the thing they were trying to secure.
+ */
+export const passwordChangeSchema = z
+  .object({
+    newPassword: z
+      .string()
+      .min(
+        MIN_PASSWORD_LENGTH,
+        `Use at least ${MIN_PASSWORD_LENGTH} characters. Length is what makes a password hard to guess.`,
+      )
+      .max(72, "Must be 72 characters or fewer"),
+    confirmPassword: z.string(),
+  })
+  .refine((v) => v.newPassword === v.confirmPassword, {
+    message: "Both entries must match",
+    path: ["confirmPassword"],
+  });
+
+/**
  * A captured household location.
  *
  * Longitude FIRST, latitude second — the same order as PostGIS ST_MakePoint
@@ -302,6 +374,15 @@ export interface FormState {
   fieldErrors?: Record<string, string[]>;
   /** Set on a version conflict so the UI can offer a comparison. */
   conflict?: { yourVersion: number; currentVersion: number };
+  /**
+   * A credential to show once and never again.
+   *
+   * Set only by creating an account and resetting a password. It is returned
+   * rather than stored — the same arrangement as an issued tag payload — so
+   * the screen has one chance to display it, and there is nothing to fetch it
+   * back from afterwards. Nothing writes this to the audit log.
+   */
+  oneTimeSecret?: { label: string; value: string };
 }
 
 export const IDLE_FORM_STATE: FormState = { status: "idle" };

@@ -17,6 +17,8 @@ import type {
 import type {
   OwnerWriteInput,
   PetWriteInput,
+  StaffAccountCreated,
+  StaffAccountInput,
   TagIssueInput,
   VaccinationWriteInput,
   WriteOutcome,
@@ -124,6 +126,34 @@ export async function setArchiveState(
   reason: string | null,
 ): Promise<WriteOutcome<Owner | Pet>> {
   return backend().setArchiveState(table, id, archived, reason);
+}
+
+/**
+ * Create a staff account: credentials, then metadata.
+ *
+ * Two systems, no transaction between them — Supabase Auth owns `auth.users`
+ * and the register owns `public.profiles`. The backends below each say how
+ * they keep that from leaving half an account behind.
+ */
+export async function createStaffAccount(
+  input: StaffAccountInput,
+): Promise<WriteOutcome<StaffAccountCreated>> {
+  return backend().createStaffAccount(input);
+}
+
+/** Replace somebody's password with a fresh one-time password. */
+export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<string>> {
+  return backend().resetStaffPassword(profileId);
+}
+
+/**
+ * Change the signed-in person's own password.
+ *
+ * Takes no id: the backends act as whoever the request is, so this cannot
+ * reach another account even if a caller wanted it to.
+ */
+export async function changeOwnPassword(newPassword: string): Promise<WriteOutcome<null>> {
+  return backend().changeOwnPassword(newPassword);
 }
 
 export async function setProfileRole(
