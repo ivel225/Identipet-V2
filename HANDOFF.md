@@ -1299,19 +1299,27 @@ so it stays visible.
 
 ## 11. Unverified items
 
-| Item                                     | Status                                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------------------------- |
-| All six migrations                       | ⛔ Never executed                                                                      |
-| RLS policy matrix                        | ⛔ Never executed — the project's own hard gate                                        |
-| Physical NTAG215 read/write              | ⛔ No hardware test performed                                                          |
-| Web NFC on a real Android device         | ⛔ Not verified                                                                        |
-| Mobile NFC                               | 🟡 Read, write and lock built; needs a dev build and physical verification — see §8    |
-| Supabase Auth                            | ⛔ Not integrated                                                                      |
-| Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage                              |
-| Performance targets on the pilot network | ⛔ Not measured — but the software floor is, see §9c                                   |
-| Barangay boundary geometry               | ⛔ Not loaded — pilot-area validation fails closed, so it is not running               |
-| Mobile screens                           | ⛔ No automated coverage — the outbox and photo queue underneath them are tested       |
-| Mobile capture on a real device          | ⛔ Camera, gallery and GPS exercised only through the simulator's own permission stubs |
+**This table predates the live-database work in §12.0 and was left stale through it — the rows
+below are corrected against what §12.0 actually verified; read that section for how each one was
+checked.**
+
+| Item                                        | Status                                                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| All twelve migrations                       | ✅ Applied clean on `db reset`, exercised live — see §12.0                             |
+| RLS policy matrix                           | ✅ 47 of 47 probes pass against a live database — see §12.0                            |
+| Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                          |
+| Web NFC on a real Android device            | ⛔ Not verified                                                                        |
+| Mobile NFC                                  | 🟡 Read, write and lock built; needs a dev build and physical verification — see §8    |
+| Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                     |
+| Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions       |
+| Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                   |
+| Barangay boundary geometry                  | ⛔ Not loaded — pilot-area validation fails closed, so it is not running               |
+| Mobile screens                              | ⛔ No automated coverage — the outbox and photo queue underneath them are tested       |
+| Mobile capture on a real device             | ⛔ Camera, gallery and GPS exercised only through the simulator's own permission stubs |
+| Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 6                                      |
+
+**Still open, and the only item of substance left**: the Expo app itself has never run against a
+device, simulator, or NFC hardware — see §12.0's closing paragraph and §12.1 item 5.
 
 ---
 
@@ -1328,9 +1336,9 @@ statically. What it has NOT done is run.
 ### 12.0 The single largest risk — partially closed today
 
 **The application served requests against a live database for the first time today**, once Docker
-started on this machine. It found two real, previously invisible defects — one within minutes, the
-second while exercising the field app's server-side endpoints — which is the whole reason this
-section insisted on doing it rather than trusting the static checks.
+started on this machine. It found three real, previously invisible defects — the first within
+minutes, the other two while exercising the field app's server-side endpoints — which is the whole
+reason this section insisted on doing it rather than trusting the static checks.
 
 What was actually done: `npx supabase start`, `npx supabase db reset` (all eleven migrations
 applied clean), then `IDENTIPET_DATA_SOURCE=supabase pnpm dev`, signed in through the real sign-in
@@ -1403,19 +1411,46 @@ Nothing in the fixtures backend has this shape at all — it writes a Map entry 
 authorization layer — so all three defects above were invisible to every one of the 565 end-to-end
 tests, which all run on fixtures. All three would have shipped.
 
-**What was NOT done, so this is not yet complete:** `lorna.vergara@cdo.local` (the fourth account,
-also field personnel) was never individually signed in — the other three cover all distinct roles,
-but she was only seen listed correctly in User Management. Two of the three CSV report bodies
-(vaccinations-due, pets) were not individually read, though the owner export was and shares the
-same RPC and redaction logic. **The Expo app itself never ran** — its server-side endpoints were
-called directly with `curl`, which confirmed the HTTP contract but proves nothing about
-`expo-secure-store`, the sign-in and provisioning screens, or any NFC operation. The
-session-refresh timing in step 6 was never measured. `pnpm check:db` was re-run after all three
-fixes and passes 47 of 47, but it passed at 46 before the third fix existed too — a database gate
-is only as good as the probes someone thought to write, and this session is the reminder that a
-green `check:db` is not the same claim as "every path works." The database was reset to a clean
-seeded state after this testing; nothing from any of these sessions (Bruno's issued tag, Bantay's
-test photograph, Carmela's re-captured location) was left behind.
+**A second pass closed out everything above except one item.** `lorna.vergara@cdo.local` signed in
+individually through the real form — Field Personnel dashboard, zero console errors, same as the
+other three. Both remaining CSV report bodies were read directly (not just downloaded): `GET
+/api/reports/vaccinations-due` and `GET /api/reports/pets` both returned real seeded data with the
+correct UTF-8 BOM (`EF BB BF`) and `Content-Disposition` header, matching what the owner export had
+already shown.
+
+**Session-refresh timing (step 6) was measured, and the trade-off called out below reads worse than
+it is.** `jwt_expiry` was dropped to 60 seconds, the stack restarted, a fresh sign-in performed, and
+— from the same tab, with no intervening page navigation, so `proxy.ts` never ran — `GET
+/api/reports/owners` was called once immediately (403, correctly authenticated-but-forbidden for
+Field Personnel) and once again 80 real seconds later, past the token's lifetime. It still returned
+403, not 401 — contrasted against a genuinely anonymous `curl` request to the same endpoint, which
+correctly returns 401. The API route's own session resolution (`getSupabaseViewer` →
+`supabase.auth.getUser()`) refreshes an expired token on its own: unlike a Server Component, a
+Route Handler CAN write cookies, so `createClient()`'s `setAll` callback succeeds there instead of
+being swallowed. The proxy's `/api/*` exclusion — real, and still mutation-tested as
+`proxy-excludes-api` — turns out to matter only for the _dev-session cookie_, not for the Supabase
+refresh: a tab left open past the access-token lifetime does not 401 on its next API call. This was
+verified at the API layer directly, not by leaving an actual browser tab idle for an hour with the
+map open — that longer, closer-to-real-usage version of the check is still open if anyone wants the
+last mile of confidence, but the mechanism is now demonstrated rather than assumed.
+
+**The two remaining untested RPCs were also run against the live database**, both as
+`ana.reyes@cdo.local` on Bantay's record. `replace_nfc_tag`: replaced his active tag with a stated
+reason, wrote and verified the new one — old tag shows `Replaced` with the reason attached, new tag
+went from `Issued, not verified` to `Active` on verification. `correct_vaccination`: corrected his
+Anti-Rabies record to add a manufacturer and batch/lot that had been left blank — the original now
+shows `Corrected` with the reason, the replacement carries the new values and links back to it, and
+the corrected record is excluded from vaccination-status counting as documented. Neither RPC had
+ever been called against a live database before this pass; neither showed a defect.
+
+**What remains: the Expo app itself never ran.** Its server-side endpoints were called directly
+with `curl` and, for the sign-in and sync routes, driven through a real browser session — which
+confirms the HTTP contract but proves nothing about `expo-secure-store`, the sign-in and
+provisioning screens, or any NFC operation. `pnpm check:db` still passes 47 of 47 after this pass
+(no new probe was needed — nothing broke), and the full 565-test E2E suite and `pnpm verify` both
+pass clean on a fresh run. The database was reset to a clean seeded state after every testing pass
+in this section; nothing from any of it (Bruno's issued tag, Bantay's test photograph and replaced
+tag and corrected vaccination, Carmela's re-captured location) was left behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 
@@ -1440,17 +1475,17 @@ only showed up when a human signed in and scanned a tag.
        database, not in the application. — 47 of 47 as of this write-up, up from 36 at the start of
        this section's work; see §12.0 for the probe added along with the third fix.
 3. [x] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. — Opened: dashboard, owners
-       list, pets list, a pet detail page with its tag section, the household map, the CSV owner
-       export, the audit log, and user management. The in-memory store throws loudly if anything
-       still reaches for it, so an unwired path is a visible error rather than fixture data
-       appearing beside real records — none did, on any screen. **Not individually opened: the
-       vaccinations-due and pets CSV exports** (the owner export was; the RPC and redaction logic
-       both three exports share is now exercised, but the other two report bodies were not read).
+       list, pets list, a pet detail page with its tag section, the household map, all three CSV
+       exports (owners, vaccinations-due, pets — each read directly and confirmed against real
+       seeded data with the correct BOM and headers), the audit log, and user management. The
+       in-memory store throws loudly if anything still reaches for it, so an unwired path is a
+       visible error rather than fixture data appearing beside real records — none did, on any
+       screen.
 4. [x] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
-       capability matrix says. — Signed in as three of the four: `ana.reyes@cdo.local`
-       (administrator), `lito.santos@cdo.local` (veterinary staff), `jonas.uy@cdo.local` (field
-       personnel) — covering all three distinct roles. `lorna.vergara@cdo.local` (also field
-       personnel) was seen correctly listed in User Management but never individually signed in.
+       capability matrix says. — Signed in as all four: `ana.reyes@cdo.local` (administrator),
+       `lito.santos@cdo.local` (veterinary staff), `jonas.uy@cdo.local` (field personnel), and
+       `lorna.vergara@cdo.local` (field personnel) — the Field Personnel dashboard rendered
+       correctly for her with zero console errors, same as the other three.
        [x] **Upload and view a photograph specifically.** Done, both directions of the capability
        asymmetry. As veterinary staff: uploaded a real JPEG to Bantay's record — 201, EXIF-stripped
        from 762 to 270 bytes, 2 metadata segments removed, written to the private bucket — then
@@ -1465,20 +1500,25 @@ only showed up when a human signed in and scanned a tag.
    confirm idempotency — applied correctly. A tag was issued for a real pet, and scanning it back
    before verification surfaced the wrong scan message fixed above. Attaching a location to an
    EXISTING verified household as field personnel surfaced the entitlement defect fixed above,
-   confirmed both broken and then fixed against the live database. **The Expo app itself has never
-   run against this server** — no device, no simulator, no NFC hardware were involved.
-   `expo-secure-store`, the sign-in screen, the provisioning UI, and every NFC operation remain
-   entirely unverified.
-6. [ ] **Leave a browser tab idle past the access-token lifetime, then use the map.** Supabase
-       refreshes the session in `src/proxy.ts`, whose matcher excludes `/api/*`. That exclusion was
-       written for the development session — minting a role cookie on an API request would hand an
-       anonymous caller an administrator, and it is mutation-tested as `proxy-excludes-api` — but it
-       applies in Supabase mode too, where it means an API call gets no refresh. A tab left open
-       longer than the token lives should still pan the map, upload a photograph and download a
-       report; if it 401s until the page is navigated, this is why. It was not changed blind because
-       including `/api/*` would put a `getUser()` round trip to the auth server on every API
-       request, including `/api/scan/resolve` and its two-second budget — a trade this step's
-       measurement should settle rather than a guess.
+   confirmed both broken and then fixed against the live database. `correct_vaccination` and
+   `replace_nfc_tag` — the two RPCs left untested after that pass — were since exercised too,
+   end to end through the real browser UI as an administrator: a tag replaced and its replacement
+   verified, a vaccination record corrected with the original retained and marked. Neither showed
+   a defect. **The Expo app itself has never run against this server** — no device, no simulator,
+   no NFC hardware were involved. `expo-secure-store`, the sign-in screen, the provisioning UI, and
+   every NFC operation remain entirely unverified.
+6. [x] **Leave a browser tab idle past the access-token lifetime, then use the map.** Measured
+       directly rather than left as a guess: `jwt_expiry` was dropped to 60s, the stack restarted,
+       and — from one signed-in tab, with no page navigation in between, so `proxy.ts` never ran —
+       an API call was made once immediately (403, correctly authenticated) and again 80 real
+       seconds later. Still 403, not 401. `getSupabaseViewer()` calls `supabase.auth.getUser()`
+       directly inside the API route, and a Route Handler (unlike a Server Component) CAN write
+       cookies, so that call refreshes the token and persists the new one on its own — the proxy's
+       `/api/*` exclusion, real and still mutation-tested as `proxy-excludes-api`, turns out to
+       matter only for the dev-session cookie, not for the Supabase refresh path. `jwt_expiry` was
+       restored to 3600 and the stack restarted again afterward. This was checked at the API layer;
+       an actual browser tab left idle for a full hour with the map open is the closer-to-real-usage
+       version nobody has run yet, but the mechanism itself is now demonstrated, not assumed.
 
 ### 12.2 Remove the development session
 

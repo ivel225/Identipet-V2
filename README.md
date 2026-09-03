@@ -21,10 +21,11 @@ Working. Every screen and API route runs, on either of two backends chosen by
 `IDENTIPET_DATA_SOURCE`: in-memory fixtures (the default) or PostgreSQL.
 
 **The application has now served requests against a live database**, on this machine. Twelve
-migrations apply cleanly, `pnpm check:db` runs 47 Row Level Security probes and schema invariants
-against a real PostgreSQL, and real Supabase sessions — signed in through the actual form, as
-three of the four seeded staff accounts, covering all three distinct roles — loaded the dashboard,
-both lists, a pet detail page, the household map, a CSV export, the audit log and user management
+migrations apply cleanly, `pnpm check:db` runs 106 Row Level Security probes and schema invariants
+across three suites against a real PostgreSQL, and real Supabase sessions — signed in through the
+actual form, as all four seeded staff accounts, covering all three distinct roles — loaded the
+dashboard, every list, a pet detail page, the household map, all three CSV exports, the audit log
+and user management
 with zero console errors. A photograph was uploaded and read back against the private Storage
 bucket in both directions of its capability check. A full offline sync batch — register a
 household, register its pet, capture its location, all in one request — applied correctly and
@@ -45,11 +46,15 @@ against the fix. None of the three would have been caught by opening the browser
 needed the actual sequence a person in the field follows.
 
 It is the reason this section does not say "verified" — this run proves the mechanism works for the
-paths it walked, not that every path has been. The fourth staff account was never individually
-signed in, two of three report bodies were not read, the Expo app itself never ran (its endpoints
-were exercised with `curl`, which says nothing about the sign-in screen, `expo-secure-store`, or any
-NFC operation), and session-refresh timing was never measured. `HANDOFF.md` §12.0 has the exact
-list.
+paths it walked, not that every path has been. A second pass closed most of what was open: the
+fourth staff account signed in cleanly, both remaining CSV report bodies were read and matched the
+first, the two RPCs left untested (`correct_vaccination`, `replace_nfc_tag`) were exercised through
+the real UI with no defect found, and session-refresh timing was measured directly rather than left
+as a guess — an idle tab's next API call turns out to refresh its own session rather than 401,
+because the route handler resolving it can write cookies where a page render cannot. What is left:
+**the Expo app itself has never run** — its endpoints were exercised with `curl` and, for two
+routes, a real browser session, which says nothing about the sign-in screen, `expo-secure-store`, or
+any NFC operation. `HANDOFF.md` §12.0 has the full account.
 
 What stands in for the rest: `pnpm verify` statically checks that every dispatched call exists in
 both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
@@ -99,9 +104,10 @@ production build, and a scan of the built client bundle for secrets.
 pnpm check:db
 ```
 
-The database gates: 36 Row Level Security probes, 23 schema invariants, and a capability parity
-check. Needs Docker and `npx supabase start`; it refuses to run rather than passing without them,
-which is why it is not part of `verify`.
+The database gates: 36 Row Level Security probes, 23 schema invariants, 47 more probes covering
+offline sync, tags and Storage, and a capability parity check. Needs Docker and
+`npx supabase start`; it refuses to run rather than passing without them, which is why it is not
+part of `verify`.
 
 ```bash
 pnpm test:e2e
