@@ -18,6 +18,7 @@ export * from "./types";
 export * from "./capabilities";
 export * from "./derive";
 export * from "./vaccines";
+export * from "./device-contract";
 export * from "./similarity";
 export * from "./image-sanitise";
 export * from "./tag-token";

@@ -32,7 +32,19 @@ export interface OutboxState {
 
 const EMPTY: OutboxSnapshot = { items: [], pending: 0, failed: 0, rejected: 0 };
 
-export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxState {
+export function useOutbox(options: {
+  baseUrl: string;
+  role: UserRole;
+  /**
+   * A live access token, fetched before each drain.
+   *
+   * A getter rather than a value because the outbox drains on a timer for as
+   * long as the app is open, and a token captured once would be stale long
+   * before the next sync. The session layer refreshes behind this and
+   * de-duplicates concurrent callers.
+   */
+  getToken?: (baseUrl: string) => Promise<string | null>;
+}): OutboxState {
   const network = useNetworkState();
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
@@ -67,7 +79,16 @@ export function useOutbox(options: { baseUrl: string; role: UserRole }): OutboxS
     }
     setSyncing(true);
     try {
-      await drain(optionsRef.current);
+      /*
+        The token is fetched per drain, not captured once.
+
+        The outbox syncs on a timer for as long as the app is open, so a token
+        read at mount would be long expired by the time a device regains
+        signal — which is exactly when the queue matters most.
+      */
+      const identity = optionsRef.current;
+      const accessToken = (await identity.getToken?.(identity.baseUrl)) ?? null;
+      await drain({ ...identity, accessToken });
 
       /*
         Photographs go after the operations, in the same pass.

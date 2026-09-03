@@ -4,6 +4,9 @@ import { STANDING_LABELS, type UserRole } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { resolveTag, type ScanRequestOutcome } from "../api";
 import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../nfc";
+import { sessionCan } from "../auth";
+import { useSession } from "../use-session";
+import { TagAssign } from "../components/tag-assign";
 import { useTheme } from "../use-theme";
 
 /**
@@ -35,6 +38,16 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
   const [scanning, setScanning] = useState(false);
   const [nfcNote, setNfcNote] = useState<string | null>(null);
 
+  /*
+    A blank tag is its own outcome, not a failure.
+
+    It is how a tag arrives from the supplier, so the useful response is to
+    offer to assign it rather than to report that nothing could be read.
+  */
+  const [blank, setBlank] = useState(false);
+  const { session, token } = useSession();
+  const canAssign = sessionCan(session, "manage_tags");
+
   useEffect(() => {
     let live = true;
     void checkNfc().then((state) => {
@@ -64,12 +77,13 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
       setBusy(true);
       setOutcome(null);
       try {
-        setOutcome(await resolveTag(payload, { baseUrl, role }));
+        const accessToken = await token(baseUrl);
+        setOutcome(await resolveTag(payload, { baseUrl, role, accessToken }));
       } finally {
         setBusy(false);
       }
     },
-    [baseUrl, role],
+    [baseUrl, role, token],
   );
 
   async function lookUp() {
@@ -83,6 +97,7 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
     setScanning(true);
     setNfcNote(null);
     setOutcome(null);
+    setBlank(false);
 
     try {
       const result = await readTagPayload(NFC_PROMPT);
@@ -99,7 +114,15 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
       }
 
       if (result.kind === "empty") {
-        setNfcNote("That tag is readable but carries no IdentiPet code.");
+        /*
+          Blank, which is not a fault. Staff are offered the assignment flow
+          below; anybody else gets the plain statement, because the search it
+          opens returns owner names and this screen is open to everyone.
+        */
+        setBlank(true);
+        if (!canAssign) {
+          setNfcNote("This tag is blank. It has not been assigned to an animal yet.");
+        }
       } else if (result.kind === "error") {
         setNfcNote(result.message);
       }
@@ -189,6 +212,14 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
 
         <Outcome outcome={outcome} />
       </Card>
+
+      {/*
+        The assignment flow, only where it can be honoured. The server checks
+        `manage_tags` on both endpoints it uses — this decides what to offer.
+      */}
+      {blank && canAssign ? (
+        <TagAssign baseUrl={baseUrl} role={role} onDone={() => setBlank(false)} />
+      ) : null}
     </View>
   );
 }

@@ -1,7 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import {
-  DEV_ROLE_HEADER,
   SYNC_PATH,
   isTerminal,
   retryDelayMs,
@@ -9,6 +8,7 @@ import {
   type SyncOperationOutcome,
   type UserRole,
 } from "@identipet/domain";
+import { identityHeaders } from "./api";
 
 /**
  * The offline outbox.
@@ -202,6 +202,8 @@ export async function drain(options: {
   baseUrl: string;
   role: UserRole;
   timeoutMs?: number;
+  /** Real credential when signed in; the dev role header is used otherwise. */
+  accessToken?: string | null;
 }): Promise<DrainResult> {
   const items = await read();
   const now = Date.now();
@@ -224,7 +226,7 @@ export async function drain(options: {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        [DEV_ROLE_HEADER]: options.role,
+        ...identityHeaders(options),
       },
       body: JSON.stringify({ operations: due.map((i) => i.operation) }),
       signal: controller.signal,

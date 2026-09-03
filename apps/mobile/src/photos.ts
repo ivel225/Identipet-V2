@@ -2,7 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import { File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
-import { DEV_ROLE_HEADER, sanitiseImage, type UserRole } from "@identipet/domain";
+import { sanitiseImage, type UserRole } from "@identipet/domain";
+import { identityHeaders } from "./api";
 
 /**
  * Identification photographs, captured in the field.
@@ -207,7 +208,7 @@ export async function drainPhotos(options: {
           method: "POST",
           headers: {
             "Content-Type": file.uri.endsWith(".png") ? "image/png" : "image/jpeg",
-            [DEV_ROLE_HEADER]: options.role,
+            ...identityHeaders(options),
           },
           body: await file.bytes(),
           signal: controller.signal,

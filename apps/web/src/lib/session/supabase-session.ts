@@ -65,8 +65,18 @@ function effectiveGrants(rows: GrantRow[]): Partial<Record<Capability, boolean>>
   return result;
 }
 
-export async function getSupabaseViewer(): Promise<SupabaseViewer | null> {
-  const supabase = await createClient();
+/**
+ * @param explicitToken A token to resolve INSTEAD of the request's own.
+ *
+ * Exists for one caller: the device sign-in route, which has just minted a
+ * token that is not on the incoming request — the caller was signing in, so it
+ * had no Authorization header to carry. Passing it means that route resolves a
+ * viewer the same way every other endpoint does, rather than reading
+ * `profiles` itself and computing capabilities a second way that could then
+ * disagree with what the next request grants.
+ */
+export async function getSupabaseViewer(explicitToken?: string): Promise<SupabaseViewer | null> {
+  const supabase = await createClient(explicitToken);
 
   /*
     getUser(), never getSession().
@@ -84,7 +94,7 @@ export async function getSupabaseViewer(): Promise<SupabaseViewer | null> {
     unauthenticated caller. Passing it also keeps the verification: getUser
     with a token still asks the auth server whether that token is live.
   */
-  const token = await bearerToken();
+  const token = explicitToken ?? (await bearerToken());
   const {
     data: { user },
     error,

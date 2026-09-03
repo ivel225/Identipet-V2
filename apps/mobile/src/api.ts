@@ -1,8 +1,12 @@
 import {
   DEV_ROLE_HEADER,
+  PETS_SEARCH_PATH,
   SCAN_RESOLVE_PATH,
+  TAGS_ISSUE_PATH,
   parseTagPayload,
   toTagPayload,
+  type DeviceTagIssued,
+  type DeviceTaggablePet,
   type ScanResolution,
   type UserRole,
 } from "@identipet/domain";
@@ -25,9 +29,32 @@ export type ScanRequestOutcome =
   /** The server answered, but not with a resolution. */
   | { kind: "server_error"; status: number; message: string };
 
+/**
+ * How a request identifies itself.
+ *
+ * `accessToken` is the real credential and takes precedence. `role` is the
+ * development stand-in, which the server accepts ONLY while it runs on fixture
+ * data — `viewerFromDevHeader` is gated on the same flag that turns the fake
+ * session off. So a build pointed at a real database and not signed in is
+ * simply nobody, which is the correct answer rather than a silent downgrade.
+ */
+export interface RequestIdentity {
+  baseUrl: string;
+  accessToken?: string | null;
+  role: UserRole;
+  timeoutMs?: number;
+}
+
+/** Authorization when there is a token, the dev role header otherwise. */
+export function identityHeaders(identity: RequestIdentity): Record<string, string> {
+  return identity.accessToken
+    ? { Authorization: `Bearer ${identity.accessToken}` }
+    : { [DEV_ROLE_HEADER]: identity.role };
+}
+
 export async function resolveTag(
   input: string,
-  options: { baseUrl: string; role: UserRole; timeoutMs?: number },
+  options: RequestIdentity,
 ): Promise<ScanRequestOutcome> {
   const payload = toTagPayload(input);
 
@@ -47,8 +74,7 @@ export async function resolveTag(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        // Development stand-in for a session. Removed when real auth lands.
-        [DEV_ROLE_HEADER]: options.role,
+        ...identityHeaders(options),
       },
       body: JSON.stringify({ payload }),
       signal: controller.signal,
@@ -79,5 +105,98 @@ export async function resolveTag(
     };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+/**
+ * Find a pet to assign a blank tag to.
+ *
+ * Requires `manage_tags`, checked by the server. This returns owner names, so
+ * it is the register's front door rather than an innocuous lookup — field
+ * personnel have a different one, which is scanning a collar and getting a
+ * single animal with no contact details.
+ */
+export async function searchPets(
+  query: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "results"; pets: DeviceTaggablePet[] }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+
+  try {
+    const url = `${options.baseUrl.replace(/\/$/, "")}${PETS_SEARCH_PATH}?q=${encodeURIComponent(query)}`;
+    const response = await fetch(url, {
+      headers: identityHeaders(options),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return {
+        kind: "refused",
+        message: await problemMessage(response, "That search was refused."),
+      };
+    }
+
+    const body = (await response.json()) as { results: DeviceTaggablePet[] };
+    return { kind: "results", pets: body.results ?? [] };
+  } catch {
+    return { kind: "offline", message: "Could not reach the server." };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Issue a tag for a pet.
+ *
+ * The response carries the ONLY copy of the plaintext payload. It is not
+ * stored anywhere on the device and cannot be fetched again — if it is lost
+ * between here and the tag, the tag must be deactivated and another issued.
+ */
+export async function issueTagForPet(
+  petId: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "issued"; issued: DeviceTagIssued }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+
+  try {
+    const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${TAGS_ISSUE_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...identityHeaders(options) },
+      body: JSON.stringify({ petId }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return {
+        kind: "refused",
+        message: await problemMessage(response, "That tag could not be issued."),
+      };
+    }
+
+    return { kind: "issued", issued: (await response.json()) as DeviceTagIssued };
+  } catch {
+    return { kind: "offline", message: "Could not reach the server." };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** The server's own message when it sent one, else a caller-supplied fallback. */
+async function problemMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: string };
+    return body?.message ?? fallback;
+  } catch {
+    return fallback;
   }
 }

@@ -18,6 +18,8 @@ import { ScanScreen } from "./src/screens/ScanScreen";
 import { DEFAULT_API_URL } from "./src/api";
 import { STATUS_TEXT, useOutbox } from "./src/useOutbox";
 import { ThemeProvider, useTheme, useThemeChoice } from "./src/use-theme";
+import { SessionProvider, useSession } from "./src/use-session";
+import { SignInCard } from "./src/components/sign-in";
 import type { Theme } from "./src/theme";
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
@@ -92,7 +94,8 @@ function FieldApp() {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_API_URL);
   const [role, setRole] = useState<UserRole>("field_personnel");
 
-  const outbox = useOutbox({ baseUrl, role });
+  const { session, token } = useSession();
+  const outbox = useOutbox({ baseUrl, role, getToken: token });
 
   const statusTone =
     outbox.status === "online"
@@ -157,23 +160,37 @@ function FieldApp() {
               />
             </Card>
 
-            <Card>
-              <CardTitle>Signed in as</CardTitle>
-              <Hint>
-                Development role switcher. Real sign-in is not wired up yet — this only changes
-                which fields the server is willing to return.
-              </Hint>
-              <View style={styles.roleRow}>
-                {ROLES.map((r) => (
-                  <Chip
-                    key={r}
-                    label={ROLE_LABELS[r]}
-                    active={r === role}
-                    onPress={() => setRole(r)}
-                  />
-                ))}
-              </View>
-            </Card>
+            <SignInCard baseUrl={baseUrl} />
+
+            {/*
+              The role switcher survives, and only while nobody is signed in.
+
+              It selects which seeded person a request is attributed to on a
+              server running fixture data, and the server ignores it entirely
+              once real records are behind it. Leaving it visible beside a real
+              session would suggest somebody can change their own role by
+              tapping a chip, which is the opposite of what the capability
+              matrix is for.
+            */}
+            {session ? null : (
+              <Card>
+                <CardTitle>Development role</CardTitle>
+                <Hint>
+                  Used only against a server running fixture data. Sign in above to work against
+                  real records — a real server ignores this entirely.
+                </Hint>
+                <View style={styles.roleRow}>
+                  {ROLES.map((r) => (
+                    <Chip
+                      key={r}
+                      label={ROLE_LABELS[r]}
+                      active={r === role}
+                      onPress={() => setRole(r)}
+                    />
+                  ))}
+                </View>
+              </Card>
+            )}
           </View>
         ) : null}
       </ScrollView>
@@ -263,7 +280,9 @@ function makeAppStyles(theme: Theme) {
 export default function App() {
   return (
     <ThemeProvider>
-      <FieldApp />
+      <SessionProvider>
+        <FieldApp />
+      </SessionProvider>
     </ThemeProvider>
   );
 }

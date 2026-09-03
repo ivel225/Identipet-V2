@@ -107,6 +107,14 @@ describe("no route or action can be reached without a credential", () => {
       "without one. Neither reads or writes register data — they only exchange " +
       "credentials for a Supabase session cookie, and the database refuses " +
       "everything else until that session exists.",
+    "auth/token/route.ts":
+      "The field app's sign-in. Same reasoning as the browser's sign-in action " +
+      "and the same single failure message: its caller is by definition " +
+      "unauthenticated, since resolving a viewer first would mean you must " +
+      "already be signed in to sign in. It reads and writes no register data — " +
+      "it exchanges credentials for a Supabase token, refuses a deactivated " +
+      "account, and rate-limits attempts per email. Every endpoint the device " +
+      "goes on to call resolves the caller from that token as normal.",
   };
 
   it.each(routes.map((r) => [r.name, r] as const))(

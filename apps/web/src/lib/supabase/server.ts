@@ -48,9 +48,16 @@ export async function bearerToken(): Promise<string | null> {
   return match ? match[1] : null;
 }
 
-export async function createClient() {
+/**
+ * @param explicitToken Identify as this token rather than the request's own.
+ *
+ * Only the device sign-in route passes it, having just minted a token that is
+ * not on the incoming request. Everything else leaves it undefined and is
+ * identified by the Authorization header or the cookie jar, in that order.
+ */
+export async function createClient(explicitToken?: string) {
   const cookieStore = await cookies();
-  const token = await bearerToken();
+  const token = explicitToken ?? (await bearerToken());
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

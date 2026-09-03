@@ -212,6 +212,7 @@ export function Field({
   keyboardType,
   autoCapitalize = "sentences",
   multiline,
+  secureTextEntry,
 }: {
   label: string;
   value: string;
@@ -222,6 +223,8 @@ export function Field({
   keyboardType?: "default" | "url" | "phone-pad" | "email-address";
   autoCapitalize?: "none" | "sentences" | "words";
   multiline?: boolean;
+  /** Masks the value and asks the keyboard not to learn it. Passwords only. */
+  secureTextEntry?: boolean;
 }) {
   const styles = useStyles();
   const t = useTheme();
@@ -233,6 +236,14 @@ export function Field({
       <TextInput
         value={value}
         onChangeText={onChangeText}
+        secureTextEntry={secureTextEntry}
+        /*
+          Tells iOS this is a password, so it is offered to the password
+          manager rather than to the keyboard's suggestion store — where it
+          would otherwise surface as an autocomplete in another app.
+          `autoCorrect` is already false for every field below.
+        */
+        textContentType={secureTextEntry ? "password" : undefined}
         placeholder={placeholder}
         placeholderTextColor={t.color.textSubtle}
         keyboardType={keyboardType}

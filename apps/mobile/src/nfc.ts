@@ -199,3 +199,89 @@ export function isCancellation(error: unknown): boolean {
   */
   return text.includes("cancel") || text.includes("session invalidated");
 }
+
+export type NfcWriteOutcome =
+  | { kind: "written"; locked: boolean }
+  /** The tag already carried data and was left alone. */
+  | { kind: "occupied" }
+  | { kind: "cancelled" }
+  | { kind: "error"; message: string };
+
+/**
+ * Write a payload onto a blank tag, and optionally lock it forever.
+ *
+ * ## The lock is irreversible
+ *
+ * `makeReadOnly` sets NTAG215's lock bits, which are one-way in silicon. A
+ * locked tag can never be rewritten, so a collar recovered from a deregistered
+ * animal is scrap rather than stock. That is a policy decision, not a
+ * technical one, which is why it is a parameter and why nothing here decides
+ * it — the screen asks.
+ *
+ * The write is verified before locking. Locking a tag whose payload did not
+ * land would produce a permanently unusable tag carrying nothing, which is the
+ * one outcome worse than an unlocked tag.
+ *
+ * ## Refusing a tag that already has data
+ *
+ * The office buys blank tags, so anything already written is either another
+ * animal's tag or another system's. Overwriting would orphan whatever record
+ * pointed at it — a collar that silently stops resolving to the animal wearing
+ * it is exactly the failure this register exists to prevent.
+ */
+export async function writeTagPayload(
+  payload: string,
+  alertMessage: string,
+  options: { lock: boolean },
+): Promise<NfcWriteOutcome> {
+  try {
+    await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
+
+    const existing = await NfcManager.getTag();
+    if (textFromNdef(existing?.ndefMessage)) {
+      return { kind: "occupied" };
+    }
+
+    const bytes = Ndef.encodeMessage([Ndef.textRecord(payload)]);
+    if (!bytes) {
+      return { kind: "error", message: "That code could not be encoded for a tag." };
+    }
+
+    await NfcManager.ndefHandler.writeNdefMessage(bytes);
+
+    /*
+      Read it back before locking, and before reporting success.
+
+      A write that reported success without landing would send somebody away
+      with a blank collar and a record saying it was tagged. Verified here as
+      well as by the server's scan-back step, because the lock below is
+      permanent and must not be applied to a tag that is not right.
+    */
+    const written = await NfcManager.ndefHandler.getNdefMessage();
+    if (textFromNdef(written?.ndefMessage) !== payload) {
+      return {
+        kind: "error",
+        message: "The tag did not hold the code. Hold the phone still against it and try again.",
+      };
+    }
+
+    if (options.lock) {
+      await NfcManager.ndefHandler.makeReadOnly();
+    }
+
+    return { kind: "written", locked: options.lock };
+  } catch (error) {
+    if (isCancellation(error)) return { kind: "cancelled" };
+
+    return {
+      kind: "error",
+      message: "The tag could not be written. Hold the phone flat against it and try again.",
+    };
+  } finally {
+    try {
+      await NfcManager.cancelTechnologyRequest({ throwOnError: false });
+    } catch {
+      /* already closed */
+    }
+  }
+}

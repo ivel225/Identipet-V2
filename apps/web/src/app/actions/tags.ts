@@ -1,14 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getActiveTagForPet, getOwner, getPet, getTag, listPets } from "@/lib/data/repository";
+import { getActiveTagForPet, getOwner, getTag, listPets } from "@/lib/data/repository";
 import {
   deactivateTag as deactivateTagRecord,
-  issueTag as issueTagRecord,
   markTagVerified,
   replaceTag as replaceTagRecord,
 } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
+import { issueTagForActor } from "@/lib/tags/issue";
 import { actorFrom, record as recordAudit } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import { can, generateTagToken, formatTagPayload } from "@identipet/domain";
@@ -75,49 +75,23 @@ export async function issueTag(petId: string): Promise<TagActionResult> {
   const refused = await guard();
   if (refused) return refused;
 
-  const pet = await getPet(petId);
-  if (!pet || pet.archivedAt) {
-    return { status: "error", message: "That pet record could not be found." };
-  }
+  /*
+    The work lives in `lib/tags/issue.ts`, shared with the device route.
 
-  // Mirrors the partial unique index nfc_tags_one_active_per_pet. Enforced
-  // here so the UI gets a clear message, and in the database so it is true.
-  if (await liveTagFor(petId)) {
-    return {
-      status: "error",
-      message: "This pet already has a live tag. Replace or deactivate it first.",
-    };
-  }
+    It cannot live here: every export of a `"use server"` module is callable
+    from the browser with arguments of the browser's choosing, so a function
+    taking a resolved actor would let anybody issue a tag as anybody. The guard
+    above is what this file contributes.
+  */
+  const outcome = await issueTagForActor(actorFrom(await getExplicitViewer()), petId);
 
-  const token = generateTagToken();
-
-  // Only the digest is handed to the backend. The plaintext exists here, in
-  // the response below, and on the physical tag — never in storage.
-  const issued = await issueTagRecord({ petId, tokenHash: hashTagToken(token) });
-  if (!issued.ok) {
-    return {
-      status: "error",
-      message: "That tag could not be issued. Try again.",
-    };
-  }
-  const tag = issued.value;
-
-  // NOTE: the token itself is never logged — only that a tag was issued.
-  await recordAudit({
-    actor: actorFrom(await getExplicitViewer()),
-    action: "tag.issued",
-    entityTable: "nfc_tags",
-    entityId: tag.id,
-    changes: [{ field: "status", before: null, after: "issued" }],
-  });
-
-  revalidatePath(`/pets/${petId}`);
+  if (!outcome.ok) return { status: "error", message: outcome.message };
 
   return {
     status: "success",
-    message: "Tag issued. Write it to the collar, then verify by scanning it back.",
-    payload: formatTagPayload(token),
-    tagId: tag.id,
+    message: outcome.message,
+    payload: outcome.payload,
+    tagId: outcome.tagId,
   };
 }
 

@@ -397,6 +397,28 @@ a locked tag cannot be rewritten, so a tag on a deregistered animal is scrap
 rather than stock. Locking is the right default for a municipal register --
 nobody can overwrite a collar in the field -- but it is the pilot owner's call.
 
+### Field app sign-in — **NOT YET EXERCISED AGAINST A REAL SERVER**
+
+The field app authenticates by exchanging an email and password at `POST /api/auth/token` for a
+Supabase bearer token, held in `expo-secure-store` (Keychain / Keystore), refreshed before expiry and
+sent on every request. The receiving side is not device-specific: `getSupabaseViewer` reads the
+`Authorization` header, verifies the token with the auth server, and loads the profile and grants
+fresh — through an ANON-key client, so every policy applies exactly as it does for a browser.
+
+Until somebody signs in, the app sends the development role header, which a Supabase-backed server
+ignores entirely. So an unauthenticated phone against a real server is nobody, which is correct, and
+against a fixtures server behaves as it always did.
+
+- [ ] Signing in on a real device against a Supabase-backed server succeeds
+- [ ] A wrong password and an unknown address give the SAME message
+- [ ] Ten wrong attempts for one address are refused, and other accounts still sign in
+- [ ] A deactivated account is refused at sign-in, not after
+- [ ] The session survives restarting the app
+- [ ] An expired token refreshes without the person noticing
+- [ ] A refresh the server refuses signs the device out; one that cannot reach the server does not
+- [ ] Signing out clears the token from the keystore
+- [ ] Field personnel see no tag-assignment control; veterinary staff do
+
 ### The mobile app's own NFC checks
 
 Tap-to-scan is now implemented in the field app (`apps/mobile/src/nfc.ts`, wired into the scan
@@ -420,15 +442,21 @@ path stands alone. A local build needs Android Studio, the Android SDK and JDK 1
 compile 10–20 minutes). EAS Build is the usual alternative but is a cloud service, which this
 project's constraints exclude.
 
-**Locking is not built, on either platform.** A tag written by this system can be rewritten by
-anybody with a phone. Web NFC cannot lock at all — `scan()` and `write()` are the entire API, with no
-call for read-only and no raw access to the lock bytes — so locking could only ever live in the field
-app, and the field app currently only reads. The web interface says exactly that rather than
-directing anyone to a feature that does not exist.
+**Locking lives in the field app, and only there.** Web NFC cannot lock at all — `scan()` and
+`write()` are the entire API, with no call for read-only and no raw access to the lock bytes — so the
+web app writes tags unlocked and says so. The field app writes through a native library and offers
+locking as a choice, defaulted OFF.
 
-Whether to lock at all is a decision for the pilot owner, not a missing implementation: a locked
-NTAG215 is permanently read-only, so a tag can never be reused if the animal is deregistered or the
-tag is recovered.
+Whether to lock is a decision for the pilot owner rather than a setting to leave on. A locked NTAG215
+is permanently read-only, so a collar recovered from a deregistered animal is scrap rather than
+stock. An unlocked tag is not unprotected: rewriting one does not forge a record, because a rewritten
+tag simply stops resolving and reports as unknown — visible — rather than resolving to the wrong
+animal.
+
+- [ ] Writing with locking OFF produces a tag that can be rewritten
+- [ ] Writing with locking ON produces a tag that refuses a second write
+- [ ] A write that fails to land does NOT lock the tag
+- [ ] The issued code stays on screen after a failed write, so it can be retried
 
 **The library is a pre-release.** `react-native-nfc-manager@4.0.0-beta.7` is used rather than the
 stable `3.17.2` because v3 supports only React Native's legacy architecture, and Expo SDK 57 (React
@@ -1263,7 +1291,7 @@ so it stays visible.
 | RLS policy matrix                        | ⛔ Never executed — the project's own hard gate                                        |
 | Physical NTAG215 read/write              | ⛔ No hardware test performed                                                          |
 | Web NFC on a real Android device         | ⛔ Not verified                                                                        |
-| Mobile NFC                               | 🟡 Built; needs a custom dev build and physical verification — see §8                  |
+| Mobile NFC                               | 🟡 Read, write and lock built; needs a dev build and physical verification — see §8    |
 | Supabase Auth                            | ⛔ Not integrated                                                                      |
 | Private photo storage                    | 🟡 Built and tested, but in memory — not Supabase Storage                              |
 | Performance targets on the pilot network | ⛔ Not measured — but the software floor is, see §9c                                   |
