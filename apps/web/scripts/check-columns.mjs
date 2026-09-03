@@ -102,6 +102,31 @@ function resolveConstants(source) {
   return constants;
 }
 
+/**
+ * Foreign-key hints in a select list: `profiles!audit_events_actor_id_fkey`.
+ *
+ * PostgREST needs one when a join is ambiguous, and the name is a CONSTRAINT
+ * name rather than anything the application controls. PostgreSQL derives it as
+ * `<table>_<column>_fkey` unless the migration names it, so the hint is
+ * checkable: the table and column it encodes must both exist.
+ *
+ * Wrong, it fails at runtime like every other string here — and more
+ * confusingly, because the error names a relationship rather than a typo.
+ */
+export function foreignKeyHints(list) {
+  return [...list.matchAll(/(\w+)!(\w+)_fkey/g)].map((m) => ({
+    embedded: m[1],
+    constraint: `${m[2]}_fkey`,
+    /*
+      Split at the LAST underscore-delimited column that exists is impossible
+      to know here, so the halves are handed back whole and the caller checks
+      every split. `audit_events_actor_id` is `audit_events` + `actor_id`, and
+      a naive first-underscore split would say `audit` + `events_actor_id`.
+    */
+    parts: m[2],
+  }));
+}
+
 /** Split a PostgREST select list into plain column names. */
 function columnsInSelectList(list) {
   const names = [];
@@ -111,10 +136,18 @@ function columnsInSelectList(list) {
     columns. Both halves are real names, so both are collected: the table is
     checked as a table, its inner columns as columns.
   */
-  const embedded = /(\w+)\s*\(([^)]*)\)/g;
+  /*
+    A hint's constraint name is stripped from the table before it is checked.
+
+    `profiles!audit_events_actor_id_fkey ( display_name )` embeds `profiles`,
+    not `audit_events_actor_id_fkey` — reading the whole thing as a table name
+    reports a table that does not and should not exist. The constraint half is
+    checked separately, by `foreignKeyHints`.
+  */
+  const embedded = /([\w!]+)\s*\(([^)]*)\)/g;
   let rest = list;
   for (const m of list.matchAll(embedded)) {
-    names.push({ kind: "table", name: m[1] });
+    names.push({ kind: "table", name: m[1].split("!")[0] });
     for (const inner of m[2].split(",")) {
       const t = inner.trim();
       if (t) names.push({ kind: "column", name: t });
@@ -131,6 +164,55 @@ function columnsInSelectList(list) {
   }
 
   return names;
+}
+
+/** Split an argument list on commas outside brackets, quotes and braces. */
+function topLevelArguments(args) {
+  const parts = [];
+  let depth = 0;
+  let quote = null;
+  let current = "";
+
+  for (const c of args) {
+    if (quote) {
+      current += c;
+      if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === "`") {
+      quote = c;
+      current += c;
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") depth += 1;
+    else if (c === ")" || c === "]" || c === "}") depth -= 1;
+
+    if (c === "," && depth === 0) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += c;
+    }
+  }
+
+  parts.push(current);
+  return parts;
+}
+
+/** The text between a `(` and its matching `)`, or null if unbalanced. */
+function parenBody(source, open) {
+  let depth = 0;
+
+  for (let i = open; i < source.length; i++) {
+    const c = source[i];
+    if (c === "(") depth += 1;
+    else if (c === ")") {
+      depth -= 1;
+      if (depth === 0) return source.slice(open + 1, i);
+    }
+  }
+
+  return null;
 }
 
 /** The text between a `{` and its matching `}`, or null if unbalanced. */
@@ -187,11 +269,42 @@ export function parseReferences(source) {
   // .from("table")
   for (const m of source.matchAll(/\.from\(\s*"(\w+)"/g)) record("table", m[1], ".from()");
 
-  // .select("...") and .select(CONSTANT)
-  for (const m of source.matchAll(/\.select\(\s*(?:"([^"]*)"|(\w+))/g)) {
-    const list = m[1] ?? constants.get(m[2]);
-    if (list === undefined) continue;
+  /*
+    The WHOLE argument to `.select(`, not just its first string.
+
+    A long select list is written as concatenated string literals, and matching
+    only the first one silently skipped everything after the `+`. It read as
+    working — the reference count went up, the check went green — while the
+    tail of the longest queries in the codebase, which is exactly where a typo
+    is most likely, was never looked at. The audit read's foreign-key hint
+    lives in such a tail, which is how this surfaced.
+  */
+  for (const m of source.matchAll(/\.select\(/g)) {
+    const args = parenBody(source, source.indexOf("(", m.index + m[0].length - 1));
+    if (args === null) continue;
+
+    /*
+      The FIRST argument only.
+
+      `.select("id", { count: "exact", head: true })` carries a second one, and
+      reading literals from the whole expression concatenated `id` with `exact`
+      into `idexact` — a column that exists nowhere, reported as a defect in
+      correct code. A checker that invents failures is worse than none, because
+      the fix people reach for is to stop running it.
+    */
+    const firstArgument = topLevelArguments(args)[0] ?? "";
+
+    // Every literal in it, plus any constant it names.
+    const literals = [...firstArgument.matchAll(/"([^"]*)"/g)].map((q) => q[1]);
+    const named = [...firstArgument.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)]
+      .map((q) => constants.get(q[1]))
+      .filter((v) => v !== undefined);
+
+    const list = [...literals, ...named].join("");
+    if (!list) continue;
+
     for (const ref of columnsInSelectList(list)) record(ref.kind, ref.name, ".select()");
+    for (const hint of foreignKeyHints(list)) record("fkey", hint.parts, ".select()");
   }
 
   // Filters and ordering name a single column.
@@ -335,6 +448,55 @@ if (process.argv.includes("--self-test")) {
       ).some((r) => r.name === "first_name"),
     ],
     /*
+      A select list written as concatenated literals.
+
+      Matching only the first string silently skipped everything after the `+`
+      — and a long list is exactly where a typo hides, because it is long. The
+      count went from 456 references to 497 when this was fixed, so 41 were
+      invisible while the check reported green.
+    */
+    [
+      "a concatenated select list is read whole",
+      parseReferences('await x.from("owners").select("id, " + "first_name");').some(
+        (r) => r.name === "first_name",
+      ),
+    ],
+    /*
+      `.select("id", { count: "exact" })` has a second argument. Reading
+      literals from the whole call concatenated `id` and `exact` into
+      `idexact`, reporting a defect in correct code — and a checker that
+      invents failures gets switched off.
+    */
+    [
+      "a count option is not mistaken for part of the list",
+      !parseReferences('await x.from("owners").select("id", { count: "exact", head: true });').some(
+        (r) => r.name === "idexact",
+      ),
+    ],
+    [
+      "and the real column beside it is still found",
+      parseReferences('await x.from("owners").select("id", { count: "exact" });').some(
+        (r) => r.name === "id",
+      ),
+    ],
+    /*
+      A foreign-key hint embeds a table and names a CONSTRAINT. Reading the
+      whole `profiles!audit_events_actor_id_fkey` as a table name reports one
+      that does not and should not exist.
+    */
+    [
+      "a foreign-key hint embeds the table, not the constraint",
+      parseReferences(
+        'await x.from("audit_events").select("id, profiles!audit_events_actor_id_fkey ( display_name )");',
+      ).some((r) => r.kind === "table" && r.name === "profiles"),
+    ],
+    [
+      "and the constraint is recorded for its own check",
+      parseReferences(
+        'await x.from("audit_events").select("id, profiles!audit_events_actor_id_fkey ( display_name )");',
+      ).some((r) => r.kind === "fkey" && r.name === "audit_events_actor_id"),
+    ],
+    /*
       The one that proves this can fail. A check that has only ever seen a
       correct schema cannot show it would notice an incorrect one.
     */
@@ -381,6 +543,27 @@ for (const file of files) {
 
   for (const ref of parseReferences(source)) {
     checked += 1;
+
+    if (ref.kind === "fkey") {
+      /*
+        `audit_events_actor_id` must split into a real table and one of its
+        columns. Every split is tried because the table name itself contains
+        underscores, so there is no way to know where the boundary is.
+      */
+      const bits = ref.name.split("_");
+      const ok = bits.some((_, i) => {
+        const table = bits.slice(0, i + 1).join("_");
+        const column = bits.slice(i + 1).join("_");
+        return column.length > 0 && tables.get(table)?.has(column);
+      });
+
+      if (!ok) {
+        problems.push(
+          `${basename(file)}: ${ref.name}_fkey names no table and column that exist (${ref.why})`,
+        );
+      }
+      continue;
+    }
 
     if (ref.kind === "table") {
       if (!tables.has(ref.name)) {
