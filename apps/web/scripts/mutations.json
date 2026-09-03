@@ -148,7 +148,7 @@
     "id": "sync-owner-ref",
     "guard": "pet_draft and household_location resolve their owner through the operation ledger",
     "why": "Offline, a household has no server id until sync returns. If the reference stops resolving, field staff can register a household but none of its animals — silently, because the pet is simply rejected.",
-    "file": "src/lib/sync/apply.ts",
+    "file": "src/lib/sync/apply.fixtures.ts",
     "edits": [
       {
         "find": "  if (operation.ownerClientOperationId) {\n    return ledger().get(operation.ownerClientOperationId)?.entityId;\n  }",
@@ -163,7 +163,7 @@
     "id": "sync-location-entitlement",
     "guard": "Registering a household does not license pinning every other one",
     "why": "Field Personnel earn exact-location access per household by scanning its animals. If the sync path skips that, a device can attach coordinates to any household in the register — and coordinates are the most sensitive field in the system.",
-    "file": "src/lib/sync/apply.ts",
+    "file": "src/lib/sync/apply.fixtures.ts",
     "edits": [
       {
         "find": "      const registeredHere = Boolean(operation.ownerClientOperationId);",
@@ -181,8 +181,8 @@
     "file": "src/lib/sync/apply.ts",
     "edits": [
       {
-        "find": "        changes: [{ field: \"householdLocation\", before: null, after: \"recorded\" }],",
-        "replace": "        changes: [{ field: \"householdLocation\", before: null, after: String(input.longitude) }], /* MUTANT */",
+        "find": "      changes: [{ field: \"householdLocation\", before: null, after: \"recorded\" }],",
+        "replace": "      changes: [{ field: \"householdLocation\", before: null, after: String(operation.payload.longitude) }], /* MUTANT */",
         "occurrences": 1
       }
     ],
@@ -211,8 +211,8 @@
     "file": "src/app/api/pets/[id]/photo/route.ts",
     "edits": [
       {
-        "find": "  if (!can(viewer, \"edit_verified_records\")) {\n    return Response.json(\n      { error: \"forbidden\", message: \"You do not have permission to change pet photographs.\" },\n      { status: 403 },\n    );\n  }\n\n  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);\n  if (!pet) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // Refuse an oversized body",
-        "replace": "  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);\n  if (!pet) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // MUTANT: capability check removed\n  // Refuse an oversized body",
+        "find": "  if (!can(viewer, \"edit_verified_records\")) {\n    return Response.json(\n      { error: \"forbidden\", message: \"You do not have permission to change pet photographs.\" },\n      { status: 403 },\n    );\n  }\n\n  const pet = await getPet(petId);\n  if (!pet || pet.archivedAt) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // Refuse an oversized body",
+        "replace": "  const pet = await getPet(petId);\n  if (!pet || pet.archivedAt) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // MUTANT: capability check removed\n  // Refuse an oversized body",
         "occurrences": 1
       }
     ],
@@ -340,7 +340,7 @@
     "spec": "e2e/rate-limit.spec.ts",
     "edits": [
       {
-        "find": "if (budget.isFirstRefusalInWindow) recordRateLimitedScan(viewer.id);",
+        "find": "if (budget.isFirstRefusalInWindow) await recordRateLimitedScan(viewer.id);",
         "replace": "recordRateLimitedScan(viewer.id);",
         "occurrences": 1
       }
@@ -430,8 +430,8 @@
     "grep": "sends the skeleton ahead of its records",
     "edits": [
       {
-        "find": "      <Suspense key={query ?? \"\"} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} />\n      </Suspense>",
-        "replace": "      <OwnerResults query={query} />",
+        "find": "      <Suspense key={`${query ?? \"\"}|${status ?? \"\"}`} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} status={status} />\n      </Suspense>",
+        "replace": "      <OwnerResults query={query} status={status} />",
         "occurrences": 1
       }
     ]
