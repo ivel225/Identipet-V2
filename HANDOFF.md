@@ -1367,6 +1367,42 @@ everything else, so `issued` fell through to wording that invents a revocation t
 happened. Fixed with a third branch; confirmed by re-issuing and re-scanning. Neither the E2E
 suite nor any manual pass had ever scanned a tag in that specific gap before today.
 
+**What was found, third, and the most significant of the three:** completing the field workflow
+`POST /api/sync` had never been called against a live database at all until this session. A full
+batch — register a household, register its pet, capture its location, all offline-queued in one
+request — applied correctly and replayed idempotently, which is real evidence
+`apply_sync_operation` works. But the SEPARATE case of attaching a location to a household that
+ALREADY exists — the ordinary case, since most registered households are not new — surfaced a
+defect neither the E2E suite nor the SQL test suite had a probe for: **field personnel could never
+successfully capture a location for any VERIFIED household, however validly they had scanned it.**
+
+`capture_household_location` and `apply_sync_operation`'s location branch both ran their UPDATE as
+SECURITY INVOKER, on the documented reasoning that "`owners_update` should decide whether this
+person may amend this household." `owners_update` was written for AMENDING a record generally —
+gated on `edit_verified_records`, or the row still being draft or pending — and has no branch at
+all for the entitlement this feature actually runs on, `can_view_exact_location`, earned per
+household by a recent scan. `location.ts`'s own comment states the intended rule in as many words
+— "Capturing is a field task, so Field Personnel may do it — but only for a household they are
+currently working with" — and the database had never implemented it. The application-level check
+was a mirror of a rule the table policy did not have a matching case for; the mirror said yes, the
+database said no, silently, as "That household could not be updated."
+
+An administrator or veterinary-staff probe could never have caught this: both hold
+`edit_verified_records`, which satisfies `owners_update` on its own, masking the missing branch
+completely. Only a field-personnel-plus-scan-plus-verified-household combination exercises the
+gap, and no existing probe — in the SQL suite or in E2E — was shaped that way. Fixed with a new
+`write_household_location`, SECURITY DEFINER, that re-checks `can_view_exact_location` itself and
+writes only the location columns — so the entitlement is enforced in exactly one place rather than
+duplicated between a policy that did not know about it and an application check that assumed it
+did. `owners_update` is untouched; this function cannot reach any other column, so a scan-based
+entitlement still cannot be used to rename a household or change its status. A new database probe
+now exercises precisely this combination, and was confirmed to fail against the pre-fix code before
+being confirmed to pass against the fix.
+
+Nothing in the fixtures backend has this shape at all — it writes a Map entry with no separate
+authorization layer — so all three defects above were invisible to every one of the 565 end-to-end
+tests, which all run on fixtures. All three would have shipped.
+
 **What was NOT done, so this is not yet complete:** `lorna.vergara@cdo.local` (the fourth account,
 also field personnel) was never individually signed in — the other three cover all distinct roles,
 but she was only seen listed correctly in User Management. Two of the three CSV report bodies
@@ -1374,12 +1410,12 @@ but she was only seen listed correctly in User Management. Two of the three CSV 
 same RPC and redaction logic. **The Expo app itself never ran** — its server-side endpoints were
 called directly with `curl`, which confirmed the HTTP contract but proves nothing about
 `expo-secure-store`, the sign-in and provisioning screens, or any NFC operation. The
-session-refresh timing in step 6 was never measured. `pnpm check:db` was re-run after both fixes
-below and still passes 46 of 46, but it passed before either fix existed too — it does not
-exercise `resolve_scan` against the documented test code or against a tag scanned between issuing
-and verifying, which is exactly how both bugs hid from it. The database was reset to a clean seeded
-state after this testing; nothing from these sessions (Bruno's issued tag, Bantay's test
-photograph) was left behind.
+session-refresh timing in step 6 was never measured. `pnpm check:db` was re-run after all three
+fixes and passes 47 of 47, but it passed at 46 before the third fix existed too — a database gate
+is only as good as the probes someone thought to write, and this session is the reminder that a
+green `check:db` is not the same claim as "every path works." The database was reset to a clean
+seeded state after this testing; nothing from any of these sessions (Bruno's issued tag, Bantay's
+test photograph, Carmela's re-captured location) was left behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 
@@ -1389,7 +1425,7 @@ What stands in for the rest, and what each thing does and does not prove:
 | `pnpm check:columns`     | All 510 column references exist in the schema                         | That the right column is read from the right table       |
 | `pnpm check:rpcs`        | All 11 RPC calls name a real function and pass what it declares       | That the function behaves                                |
 | `backend-parity.test.ts` | Both backends implement every dispatched call                         | That the PostgreSQL one is correct                       |
-| `pnpm check:db`          | 46 probes and invariants against a live database                      | That the seeded DATA is what the app expects             |
+| `pnpm check:db`          | 47 probes and invariants against a live database                      | That the seeded DATA is what the app expects             |
 | 563 E2E                  | The application's behaviour                                           | Anything about PostgreSQL — every suite runs on fixtures |
 
 Today proved the gap those leave is real, not hypothetical: a defect sat in every row's blind spot
@@ -1401,7 +1437,8 @@ only showed up when a human signed in and scanned a tag.
 1. [x] Start Docker and `npx supabase start`. Apply every migration; fix what breaks. — Done. All
        eleven applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
-       database, not in the application. — 46 of 46, both before and after the seed fix below.
+       database, not in the application. — 47 of 47 as of this write-up, up from 36 at the start of
+       this section's work; see §12.0 for the probe added along with the third fix.
 3. [x] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. — Opened: dashboard, owners
        list, pets list, a pet detail page with its tag section, the household map, the CSV owner
        export, the audit log, and user management. The in-memory store throws loudly if anything
@@ -1422,12 +1459,16 @@ only showed up when a human signed in and scanned a tag.
        reading the photo already on file still succeeded with 200 (`is_active_staff` is the only
        gate on reads). Migration 011's revoke did not break either policy.
 5. [~] Repeat the exercise on the field app, signed in, against the same server. — The field app's
-   three server-side endpoints (sign-in, pet search, tag issue) were all called directly with
-   real bearer tokens against the live database — a tag was issued for a real pet, and scanning
-   it back before verification surfaced the wrong scan message fixed above. **The Expo app
-   itself has never run against this server** — no device, no simulator, no NFC hardware were
-   involved. `expo-secure-store`, the sign-in screen, the provisioning UI, and every NFC
-   operation remain entirely unverified.
+   four server-side endpoints (sign-in, pet search, tag issue, sync) were all called directly
+   with real bearer tokens against the live database. A full offline batch — register a
+   household, register its pet, capture its location, all in one request, then replayed to
+   confirm idempotency — applied correctly. A tag was issued for a real pet, and scanning it back
+   before verification surfaced the wrong scan message fixed above. Attaching a location to an
+   EXISTING verified household as field personnel surfaced the entitlement defect fixed above,
+   confirmed both broken and then fixed against the live database. **The Expo app itself has never
+   run against this server** — no device, no simulator, no NFC hardware were involved.
+   `expo-secure-store`, the sign-in screen, the provisioning UI, and every NFC operation remain
+   entirely unverified.
 6. [ ] **Leave a browser tab idle past the access-token lifetime, then use the map.** Supabase
        refreshes the session in `src/proxy.ts`, whose matcher excludes `/api/*`. That exclusion was
        written for the development session — minting a role cookie on an API request would hand an

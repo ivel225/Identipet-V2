@@ -487,6 +487,32 @@ insert into results (persona, what, expected, actual) values
   ('deactivated', 'resolve an active tag', 'unauthorized anonymous',
      pg_temp.scan(:gone, repeat('a', 64)));
 
+/*
+  The case the earlier location probes could not cover, because they run
+  before ANY scan exists: field personnel, having just earned exact-location
+  access for THIS household by scanning Bantay above, attaching a point to
+  it — an EXISTING, VERIFIED household, which `field_personnel` holds no
+  capability over at all.
+
+  This is the exact combination that was broken. `apply_sync_operation`'s own
+  entitlement check (`can_view_exact_location`) passed, and then the UPDATE it
+  ran was refused anyway by `owners_update` — a policy written for AMENDING a
+  record wholesale, gated on `edit_verified_records` or the row still being
+  draft or pending, with no branch at all for a scan-earned entitlement. The
+  earlier "administrator... applied" probe could not catch it: an
+  administrator satisfies `owners_update` through `edit_verified_records`
+  regardless, so the same defect passed that probe silently. Only a
+  FIELD-PERSONNEL, EXISTING-household, EARNED-BY-SCAN case exercises the path
+  that was actually missing.
+*/
+insert into results (persona, what, expected, actual) values
+  ('field_personnel', 'a point on an existing VERIFIED household, earned by scanning it',
+     'applied', split_part(
+     pg_temp.sync_apply(:field, '0a000000-0000-4000-8000-0000000000fd', 'household_location',
+       '{"longitude":124.6472,"latitude":8.4822,"accuracyM":12,"source":"device_gps"}'::jsonb,
+       'bbbbbbbb-0000-4000-8000-000000000001', null),
+     ' ', 1));
+
 -- A later statement: these count rows the resolutions above wrote.
 insert into results (persona, what, expected, actual) values
   ('audit', 'every resolution was recorded', '5',

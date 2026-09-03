@@ -20,22 +20,29 @@ found animal by tapping its tag.
 Working. Every screen and API route runs, on either of two backends chosen by
 `IDENTIPET_DATA_SOURCE`: in-memory fixtures (the default) or PostgreSQL.
 
-**The application has now served requests against a live database**, on this machine. Eleven
-migrations apply cleanly, `pnpm check:db` runs 46 Row Level Security probes and schema invariants
+**The application has now served requests against a live database**, on this machine. Twelve
+migrations apply cleanly, `pnpm check:db` runs 47 Row Level Security probes and schema invariants
 against a real PostgreSQL, and real Supabase sessions — signed in through the actual form, as
 three of the four seeded staff accounts, covering all three distinct roles — loaded the dashboard,
 both lists, a pet detail page, the household map, a CSV export, the audit log and user management
 with zero console errors. A photograph was uploaded and read back against the private Storage
-bucket in both directions of its capability check.
+bucket in both directions of its capability check. A full offline sync batch — register a
+household, register its pet, capture its location, all in one request — applied correctly and
+replayed idempotently.
 
-Doing that found two real defects that no static check could have. First, the seed's test tag was
-hashed with the wrong input, so scanning the documented test code returned "not recognised" against
-a live database despite every policy, column and RPC signature being correct. Second, the field
-app's endpoints were called directly with real bearer tokens — issuing a tag, then scanning it back
-before verifying it, the ordinary state of every tag between those two steps — and the response
-claimed the tag had been deactivated, which was simply false. Both fixed and reconfirmed. Neither
-would have been caught by opening the browser and looking; both needed the actual sequence a person
-in the field follows.
+Doing that found three real defects that no static check could have. First, the seed's test tag
+was hashed with the wrong input, so scanning the documented test code returned "not recognised"
+against a live database despite every policy, column and RPC signature being correct. Second, a
+tag scanned between being issued and being verified — the ordinary state of every tag between
+those two steps — reported "This tag was deactivated," which was simply false. Third, and the most
+significant: field personnel could never successfully capture a location for any **verified**
+household, however validly they had scanned it, because the write depended on a policy
+(`owners_update`) that was never given a branch for that entitlement at all — a defect an
+administrator or veterinary-staff account could never surface, since both satisfy that policy on
+their own and mask the missing case completely. All three fixed and reconfirmed; the third with a
+new database probe that was proven to fail against the pre-fix code before being proven to pass
+against the fix. None of the three would have been caught by opening the browser and looking — each
+needed the actual sequence a person in the field follows.
 
 It is the reason this section does not say "verified" — this run proves the mechanism works for the
 paths it walked, not that every path has been. The fourth staff account was never individually
@@ -48,6 +55,8 @@ What stands in for the rest: `pnpm verify` statically checks that every dispatch
 both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
 real function and pass exactly what it declares. Those catch the mistakes that would otherwise
 surface as a runtime error in the pilot — and did, once, before this session ran the real thing.
+None of them, on their own, would have caught any of the three defects above — that is what running
+the application against the database, rather than only checking each side of it separately, is for.
 
 Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app.
 The browser half is now confirmed against a live server; the field app half is not.
