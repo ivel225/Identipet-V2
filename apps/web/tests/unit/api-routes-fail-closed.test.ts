@@ -137,3 +137,46 @@ describe("no route or action can be reached without a credential", () => {
     }
   });
 });
+
+/**
+ * Every tag action goes through the same capability guard.
+ *
+ * `manage_tags` is what stands between the register and anybody who can open
+ * the scan screen — which is everybody, including field personnel. The actions
+ * in that file issue tags, replace them, deactivate them, and now SEARCH pets
+ * and return owner names.
+ *
+ * Checked at the source, for the reason this file already gives about routes:
+ * the failure mode is a new action being written without the guard, and a
+ * behavioural test only ever exists for the actions somebody remembered to
+ * write one for. The brief is explicit that hiding a control is not
+ * authorisation, so the server-side check is the one that counts.
+ */
+describe("collar tag actions are all behind the capability guard", () => {
+  const source = readFileSync(join(ACTION_DIR, "tags.ts"), "utf8");
+
+  /** Exported async functions in that file, which is its entire public surface. */
+  const exported = [...source.matchAll(/export async function (\w+)\s*\(/g)].map((m) => m[1]);
+
+  it("finds the actions, rather than passing over an empty list", () => {
+    expect(exported.length).toBeGreaterThanOrEqual(4);
+    expect(exported).toContain("issueTag");
+    expect(exported).toContain("searchPetsForTagging");
+  });
+
+  it.each(exported)("%s awaits guard() before doing anything else", (name) => {
+    const start = source.indexOf(`export async function ${name}`);
+    const body = source.slice(source.indexOf("{", start));
+
+    /*
+      The FIRST statement, not merely somewhere in the body. A guard called
+      after a read has already done the read — which for the search action
+      would mean the owner names were fetched before anybody asked whether the
+      caller may see them.
+    */
+    const firstStatement = body.slice(0, 200);
+    expect(firstStatement, `${name} must start with: const refused = await guard();`).toMatch(
+      /^\s*\{\s*const refused = await guard\(\);/,
+    );
+  });
+});

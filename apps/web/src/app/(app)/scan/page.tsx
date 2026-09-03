@@ -2,10 +2,23 @@ import { ScanPanel } from "@/components/scan/scan-panel";
 import { PageHeader } from "@/components/ui/primitives";
 import { DEV_TOKENS } from "@/lib/data/fixtures";
 import { DATA_SOURCE } from "@/lib/data/repository";
+import { getViewer } from "@/lib/session/viewer";
+import { can } from "@identipet/domain";
 
 export const metadata = { title: "Scan Tag" };
 
-export default function ScanPage() {
+export default async function ScanPage() {
+  /*
+    Whether to OFFER tag assignment, never whether to allow it.
+
+    `searchPetsForTagging` and `issueTag` each check `manage_tags` for
+    themselves. This only keeps a control off the screen of somebody who would
+    be refused by it — field personnel open this screen constantly and do not
+    issue tags.
+  */
+  const viewer = await getViewer();
+  const canManageTags = viewer ? can(viewer, "manage_tags") : false;
+
   return (
     <>
       <PageHeader
@@ -13,7 +26,7 @@ export default function ScanPage() {
         description="Identify a registered pet by tapping its NTAG215 collar tag, or by entering the tag code."
       />
 
-      <ScanPanel />
+      <ScanPanel canManageTags={canManageTags} />
 
       {DATA_SOURCE === "fixtures" ? (
         <details className="border-border-base bg-surface-sunken mt-6 rounded-xl border p-4 text-sm">

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
+import { BlankTagAssign } from "@/components/scan/blank-tag-assign";
 import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
 type NfcSupport = "checking" | "supported" | "unsupported";
@@ -15,7 +16,20 @@ type ScanPhase =
   | { kind: "resolving" }
   | { kind: "permission_denied" }
   | { kind: "read_error"; message: string }
-  | { kind: "resolved"; resolution: ScanResolution };
+  | { kind: "resolved"; resolution: ScanResolution }
+  /**
+   * The tag was read and carried no record at all.
+   *
+   * Distinct from `resolved` with a malformed outcome, because a BLANK tag is
+   * not a fault — it is a new tag waiting to be assigned, and the difference
+   * decides whether the screen apologises or offers to provision it.
+   *
+   * Only the client can tell the two apart. The resolver receives the payload
+   * as a string and prefixes it, so an empty read reaches the server looking
+   * like a badly formed code rather than an empty one; the reader here is the
+   * only place that knows there was no text record to begin with.
+   */
+  | { kind: "blank" };
 
 /** Pulls the first text record out of an NDEF message. */
 function readTextRecord(message: NDEFMessage): string | null {
@@ -50,7 +64,7 @@ function useNfcSupport(): NfcSupport {
   );
 }
 
-export function ScanPanel() {
+export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }) {
   const support = useNfcSupport();
   const [phase, setPhase] = useState<ScanPhase>({ kind: "idle" });
   const [manualToken, setManualToken] = useState("");
@@ -71,6 +85,26 @@ export function ScanPanel() {
         message: "The tag could not be checked. Try again, or work offline and sync later.",
       });
     }
+  }, []);
+
+  /**
+   * A tag that carried nothing.
+   *
+   * Still sent to the resolver, which records the scan — a stream of blank
+   * reads from one device is worth the same attention as a stream of unknown
+   * ones, and skipping the round trip because the answer is predictable would
+   * put a hole in the only record of what a device did. Its outcome is
+   * discarded: the phase below is more specific than anything it can return.
+   */
+  const blank = useCallback(async () => {
+    setPhase({ kind: "resolving" });
+    try {
+      await resolveTagPayload("");
+    } catch {
+      // The record is best-effort. Being unable to log it must not stop the
+      // person in front of the tag from provisioning it.
+    }
+    setPhase({ kind: "blank" });
   }, []);
 
   /**
@@ -96,7 +130,13 @@ export function ScanPanel() {
       reader.addEventListener("reading", (event) => {
         const text = readTextRecord(event.message);
         controller.abort();
-        void resolve(text ?? "");
+
+        if (text === null) {
+          void blank();
+          return;
+        }
+
+        void resolve(text);
       });
 
       await reader.scan({ signal: controller.signal });
@@ -113,7 +153,7 @@ export function ScanPanel() {
         });
       }
     }
-  }, [resolve]);
+  }, [resolve, blank]);
 
   const submitManual = useCallback(
     (event: React.FormEvent) => {
@@ -235,13 +275,49 @@ export function ScanPanel() {
       </Card>
 
       {/* ---------------- Outcome ---------------- */}
-      <ScanOutcome phase={phase} onReset={reset} />
+      <ScanOutcome phase={phase} onReset={reset} canManageTags={canManageTags} />
     </div>
   );
 }
 
-function ScanOutcome({ phase, onReset }: { phase: ScanPhase; onReset: () => void }) {
+function ScanOutcome({
+  phase,
+  onReset,
+  canManageTags,
+}: {
+  phase: ScanPhase;
+  onReset: () => void;
+  canManageTags: boolean;
+}) {
   if (phase.kind === "idle" || phase.kind === "arming" || phase.kind === "listening") return null;
+
+  if (phase.kind === "blank") {
+    return (
+      <div className="space-y-3">
+        <Card>
+          <p className="text-sm font-semibold">This tag is blank</p>
+          <p className="text-text-muted mt-1 text-sm">
+            It was read successfully and carries nothing, which is how a tag arrives from the
+            supplier.
+          </p>
+          <button
+            type="button"
+            onClick={onReset}
+            className="border-border-strong hover:bg-surface-sunken mt-3 inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
+          >
+            Scan another tag
+          </button>
+        </Card>
+
+        {/*
+          Offered only to somebody who may issue tags. The server action checks
+          the same capability for itself — this decides whether the control is
+          shown, never whether it is allowed.
+        */}
+        {canManageTags ? <BlankTagAssign /> : null}
+      </div>
+    );
+  }
 
   if (phase.kind === "resolving") {
     return (

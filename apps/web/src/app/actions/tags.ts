@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getActiveTagForPet, getPet, getTag } from "@/lib/data/repository";
+import { getActiveTagForPet, getOwner, getPet, getTag, listPets } from "@/lib/data/repository";
 import {
   deactivateTag as deactivateTagRecord,
   issueTag as issueTagRecord,
@@ -260,4 +260,49 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
     status: "success",
     message: "Tag deactivated. Scanning it will now report it as inactive.",
   };
+}
+
+/** A pet a blank tag could be assigned to, with the one fact that blocks it. */
+export interface TaggablePet {
+  id: string;
+  name: string;
+  species: string;
+  ownerName: string;
+  /** A pet may not hold two live tags. Reported so the list can say why. */
+  hasLiveTag: boolean;
+}
+
+/**
+ * Pets matching a search, for assigning a freshly scanned blank tag.
+ *
+ * Behind the same `manage_tags` guard as issuing, and deliberately so. This is
+ * a search over the register that returns owner names, reachable from the scan
+ * screen — which field personnel can open. Without the guard it would be a way
+ * to browse households from a screen whose whole design assumes you are
+ * holding an animal's collar.
+ *
+ * Capped, and empty for an empty query. Returning the whole register to a bare
+ * request would make this an export by another name.
+ */
+export async function searchPetsForTagging(query: string): Promise<TaggablePet[]> {
+  const refused = await guard();
+  if (refused) return [];
+
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  const pets = (await listPets({ search: trimmed })).slice(0, 8);
+
+  return Promise.all(
+    pets.map(async (pet) => {
+      const owner = await getOwner(pet.ownerId);
+      return {
+        id: pet.id,
+        name: pet.name,
+        species: pet.species,
+        ownerName: owner?.fullName ?? "Unknown owner",
+        hasLiveTag: Boolean(await liveTagFor(pet.id)),
+      };
+    }),
+  );
 }

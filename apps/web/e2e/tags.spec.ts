@@ -18,7 +18,7 @@ async function viewAs(page: Page, role: "veterinary_staff" | "field_personnel") 
 }
 
 /** Creates an owner and a pet, returning the pet id. */
-async function freshPet(request: APIRequestContext, label: string): Promise<string> {
+async function freshPet(request: APIRequestContext, label: string, name?: string): Promise<string> {
   const ownerRes = await request.post("/api/sync", {
     headers: STAFF,
     data: {
@@ -52,7 +52,7 @@ async function freshPet(request: APIRequestContext, label: string): Promise<stri
           capturedAt: 1_756_000_000_001,
           payload: {
             ownerId,
-            name: `Pet${label}`,
+            name: name ?? `Pet${label}`,
             species: "dog",
             breed: "",
             sex: "unknown",
@@ -360,8 +360,13 @@ test.describe("writing a tag", () => {
 
     Web NFC exposes `scan()` and `write()` and nothing else — no call to make a
     tag read-only, and no raw access to the lock bytes. A button implying
-    otherwise would be a promise the platform cannot keep, so the interface says
-    where locking actually lives instead.
+    otherwise would be a promise the platform cannot keep.
+
+    The line is asserted WORD FOR WORD on two claims, because both are easy to
+    soften into something untrue. A tag written here can be rewritten by anyone
+    with a phone, and locking is not built anywhere yet — an earlier draft said
+    it "needs the field app", which sends somebody off to use a feature that
+    does not exist.
   */
   test("says plainly that a browser cannot lock a tag", async ({ page }, testInfo) => {
     await stubNfc(page);
@@ -372,7 +377,107 @@ test.describe("writing a tag", () => {
     await page.getByRole("button", { name: "Issue a tag" }).click();
     await readIssuedPayload(page);
 
-    await expect(page.getByText("Writing does not lock the tag")).toBeVisible();
+    await expect(page.getByText(/does not lock the tag/i)).toBeVisible();
+    await expect(page.getByText(/rewritten by any phone/i)).toBeVisible();
+    await expect(page.getByText(/not built yet/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /lock/i })).toHaveCount(0);
+  });
+});
+
+/**
+ * Assigning a blank tag from the scan screen.
+ *
+ * The office buys empty tags, so the common act is "make this tag belong to
+ * that animal" rather than "identify this animal". Starting from the tag is
+ * the direction somebody holding one actually works in.
+ *
+ * The tests that matter here are the refusals. This puts a search over the
+ * register — returning OWNER NAMES — on a screen field personnel open all day.
+ */
+test.describe("assigning a blank tag", () => {
+  /** A Web NFC stand-in that presents a tag carrying no records at all. */
+  async function stubBlankTag(page: Page) {
+    await page.addInitScript(() => {
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write() {}
+        async scan() {
+          // A real blank NTAG215 reads as a message with no records.
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) {
+              handler({ message: { records: [] } });
+            }
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+  }
+
+  test("a blank tag is reported as blank, not as a fault", async ({ page }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+
+    await expect(page.getByText("This tag is blank")).toBeVisible();
+    /*
+      Not "unreadable". A blank tag is a new tag, and calling it a fault sends
+      somebody hunting for a hardware problem that does not exist.
+    */
+    await expect(page.getByText("Unreadable tag")).toHaveCount(0);
+  });
+
+  test("staff are offered the assignment control", async ({ page }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+
+    await expect(page.getByRole("heading", { name: "Assign this tag to a pet" })).toBeVisible();
+  });
+
+  /*
+    The refusal that matters. Field personnel do not hold `manage_tags`, and
+    the control searches the register and shows owner names — on the one screen
+    they open constantly.
+  */
+  test("field personnel are not offered it", async ({ page }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "field_personnel");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+
+    await expect(page.getByText("This tag is blank")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Assign this tag to a pet" })).toHaveCount(0);
+  });
+
+  test("assigning issues a payload for the chosen pet", async ({ page }, testInfo) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    const name = `Assign${label(testInfo)}`;
+    const petId = await freshPet(page.request, label(testInfo), name);
+    expect(petId).toBeTruthy();
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByRole("heading", { name: "Assign this tag to a pet" })).toBeVisible();
+
+    await page.getByLabel("Search pets by name, breed or markings").fill(name);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+
+    await page.getByRole("button", { name: `Assign to ${name}` }).click();
+
+    const code = page.getByLabel("Tag payload to write");
+    await expect(code).toBeVisible();
+    expect((await code.textContent())?.trim()).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
   });
 });

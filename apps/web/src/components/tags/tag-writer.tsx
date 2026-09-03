@@ -24,11 +24,14 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
  * ## Why there is no "lock" button here
  *
  * Web NFC exposes `scan()` and `write()`. That is the whole API — there is no
- * call to make a tag read-only and no raw access to the lock bytes that would
- * let one be written by hand. Locking an NTAG215 is possible only from the
- * field app, which talks to the tag through a native library. The copy below
- * says so rather than leaving somebody hunting for a control that cannot
- * exist in a browser.
+ * call to make a tag read-only, and no raw access to the lock bytes that would
+ * let one be set by hand. Locking an NTAG215 needs a native NFC library, so it
+ * could only ever happen in the field app.
+ *
+ * The field app cannot do it YET either — it can read a tag and nothing more.
+ * The copy below says exactly that, because the alternative is telling somebody
+ * to go and use a feature that does not exist, which is worse than telling them
+ * a tag is unlocked.
  */
 
 type Phase =
@@ -152,12 +155,16 @@ export function TagWriter({ payload }: { payload: string }) {
       ) : null}
 
       {/*
-        Said here rather than left to be discovered. Locking an NTAG215 is
-        permanent and is not something a browser can do at all.
+        Stated, not left to be discovered — and stated accurately.
+
+        An earlier draft of this line said locking "needs the field app", which
+        sends somebody to a feature nobody has built. A tag written here can be
+        rewritten by anyone with a phone, and that is the true and useful thing
+        to know.
       */}
       <p className="text-text-subtle mt-2 text-xs">
-        Writing does not lock the tag. Making a tag permanently read-only is not possible from a
-        browser — it needs the field app.
+        This does not lock the tag — it can still be rewritten by any phone. Permanent locking is
+        not possible from a browser and is not built yet.
       </p>
     </div>
   );
