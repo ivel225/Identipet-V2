@@ -18,8 +18,9 @@
     "check:assertions": "node apps/web/scripts/check-negative-assertions.mjs --self-test && node apps/web/scripts/check-negative-assertions.mjs",
     "check:contrast": "node apps/web/scripts/check-contrast.mjs --self-test && node apps/web/scripts/check-contrast.mjs",
     "check:columns": "node apps/web/scripts/check-columns.mjs --self-test && node apps/web/scripts/check-columns.mjs",
+    "check:rpcs": "node apps/web/scripts/check-rpcs.mjs --self-test && node apps/web/scripts/check-rpcs.mjs",
     "check:bundle": "node apps/web/scripts/check-bundle-secrets.mjs --self-test && node apps/web/scripts/check-bundle-secrets.mjs",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:columns && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build && pnpm check:bundle",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:columns && pnpm check:rpcs && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build && pnpm check:bundle",
     "check:db": "node supabase/run-db-tests.mjs && node supabase/check-capability-parity.mjs"
   },
   "devDependencies": {
