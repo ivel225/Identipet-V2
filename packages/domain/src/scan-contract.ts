@@ -1,4 +1,10 @@
-import type { PetSpecies, RegistrationStatus, ScanResult, VaccinationStanding } from "./types";
+import type {
+  PetSpecies,
+  RegistrationStatus,
+  ScanResult,
+  TagStatus,
+  VaccinationStanding,
+} from "./types";
 
 /**
  * The wire contract for tag resolution.
@@ -44,3 +50,62 @@ export const DEV_ROLE_HEADER = "x-identipet-dev-role";
 
 /** Path of the resolution endpoint, so clients cannot mistype it. */
 export const SCAN_RESOLVE_PATH = "/api/scan/resolve";
+
+/**
+ * What a scanned tag resolves to, given the register's state.
+ *
+ * The four-branch rule that decides `known` / `inactive` / `unknown`, written
+ * once. It lives here rather than in either backend because it is exactly what
+ * this package is for: the fixture store and `public.resolve_scan` must reach
+ * the same answer, and a rule written once in TypeScript and once in PL/pgSQL
+ * is a rule that drifts — silently, because no single test exercises both. The
+ * SQL is the version that runs in the pilot; this is the version that is
+ * tested.
+ *
+ * Authorisation is NOT part of it. Whether the caller is active staff is
+ * settled before a tag is looked up, and folding it in would make a privacy
+ * decision depend on a function whose other inputs are about hardware.
+ */
+export interface ScanSubject {
+  /** The tag, if one carries the scanned digest. */
+  tag: { status: TagStatus; petId: string } | null;
+  /**
+   * Whether the tag's animal is a live record.
+   *
+   * `false` covers both "archived" and "no such pet", deliberately: they are
+   * the same answer to a caller, and telling them apart discloses that a
+   * withdrawn record exists.
+   */
+  petIsLive: boolean;
+}
+
+export interface ScanOutcome {
+  result: Extract<ScanResult, "known" | "inactive" | "unknown">;
+  /** The animal to name, or null. Null is part of the privacy rule, not a gap. */
+  petId: string | null;
+}
+
+export function resolveScanOutcome({ tag, petIsLive }: ScanSubject): ScanOutcome {
+  // No such tag. The caller records it, because a run of these from one device
+  // is what a stack of cloned or counterfeit tags looks like from the server.
+  if (!tag) return { result: "unknown", petId: null };
+
+  /*
+    Issued, revoked or replaced. The animal IS named: staff holding a retired
+    collar need to know which record it belonged to, and the tag was
+    legitimately issued for that animal in the first place.
+  */
+  if (tag.status !== "active") return { result: "inactive", petId: tag.petId };
+
+  /*
+    An active tag on an archived animal reads as UNKNOWN, and this branch
+    exists for that distinction alone.
+
+    `inactive` NAMES a pet. Naming an archived one would tell whoever is
+    holding the collar that a withdrawn record still exists, which is precisely
+    what archiving is meant to stop. So it answers unknown and carries no id.
+  */
+  if (!petIsLive) return { result: "unknown", petId: null };
+
+  return { result: "known", petId: tag.petId };
+}

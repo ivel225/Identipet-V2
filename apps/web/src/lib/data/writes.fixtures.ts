@@ -2,6 +2,7 @@ import "server-only";
 
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
+import { resolveScanOutcome } from "@identipet/domain";
 import type {
   Capability,
   CapabilityGrant,
@@ -490,25 +491,18 @@ export async function resolveTagDigest(
 ): Promise<{ result: ScanResult; petId: string | null }> {
   const tag = store().tags.find((t) => t.tokenHash === tokenHash);
 
-  let result: ScanResult;
-  let petId: string | null;
+  /*
+    The rule lives in `@identipet/domain`, not here.
 
-  if (!tag) {
-    result = "unknown";
-    petId = null;
-  } else if (tag.status !== "active") {
-    result = "inactive";
-    petId = tag.petId;
-  } else if (!store().pets.some((p) => p.id === tag.petId && !p.archivedAt)) {
-    // An active tag on an archived animal reads as unknown, not inactive:
-    // `inactive` names a pet, and naming one would disclose that a withdrawn
-    // record still exists.
-    result = "unknown";
-    petId = null;
-  } else {
-    result = "known";
-    petId = tag.petId;
-  }
+    `public.resolve_scan` has to reach the same four answers, and a rule
+    written once in TypeScript and once in PL/pgSQL is a rule that drifts —
+    silently, because the two are never exercised by the same test. This
+    backend supplies the facts; the shared function decides.
+  */
+  const { result, petId } = resolveScanOutcome({
+    tag: tag ? { status: tag.status, petId: tag.petId } : null,
+    petIsLive: tag ? store().pets.some((p) => p.id === tag.petId && !p.archivedAt) : false,
+  });
 
   await recordScanEvent({ actorId, petId, result });
   return { result, petId };
