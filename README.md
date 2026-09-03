@@ -20,20 +20,28 @@ found animal by tapping its tag.
 Working. Every screen and API route runs, on either of two backends chosen by
 `IDENTIPET_DATA_SOURCE`: in-memory fixtures (the default) or PostgreSQL.
 
-**The application and the database have each been exercised, and never together.** Ten migrations
-apply cleanly, and `pnpm check:db` runs 36 Row Level Security probes, 23 schema invariants and a
-capability parity check against a real PostgreSQL — it refuses to run when Docker is down, so a
-pass is a pass. What has never happened is a Next.js server answering a request with
-`IDENTIPET_DATA_SOURCE=supabase` set. Until that has been done, no application query has ever
-reached those policies.
+**The application has now served requests against a live database**, once, on this machine.
+Eleven migrations apply cleanly, `pnpm check:db` runs 46 Row Level Security probes and schema
+invariants against a real PostgreSQL, and a real Supabase session — signed in through the actual
+form, as one of the four seeded staff accounts — loaded the dashboard, both lists, a pet detail
+page, the household map, a CSV export and the audit log with zero console errors.
 
-What stands in for it: `pnpm verify` statically checks that every dispatched call exists in both
-backends, that all 456 column references exist in the schema, and that all 11 RPC calls name a real
-function and pass exactly what it declares. Those catch the mistakes that would otherwise surface
-as a runtime error in the pilot. None of them proves the queries return the right rows.
+Doing that found a real defect that no static check could have: the seed's test tag was hashed with
+the wrong input, so scanning the documented test code returned "not recognised" against a live
+database despite every policy, column and RPC signature being correct and every static check
+passing. Fixed and reconfirmed. It is the reason this section does not say "verified" — a single
+successful run proves the mechanism works, not that every path has been walked. Three of the four
+staff roles were never signed in against this server, no photograph has been uploaded, and the
+field app has never been pointed at it. `HANDOFF.md` §12.0 has the exact list of what was and was
+not covered.
 
-Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app
-— and has not been exercised against a live server either.
+What stands in for the rest: `pnpm verify` statically checks that every dispatched call exists in
+both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
+real function and pass exactly what it declares. Those catch the mistakes that would otherwise
+surface as a runtime error in the pilot — and did, once, before this session ran the real thing.
+
+Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app.
+The browser half is now confirmed against a live server; the field app half is not.
 
 Physical NFC is likewise unverified. Reading, writing and locking a tag are implemented; the claim
 is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md` §8 is
