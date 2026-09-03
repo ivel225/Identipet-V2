@@ -414,6 +414,28 @@ values ('cccccccc-0000-4000-8000-000000000001',
        ('cccccccc-0000-4000-8000-000000000001',
         repeat('b', 64), 'revoked', now(), now(), 'Collar lost during a barangay visit.');
 
+/*
+  An ARCHIVED animal wearing an active tag.
+
+  The fourth branch of the resolution rule, and the one most easily written as
+  `inactive` — the tag genuinely is still active, so the obvious reading is
+  that the tag is fine and the pet is gone.
+
+  It must answer `unknown` and name nothing. `inactive` NAMES a pet, and naming
+  an archived one tells whoever is holding the collar that a withdrawn record
+  still exists — which is what archiving is for. `pets_archive_coherent`
+  requires the reason alongside the timestamp.
+*/
+insert into public.pets (id, owner_id, name, species, sex, registration_status,
+                         archived_at, archive_reason)
+values ('cccccccc-0000-4000-8000-000000000002',
+        'bbbbbbbb-0000-4000-8000-000000000001',
+        'Muning', 'cat', 'female', 'verified',
+        now(), 'Owner moved out of the city.');
+
+insert into public.nfc_tags (pet_id, token_hash, status, verified_at)
+values ('cccccccc-0000-4000-8000-000000000002', repeat('c', 64), 'active', now());
+
 insert into results (persona, what, expected, actual) values
   /*
     The row this refusal protects.
@@ -450,6 +472,14 @@ insert into results (persona, what, expected, actual) values
   ('field_personnel', 'resolve a digest nothing matches', 'unknown anonymous',
      pg_temp.scan(:field, repeat('f', 64))),
   /*
+    The branch the TypeScript mirror of this rule is unit-tested on, probed
+    here against the function that actually runs. `unknown`, not `inactive`,
+    and `anonymous`, not `petnamed` — either half wrong discloses an archived
+    animal to somebody holding its old collar.
+  */
+  ('field_personnel', 'resolve an active tag on an archived animal', 'unknown anonymous',
+     pg_temp.scan(:field, repeat('c', 64))),
+  /*
     A deactivated account resolves nothing. The profile row still exists and
     the credential may still be valid, which is exactly why this is the case
     worth recording rather than the case worth ignoring.
@@ -459,7 +489,7 @@ insert into results (persona, what, expected, actual) values
 
 -- A later statement: these count rows the resolutions above wrote.
 insert into results (persona, what, expected, actual) values
-  ('audit', 'every resolution was recorded', '4',
+  ('audit', 'every resolution was recorded', '5',
      (select count(*)::text from public.scan_events
        where actor_id in ('33333333-3333-4333-8333-333333333333',
                           '44444444-4444-4444-8444-444444444444')
