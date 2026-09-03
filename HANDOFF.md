@@ -1370,13 +1370,10 @@ until it passes.
        anonymous caller an administrator, and it is mutation-tested as `proxy-excludes-api` — but it
        applies in Supabase mode too, where it means an API call gets no refresh. A tab left open
        longer than the token lives should still pan the map, upload a photograph and download a
-       report; if it 401s until the page is navigated, this is why.
-
-       Not changed blind, and the trade-off is why. Including `/api/*` would put a `getUser()` round
-           trip to the auth server on every API request, including `/api/scan/resolve`, which carries a
-           two-second budget from the brief. Refreshing on navigation is cheap and probably sufficient
-           for a staff tool people click through; deciding that needs the measurement this step
-           produces, not a guess.
+       report; if it 401s until the page is navigated, this is why. It was not changed blind because
+       including `/api/*` would put a `getUser()` round trip to the auth server on every API
+       request, including `/api/scan/resolve` and its two-second budget — a trade this step's
+       measurement should settle rather than a guess.
 
 ### 12.2 Remove the development session
 
