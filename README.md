@@ -51,10 +51,17 @@ fourth staff account signed in cleanly, both remaining CSV report bodies were re
 first, the two RPCs left untested (`correct_vaccination`, `replace_nfc_tag`) were exercised through
 the real UI with no defect found, and session-refresh timing was measured directly rather than left
 as a guess — an idle tab's next API call turns out to refresh its own session rather than 401,
-because the route handler resolving it can write cookies where a page render cannot. What is left:
-**the Expo app itself has never run** — its endpoints were exercised with `curl` and, for two
-routes, a real browser session, which says nothing about the sign-in screen, `expo-secure-store`, or
-any NFC operation. `HANDOFF.md` §12.0 has the full account.
+because the route handler resolving it can write cookies where a page render cannot.
+
+**The Expo app has since actually run**, in `expo start --web`. Signed in through its own sign-in
+form for the first time — not `curl` — as field personnel, looked up a tag by hand-typed code and
+got the right animal back with owner contact details correctly withheld, registered a household and
+its animal offline through the Capture screen, and watched the outbox sync for real: the row landed
+in the live database with `registration_status: draft`, exactly as documented. Zero defects found.
+What a browser genuinely cannot stand in for is what remains: any operation that touches NFC
+hardware, the real `expo-secure-store` path (web substitutes `localStorage`), and camera/gallery/GPS
+permission prompts, which still only run through the simulator's own stubs. `HANDOFF.md` §12.0 and
+§12.1 item 5 have the full account.
 
 What stands in for the rest: `pnpm verify` statically checks that every dispatched call exists in
 both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
@@ -64,7 +71,7 @@ None of them, on their own, would have caught any of the three defects above —
 the application against the database, rather than only checking each side of it separately, is for.
 
 Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app.
-The browser half is now confirmed against a live server; the field app half is not.
+Both halves are now confirmed against a live server; only a physical device is not.
 
 Physical NFC is likewise unverified. Reading, writing and locking a tag are implemented; the claim
 is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md` §8 is

@@ -408,7 +408,7 @@ a locked tag cannot be rewritten, so a tag on a deregistered animal is scrap
 rather than stock. Locking is the right default for a municipal register --
 nobody can overwrite a collar in the field -- but it is the pilot owner's call.
 
-### Field app sign-in — **NOT YET EXERCISED AGAINST A REAL SERVER**
+### Field app sign-in — **exercised through the app's own UI, but not yet on a real device**
 
 The field app authenticates by exchanging an email and password at `POST /api/auth/token` for a
 Supabase bearer token, held in `expo-secure-store` (Keychain / Keystore), refreshed before expiry and
@@ -420,15 +420,25 @@ Until somebody signs in, the app sends the development role header, which a Supa
 ignores entirely. So an unauthenticated phone against a real server is nobody, which is correct, and
 against a fixtures server behaves as it always did.
 
-- [ ] Signing in on a real device against a Supabase-backed server succeeds
-- [ ] A wrong password and an unknown address give the SAME message
+Signing in through the app's own form, correctly, against a live Supabase-backed server, is no
+longer hypothetical — it happened in `expo start --web` (§12.1 item 5): `jonas.uy@cdo.local` signed
+in, the Settings tab showed his name and role, and the Scan and Capture screens both then acted as
+him against real data. What that run did NOT cover, because a browser session is not a phone,
+stays unchecked below:
+
+- [x] Signing in against a Supabase-backed server succeeds — confirmed in `expo start --web`; a
+      **real device** specifically is still unconfirmed
+- [ ] A wrong password and an unknown address give the SAME message, from the mobile app's own form
 - [ ] Ten wrong attempts for one address are refused, and other accounts still sign in
 - [ ] A deactivated account is refused at sign-in, not after
 - [ ] The session survives restarting the app
 - [ ] An expired token refreshes without the person noticing
 - [ ] A refresh the server refuses signs the device out; one that cannot reach the server does not
-- [ ] Signing out clears the token from the keystore
-- [ ] Field personnel see no tag-assignment control; veterinary staff do
+- [ ] Signing out clears the token from the keystore — web mode's `localStorage` shim stands in for
+      `expo-secure-store` here, which is not the same code path
+- [ ] Field personnel see no tag-assignment control; veterinary staff do — not itself opened in
+      that run, though the same capability check withheld owner contact details correctly on the
+      Scan screen for Jonas (field personnel) in that same session
 
 ### The mobile app's own NFC checks
 
@@ -1303,23 +1313,25 @@ so it stays visible.
 below are corrected against what §12.0 actually verified; read that section for how each one was
 checked.**
 
-| Item                                        | Status                                                                                 |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| All twelve migrations                       | ✅ Applied clean on `db reset`, exercised live — see §12.0                             |
-| RLS policy matrix                           | ✅ 47 of 47 probes pass against a live database — see §12.0                            |
-| Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                          |
-| Web NFC on a real Android device            | ⛔ Not verified                                                                        |
-| Mobile NFC                                  | 🟡 Read, write and lock built; needs a dev build and physical verification — see §8    |
-| Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                     |
-| Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions       |
-| Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                   |
-| Barangay boundary geometry                  | ⛔ Not loaded — pilot-area validation fails closed, so it is not running               |
-| Mobile screens                              | ⛔ No automated coverage — the outbox and photo queue underneath them are tested       |
-| Mobile capture on a real device             | ⛔ Camera, gallery and GPS exercised only through the simulator's own permission stubs |
-| Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 6                                      |
+| Item                                        | Status                                                                                                                                                                                          |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All twelve migrations                       | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
+| RLS policy matrix                           | ✅ 47 of 47 probes pass against a live database — see §12.0                                                                                                                                     |
+| Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
+| Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
+| Mobile NFC                                  | 🟡 Read, write and lock built; `checkNfc()`'s unsupported-fallback confirmed running — see §12.1 item 5 — but the radio operations themselves still need a dev build and a physical tag, see §8 |
+| Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                                                                                                                              |
+| Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions                                                                                                                |
+| Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                                                                                                                            |
+| Barangay boundary geometry                  | ⛔ Not loaded — pilot-area validation fails closed, so it is not running                                                                                                                        |
+| Mobile screens                              | ✅ Rendered and driven for real in `expo start --web` — sign-in, scan lookup, offline capture, sync — see §12.1 item 5                                                                          |
+| Mobile capture on a real device             | 🟡 The Capture screen ran and synced for real in a browser; camera, gallery and GPS permission prompts are still only exercised through the simulator's own stubs, not a phone's                |
+| Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 6                                                                                                                                               |
+| `expo-secure-store` specifically            | ⛔ Web mode substitutes a `localStorage` shim; the real Keychain/Keystore path is untested                                                                                                      |
 
-**Still open, and the only item of substance left**: the Expo app itself has never run against a
-device, simulator, or NFC hardware — see §12.0's closing paragraph and §12.1 item 5.
+**Still open, and the only item of substance left**: any operation that actually touches NFC
+hardware, and the small set of things a browser cannot stand in for (the real `expo-secure-store`
+path, camera, gallery, GPS permission prompts) — see §12.0's closing paragraph and §12.1 item 5.
 
 ---
 
@@ -1443,14 +1455,28 @@ shows `Corrected` with the reason, the replacement carries the new values and li
 the corrected record is excluded from vaccination-status counting as documented. Neither RPC had
 ever been called against a live database before this pass; neither showed a defect.
 
-**What remains: the Expo app itself never ran.** Its server-side endpoints were called directly
-with `curl` and, for the sign-in and sync routes, driven through a real browser session — which
-confirms the HTTP contract but proves nothing about `expo-secure-store`, the sign-in and
-provisioning screens, or any NFC operation. `pnpm check:db` still passes 47 of 47 after this pass
-(no new probe was needed — nothing broke), and the full 565-test E2E suite and `pnpm verify` both
-pass clean on a fresh run. The database was reset to a clean seeded state after every testing pass
-in this section; nothing from any of it (Bruno's issued tag, Bantay's test photograph and replaced
-tag and corrected vaccination, Carmela's re-captured location) was left behind.
+**The Expo app has since actually run**, in `expo start --web`. `react-native-web`, `react-dom` and
+`@expo/metro-runtime` were added to `apps/mobile/package.json` for this — no other code changed.
+Metro bundled it clean and every screen rendered with zero console errors. Signed in as
+`jonas.uy@cdo.local` through the app's own sign-in form for the first time (not `curl`); looked up
+the seeded test tag by hand-typed code and got Bantay back correctly, with owner contact details
+correctly withheld for the field-personnel role; registered a household and an animal offline
+through the Capture screen, watched the outbox auto-sync, and confirmed the row landed for real in
+`public.owners` with `registration_status: draft`. The scan screen's NFC-unsupported fallback —
+"This phone cannot tap-to-scan" — rendered exactly as `src/nfc.ts` says it should, on a real running
+instance. Full detail, including the throwaway CORS relay this needed and exactly why, is in §12.1
+item 5.
+
+**What remains is narrower than before, but real**: nothing that actually touches NFC hardware has
+run, `expo-secure-store` was stood in for by a browser's `localStorage` in this pass rather than
+exercised itself, and camera/gallery/GPS permission prompts are still only the simulator's own
+stubs. None of those can be closed without a physical Android phone. `pnpm check:db` still passes 47
+of 47 after this pass (no new probe was needed — nothing broke), and the full 565-test E2E suite,
+`pnpm verify`, and the mobile app's own `pnpm typecheck` and 124-test `pnpm test` all pass clean on
+a fresh run. The database was reset to a clean seeded state after every testing pass in this
+section; nothing from any of it (Bruno's issued tag, Bantay's test photograph and replaced tag and
+corrected vaccination, Carmela's re-captured location, Rosalinda Nacario's mobile-captured
+household and her dog Chichay) was left behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 
@@ -1504,9 +1530,37 @@ only showed up when a human signed in and scanned a tag.
    `replace_nfc_tag` — the two RPCs left untested after that pass — were since exercised too,
    end to end through the real browser UI as an administrator: a tag replaced and its replacement
    verified, a vaccination record corrected with the original retained and marked. Neither showed
-   a defect. **The Expo app itself has never run against this server** — no device, no simulator,
-   no NFC hardware were involved. `expo-secure-store`, the sign-in screen, the provisioning UI, and
-   every NFC operation remain entirely unverified.
+   a defect.
+
+   **The Expo app itself has since actually run**, in `expo start --web` (`react-native-web`,
+   `react-dom` and `@expo/metro-runtime` added to `apps/mobile/package.json` for exactly this).
+   Metro bundled it clean, and every screen rendered with zero console errors: the scan screen
+   correctly reported "This phone cannot tap-to-scan — it needs NFC hardware and a build that
+   includes it" — `checkNfc()`'s `unsupported` fallback in `src/nfc.ts`, working as written, on a
+   real running instance rather than only by inspection. Signed in as `jonas.uy@cdo.local` through
+   the app's own Settings tab and sign-in form — the first time that screen has ever run, not
+   just its endpoint via `curl`. Looked up the seeded test tag by hand-typed code (the same
+   fallback path a real phone without NFC, or a tag typed off a printed QR, would use) and got
+   Bantay back correctly, **without owner contact details** — the field-personnel redaction
+   enforced correctly through the app's own UI. Registered a household and an animal offline
+   through the Capture screen; the outbox auto-synced against the live server with zero manual
+   action, and a direct query against `public.owners` afterward confirmed the row landed for real,
+   `registration_status: draft`, exactly as documented. Zero defects found in any of it.
+
+   One thing this run needed and is worth recording: `expo start --web` runs the app's own fetch
+   calls through an actual browser, which enforces CORS — a native build does not. The web app has
+   no `Access-Control-Allow-Origin` on `/api/auth/token` (rightly; a native app is the only client
+   that needs it, and CORS is not a control this project relies on), so the browser blocked the
+   request outright. Rather than loosen the server's CORS posture to suit a testing method the
+   production app will never use, a throwaway local relay (`cors-proxy.mjs`, in the session
+   scratchpad, never committed) forwarded to the real server with permissive headers added only on
+   that relay. Genuinely NFC-dependent behaviour — actually reading or writing a tag over the
+   radio — is a hardware limitation `--web` cannot touch at all and remains exactly as unverified
+   as before. **What plainly does remain unverified**: any physical NFC operation, `expo-secure-store`
+   specifically (web's `localStorage` shim stood in for it here, which is not the same code path),
+   and anything native-only (camera capture, GPS, gallery picker) that a browser's own permission
+   model does not exercise the same way a phone's does.
+
 6. [x] **Leave a browser tab idle past the access-token lifetime, then use the map.** Measured
        directly rather than left as a guess: `jwt_expiry` was dropped to 60s, the stack restarted,
        and — from one signed-in tab, with no page navigation in between, so `proxy.ts` never ran —

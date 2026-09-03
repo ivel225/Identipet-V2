@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@expo/metro-runtime": "~57.0.15",
     "@identipet/domain": "workspace:*",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~57.0.18",
@@ -23,8 +24,10 @@
     "expo-secure-store": "~57.0.3",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
+    "react-dom": "19.2.3",
     "react-native": "0.86.3",
     "react-native-nfc-manager": "4.0.0-beta.7",
+    "react-native-web": "^0.21.2",
     "zod": "^4.5.4"
   },
   "devDependencies": {
