@@ -1399,11 +1399,17 @@ it is not the right thing to ship.
         deployment environment**, with the real variables set — its strongest rule matches the
         VALUES of the secrets actually present, so on a machine with an empty environment it
         silently proves less. It says so in its own output.
-13. [ ] **Move both rate limiters to a shared store** (Redis, or a Postgres table) before running
-        more than one instance. They hold their windows in process memory, which is honest for a
-        single-instance pilot and wrong beyond it: each instance would grant its own full allowance,
-        multiplying the effective limit by the instance count, and a restart forgets every window.
-        Only the storage changes, not the decision logic.
+13. [ ] **Move all three rate limiters to a shared store** (Redis, or a Postgres table) before
+        running more than one instance — scanning, syncing, and sign-in. They hold their windows in
+        process memory, which is honest for a single-instance pilot and wrong beyond it: each
+        instance grants its own full allowance, multiplying the effective limit by the instance
+        count, and a restart forgets every window.
+
+        Sign-in is the one where that matters most, because it is the only limiter standing between
+            a guessable address and an unlimited number of password attempts. Two instances behind a
+            load balancer double the guesses per window; a deploy resets them entirely. Only the
+            storage changes, not the decision logic.
+
 14. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
         context, so four separate features fail quietly without it.
 15. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
