@@ -1357,6 +1357,12 @@ until it passes.
        fixture data appearing beside real records.
 4. [ ] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
        capability matrix says.
+       [ ] **Upload and view a photograph specifically.** Migration 011 revokes `is_active_staff()` and
+       `has_capability()` from `PUBLIC` and grants them to `authenticated`, and the three
+       `storage.objects` policies call both. That is correct if Storage evaluates them as
+       `authenticated`, which is what it should do with a user's JWT — but it is the one place the
+       revoke could bite, and a broken upload would otherwise read as a Storage problem rather than
+       a grant.
 5. [ ] Repeat the exercise on the field app, signed in, against the same server.
 
 ### 12.2 Remove the development session
