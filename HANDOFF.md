@@ -289,10 +289,17 @@ It is deliberately **not** part of `pnpm verify`: it writes broken code to disk,
 touch the tree while it runs. Every mutation is restored in a `finally` block and the script refuses
 to exit quietly if the working tree is left dirty. Each guard costs a full production rebuild, so
 the whole sweep takes several minutes; pass an id (`node apps\web\scripts\mutation-check.mjs
-scan-auth`) to run just one.
+scan-auth`) to run just one. Last full sweep: **30 of 30 KILLED**.
 
-**Reset the local data.** There is no database yet, so all state is in the dev server's memory.
-Restarting the server restores the seeded fixtures:
+Being outside `verify` is also how the manifest rots. A mutant whose `find` string no longer matches
+is a no-op that reports whatever the unmutated suite reports — green, with the guard uncovered.
+Five were in that state at once, every one because the guarded code had legitimately moved.
+`tests/unit/mutation-manifest.test.ts` now validates the manifest against the code on every run:
+each edit must match exactly once, and each `grep` must name text that still exists in its spec. It
+applies nothing, so it can live where the sweep cannot.
+
+**Reset the local data.** On fixtures — the default — all state is in the dev server's memory, so
+restarting it restores the seeded records:
 
 ```powershell
 Get-Process -Name node -ErrorAction SilentlyContinue | Stop-Process -Force
