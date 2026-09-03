@@ -32,7 +32,11 @@ that renders the form — a Server Action is a callable endpoint.
 2. The route and the action refuse the request — so a direct URL gets a clear refusal.
 3. Row Level Security refuses the _data_, regardless of how it was asked for.
 
-Layer 3 is the one that actually protects anything. **Layer 3 now executes and is verified — 36 policy probes and 23 schema invariants against a real database — but the application does not yet read through it.** See §10.1, including the hole that running it exposed.
+Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 36 policy
+probes and 23 schema invariants against a real database — and the application now reads and writes
+through it.** What has not happened is the two meeting: no server has served a request with
+`IDENTIPET_DATA_SOURCE=supabase` set. See §12.0 for exactly what stands in for that and what each
+substitute does not prove.
 See §10.
 
 ---
@@ -1304,59 +1308,102 @@ so it stays visible.
 ## 12. Deployment checklist — **DO NOT RUN UNTIL APPROVED**
 
 **Nothing here has been executed. Do not execute any of it without written approval from the pilot
-owner. This application is not ready to deploy — but the reason has changed: the database layer is now verified, and what remains is that the application does not yet read through it, plus real authentication. See §10.1 and §10.2.**
+owner.**
 
-Ordered. Do not skip.
+The reason this is not deployable has changed again, and the change is worth stating precisely
+rather than leaving as a mood. The application now reads and writes through PostgreSQL, real
+authentication exists on both the web app and the field app, and every seam has been checked
+statically. What it has NOT done is run.
 
-1. [ ] **Run the migrations locally and fix what breaks.** Nothing below matters until the SQL has
-       executed at least once.
-2. [ ] **Run the RLS policy test matrix.** Every unauthorised action in the brief must be blocked at
-       the database. Target: 100%.
-3. [ ] **Remove the development session entirely.** Three files, and all three must go together —
-       leaving any one of them is a way in: - `src/lib/session/viewer.ts` (the role and profile cookies, and `viewerFromDevHeader`) - `src/proxy.ts`, which mints a default role cookie on first visit - the role switcher in the header
-       `getApiViewer()` is the single place every API route resolves its caller, so replacing its
-       body with a real Supabase session is the whole change on the route side.
-4. [ ] Point `lib/data/repository.ts` at Supabase; delete the in-memory store, the dev token map and
-       the fixtures.
-5. [ ] Delete the `x-identipet-dev-role` header path. It now lives in ONE place —
-       `viewerFromDevHeader` in `src/lib/session/viewer.ts` — rather than being copied per route.
-6. [ ] **Move photo storage to a PRIVATE Supabase Storage bucket.** Replace
-       `src/lib/photos/store.ts`; callers go through `putPhoto`/`getPhoto` and nothing else touches
-       the map, so nothing else should need to change. Then confirm, against the deployed build: - the bucket is not public, and no object is reachable without going through
-       `/api/photos/[id]`, which re-checks the caller on every request - `sanitiseImage` still runs BEFORE anything is written. A photo taken at a household carries
-       its GPS in EXIF, and storing the bytes unmodified would hand exact locations to anyone
-       permitted to view a picture — a far weaker bar than `view_exact_location` - re-run `node apps/web/scripts/mutation-check.mjs photo-exif-strip` against the new adapter
-7. [ ] Confirm the CSV coordinate redaction still holds when the source is the entitlement-checked RPC.
-8. [ ] Invoke `get_household_location` as **POST** `/rpc/`, not GET. It is VOLATILE because it
-       records the access; PostgREST runs GET in a read-only transaction and will reject it.
-9. [ ] Verify no `NEXT_PUBLIC_*` variable contains a secret, and that no service key appears in the
-       client bundle. Run `pnpm check:bundle` **in the deployment environment**, with the real
-       variables set — its strongest rule matches the VALUES of the secrets actually present, so on
-       a machine with an empty environment it silently proves less. It says so in its own output.
-10. [ ] **Move BOTH rate limiters to a shared store** (Redis, or a Postgres table) before
-        running more than one instance. It currently holds its windows in process memory, which is
-        honest for a single-instance pilot and wrong beyond it: each instance would grant its own
-        full allowance, multiplying the effective limit by the instance count, and a restart
-        forgets every window. `SCAN_RATE_LIMIT`, `SYNC_RATE_LIMIT` and `SlidingWindowRateLimiter` are in
-        `packages/domain/src/rate-limit.ts`; only the storage changes, not the decision logic.
-11. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
+### 12.0 The single largest risk
+
+**No part of the PostgreSQL path has executed against a live database in the sessions that built
+it.** Docker was not running, so `IDENTIPET_DATA_SOURCE=supabase` has never been set on a server
+that answered a request. Everything below section 12.1 assumes that has been done first and that
+what broke was fixed.
+
+What stands in for it today, and what each thing does and does not prove:
+
+| Check                    | Proves                                                                | Does not prove                                           |
+| ------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------- |
+| `pnpm check:sql`         | Policies exist, definers pin `search_path`, the column revoke is real | That any of it runs                                      |
+| `pnpm check:columns`     | All 456 column references exist in the schema                         | That the right column is read from the right table       |
+| `pnpm check:rpcs`        | All 11 RPC calls name a real function and pass what it declares       | That the function behaves                                |
+| `backend-parity.test.ts` | Both backends implement every dispatched call                         | That the PostgreSQL one is correct                       |
+| `pnpm check:db`          | 36 policy probes and 23 schema invariants, against a live database    | Anything about the application                           |
+| 551 E2E                  | The application's behaviour                                           | Anything about PostgreSQL — every suite runs on fixtures |
+
+The gap those leave is the same one in every row: **application code has never met a real database.**
+That is what 12.1 is for, and nothing after it means much until it passes.
+
+### 12.1 Run it, before anything else
+
+1. [ ] Start Docker and `npx supabase start`. Apply every migration; fix what breaks.
+2. [ ] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
+       database, not in the application.
+3. [ ] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. The dashboard, both lists, both
+       detail pages, the map, reports, the audit log and user management. The in-memory store throws
+       loudly if anything still reaches for it, so an unwired path is a visible error rather than
+       fixture data appearing beside real records.
+4. [ ] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
+       capability matrix says.
+5. [ ] Repeat the exercise on the field app, signed in, against the same server.
+
+### 12.2 Remove the development session
+
+It is currently GATED, not gone: `DEV_SESSION_ENABLED` is false whenever the data source is
+Supabase, so the cookie, the role switcher and the `x-identipet-dev-role` header all stop working
+together. That is the right mechanism for a build that must still run on fixtures for its tests, and
+it is not the right thing to ship.
+
+6. [ ] Confirm the gate holds: with `IDENTIPET_DATA_SOURCE=supabase`, a request carrying only
+       `x-identipet-dev-role: administrator` must be refused.
+7. [ ] Then delete it outright — `viewerFromDevHeader`, the cookies in `src/proxy.ts`, the role
+       switcher in the header, and the field app's role chips. All of them together; any one left is
+       a way in.
+
+### 12.3 Decisions the pilot owner must make, not the code
+
+8. [ ] **Lock tags, or not.** The field app offers it and defaults to off. A locked NTAG215 is
+       permanently read-only, so a collar recovered from a deregistered animal is scrap rather than
+       stock. An unlocked tag is not unprotected — a rewritten one stops resolving and reports as
+       unknown, which is visible.
+9. [ ] **Accept or replace `react-native-nfc-manager@4.0.0-beta.7`.** It is a pre-release, and it is
+       the only version that can load: v3 supports only React Native's legacy architecture, which
+       Expo SDK 57 removed outright.
+10. [ ] Agree a data-retention and deletion policy before any real owner data is entered.
+        Photographs need their own answer: replacing one deletes the previous bytes outright, which
+        is the only hard delete in the system.
+11. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
+        Three separate consents exist — household location, photographs, and registration itself.
+
+### 12.4 Infrastructure
+
+12. [ ] Verify no `NEXT_PUBLIC_*` variable contains a secret. Run `pnpm check:bundle` **in the
+        deployment environment**, with the real variables set — its strongest rule matches the
+        VALUES of the secrets actually present, so on a machine with an empty environment it
+        silently proves less. It says so in its own output.
+13. [ ] **Move both rate limiters to a shared store** (Redis, or a Postgres table) before running
+        more than one instance. They hold their windows in process memory, which is honest for a
+        single-instance pilot and wrong beyond it: each instance would grant its own full allowance,
+        multiplying the effective limit by the instance count, and a restart forgets every window.
+        Only the storage changes, not the decision logic.
+14. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
+        context, so four separate features fail quietly without it.
+15. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
         is used — `headers()` is not emitted by a static export, and neither are Route Handlers or
         Server Actions.
-12. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
-        context, so four separate features fail quietly without it.
-13. [ ] Load real barangay boundary geometry for Cagayan de Oro. Until then
-        `is_within_pilot_area()` returns false for every point and pilot-area validation is not
-        running — deliberately failing closed, but not running.
-14. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware.
-15. [ ] Build the mobile app as a custom dev build and exercise capture, photographs and location on
-        a real device. Expo Go cannot reach NFC, and none of the mobile screens has automated
-        coverage.
-16. [ ] Measure the acceptance targets on the real pilot network, not a laptop.
-17. [ ] Agree a backup and restore procedure, and rehearse a restore.
-18. [ ] Agree a data-retention and deletion policy with the City Veterinary Office before any real
-        owner data is entered. Photographs need their own answer: replacing one deletes the previous
-        bytes outright, which is the only hard delete in the system.
-19. [ ] Obtain written sign-off that consent language and privacy handling meet local requirements.
-        Three separate consents exist — household location, photographs, and registration itself.
+16. [ ] Agree a backup and restore procedure, and rehearse a restore.
+
+### 12.5 Hardware and data
+
+17. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware, including the
+        field app sign-in checks and the write-and-lock checks.
+18. [ ] Build the field app as a custom development build and exercise capture, photographs,
+        location and provisioning on a real device. Expo Go cannot reach NFC.
+19. [ ] Load real barangay boundary geometry for Cagayan de Oro. Until then `is_within_pilot_area()`
+        returns false for every point, so pilot-area validation fails closed but is not running.
+20. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
+        scan-to-status budget is the one most likely to move.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
