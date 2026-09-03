@@ -332,7 +332,7 @@ if (violations.length === 0) {
   console.log("All structural invariants hold.");
   console.log(
     "\nThis says nothing about whether the policy EXPRESSIONS are correct.\n" +
-      "They have never been executed. See HANDOFF.md section 10.1.",
+      "Run `pnpm check:db` for that — it needs Docker and the local stack.",
   );
   process.exit(0);
 }

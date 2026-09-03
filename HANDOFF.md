@@ -965,8 +965,11 @@ actually protects the data. It now executes and is verified separately by `pnpm 
 this was the largest risk in the project. That is no longer true, and what
 happened when it finally ran is the reason the section is worth reading.**
 
-Docker's engine now starts, so all six migrations in `supabase/migrations/`
-have been applied against a real PostgreSQL. What the database actually
+Docker's engine started once, and every migration in `supabase/migrations/`
+was applied against a real PostgreSQL. There are ten of them now — the four
+that existed when this section was written, plus the pilot-area and vaccine
+seeds, the sync RPC, the bulk point functions, photo storage, and the scan
+resolver. What the database actually
 contains, verified by querying the catalogue rather than by reading the DDL:
 
 - 13 tables, RLS **enabled** on every one, and `force row level security` on
