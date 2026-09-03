@@ -16,7 +16,7 @@ import "server-only";
  * and take a dependency this file's replacement could not satisfy.
  */
 
-import type { PhotoBytes, StoredPhoto } from "./store.types";
+import { photoFormat, type PhotoBytes, type StoredPhoto } from "./store.types";
 
 const PHOTO_KEY = Symbol.for("identipet.photos");
 
@@ -58,6 +58,17 @@ export async function putPhoto(input: {
 }
 
 export async function getPhoto(id: string): Promise<PhotoBytes | null> {
+  /*
+    The same whitelist the PostgreSQL backend applies, and not because a Map
+    lookup needs one — a malformed key simply misses here.
+
+    It is here so the behaviour is TESTABLE. Every suite in this repository
+    runs on fixtures, so a guard living only in the object-storage backend is a
+    guard no test can reach, and this one exists to keep a caller-supplied
+    string out of a storage path.
+  */
+  if (!photoFormat(id)) return null;
+
   const held = photos().get(id);
   if (!held) return null;
   return { format: held.format, bytes: held.bytes, byteLength: held.byteLength };
@@ -72,5 +83,6 @@ export async function getPhoto(id: string): Promise<PhotoBytes | null> {
  * the worse outcome. The audit entry recording that it changed survives.
  */
 export async function deletePhoto(id: string): Promise<void> {
+  if (!photoFormat(id)) return;
   photos().delete(id);
 }

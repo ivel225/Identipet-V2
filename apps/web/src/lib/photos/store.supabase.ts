@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
-import type { PhotoBytes, StoredPhoto } from "./store.types";
+import { photoFormat, type PhotoBytes, type StoredPhoto } from "./store.types";
 
 /**
  * Private photo storage, in Supabase Storage.
@@ -25,12 +25,6 @@ function newPhotoId(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function formatFor(id: string): "jpeg" | "png" | null {
-  if (id.endsWith(".jpeg")) return "jpeg";
-  if (id.endsWith(".png")) return "png";
-  return null;
 }
 
 export async function putPhoto(input: {
@@ -68,15 +62,17 @@ export async function putPhoto(input: {
 
 export async function getPhoto(id: string): Promise<PhotoBytes | null> {
   /*
-    The format comes from the id, before any request is made.
+    The id is matched against the exact shape this application generates,
+    before any request is made.
 
-    An id that is not a photo id cannot name an object in this bucket, so
-    rejecting it here saves a round trip — and, more to the point, keeps a
-    caller-supplied string out of a storage path. The route answers 404 for
-    both this and a genuine miss, because distinguishable answers let somebody
-    with a list of ids learn which are real.
+    Not a suffix check. `/api/photos/[id]` takes its id from the URL, and that
+    string becomes an object key — so "ends with .png" would admit
+    `../../elsewhere.png` and hand a caller-supplied path to storage. The route
+    answers 404 for a rejected id and for a genuine miss alike, because
+    distinguishable answers let somebody with a list of ids learn which are
+    real.
   */
-  const format = formatFor(id);
+  const format = photoFormat(id);
   if (!format) return null;
 
   const supabase = await createClient();
@@ -98,7 +94,7 @@ export async function getPhoto(id: string): Promise<PhotoBytes | null> {
  * entry recording that it changed survives.
  */
 export async function deletePhoto(id: string): Promise<void> {
-  if (!formatFor(id)) return;
+  if (!photoFormat(id)) return;
   const supabase = await createClient();
   await supabase.storage.from(BUCKET).remove([id]);
 }

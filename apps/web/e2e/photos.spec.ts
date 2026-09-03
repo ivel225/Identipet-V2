@@ -191,6 +191,34 @@ test.describe("who may view one", () => {
     expect(await response.text()).not.toContain("pet");
   });
 
+  /*
+    An id from the URL becomes an object key in Supabase Storage, so the store
+    matches it against the exact shape this application generates rather than
+    checking that it ends in `.png`. A suffix check admits every path below.
+
+    Exercised through the FIXTURE backend, which is the only one any suite
+    reaches — which is why the same guard lives in both, rather than only in
+    the object-storage one where nothing could test it.
+  */
+  // A loop, not `test.each` — that is vitest's, and Playwright's `test` has no
+  // such property.
+  for (const id of [
+    "../../elsewhere.png",
+    "../secrets.jpeg",
+    "folder/nested.png",
+    "photo.png",
+    `${"a".repeat(32)}.gif`,
+    `${"a".repeat(32)}.png.exe`,
+  ]) {
+    test(`a malformed id (${id}) is a 404, not a storage lookup`, async ({ request }) => {
+      const response = await request.get(`/api/photos/${encodeURIComponent(id)}`, {
+        headers: ADMIN,
+      });
+
+      expect(response.status()).toBe(404);
+    });
+  }
+
   test("a photo is never cached", async ({ request }, testInfo) => {
     const petId = await makePet(request, label(testInfo));
     const { photoId } = await (await upload(request, petId, jpegWithExif())).json();

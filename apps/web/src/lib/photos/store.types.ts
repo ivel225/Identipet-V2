@@ -31,3 +31,27 @@ export interface PhotoBytes {
   bytes: Uint8Array;
   byteLength: number;
 }
+
+/**
+ * The exact shape this application generates: 32 hex characters, a dot, then
+ * `jpeg` or `png`.
+ *
+ * A WHITELIST, not a suffix check. `/api/photos/[id]` takes its id straight
+ * from the URL, and that string is then used as an object key — so "ends with
+ * .png" would admit `../../elsewhere.png` and hand a caller-supplied path to
+ * storage. Nothing is known to escape a Supabase bucket that way, but the
+ * defence should not rest on that: the set of valid ids is tiny and exactly
+ * describable, so describing it is cheaper than reasoning about what an object
+ * store does with `..`.
+ *
+ * Anchored at both ends. Without `^` and `$` a regular expression like this
+ * matches anywhere in the string and admits the very thing it was written to
+ * exclude.
+ */
+const PHOTO_ID = /^[0-9a-f]{32}\.(jpeg|png)$/;
+
+/** The format an id declares, or null if it is not an id this app made. */
+export function photoFormat(id: string): "jpeg" | "png" | null {
+  if (!PHOTO_ID.test(id)) return null;
+  return id.endsWith(".png") ? "png" : "jpeg";
+}
