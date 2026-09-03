@@ -328,3 +328,77 @@ describe("misconfiguration is refused loudly", () => {
     expect(() => new SlidingWindowRateLimiter({ limit: 5, windowMs: 0 })).toThrow(RangeError);
   });
 });
+
+/**
+ * `peek`, for budgets spent by failures rather than by attempts.
+ *
+ * Sign-in is the case. Charging every attempt means somebody signing in and
+ * out through a shift on a shared field phone exhausts their own allowance
+ * and is refused at a doorstep for no reason.
+ */
+describe("peeking without spending", () => {
+  const options = { limit: 3, windowMs: 60_000 };
+
+  it("reports what check would decide", () => {
+    const limiter = new SlidingWindowRateLimiter(options);
+    expect(limiter.peek("a", 0).allowed).toBe(true);
+  });
+
+  /*
+    The property the whole idea rests on. If peeking spent the budget, moving
+    sign-in to peek-then-charge-on-failure would change nothing.
+  */
+  it("records nothing, however many times it is called", () => {
+    const limiter = new SlidingWindowRateLimiter(options);
+
+    for (let i = 0; i < 50; i += 1) limiter.peek("a", 0);
+
+    expect(limiter.check("a", 0).allowed).toBe(true);
+    expect(limiter.check("a", 0).allowed).toBe(true);
+    expect(limiter.check("a", 0).allowed).toBe(true);
+    expect(limiter.check("a", 0).allowed).toBe(false);
+  });
+
+  it("refuses once the budget is genuinely spent", () => {
+    const limiter = new SlidingWindowRateLimiter(options);
+
+    for (let i = 0; i < 3; i += 1) limiter.check("a", 0);
+
+    expect(limiter.peek("a", 0).allowed).toBe(false);
+    expect(limiter.peek("a", 0).retryAfterSeconds).toBeGreaterThan(0);
+  });
+
+  it("allows again once the window has passed", () => {
+    const limiter = new SlidingWindowRateLimiter(options);
+
+    for (let i = 0; i < 3; i += 1) limiter.check("a", 0);
+
+    expect(limiter.peek("a", 60_001).allowed).toBe(true);
+  });
+
+  /*
+    The sign-in shape, end to end: successes cost nothing, so a person using
+    the phone correctly all day never approaches the limit, while ten wrong
+    passwords still close the door.
+  */
+  it("lets successes run forever while failures exhaust the budget", () => {
+    const limiter = new SlidingWindowRateLimiter(options);
+    const attempt = (correct: boolean, now: number) => {
+      if (!limiter.peek("ana@example.test", now).allowed) return "refused";
+      if (!correct) limiter.check("ana@example.test", now);
+      return correct ? "signed in" : "wrong password";
+    };
+
+    for (let i = 0; i < 20; i += 1) {
+      expect(attempt(true, i)).toBe("signed in");
+    }
+
+    expect(attempt(false, 100)).toBe("wrong password");
+    expect(attempt(false, 101)).toBe("wrong password");
+    expect(attempt(false, 102)).toBe("wrong password");
+    expect(attempt(false, 103)).toBe("refused");
+    // And the person who knows the password is refused too, which is the
+    // trade-off per-email keying accepts and the route's comment states.
+    expect(attempt(true, 104)).toBe("refused");
+  });
+});

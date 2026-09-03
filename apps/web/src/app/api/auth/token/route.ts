@@ -38,13 +38,23 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 /*
-  Keyed by EMAIL, not by address.
+  Keyed by EMAIL, and spent by FAILURES rather than by attempts.
 
-  The attack worth stopping is somebody working through passwords for one
-  account. An IP limit would put the whole office behind a single municipal NAT
-  address on one budget — so one person mistyping their password twice locks
-  out the front desk — while an attacker on a phone network moves to a new
-  address for free.
+  Keyed by email because the attack worth stopping is somebody working through
+  passwords for one account. An IP limit would put the whole office behind a
+  single municipal NAT address on one budget — so one person mistyping twice
+  locks out the front desk — while an attacker on a phone network moves to a
+  new address for free.
+
+  Spent by failures because a shared field phone is signed in and out through a
+  shift. Charging every attempt means correct use exhausts the allowance and
+  somebody is refused at a doorstep for no reason at all.
+
+  The trade-off this keeps, stated rather than hidden: ten wrong guesses at one
+  address will lock that address out for five minutes, so somebody who knows an
+  address can deny it to its owner for that long. Against a four-person office
+  with guessable addresses, stopping the guessing is worth a five-minute
+  nuisance — and the alternative key makes the nuisance office-wide.
 */
 const attempts = new SlidingWindowRateLimiter(AUTH_RATE_LIMIT);
 
@@ -117,7 +127,12 @@ export async function POST(request: NextRequest) {
 
   const email = parsed.data.email.toLowerCase();
 
-  const budget = attempts.check(email, Date.now(), 1);
+  /*
+    Peeked, not consumed. The budget is spent below, only if the password was
+    wrong — but it has to be CONSULTED first, or it is a tally rather than a
+    limit and an unlimited number of guesses can be in flight at once.
+  */
+  const budget = attempts.peek(email, Date.now());
   if (!budget.allowed) {
     /*
       A refusal, and deliberately the SAME message as a wrong password.
@@ -144,9 +159,17 @@ export async function POST(request: NextRequest) {
   });
 
   if (error || !data.session || !data.user) {
+    // The failure is what the budget is for.
+    attempts.check(email, Date.now(), 1);
     return refuse(401, REFUSED);
   }
 
+  /*
+    A correct password spends nothing, including when the account turns out to
+    be deactivated or to have no profile. Neither is a guess, and charging for
+    them would lock out exactly the person who most needs to reach somebody
+    about it.
+  */
   return sessionResponse(data.session, data.user.id);
 }
 

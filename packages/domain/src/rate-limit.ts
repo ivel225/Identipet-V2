@@ -106,6 +106,36 @@ export class SlidingWindowRateLimiter {
   }
 
   /**
+   * The decision `check` would make, WITHOUT recording anything.
+   *
+   * For budgets that should be spent by failures rather than by attempts.
+   * Sign-in is the case: charging every attempt means somebody signing in and
+   * out through a shift on a shared field phone exhausts their own allowance
+   * through entirely correct use, and is then locked out at a doorstep.
+   *
+   * The caller peeks, does the work, and calls `check` only when the work
+   * failed. Peeking first is what keeps it a limit rather than a tally — a
+   * budget consulted only afterwards would admit an unlimited number of
+   * simultaneous guesses.
+   *
+   * Nothing is recorded here, including the refusal report. A caller wanting
+   * that recorded should `check` on the failure path, which is where the
+   * decision to spend the budget is actually made.
+   */
+  peek(key: string, now: number, cost = 1): { allowed: boolean; retryAfterSeconds: number } {
+    const cutoff = now - this.#windowMs;
+    const times = (this.#windows.get(key)?.times ?? []).filter((at) => at > cutoff);
+
+    if (times.length + cost > this.#limit) {
+      const oldest = times[0];
+      const waitMs = oldest === undefined ? this.#windowMs : oldest + this.#windowMs - now;
+      return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) };
+    }
+
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  /**
    * Record an attempt and decide whether it may proceed.
    *
    * A refused request is NOT counted against the window. Counting it would
