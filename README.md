@@ -138,6 +138,13 @@ all. The first version of that check missed exactly that regression — it match
 one line and the formatter had split the call across two — which is recorded in the
 script, because a guard that cannot fail looks identical to one that never had to.
 
+`check:field-lengths` enforces the rule `schemas.ts` already states in its own
+header — that its limits mirror the database's CHECK constraints, and that where
+they disagree the database wins. Raise a Zod `max` above its column's limit and
+the form accepts a value PostgreSQL then refuses, so the clerk sees a constraint
+violation on a screen that told them a different number. Fifteen field/column
+pairs are compared; the one it cannot pair is printed rather than passed over.
+
 ```bash
 pnpm check:db
 ```
