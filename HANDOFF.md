@@ -1346,6 +1346,26 @@ How it is put together, because the split is the security-relevant part:
   session, so it is incapable of touching another account — there is no id to
   pass and none to get wrong.
 
+A guard was added for the part of that split which nothing else could catch.
+`pnpm check:root-credential` (in `verify`) enforces two rules: the service-role
+client may only be constructed in a module listed with a written reason, and
+whatever it is assigned to may only be used for `auth.admin` operations —
+never `.from`, `.rpc` or `.storage`. Swapping the profile insert onto the admin
+client is a one-word edit that makes the feature behave identically for an
+administrator and breaks nothing any other test watches, because the
+end-to-end suite runs on fixtures, which have no policies, and the policy
+matrix would go on proving the policy works while the application stopped
+consulting it.
+
+Worth recording how that check was nearly useless. Its first version matched
+the identifier and the member access on one line, so when it was tested
+against the real regression it reported success — Prettier had put the
+`.from(` on the next line. It was rewritten to scan across line breaks and
+given a self-test case for exactly that shape, then re-tested against the same
+mutation and confirmed to fail with the right file, line and remedy. This is
+the failure mode §9b is about: nothing distinguishes a guard that cannot fire
+from one that never had to, except deliberately breaking the thing it guards.
+
 **What is still missing, and should be decided before a pilot:**
 
 - **No email anywhere.** There is no mail server in this deployment, so there
@@ -1570,14 +1590,15 @@ behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 
-| Check                    | Proves                                                                | Does not prove                                           |
-| ------------------------ | --------------------------------------------------------------------- | -------------------------------------------------------- |
-| `pnpm check:sql`         | Policies exist, definers pin `search_path`, the column revoke is real | That any of it runs                                      |
-| `pnpm check:columns`     | All 510 column references exist in the schema                         | That the right column is read from the right table       |
-| `pnpm check:rpcs`        | All 11 RPC calls name a real function and pass what it declares       | That the function behaves                                |
-| `backend-parity.test.ts` | Both backends implement every dispatched call                         | That the PostgreSQL one is correct                       |
-| `pnpm check:db`          | 47 probes and invariants against a live database                      | That the seeded DATA is what the app expects             |
-| 563 E2E                  | The application's behaviour                                           | Anything about PostgreSQL — every suite runs on fixtures |
+| Check                        | Proves                                                                                                 | Does not prove                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `pnpm check:sql`             | Policies exist, definers pin `search_path`, the column revoke is real                                  | That any of it runs                                      |
+| `pnpm check:columns`         | All 510 column references exist in the schema                                                          | That the right column is read from the right table       |
+| `pnpm check:rpcs`            | All 11 RPC calls name a real function and pass what it declares                                        | That the function behaves                                |
+| `backend-parity.test.ts`     | Both backends implement every dispatched call                                                          | That the PostgreSQL one is correct                       |
+| `pnpm check:db`              | 47 probes and invariants against a live database                                                       | That the seeded DATA is what the app expects             |
+| `pnpm check:root-credential` | The service-role client is built only where a written reason allows it, and used only for `auth.admin` | That the policy it defers to is itself correct           |
+| 563 E2E                      | The application's behaviour                                                                            | Anything about PostgreSQL — every suite runs on fixtures |
 
 Today proved the gap those leave is real, not hypothetical: a defect sat in every row's blind spot
 at once — correct policies, correct columns, correct RPC signatures, a passing `check:db` — and

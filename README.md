@@ -126,6 +126,18 @@ pnpm verify
 Format, lint, typecheck, the SQL / column / RPC / assertion / contrast checks, unit tests, a
 production build, and a scan of the built client bundle for secrets.
 
+One of those deserves naming, because it guards a decision rather than a value.
+`check:root-credential` enforces that the service-role client — which bypasses every
+policy — is only constructed in modules that say in writing why RLS cannot do the
+job, and is only ever used for `auth.admin` operations. Creating a staff account
+needs both clients in one function: the admin client for the `auth.users` row, and
+the caller's own client for the `profiles` row so the `manage_users` policy decides.
+Swapping the second for the first is a one-word edit that every other test would
+still pass, because the end-to-end suite runs on fixtures, which have no policies at
+all. The first version of that check missed exactly that regression — it matched on
+one line and the formatter had split the call across two — which is recorded in the
+script, because a guard that cannot fail looks identical to one that never had to.
+
 ```bash
 pnpm check:db
 ```
