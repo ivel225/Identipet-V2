@@ -17,84 +17,49 @@ found animal by tapping its tag.
 
 ## What state it is in
 
-Working. Every screen and API route runs, on either of two backends chosen by
-`IDENTIPET_DATA_SOURCE`: in-memory fixtures (the default) or PostgreSQL.
+Working, on either of two backends chosen by `IDENTIPET_DATA_SOURCE`: in-memory fixtures (the
+default) or PostgreSQL. **It has served real requests against a live database**, signed in through
+the actual form as all four seeded staff accounts, covering every distinct role.
 
-**The application has now served requests against a live database**, on this machine. Twelve
-migrations apply cleanly, `pnpm check:db` runs 106 Row Level Security probes and schema invariants
-across three suites against a real PostgreSQL, and real Supabase sessions — signed in through the
-actual form, as all four seeded staff accounts, covering all three distinct roles — loaded the
-dashboard, every list, a pet detail page, the household map, all three CSV exports, the audit log
-and user management
-with zero console errors. A photograph was uploaded and read back against the private Storage
-bucket in both directions of its capability check. A full offline sync batch — register a
-household, register its pet, capture its location, all in one request — applied correctly and
-replayed idempotently.
+What that covers today: every screen, all three CSV exports, photograph upload and read-back against
+the private Storage bucket in both directions of its capability check, a full offline sync batch
+applied and replayed idempotently, and the field app itself driven through its own sign-in, scan,
+capture and outbox — not `curl` standing in for it.
 
-Doing that found three real defects that no static check could have. First, the seed's test tag
-was hashed with the wrong input, so scanning the documented test code returned "not recognised"
-against a live database despite every policy, column and RPC signature being correct. Second, a
-tag scanned between being issued and being verified — the ordinary state of every tag between
-those two steps — reported "This tag was deactivated," which was simply false. Third, and the most
-significant: field personnel could never successfully capture a location for any **verified**
-household, however validly they had scanned it, because the write depended on a policy
-(`owners_update`) that was never given a branch for that entitlement at all — a defect an
-administrator or veterinary-staff account could never surface, since both satisfy that policy on
-their own and mask the missing case completely. All three fixed and reconfirmed; the third with a
-new database probe that was proven to fail against the pre-fix code before being proven to pass
-against the fix. None of the three would have been caught by opening the browser and looking — each
-needed the actual sequence a person in the field follows.
+Staff accounts are administered from inside the application. An administrator can create an account
+and reset a password; anybody signed in can change their own. Credentials are generated rather than
+chosen, shown once, and never written to the audit log — the `auth.users` row needs the service-role
+key, and the profile row deliberately does not, so the `manage_users` policy rather than the
+application decides who may create staff.
 
-It is the reason this section does not say "verified" — this run proves the mechanism works for the
-paths it walked, not that every path has been. A second pass closed most of what was open: the
-fourth staff account signed in cleanly, both remaining CSV report bodies were read and matched the
-first, the two RPCs left untested (`correct_vaccination`, `replace_nfc_tag`) were exercised through
-the real UI with no defect found, and session-refresh timing was measured directly rather than left
-as a guess — an idle tab's next API call turns out to refresh its own session rather than 401,
-because the route handler resolving it can write cookies where a page render cannot.
+### What is NOT verified
 
-**The Expo app has since actually run**, in `expo start --web`. Signed in through its own sign-in
-form for the first time — not `curl` — as field personnel, looked up a tag by hand-typed code and
-got the right animal back with owner contact details correctly withheld, registered a household and
-its animal offline through the Capture screen, and watched the outbox sync for real: the row landed
-in the live database with `registration_status: draft`, exactly as documented.
+- **Anything that touches NFC hardware.** Read, write and lock are implemented and unproven. The
+  claim is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md`
+  §8 is the checklist.
+- **The real `expo-secure-store` path**, camera, gallery and GPS prompts. The field app ran in
+  `expo start --web`, where a browser substitutes `localStorage` and its own permission model.
+- **Password recovery a staff member can start themselves.** There is no email in this deployment,
+  so recovery is an administrator reset handed over in person. `HANDOFF.md` §10.8.
+- **Device revocation.** `trusted_devices` exists in the schema with a policy and no code behind it;
+  do not read the schema as evidence the feature is there. `HANDOFF.md` §10.9.
 
-Running it found a fourth defect, in the same family as the second: when a session ends mid-shift —
-revoked, or the account deactivated by an administrator — the scan screen reported "Server error: No
-session." The session handling underneath was right; the sentence was not. That is the server's
-phrase, correct in a log and useless at a doorstep, under a heading claiming the server is broken —
-so a field officer goes looking for an outage instead of to the Settings tab. Fixed, with the same
-sentence now shared by every device endpoint, and covered by a new test file (`api.ts` had none),
-each branch mutation-proven.
+### Why this is stated so carefully
 
-What a browser genuinely cannot stand in for is what remains: any operation that touches NFC
-hardware, the real `expo-secure-store` path (web substitutes `localStorage`, so session persistence
-across a restart is untestable there), and camera/gallery/GPS permission prompts, which still only
-run through the simulator's own stubs. `HANDOFF.md` §12.0 and §12.1 item 5 have the full account.
+Running the application against a real database found **four defects that every static check and all
+587 end-to-end tests had missed**, because those tests run on fixtures, which have no policies. The
+worst: field personnel could never capture a location for a _verified_ household however validly
+they had scanned it — invisible to an administrator or veterinary-staff account, because both
+satisfy the policy on their own and mask the missing branch. `HANDOFF.md` §12.0 has all four.
 
-What stands in for the rest: `pnpm verify` statically checks that every dispatched call exists in
-both backends, that all 510 column references exist in the schema, and that all 11 RPC calls name a
-real function and pass exactly what it declares. Those catch the mistakes that would otherwise
-surface as a runtime error in the pilot — and did, once, before this session ran the real thing.
-None of them, on their own, would have caught any of the three defects above — that is what running
-the application against the database, rather than only checking each side of it separately, is for.
+Two more came from asking a different question — not "does this pass?" but "would this fail if the
+thing it guards were removed?" Two service-worker tests asserting the brief's caching rules stayed
+green with the rule deleted; an allow-list was quietly doing the work. And signing out did not clear
+the offline caches, so a shared phone kept the previous officer's household pages readable offline —
+the purge function existed, was documented as "call on sign-out", and had no caller.
 
-Authentication is real on both apps — Supabase Auth in the browser, bearer tokens on the field app.
-Both halves are now confirmed against a live server; only a physical device is not.
-
-Staff accounts are administered from inside the application: an administrator can create an account
-and reset a password, and anybody signed in can change their own. That closes a gap where the
-sign-in page told people "accounts are created by an administrator" while no administrator could —
-adding the fifth member of the office meant editing a seed file, and a forgotten password had no
-route back at all. Credentials are generated rather than chosen, shown once, and never written to
-the audit log. The `auth.users` row needs the service-role key and the profile row deliberately does
-not: it is inserted as the caller so the `manage_users` policy, not the application, decides who may
-create staff. There is still no email in this deployment, so a staff member cannot start their own
-recovery — `HANDOFF.md` §10.8 has that and the other open decisions.
-
-Physical NFC is likewise unverified. Reading, writing and locking a tag are implemented; the claim
-is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md` §8 is
-the checklist for when they do.
+A green suite is not evidence about a path it never walks. `pnpm verify` and `pnpm check:db` exist to
+narrow that gap, and the list above is what they do not close.
 
 ## Running it
 
@@ -123,35 +88,23 @@ records has real sign-in and nothing else.
 pnpm verify
 ```
 
-Format, lint, typecheck, the SQL / column / RPC / assertion / contrast checks, unit tests, a
-production build, and a scan of the built client bundle for secrets.
+Format, lint, typecheck, unit tests, a production build, a scan of the built client bundle for
+secrets, and eight static checks that each guard a seam the compiler cannot see:
 
-One of those deserves naming, because it guards a decision rather than a value.
-`check:root-credential` enforces that the service-role client — which bypasses every
-policy — is only constructed in modules that say in writing why RLS cannot do the
-job, and is only ever used for `auth.admin` operations. Creating a staff account
-needs both clients in one function: the admin client for the `auth.users` row, and
-the caller's own client for the `profiles` row so the `manage_users` policy decides.
-Swapping the second for the first is a one-word edit that every other test would
-still pass, because the end-to-end suite runs on fixtures, which have no policies at
-all. The first version of that check missed exactly that regression — it matched on
-one line and the formatter had split the call across two — which is recorded in the
-script, because a guard that cannot fail looks identical to one that never had to.
+| Check                   | Refuses                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------- |
+| `check:sql`             | A policy missing, or a definer function without a pinned `search_path`                  |
+| `check:columns`         | A column reference that does not exist in the schema                                    |
+| `check:rpcs`            | An RPC call that names no real function, or omits a required argument                   |
+| `check:root-credential` | The service-role client built somewhere unlisted, or used for anything but `auth.admin` |
+| `check:field-lengths`   | A form limit looser than its column's CHECK constraint                                  |
+| `check:sync-payload`    | An offline payload field that `apply_sync_operation` never reads                        |
+| `check:assertions`      | A negative assertion that can never fail                                                |
+| `check:contrast`        | A colour pairing that fails its contrast requirement                                    |
 
-`check:field-lengths` enforces the rule `schemas.ts` already states in its own
-header — that its limits mirror the database's CHECK constraints, and that where
-they disagree the database wins. Raise a Zod `max` above its column's limit and
-the form accepts a value PostgreSQL then refuses, so the clerk sees a constraint
-violation on a screen that told them a different number. Fifteen field/column
-pairs are compared; the one it cannot pair is printed rather than passed over.
-
-`check:sync-payload` guards the seam between the offline contract and the SQL
-that applies it. The sync payload schemas are the same ones the web forms use,
-so adding a field to a form adds it to what the mobile app queues — and
-`apply_sync_operation` reads keys one at a time in PL/pgSQL, so a key it does not
-name is dropped. Nothing fails: the record syncs, the operation reports applied,
-and the field is simply absent on everything captured at a doorstep while the
-same form on a desk saves it correctly.
+Each has a `--self-test` that breaks its own rules to prove they fire, because a check that cannot
+fail reads exactly like a codebase with nothing wrong. Their headers say what each one is for and,
+where it applies, the regression that motivated it.
 
 ```bash
 pnpm check:db
