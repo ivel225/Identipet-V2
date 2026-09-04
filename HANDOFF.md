@@ -1702,6 +1702,19 @@ captures alone, silently, and the answer looks complete. Verified by registering
 a household through the real form against a live database and reading the row
 back: `created_by is null`, beside seeded households that had it.
 
+Migration 015 finishes the sweep on the same reasoning: `nfc_tags.issued_by`
+(set by `replace_nfc_tag`, null when a tag was issued the ordinary way),
+`nfc_tags.verified_by` (never set by anything — the row recorded `verified_at`
+and could not say who confirmed it), `nfc_tags.revoked_by`, and
+`archived_by` on owners and pets, where archiving wrote when and why and not
+who. Stamped on the TRANSITION, so re-saving a verified tag does not rewrite
+who verified it to whoever touched it last, and cleared again when a record is
+restored. Two columns are deliberately left alone and the migration says why:
+`profiles.deactivated_by`, because a trigger on the table every policy consults
+is a cost on every request to fill a column nothing reads, and
+`owners.location_verified_by`, because nothing verifies a captured point yet
+and filling the actor for an event that never happens is inventing provenance.
+
 Migration 014 fills both from `auth.uid()` in a trigger — `coalesce` rather than
 overwrite, unlike 013, because the seed and future migrations legitimately write
 rows with no authenticated caller and their attribution has to survive

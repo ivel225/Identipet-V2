@@ -412,6 +412,62 @@ select 'veterinary_staff',
 from public.owners
 where last_name = 'ByTrigger';
 
+-- === Tag and archive events record who performed them ======================
+/*
+  Same sweep as `created_by`. The application writes the timestamp and left the
+  actor beside it empty: a tag recorded `verified_at` and could not say who
+  confirmed it, and an archived household recorded when and why and not who.
+  `issued_by` and `revoked_by` were set by the SQL functions and null when the
+  same action went through an ordinary insert, so the column meant different
+  things depending on which door the row came in through.
+
+  Migration 015 stamps them on the TRANSITION — re-saving a verified tag must
+  not rewrite who verified it to whoever touched it last.
+*/
+
+insert into results (persona, what, expected, actual) values
+  ('veterinary_staff', 'issue a tag the ordinary way', 'ALLOWED', pg_temp.write_allowed(:vet,
+     $q$insert into public.nfc_tags (pet_id, token_hash, status)
+        values ('d0000000-0000-4000-8000-000000000003', repeat('c', 64), 'issued')$q$)),
+  ('veterinary_staff', 'verify it', 'ALLOWED', pg_temp.write_allowed(:vet,
+     $q$update public.nfc_tags set status = 'active', verified_at = now()
+        where token_hash = repeat('c', 64)$q$));
+
+insert into results (persona, what, expected, actual)
+select 'veterinary_staff', 'the tag records who issued it', :vet,
+       coalesce(issued_by::text, 'nobody recorded')
+from public.nfc_tags where token_hash = repeat('c', 64);
+
+insert into results (persona, what, expected, actual)
+select 'veterinary_staff', 'the tag records who verified it', :vet,
+       coalesce(verified_by::text, 'nobody recorded')
+from public.nfc_tags where token_hash = repeat('c', 64);
+
+insert into results (persona, what, expected, actual) values
+  ('administrator', 'archive a household', 'ALLOWED', pg_temp.write_allowed(:admin,
+     $q$update public.owners
+          set archived_at = now(), archive_reason = 'Household moved out of the city.'
+        where id = 'c0000000-0000-4000-8000-000000000003'$q$));
+
+insert into results (persona, what, expected, actual)
+select 'administrator', 'the household records who archived it', :admin,
+       coalesce(archived_by::text, 'nobody recorded')
+from public.owners where id = 'c0000000-0000-4000-8000-000000000003';
+
+insert into results (persona, what, expected, actual) values
+  ('administrator', 'restore it again', 'ALLOWED', pg_temp.write_allowed(:admin,
+     $q$update public.owners set archived_at = null, archive_reason = null
+        where id = 'c0000000-0000-4000-8000-000000000003'$q$));
+
+/*
+  Cleared on restore. A live record still carrying "archived by Ana" reads as
+  archived to anything looking at that column rather than at `archived_at`.
+*/
+insert into results (persona, what, expected, actual)
+select 'administrator', 'restoring clears who archived it', 'cleared',
+       coalesce(archived_by::text, 'cleared')
+from public.owners where id = 'c0000000-0000-4000-8000-000000000003';
+
 -- === Verified records need edit_verified_records ===========================
 -- Field personnel may create DRAFTS. A queued field capture must never be able
 -- to skip the review step by declaring itself verified.
