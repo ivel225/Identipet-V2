@@ -426,6 +426,56 @@ test.describe("creating a staff account", () => {
     await expect(page.getByRole("listitem")).toHaveCount(before);
   });
 
+  /**
+   * The one thing that must never reach the audit log.
+   *
+   * "Who created this account, when, and why" is what an auditor needs. The
+   * credential itself would turn the log into the most valuable thing in the
+   * system and the least protected — it is readable by anybody holding
+   * view_audit_log, which is a wider set than the administrators who can
+   * create accounts, and it is kept forever.
+   *
+   * This asserts against the ACTUAL password that was just issued, not a
+   * fixed string. A literal here would be a negative assertion that passes
+   * because nothing in the system ever says it — the exact shape
+   * check-negative-assertions.mjs exists to catch.
+   */
+  test("the issued password is nowhere in the audit log", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const staff = uniqueStaff("audit");
+    const reason = "Checking that the credential never reaches the audit trail.";
+
+    await page.getByRole("button", { name: "Add account" }).click();
+    await page.getByLabel("Name").fill(staff.name);
+    await page.getByLabel("Email address").fill(staff.email);
+    await page.getByLabel("Reason").fill(reason);
+    await createPanel(page).getByRole("button", { name: "Create account" }).click();
+
+    const secret = page.getByLabel(`One-time password for ${staff.email}`);
+    await expect(secret).toBeVisible();
+
+    const issued = (await secret.textContent())?.trim() ?? "";
+    // If this were empty the assertion below would prove nothing at all.
+    expect(issued).toMatch(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/);
+
+    await page.goto("/audit");
+
+    const entry = page
+      .getByTestId("audit-entry")
+      .filter({ hasText: "Account created" })
+      .filter({ hasText: reason })
+      .first();
+
+    // The event is recorded...
+    await expect(entry).toBeVisible();
+    // ...and the credential is not, anywhere on the page.
+    await expect(page.locator("body")).not.toContainText(issued);
+    // Nor is either half of it, in case a formatter ever splits the groups.
+    await expect(page.locator("body")).not.toContainText(issued.split("-")[0]!);
+  });
+
   test("a reason is required, as it is for every other change here", async ({ page }) => {
     await viewAs(page, "administrator");
     await page.goto("/users");
