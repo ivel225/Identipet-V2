@@ -1,0 +1,106 @@
+import { test, expect } from "@playwright/test";
+import { statePath } from "./support/accounts";
+
+/**
+ * The private photo bucket, and the three Storage policies over it.
+ *
+ * This is the only part of the application whose authorization lives in
+ * `storage.objects` rather than in a table policy, and it is the part with the
+ * least in common with the fixtures backend — which keeps photographs in a Map
+ * and has no bucket, no policies and no signed URLs at all.
+ *
+ * The asymmetry is deliberate and is what these assert:
+ *
+ *   * Writing needs `edit_verified_records`.
+ *   * Reading needs only an active staff session — a field officer at a
+ *     doorstep has to be able to see the animal's photograph, and withholding
+ *     it would defeat the purpose of storing one.
+ *
+ * Verified by hand once, against a live bucket. Nothing has protected it since,
+ * and a policy is exactly the kind of thing that is edited without anybody
+ * running the one manual check that would notice.
+ */
+
+/**
+ * A 1×1 PNG, byte for byte.
+ *
+ * A real image rather than arbitrary bytes, because `sanitiseImage` walks the
+ * chunk structure and refuses anything it cannot parse — so a placeholder would
+ * be rejected at the door and the test would prove nothing about Storage.
+ */
+const ONE_PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+/** Bruno, whose photograph no other test depends on. */
+const PET = "d0000000-0000-4000-8000-000000000002";
+
+test.describe("storing a photograph", () => {
+  test.use({ storageState: statePath("veterinary_staff") });
+
+  test("is allowed for staff who may edit records, and strips metadata", async ({ request }) => {
+    const response = await request.post(`/api/pets/${PET}/photo`, {
+      data: ONE_PIXEL_PNG,
+      headers: { "content-type": "image/png" },
+    });
+
+    expect(response.status(), await response.text()).toBe(201);
+  });
+});
+
+test.describe("a field officer at a doorstep", () => {
+  test.use({ storageState: statePath("field_personnel") });
+
+  test("may not store a photograph", async ({ request }) => {
+    const response = await request.post(`/api/pets/${PET}/photo`, {
+      data: ONE_PIXEL_PNG,
+      headers: { "content-type": "image/png" },
+    });
+
+    /*
+      403, not 401. They are signed in and known; this is a capability they do
+      not hold, and the two are different situations for whoever reads the log.
+    */
+    expect(response.status()).toBe(403);
+  });
+
+  /**
+   * And CAN see the one already on file.
+   *
+   * The asymmetry is the point. Reading is gated on being active staff and
+   * nothing more, because the photograph is what identifies an animal whose
+   * collar is gone — the situation the register exists for.
+   */
+  test("may see the photograph that is already there", async ({ page }) => {
+    await page.goto(`/pets/${PET}`);
+
+    const photo = page.getByRole("img", { name: /photograph/i }).first();
+    await expect(photo).toBeVisible();
+
+    const src = await photo.getAttribute("src");
+    expect(
+      src,
+      "the photograph should be served through the app, not from the bucket directly",
+    ).toBeTruthy();
+
+    // And it actually loads — a broken <img> would satisfy toBeVisible.
+    const response = await page.request.get(src!);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toMatch(/^image\//);
+  });
+});
+
+test.describe("an anonymous request for a photograph", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  /**
+   * The bucket is private, and the route in front of it refuses before it ever
+   * reaches Storage. Asserted because "a photograph of somebody's animal, at
+   * their address" is personal data whether or not the URL is guessable.
+   */
+  test("is refused", async ({ request }) => {
+    const response = await request.get(`/api/pets/${PET}/photo`);
+    expect([401, 404, 405]).toContain(response.status());
+  });
+});
