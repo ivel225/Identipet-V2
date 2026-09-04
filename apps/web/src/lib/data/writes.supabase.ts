@@ -629,6 +629,15 @@ export async function createStaffAccount(
       The one refusal worth naming, because it is the one an administrator can
       act on. Everything else keeps the auth service's own words, which are
       more use to whoever reads the log than a sentence invented here.
+
+      Checked against the running auth service rather than guessed:
+
+        POST /auth/v1/admin/users  {"email": <one already registered>}
+          -> 422 {"error_code":"email_exists",
+                  "msg":"A user with this email address has already been registered"}
+
+      The code is what the service commits to; the message test behind it is a
+      fallback for a client that does not surface one.
     */
     const duplicate =
       authError?.code === "email_exists" ||
@@ -946,8 +955,23 @@ export async function changeOwnPassword(newPassword: string): Promise<WriteOutco
       Supabase refuses a password identical to the current one. Worth naming,
       because "nothing happened" after typing a password twice reads as the
       form being broken rather than as the change being a no-op.
+
+      Keyed on the ERROR CODE, not the sentence. Both were checked against the
+      running auth service rather than guessed, because this file previously
+      matched on prose alone:
+
+        PUT /auth/v1/user  {"password": <the current one>}
+          -> 422 {"error_code":"same_password",
+                  "msg":"New password should be different from the old password."}
+
+      The message is a string the auth service is free to reword in any
+      release; `same_password` is the part it commits to. The message test is
+      kept behind it only as a fallback for a client that does not surface a
+      code, and would otherwise be the kind of guard that quietly stops
+      matching one upgrade later with nothing to notice.
     */
-    const same = /same.*password|should be different/i.test(error.message);
+    const same =
+      error.code === "same_password" || /same.*password|should be different/i.test(error.message);
     return {
       ok: false,
       reason: "refused",
