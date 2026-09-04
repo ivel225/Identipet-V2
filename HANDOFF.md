@@ -32,10 +32,11 @@ that renders the form — a Server Action is a callable endpoint.
 2. The route and the action refuse the request — so a direct URL gets a clear refusal.
 3. Row Level Security refuses the _data_, regardless of how it was asked for.
 
-Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 36 policy
-probes and 23 schema invariants against a real database — and the application now reads and writes
-through it.** What has not happened is the two meeting: no server has served a request with
-`IDENTIPET_DATA_SOURCE=supabase` set. See §12.0 for exactly what stands in for that and what each
+Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
+probes, 23 schema invariants and 47 sync/tags/storage probes against a real database — and the
+application now reads and writes through it.** The two have since met: a Next.js server runs with
+`IDENTIPET_DATA_SOURCE=supabase` set and 30 end-to-end tests drive it as four real signed-in
+accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
 substitute does not prove.
 See §10.
 
@@ -1064,7 +1065,7 @@ pnpm check:db
 
 Two suites, against the running database:
 
-- **`supabase/tests/rls-matrix.sql`** — 36 probes across `anon`, the three
+- **`supabase/tests/rls-matrix.sql`** — 49 probes across `anon`, the three
   staff roles and a deactivated account. It separates the two kinds of refusal,
   which are not interchangeable: a row a policy hides returns zero rows and
   raises nothing, while a forbidden write or a revoked column raises 42501. A
@@ -1460,8 +1461,8 @@ checked.**
 
 | Item                                        | Status                                                                                                                                                                                          |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All twelve migrations                       | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
-| RLS policy matrix                           | ✅ 47 of 47 probes pass against a live database — see §12.0                                                                                                                                     |
+| All fifteen migrations                      | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
+| RLS policy matrix                           | ✅ 49 of 49 probes pass against a live database — see §12.0                                                                                                                                     |
 | Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
 | Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
 | Mobile NFC                                  | 🟡 Read, write and lock built; `checkNfc()`'s unsupported-fallback confirmed running — see §12.1 item 6 — but the radio operations themselves still need a dev build and a physical tag, see §8 |
@@ -1637,8 +1638,9 @@ a reachable, ordinary state described in words that were actively wrong.
 **What remains is narrower than before, but real**: nothing that actually touches NFC hardware has
 run, `expo-secure-store` was stood in for by a browser's `localStorage` in this pass rather than
 exercised itself, and camera/gallery/GPS permission prompts are still only the simulator's own
-stubs. None of those can be closed without a physical Android phone. `pnpm check:db` still passes 47
-of 47 after this pass (no new probe was needed — nothing in the database broke), and the full
+stubs. None of those can be closed without a physical Android phone. `pnpm check:db` still passes
+49/49, 23/23 and 47/47 across its three suites after this pass (no new probe was needed — nothing
+in the database broke), and the full
 587-test E2E suite, `pnpm verify`, and the mobile app's own `pnpm typecheck` and now 133-test
 `pnpm test` all pass clean on a fresh run. The database was reset to a clean seeded state after
 every testing pass in this section; nothing from any of it (Bruno's issued tag, Bantay's test
@@ -1654,7 +1656,7 @@ What stands in for the rest, and what each thing does and does not prove:
 | `pnpm check:columns`         | All 510 column references exist in the schema                                                          | That the right column is read from the right table         |
 | `pnpm check:rpcs`            | All 11 RPC calls name a real function and pass what it declares                                        | That the function behaves                                  |
 | `backend-parity.test.ts`     | Both backends implement every dispatched call                                                          | That the PostgreSQL one is correct                         |
-| `pnpm check:db`              | 47 probes and invariants against a live database                                                       | That the seeded DATA is what the app expects               |
+| `pnpm check:db`              | 119 probes and invariants against a live database (49 policy, 23 schema, 47 sync/tags/storage)         | That the seeded DATA is what the app expects               |
 | `pnpm check:root-credential` | The service-role client is built only where a written reason allows it, and used only for `auth.admin` | That the policy it defers to is itself correct             |
 | `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                   |
 | `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column                |
@@ -1761,10 +1763,11 @@ only showed up when a human signed in and scanned a tag.
 ### 12.1 Run it, before anything else
 
 1. [x] Start Docker and `npx supabase start`. Apply every migration; fix what breaks. — Done. All
-       eleven applied clean on `db reset`.
+       fifteen applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
-       database, not in the application. — 47 of 47 as of this write-up, up from 36 at the start of
-       this section's work; see §12.0 for the probe added along with the third fix.
+       database, not in the application. — 49 of 49 policy probes as of this write-up, up from 36 at
+       the start of this section's work, plus 23 schema invariants and 47 sync/tags/storage probes;
+       see §12.0 for the probes added along with the fixes.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every
        policy evaluates against a real `auth.uid()`. Thirty tests covering the paths whose answer

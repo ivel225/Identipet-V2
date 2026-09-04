@@ -115,7 +115,7 @@ where it applies, the regression that motivated it.
 pnpm check:db
 ```
 
-The database gates: 36 Row Level Security probes, 23 schema invariants, 47 more probes covering
+The database gates: 49 Row Level Security probes, 23 schema invariants, 47 more probes covering
 offline sync, tags and Storage, and a capability parity check. Needs Docker and
 `npx supabase start`; it refuses to run rather than passing without them, which is why it is not
 part of `verify`.
