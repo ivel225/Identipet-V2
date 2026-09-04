@@ -1659,7 +1659,7 @@ What stands in for the rest, and what each thing does and does not prove:
 | `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                   |
 | `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column                |
 | 587 E2E (fixtures)           | The application's behaviour                                                                            | Anything about PostgreSQL — this suite runs on fixtures    |
-| 18 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
+| 22 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
 
 **A fifth defect, found by the new suite on its second day: permission
 exceptions had never worked against PostgreSQL at all.**
@@ -1767,7 +1767,7 @@ only showed up when a human signed in and scanned a tag.
        this section's work; see §12.0 for the probe added along with the third fix.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every
-       policy evaluates against a real `auth.uid()`. Eighteen tests covering the paths whose answer
+       policy evaluates against a real `auth.uid()`. Twenty-two tests covering the paths whose answer
        differs from the fixtures backend, and three of the four defects in §12.0 have a test here
        that was verified by putting the defect back: reverting the seed digest fails three of them,
        reverting the `issued` scan message fails one, and reverting the location fix's
