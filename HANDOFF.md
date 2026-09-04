@@ -1702,6 +1702,16 @@ captures alone, silently, and the answer looks complete. Verified by registering
 a household through the real form against a live database and reading the row
 back: `created_by is null`, beside seeded households that had it.
 
+The loud-failure class was then swept exhaustively and is closed: every
+`not null` column in `public` with no default and no generation expression — 32
+of them — was checked against whatever writes it. `granted_by` was the only one
+nothing supplied. The rest are either core form fields, written by
+`apply_sync_operation` (which supplies all five of `sync_operations`' own,
+`profile_id` from `auth.uid()`), seed-only reference data, or belong to
+`trusted_devices`, which no code touches at all — see §10.9. Worth recording as
+a negative result so the next person does not repeat it: after `granted_by`,
+there is no second column of that shape waiting.
+
 Migration 015 finishes the sweep on the same reasoning: `nfc_tags.issued_by`
 (set by `replace_nfc_tag`, null when a tag was issued the ordinary way),
 `nfc_tags.verified_by` (never set by anything — the row recorded `verified_at`
