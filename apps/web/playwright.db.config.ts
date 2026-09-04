@@ -37,6 +37,20 @@ import { DB_ORIGIN } from "./e2e/support/origins";
  *   npx supabase db reset       # a known, seeded state
  *   pnpm test:e2e:db
  *
+ * ## It leaves residue, on purpose
+ *
+ * Nothing here resets the database. A run creates staff accounts and tags and
+ * leaves them, so a second run without `db reset` starts from a fuller
+ * register than the first.
+ *
+ * That is a deliberate trade rather than an oversight: a global reset would
+ * add roughly half a minute to every run and would silently destroy whatever
+ * somebody had in their local stack. The cost is that every test here has to
+ * be written to tolerate residue — unique emails per run, its own tags, counts
+ * asserted relatively rather than absolutely. A test that asserts "there are
+ * three owners" will pass once and never again, and that is the reviewer's
+ * thing to watch for.
+ *
  * It signs in as real seeded accounts through the real form. There is no
  * development role switcher here — that is gated on the fixtures flag and does
  * not exist in this build, which is precisely why these tests can see things
