@@ -1366,6 +1366,29 @@ mutation and confirmed to fail with the right file, line and remedy. This is
 the failure mode §9b is about: nothing distinguishes a guard that cannot fire
 from one that never had to, except deliberately breaking the thing it guards.
 
+**The compensating delete has now been proven, by injecting the fault.** It
+could not be reached any other way: the application's `manage_users` check and
+the `profiles_admin_insert` policy read the same capability so they always
+agree, and every Zod limit is at least as strict as its column's CHECK — which
+is a good property and meant the cleanup path had never once run.
+
+A trigger was installed on `public.profiles` making every INSERT raise, an
+account was created through the real form, and the trigger was then dropped.
+GoTrue's own audit log settles what happened:
+
+```
+ user_signedup | fault.test@cdo.local | 12:04:29.400
+ user_deleted  | fault.test@cdo.local | 12:04:29.434
+```
+
+The `auth.users` row was created, the profile insert failed, and the row was
+deleted 34 milliseconds later. Counts returned to 4 and 4, no orphan for that
+address, and the administrator saw the failure with **no one-time password
+displayed** — correct, since no account exists to hold one. Creating an account
+succeeded again immediately after the trigger was dropped, so the run had a
+positive control rather than only a negative one. The database was reset to
+pristine afterwards.
+
 **What is still missing, and should be decided before a pilot:**
 
 - **No email anywhere.** There is no mail server in this deployment, so there
