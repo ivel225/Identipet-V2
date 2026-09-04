@@ -618,5 +618,67 @@
     ],
     "spec": "e2e-db/scan.db.spec.ts",
     "grep": "the seeded test code resolves to the animal the seed says it belongs to"
+  },
+  {
+    "id": "scan-owner-redaction",
+    "guard": "A scan resolved for field personnel carries no owner contact details",
+    "why": "This is the single most consequential line in the scan path and it had no entry here. A field worker holding a phone at a doorstep is entitled to know the animal is registered; the household's phone number is a separate question, and the brief treats contact details as sensitive. The decision is one TypeScript branch, so nothing else stops it.",
+    "file": "src/lib/scan/resolve.ts",
+    "edits": [
+      {
+        "find": "  const includeOwner = viewer.role !== \"field_personnel\";",
+        "replace": "  const includeOwner = true; /* MUTANT: contact details go to everybody */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/api-scan.spec.ts",
+    "grep": "omits owner contact from the RESPONSE BODY for field personnel"
+  },
+  {
+    "id": "scan-db-owner-redaction",
+    "suite": "db",
+    "guard": "The same redaction, with a real auth.uid() and the real register behind it",
+    "why": "The fixtures entry proves the branch is reached. This one proves the assertion still holds when the owner row comes from PostgreSQL through a policy rather than from an array -- and it compares the two callers in one run against the same animal, so a build that hands contact details to everybody cannot pass half of it.",
+    "file": "src/lib/scan/resolve.ts",
+    "edits": [
+      {
+        "find": "  const includeOwner = viewer.role !== \"field_personnel\";",
+        "replace": "  const includeOwner = true; /* MUTANT: contact details go to everybody */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/api-device.db.spec.ts",
+    "grep": "staff who may see contact details get them; field personnel do not"
+  },
+  {
+    "id": "device-token-enumeration",
+    "suite": "db",
+    "guard": "The lockout refusal does not confirm that the account exists",
+    "why": "The office is four people with guessable addresses. Ten failures close the budget and the route answers 429; the obvious, helpful, wrong thing to put in that body is 'too many attempts for this account', which confirms the address is real in the one response an attacker can provoke on purpose. The single wrong-password comparison cannot catch it -- both those cases reach one refuse call, because GoTrue does not distinguish them either -- so this is the line where the property can genuinely break. Nowhere else in the repository can check it: the fixtures build has no auth service and answers 501 to the whole endpoint.",
+    "file": "src/app/api/auth/token/route.ts",
+    "edits": [
+      {
+        "find": "      { error: \"unauthorized\", message: REFUSED },\n      {\n        status: 429,",
+        "replace": "      { error: \"unauthorized\", message: \"Too many attempts for this account.\" }, /* MUTANT: confirms the address is real */\n      {\n        status: 429,",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/api-device.db.spec.ts",
+    "grep": "a wrong password and an unknown address are indistinguishable"
+  },
+  {
+    "id": "pet-search-capability",
+    "guard": "The device pet search requires manage_tags",
+    "why": "The search exists so somebody holding a blank tag can find the animal to assign it to. UnGated it is a searchable index of households reachable from any staff phone, and the phone hiding the screen is not what enforces it -- the phone is the least trustworthy participant in the exchange.",
+    "file": "src/app/api/pets/search/route.ts",
+    "edits": [
+      {
+        "find": "  if (!can(viewer, \"manage_tags\")) {",
+        "replace": "  if (false /* MUTANT */) {",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/device-api.spec.ts",
+    "grep": "refuses field personnel"
   }
 ]

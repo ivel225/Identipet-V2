@@ -1,0 +1,275 @@
+import { test, expect, type APIRequestContext } from "@playwright/test";
+import { ACCOUNTS, PASSWORD, SEEDED_TAG } from "./support/accounts";
+
+/**
+ * The device-facing API, against PostgreSQL, with no browser in it.
+ *
+ * The Expo app never renders a page of this application. It signs in against
+ * GoTrue for a bearer token and then talks to three JSON endpoints:
+ * `/api/auth/token`, `/api/scan/resolve` and `/api/pets/search`. Every screen
+ * test in this suite goes through a cookie session instead, so none of them
+ * says anything about that path.
+ *
+ * The half that was never exercised is the interesting one. Against fixtures,
+ * `/api/auth/token` returns 501 — there is no auth service to ask, so the
+ * enumeration rule below has no test at all in the other suite. And the scan
+ * redaction, which decides whether a field worker at a doorstep sees a
+ * household's phone number, is a POLICY question: it is settled by
+ * `resolve_scan` and the column grants under a real `auth.uid()`, not by the
+ * TypeScript branch that mirrors them.
+ *
+ * Cookies are cleared to nothing throughout. With a session cookie present
+ * `getApiViewer` would answer from the cookie jar, every assertion would still
+ * pass, and none of it would be about the token path a phone actually uses.
+ */
+
+test.use({ storageState: { cookies: [], origins: [] } });
+
+interface Session {
+  accessToken: string;
+  refreshToken: string;
+  role: string;
+  displayName: string;
+  capabilities: string[];
+}
+
+async function signIn(request: APIRequestContext, role: keyof typeof ACCOUNTS): Promise<Session> {
+  const response = await request.post("/api/auth/token", {
+    data: { grant: "password", email: ACCOUNTS[role].email, password: PASSWORD },
+  });
+  expect(response.status(), await response.text()).toBe(200);
+  return (await response.json()) as Session;
+}
+
+function scan(request: APIRequestContext, token: string, code: string) {
+  return request.post("/api/scan/resolve", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { payload: `identipet:v1:${code}` },
+  });
+}
+
+test.describe("signing a device in", () => {
+  /**
+   * The enumeration rule, against the real auth server.
+   *
+   * The office is four people with guessable addresses, so "no such account"
+   * and "wrong password" as distinguishable answers are a cheap way to learn
+   * which addresses are real. The route says one sentence for both — and this
+   * is the only place it can be checked at all, because the fixtures build has
+   * no auth service and answers 501 to the whole endpoint.
+   *
+   * ## Where the property can actually break
+   *
+   * The single wrong-password comparison below is nearly free to satisfy: both
+   * cases reach one `refuse` call, because GoTrue itself does not distinguish
+   * them either. It is a cheap net for somebody adding a branch, and it should
+   * not be mistaken for the real guard.
+   *
+   * The real guard is the LOCKOUT. After ten failures the route answers 429,
+   * and the obvious, helpful, wrong thing to put in that body is "too many
+   * attempts for this account" — which confirms the account exists, in the one
+   * response that is easiest to provoke deliberately. So the two addresses are
+   * driven past the budget and compared there too, where the two answers come
+   * from a line that genuinely could say different things.
+   *
+   * ## Lorna Vergara, and not one of the other three
+   *
+   * The budget is keyed by email and lasts five minutes, so this leaves the
+   * address it uses locked for the rest of the run. `lorna.vergara@cdo.local`
+   * is a real, active seeded account that nothing else signs in as; using
+   * Ana's or Jonas's would lock out whichever later test needed it, five
+   * minutes later, in a way that reads as an authorisation bug.
+   *
+   * It does not leak into the NEXT run either, and not by luck: the limiter is
+   * in-process and this config starts a fresh server every time rather than
+   * reusing one, so the budget is empty again on the first request.
+   */
+  test("a wrong password and an unknown address are indistinguishable", async ({ request }) => {
+    const REAL = "lorna.vergara@cdo.local";
+    const UNKNOWN = "nobody.here@cdo.local";
+
+    const attempt = (email: string) =>
+      request.post("/api/auth/token", {
+        data: { grant: "password", email, password: "not-the-password" },
+      });
+
+    const wrongPassword = await attempt(REAL);
+    const noSuchAccount = await attempt(UNKNOWN);
+
+    expect(wrongPassword.status()).toBe(401);
+    expect(noSuchAccount.status()).toBe(401);
+    expect(await wrongPassword.json()).toEqual(await noSuchAccount.json());
+
+    /*
+      Past the budget. AUTH_RATE_LIMIT is ten in five minutes and one failure
+      is already spent on each address above, so nine more each takes both to
+      the refusal.
+    */
+    for (let i = 0; i < 9; i++) {
+      await attempt(REAL);
+      await attempt(UNKNOWN);
+    }
+
+    const lockedReal = await attempt(REAL);
+    const lockedUnknown = await attempt(UNKNOWN);
+
+    expect(lockedReal.status(), "the budget did not close on a real address").toBe(429);
+    expect(lockedUnknown.status(), "an unknown address is not budgeted at all").toBe(429);
+
+    /*
+      Same body, and the same body as an ordinary failure. A different sentence
+      here — or an ordinary 401 for the address that does not exist, because it
+      was never charged — tells the caller which of the two they found.
+    */
+    expect(await lockedReal.json()).toEqual(await lockedUnknown.json());
+    expect(await lockedReal.json()).toEqual(await wrongPassword.json());
+  });
+
+  /**
+   * The session tells the device its EFFECTIVE capabilities, and they are the
+   * ones the server will actually honour.
+   *
+   * The device shows and hides controls from this list. A list that overstated
+   * it would put a button in front of a field worker that the next request
+   * refuses, at a doorstep, with no explanation — and one that understated it
+   * would hide a control from somebody holding a granted exception.
+   */
+  test("hands the device the capabilities its own role really has", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+    const vet = await signIn(request, "veterinary_staff");
+
+    expect(field.role).toBe("field_personnel");
+    expect(field.displayName).toBe(ACCOUNTS.field_personnel.name);
+    expect(field.capabilities).not.toContain("view_exact_location");
+    expect(field.capabilities).not.toContain("manage_tags");
+
+    expect(vet.capabilities).toContain("manage_tags");
+
+    // Two credentials in one response. Neither may be cached by anything in
+    // between, and the header is the only thing that says so.
+    const response = await request.post("/api/auth/token", {
+      data: { grant: "password", email: ACCOUNTS.veterinary_staff.email, password: PASSWORD },
+    });
+    expect(response.headers()["cache-control"]).toContain("no-store");
+  });
+});
+
+test.describe("resolving a tag from a device", () => {
+  /**
+   * The redaction, decided by the database rather than by the code asking it.
+   *
+   * Both callers scan the SAME tag on the SAME animal in the same run, so the
+   * only variable is who is asking. Asserting them separately would let a
+   * build that shows contact details to everybody pass the first test and fail
+   * only the second, and the pair is what makes the difference the subject.
+   */
+  test("staff who may see contact details get them; field personnel do not", async ({
+    request,
+  }) => {
+    const vet = await signIn(request, "veterinary_staff");
+    const field = await signIn(request, "field_personnel");
+
+    const seen = await scan(request, vet.accessToken, SEEDED_TAG);
+    const withheld = await scan(request, field.accessToken, SEEDED_TAG);
+
+    expect(seen.status()).toBe(200);
+    expect(withheld.status()).toBe(200);
+
+    const forVet = await seen.json();
+    const forField = await withheld.json();
+
+    // The same animal, or the two halves are not comparable.
+    expect(forVet.result).toBe("known");
+    expect(forField.result).toBe("known");
+    expect(forVet.pet.name).toBe("Bantay");
+    expect(forField.pet.name).toBe("Bantay");
+    expect(forField.pet.petId).toBe(forVet.pet.petId);
+
+    expect(forVet.pet.owner).not.toBeNull();
+    expect(forVet.pet.owner.contactNumber).toBeTruthy();
+
+    /*
+      Null, not an object with empty strings. A shape that still carries the
+      key invites a client to render "Contact: —" beside a household, which
+      tells a bystander there is a number and it is being withheld. The whole
+      body is checked for the digits too: a redaction that removes the field
+      but leaves the value somewhere else in the payload is not a redaction.
+    */
+    expect(forField.pet.owner).toBeNull();
+    expect(JSON.stringify(forField)).not.toContain(forVet.pet.owner.contactNumber);
+  });
+
+  /**
+   * An unknown code says so, and says nothing else.
+   *
+   * The refusal must be indistinguishable from "that tag was deactivated" and
+   * from "that animal was archived" — telling them apart discloses that a
+   * withdrawn record exists, to anyone holding any staff token and a hex
+   * string.
+   */
+  test("an unregistered code returns nothing but the word unknown", async ({ request }) => {
+    const vet = await signIn(request, "veterinary_staff");
+
+    const response = await scan(request, vet.accessToken, "ffffffffffffffffffffffffffffffff");
+    expect(response.status()).toBe(200);
+
+    const body = await response.json();
+    expect(body.result).toBe("unknown");
+    expect(Object.keys(body)).toEqual(["result"]);
+  });
+
+  /** No token, no answer — and no hint about the tag either way. */
+  test("refuses a scan carrying no credential", async ({ request }) => {
+    const response = await request.post("/api/scan/resolve", {
+      data: { payload: `identipet:v1:${SEEDED_TAG}` },
+    });
+
+    expect(response.status()).toBe(401);
+    expect(await response.text()).not.toContain("Bantay");
+  });
+});
+
+test.describe("searching for a pet to tag", () => {
+  /**
+   * Capability-gated on the API, not only in the app's navigation.
+   *
+   * The search exists so somebody holding a blank tag can find the animal to
+   * assign it to, so it is gated on `manage_tags`. Field personnel do not hold
+   * it — and the phone hiding the screen is not what enforces that, since the
+   * phone is the least trustworthy participant in the exchange.
+   */
+  test("is refused to a device whose holder may not manage tags", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+
+    const response = await request.get("/api/pets/search?q=Bantay", {
+      headers: { Authorization: `Bearer ${field.accessToken}` },
+    });
+
+    expect(response.status()).toBe(403);
+    expect(await response.text()).not.toContain("Bantay");
+  });
+
+  test("returns the animal to somebody who may", async ({ request }) => {
+    const vet = await signIn(request, "veterinary_staff");
+
+    const response = await request.get("/api/pets/search?q=Bantay", {
+      headers: { Authorization: `Bearer ${vet.accessToken}` },
+    });
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as {
+      results: { name: string; ownerName: string; hasLiveTag: boolean }[];
+    };
+
+    const bantay = body.results.find((r) => r.name === "Bantay");
+    expect(bantay, `no Bantay in ${JSON.stringify(body.results)}`).toBeTruthy();
+
+    /*
+      Reported, because a pet may not hold two live tags. Bantay carries the
+      seeded one, so a search that said otherwise would send somebody to write
+      a second tag that the issue step then refuses — after they have already
+      put it against the collar.
+    */
+    expect(bantay!.hasLiveTag).toBe(true);
+  });
+});

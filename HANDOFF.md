@@ -35,7 +35,7 @@ that renders the form — a Server Action is a callable endpoint.
 Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
 probes, 23 schema invariants and 47 sync/tags/storage probes against a real database — and the
 application now reads and writes through it.** The two have since met: a Next.js server runs with
-`IDENTIPET_DATA_SOURCE=supabase` set and 36 end-to-end tests drive it as four real signed-in
+`IDENTIPET_DATA_SOURCE=supabase` set and 43 end-to-end tests drive it as four real signed-in
 accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
 substitute does not prove.
 See §10.
@@ -1661,7 +1661,7 @@ What stands in for the rest, and what each thing does and does not prove:
 | `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                   |
 | `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column                |
 | 587 E2E (fixtures)           | The application's behaviour                                                                            | Anything about PostgreSQL — this suite runs on fixtures    |
-| 36 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
+| 43 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
 
 **A fifth defect, found by the new suite on its second day: permission
 exceptions had never worked against PostgreSQL at all.**
@@ -1775,14 +1775,43 @@ prove nothing about the path a phone actually uses.
 the thirty-odd tests asserting that a refusal comes from the DATABASE rather
 than from TypeScript mirroring it were the only ones in the repository exempt
 from the "break it and see" discipline — the worst possible place for the gap.
-Five guards are checked that way now, all KILLED: that the sync path really
+Seven guards are checked that way now, all KILLED: that the sync path really
 reaches PostgreSQL rather than silently falling back to the in-memory ledger
 (most of the suite would still pass if it did); that a synced location is
 written to the trail and that its coordinates are not; that the audit trail
 reaches the database at all, which the fixtures suite cannot see because it
-asserts against an array `record()` pushes to directly; and that the seed and
-the application agree on what a tag digest is a digest of, which is the first
-defect this suite ever found and is invisible to fixtures by construction.
+asserts against an array `record()` pushes to directly; that the seed and the
+application agree on what a tag digest is a digest of, which is the first
+defect this suite ever found and is invisible to fixtures by construction; that
+a scan resolved for field personnel carries no owner contact details, with a
+real `auth.uid()` and the real register behind it; and that the sign-in lockout
+does not name which half of the credential failed.
+
+**The device-facing API is covered as well.** The Expo app never renders a page
+of this application — it signs in for a bearer token and talks to
+`/api/auth/token`, `/api/scan/resolve` and `/api/pets/search`. Every screen test
+here goes through a cookie session instead, so none of them said anything about
+that path. `e2e-db/api-device.db.spec.ts` does, and one of its rules can only be
+checked here at all: the fixtures build has no auth service and answers 501 to
+the whole sign-in endpoint, so the rule that a wrong password and an unknown
+address are indistinguishable had no test anywhere in the repository. Writing it
+found that the simple half of the rule is structural — both cases reach one
+`refuse` call because GoTrue does not distinguish them either — and that the
+half which can genuinely break is the LOCKOUT, where "too many attempts for this
+account" would confirm the address is real in the one response somebody can
+provoke deliberately. The first mutation aimed at that guard reported SURVIVED,
+correctly, and the test was rewritten rather than the verdict explained away.
+
+**Two tests in this suite passed once per `db reset` and could not have passed
+twice.** They issued a tag on a seeded animal "which has no live tag in the
+seed" — true on a fresh reset, and `409 This pet already has a live tag` on
+every run after it — and counted rows on an animal whose history the previous
+run had already added to. That is exactly the hazard the config's own comment
+tells its reviewer to watch for, and it went unnoticed because nothing had ever
+run the suite twice without resetting in between. Both now register their own
+animal through the ordinary form (`e2e-db/support/records.ts`), which cannot
+have been touched before whatever earlier runs did. The suite has since been run
+twice back to back with no reset, green both times.
 
 It has its own config and script rather than joining `pnpm test:e2e`, because
 Playwright starts every `webServer` in a config whenever any project in it runs
@@ -1803,7 +1832,7 @@ only showed up when a human signed in and scanned a tag.
        see §12.0 for the probes added along with the fixes.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every
-       policy evaluates against a real `auth.uid()`. Thirty-six tests covering the paths whose answer
+       policy evaluates against a real `auth.uid()`. Forty-three tests covering the paths whose answer
        differs from the fixtures backend, and three of the four defects in §12.0 have a test here
        that was verified by putting the defect back: reverting the seed digest fails three of them,
        reverting the `issued` scan message fails one, and reverting the location fix's

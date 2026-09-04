@@ -292,7 +292,7 @@ failure mode. This should back the Online/Offline indicator in Chunk 18 rather t
 **The database blocker is cleared.** Docker Desktop's engine runs (29.7.2 on WSL2), the local Supabase
 stack starts, and every migration applies. The Chunk 9 policy-test gate is met: `pnpm check:db` runs
 **49 policy probes, 23 schema invariants and 47 sync/tags/storage probes** — 119 assertions — against a
-real PostgreSQL with RLS enforced, and `pnpm --filter @identipet/web test:e2e:db` runs **36 end-to-end tests in 11 files** that drive
+real PostgreSQL with RLS enforced, and `pnpm --filter @identipet/web test:e2e:db` runs **43 end-to-end tests in 12 files** that drive
 the actual UI — and, for the offline outbox, the raw HTTP API — against that database as four real
 signed-in accounts.
 

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { statePath } from "./support/accounts";
+import { createPet, uniqueName } from "./support/records";
 
 /**
  * The two RPCs that promise atomicity, against the database that has to keep
@@ -19,21 +20,48 @@ import { statePath } from "./support/accounts";
  * These are the first automated tests of either against PostgreSQL.
  */
 
+/**
+ * The animal the correction pair works on, created by the first test.
+ *
+ * The pair used to work on Bantay, who "has one Anti-Rabies record in the
+ * seed" — true once, and false from the second run onwards, because nothing
+ * in this suite cleans up. By then his history holds a correction already, so
+ * `toHaveCount(1)` counted two and the batch number the test writes was
+ * already on the page before it wrote it. A fresh animal has exactly the
+ * history these two tests give it.
+ */
+let correctionSubject: string | null = null;
+
 test.describe("correcting a vaccination", () => {
   test.use({ storageState: statePath("veterinary_staff") });
 
   test("keeps the original, marked, alongside its replacement", async ({ page }) => {
-    // Bantay, who has one Anti-Rabies record in the seed.
-    await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
+    const petId = await createPet(page, uniqueName("Vaccinated"));
+    correctionSubject = petId;
+
+    /*
+      One record to correct, added through the ordinary form. The vaccine is
+      whichever the catalog offers first for a dog — which one it is does not
+      matter here, and naming one would be a second place to keep in step with
+      the vaccine catalog migration.
+    */
+    await page.getByRole("button", { name: "Add vaccination" }).click();
+    await page.getByRole("combobox", { name: "Vaccine" }).selectOption({ index: 1 });
+    await page.getByLabel("Date administered").fill("2026-08-01");
+    await page.locator("form").getByRole("button", { name: "Add vaccination" }).click();
+
+    await expect(page.getByTestId("vaccination-record").filter({ visible: true })).toHaveCount(1);
 
     await page.getByRole("button", { name: "Correct" }).first().click();
 
     /*
-      Change something observable. The seeded record has no batch/lot, so a
-      value here is unambiguous evidence of WHICH row is being read back —
-      the replacement, not the original.
+      Change something observable. The record has no batch/lot, so a value here
+      is unambiguous evidence of WHICH row is being read back — the
+      replacement, not the original. Unique per run as well, so a stray match
+      from another run's residue cannot satisfy it.
     */
-    await page.getByLabel("Batch / lot").fill("RB-2026-0917");
+    const batch = `RB-${Date.now()}`;
+    await page.getByLabel("Batch / lot").fill(batch);
     await page
       .getByLabel("Reason for the correction")
       .fill("Batch number was left blank on the original entry.");
@@ -44,28 +72,25 @@ test.describe("correcting a vaccination", () => {
       Both rows, which is the whole point. An implementation that updated in
       place would satisfy "the new value is visible" and destroy exactly the
       evidence an audit needs.
-    */
-    /*
-      Scoped to the records themselves. A bare getByText("Corrected") also
-      matches the form's own explanatory paragraph and the table caption —
-      three matches, none of which prove a row was archived.
-    */
-    /*
-      `visible: true` because each record is rendered twice — a table for wide
-      viewports and a list for narrow ones, sharing the testid. The existing
-      fixtures spec filters the same way.
+
+      Scoped to the records themselves: a bare getByText("Corrected") also
+      matches the form's own explanatory paragraph and the table caption, none
+      of which prove a row was archived. And `visible: true` because each
+      record renders twice — a table for wide viewports and a list for narrow
+      ones, sharing the testid — which is how the fixtures spec filters too.
     */
     const records = page.getByTestId("vaccination-record").filter({ visible: true });
+    await expect(records).toHaveCount(2);
     await expect(records.filter({ hasText: "Corrected" })).toHaveCount(1);
-    await expect(records.filter({ hasText: "RB-2026-0917" })).toHaveCount(1);
-    // Scoped for the same reason: the reason line renders in both layouts.
+    await expect(records.filter({ hasText: batch })).toHaveCount(1);
     await expect(
       records.filter({ hasText: /Batch number was left blank on the original entry/ }),
     ).toHaveCount(1);
   });
 
   test("refuses a second correction of the same record", async ({ page }) => {
-    await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
+    test.skip(correctionSubject === null, "the record this reads was never corrected");
+    await page.goto(`/pets/${correctionSubject}`);
 
     /*
       The original is archived by the test above. Correcting it again would
@@ -87,25 +112,32 @@ test.describe("replacing a tag", () => {
   test.use({ storageState: statePath("veterinary_staff") });
 
   /**
-   * On Kitty, whose tag this test issues itself.
+   * On an animal this test registers, and on no seeded one at all.
    *
-   * NOT on Bantay. His is the seeded tag every scan test resolves, and
+   * NOT on Bantay: his is the seeded tag every scan test resolves, and
    * replacing it retires it — the first version of this test did exactly that
    * and broke four tests in another file, which is the shared-database hazard
-   * this suite's config warns about, walked straight into. A test that mutates
-   * seeded state other tests read is a test that works alone and nowhere else.
+   * this suite's config warns about, walked straight into.
+   *
+   * Nor on Kitty, which is where it went next. "Kitty has no live tag in the
+   * seed" is true on the first run after `supabase db reset` and false ever
+   * afterwards, because nothing here cleans up — the second run was refused
+   * with `409 This pet already has a live tag`, and the counted assertions
+   * below would have been wrong even if it had not been: after one run there
+   * is already a replaced tag on the animal, so `toHaveCount(1)` becomes two.
+   * Neither problem exists for a subject that did not exist a minute ago.
    */
-  const KITTY = "d0000000-0000-4000-8000-000000000003";
-
   test("retires the old one with its reason and issues exactly one live successor", async ({
     page,
     request,
   }) => {
-    // Something to replace. Kitty has no live tag in the seed.
-    const issued = await request.post("/api/tags/issue", { data: { petId: KITTY } });
+    const petId = await createPet(page, uniqueName("Replaceable"));
+
+    // Something to replace.
+    const issued = await request.post("/api/tags/issue", { data: { petId } });
     expect(issued.status(), await issued.text()).toBe(201);
 
-    await page.goto(`/pets/${KITTY}`);
+    await page.goto(`/pets/${petId}`);
 
     await page.getByRole("button", { name: "Replace" }).click();
     await page

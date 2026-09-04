@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { SEEDED_TAG, statePath } from "./support/accounts";
+import { createPet, uniqueName } from "./support/records";
 
 /**
  * Tag resolution, against PostgreSQL.
@@ -110,14 +111,20 @@ test.describe("a tag between issued and verified", () => {
     request,
   }) => {
     /*
-      Issued through the API rather than the UI: this test is about what a scan
-      SAYS, and driving the tag section would make it also a test of that
-      screen's buttons. Bruno has no live tag in the seed, so this does not
-      collide with the tag the tests above depend on.
+      On an animal registered by this test, not a seeded one.
+
+      It used to name Bruno, "who has no live tag in the seed" — true on the
+      first run after `supabase db reset` and false on every run after that,
+      because nothing here cleans up. The second run got `409 This pet already
+      has a live tag` and the assertion below never ran. A subject created here
+      cannot have been tagged before, whatever earlier runs did.
+
+      Issued through the API rather than the UI because this test is about what
+      a scan SAYS; driving the tag section would make it also a test of that
+      screen's buttons.
     */
-    const issued = await request.post("/api/tags/issue", {
-      data: { petId: "d0000000-0000-4000-8000-000000000002" },
-    });
+    const petId = await createPet(page, uniqueName("Unverified"));
+    const issued = await request.post("/api/tags/issue", { data: { petId } });
     // 201: the endpoint creates a tag, and says so.
     expect(issued.status(), await issued.text()).toBe(201);
 
