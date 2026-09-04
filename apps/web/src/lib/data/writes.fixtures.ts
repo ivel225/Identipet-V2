@@ -514,7 +514,29 @@ export async function removeCapabilityGrant(
   return { ok: true, value: { granted: removed!.granted } };
 }
 
-export async function recordScanEvent(input: {
+/**
+ * Append a scan event. PRIVATE, and it has to stay that way.
+ *
+ * It takes a `petId` and a `result` and believes both, which is exactly the
+ * capability `resolve.ts` describes removing: `scan_events` rows are what
+ * `can_view_exact_location` reads to decide whether Field Personnel may see a
+ * household's exact address, so anything able to assert a `known` row naming a
+ * pet can hand itself that household.
+ *
+ * The two callers below are the only ones entitled to it, and for different
+ * reasons. `resolveTagDigest` does not take the pet from its caller — it
+ * derives it from the shared domain rule against the tag it found.
+ * `recordScanRefusal` discards the pet entirely. Neither lets a caller name
+ * one, which is the property that matters.
+ *
+ * It was exported for a while with no caller outside this module, so the
+ * unrestricted version was reachable from the dispatcher. Nothing had reached
+ * for it; `backend-parity.test.ts` would have caught it if anything had, since
+ * the Supabase backend deliberately has no such function — the equivalent
+ * there is one SECURITY DEFINER function that re-decides the outcome in SQL.
+ * A backstop is not a reason to leave the trap set.
+ */
+async function recordScanEvent(input: {
   actorId: string | null;
   petId: string | null;
   result: ScanResult;
