@@ -26,6 +26,12 @@ test-results/
 blob-report/
 playwright/.cache/
 
+# Saved sign-in sessions for the database E2E suite. Real access and refresh
+# tokens — short-lived, and for accounts that exist only in a disposable local
+# container, but a credential is a credential and none of this is reproducible
+# output worth keeping.
+apps/web/e2e-db/.auth/
+
 # supabase local stack
 supabase/.temp/
 supabase/.branches/

@@ -13,7 +13,8 @@
     "test:e2e": "playwright test",
     "maplibre:worker": "node scripts/copy-maplibre-worker.mjs",
     "predev": "node scripts/copy-maplibre-worker.mjs",
-    "prebuild": "node scripts/copy-maplibre-worker.mjs"
+    "prebuild": "node scripts/copy-maplibre-worker.mjs",
+    "test:e2e:db": "playwright test --config=playwright.db.config.ts"
   },
   "dependencies": {
     "@identipet/domain": "workspace:*",

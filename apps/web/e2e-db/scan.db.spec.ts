@@ -1,0 +1,135 @@
+import { test, expect } from "@playwright/test";
+import { SEEDED_TAG, statePath } from "./support/accounts";
+
+/**
+ * Tag resolution, against PostgreSQL.
+ *
+ * Two of the defects this project found by hand live in this file's territory,
+ * and both were invisible to the 587-test fixtures suite:
+ *
+ *   1. The seeded test tag was hashed with the WRONG INPUT. `hashTagToken`
+ *      digests the bare token; `seed.sql` digested the whole
+ *      `identipet:v1:`-prefixed payload. Every policy, column and RPC
+ *      signature was correct and the documented test code still came back
+ *      "not recognised". Nothing on fixtures could notice: its tags are
+ *      objects in memory, not rows produced by that seed.
+ *
+ *   2. A tag scanned between being issued and being verified — the ordinary
+ *      state of every tag between those two steps — reported "This tag was
+ *      deactivated", which was simply false.
+ *
+ * Both are fixed. These are the tests that would have caught them, which is a
+ * different thing from tests written after the fact to describe them: each one
+ * fails against the pre-fix behaviour.
+ */
+
+test.describe("scanning as veterinary staff", () => {
+  test.use({ storageState: statePath("veterinary_staff") });
+
+  test("the seeded test code resolves to the animal the seed says it belongs to", async ({
+    page,
+  }) => {
+    await page.goto("/scan");
+
+    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
+
+    /*
+      The assertion that catches a seed hashed with the wrong input. It cannot
+      be "the scan returned something" — an unrecognised tag returns something
+      too, and confidently.
+    */
+    await expect(page.getByText("Bantay")).toBeVisible();
+    await expect(page.getByText(/not recognised|unknown/i)).toHaveCount(0);
+  });
+
+  test("owner contact details are shown to staff who may see them", async ({ page }) => {
+    await page.goto("/scan");
+    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
+
+    await expect(page.getByText("Carmela")).toBeVisible();
+  });
+});
+
+test.describe("scanning as field personnel", () => {
+  test.use({ storageState: statePath("field_personnel") });
+
+  /**
+   * The redaction, decided by the server and enforced by policy.
+   *
+   * The fixtures suite asserts this too, against a TypeScript branch. Here the
+   * same question is put to a build where the answer depends on the caller's
+   * real JWT, which is the version that has to be true in the pilot.
+   */
+  test("owner contact details are withheld", async ({ page }) => {
+    await page.goto("/scan");
+    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
+
+    await expect(page.getByText("Bantay")).toBeVisible();
+    // The animal resolves; the household behind it does not come with it.
+    await expect(page.getByText(/not included for your role/i)).toBeVisible();
+  });
+
+  test("an unknown code says so, and says nothing else", async ({ page }) => {
+    await page.goto("/scan");
+
+    await page.getByLabel(/tag code/i).fill("f".repeat(32));
+    await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
+
+    /*
+      No near match, no "belongs to someone you may not see", no distinction
+      between never-existed and not-yours. One answer.
+    */
+    await expect(page.getByText(/not recognised|unknown/i)).toBeVisible();
+    await expect(page.getByText("Bantay")).toHaveCount(0);
+  });
+});
+
+/**
+ * The gap between issuing a tag and verifying it.
+ *
+ * Every tag passes through it: the server mints a token, somebody writes it to
+ * a collar, and only a successful scan-back marks it `active`. A tag scanned
+ * during that window is `issued` — not revoked, not replaced, and certainly
+ * not deactivated.
+ *
+ * It reported "This tag was deactivated" anyway, because the resolver's
+ * `inactive` branch distinguished `replaced` from everything else and let
+ * `issued` fall through to the revoked wording. Nobody had deactivated
+ * anything; staff simply had not finished. The fixtures suite could not see it
+ * — this asserts on a message chosen from a row's real status, and on fixtures
+ * that row is an object a test made up.
+ */
+test.describe("a tag between issued and verified", () => {
+  test.use({ storageState: statePath("veterinary_staff") });
+
+  test("says it is not yet verified, not that somebody deactivated it", async ({
+    page,
+    request,
+  }) => {
+    /*
+      Issued through the API rather than the UI: this test is about what a scan
+      SAYS, and driving the tag section would make it also a test of that
+      screen's buttons. Bruno has no live tag in the seed, so this does not
+      collide with the tag the tests above depend on.
+    */
+    const issued = await request.post("/api/tags/issue", {
+      data: { petId: "d0000000-0000-4000-8000-000000000002" },
+    });
+    // 201: the endpoint creates a tag, and says so.
+    expect(issued.status(), await issued.text()).toBe(201);
+
+    const { payload } = (await issued.json()) as { payload: string };
+    // The payload is the full `identipet:v1:<token>`; the form accepts either.
+    expect(payload).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
+
+    await page.goto("/scan");
+    await page.getByLabel(/tag code/i).fill(payload);
+    await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
+
+    await expect(page.getByText(/issued but not yet verified/i)).toBeVisible();
+    await expect(page.getByText(/deactivated/i)).toHaveCount(0);
+  });
+});

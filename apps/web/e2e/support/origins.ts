@@ -37,3 +37,15 @@ export const APP_ORIGIN = "http://localhost:3200";
  * hydration mismatch.
  */
 export const DEV_ORIGIN = "http://localhost:3000";
+
+/**
+ * A production build pointed at PostgreSQL, for the database suite alone.
+ *
+ * Its own port because it must never be confused with 3200. That one runs on
+ * fixtures and needs no Docker; this one refuses to start without a live
+ * Supabase stack, which is why it lives behind its own config and its own
+ * script rather than inside `pnpm test:e2e`. Same reasoning as `check:db`
+ * being kept out of `verify`: a gate that cannot run is worse than one that
+ * says so.
+ */
+export const DB_ORIGIN = "http://localhost:3300";

@@ -122,6 +122,18 @@ pnpm test:e2e
 The end-to-end suite, against a production build on port 3200. Port 3000 stays yours.
 
 ```bash
+pnpm --filter @identipet/web test:e2e:db
+```
+
+The same idea against PostgreSQL. The 587 tests above run on fixtures, which have no policies, no
+CHECK constraints and no Row Level Security — so a whole class of defect is invisible to every one
+of them at once, which is how four real ones reached a human instead of a test. This suite signs in
+as real seeded accounts through the real form, so every policy evaluates against a real
+`auth.uid()`. It is deliberately small: the point is the handful of paths whose ANSWER DIFFERS
+between the two backends, not a second copy of the suite. Needs Docker and `npx supabase start`,
+which is why it has its own config and its own script rather than joining `test:e2e`.
+
+```bash
 node apps/web/scripts/mutation-check.mjs
 ```
 
