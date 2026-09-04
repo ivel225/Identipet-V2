@@ -1,0 +1,481 @@
+import { test, expect, type APIRequestContext } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { ACCOUNTS, PASSWORD, statePath } from "./support/accounts";
+
+/**
+ * The offline sync endpoint, end to end, against PostgreSQL.
+ *
+ * This is the one path in the application with no browser anywhere in it. A
+ * phone in a barangay signs in against GoTrue, gets a bearer token, and posts
+ * a batch of captured work to `/api/sync`, which calls `apply_sync_operation`
+ * — an INVOKER function, so every policy still decides.
+ *
+ * Nothing had ever exercised that whole chain. `check:db` calls the RPC
+ * directly in SQL, as the database's own superuser-adjacent test role, with no
+ * HTTP request, no token, and no Next.js route in front of it. The fixtures
+ * suite posts to the route but reaches an in-memory Map, where the ledger is
+ * an object and `auth.uid()` does not exist. Each half was covered and the
+ * seam between them was not — and the seam is where this project has found
+ * every one of its defects.
+ *
+ * What only shows up here:
+ *
+ *   * whether a bearer token actually authenticates a write, rather than a
+ *     cookie session doing the work unnoticed;
+ *   * whether `authenticated` — not the test role — is permitted to insert
+ *     into `owners`, `pets` and `sync_operations` through the function;
+ *   * whether the ledger's UNIQUE constraint is what makes a replay idempotent,
+ *     rather than a JavaScript Map that a restart would empty;
+ *   * whether the audit entry written AFTER the RPC returns is accepted by
+ *     `record_audit`'s own policy for a field worker holding a token.
+ *
+ * ## No cookies, deliberately
+ *
+ * `storageState` is cleared to nothing. The other specs here run signed in,
+ * and a stray session cookie on these requests would let `getApiViewer` answer
+ * from the cookie jar — the assertions would still pass and would prove
+ * nothing whatsoever about the token path the phone actually uses.
+ */
+
+/**
+ * What the first test registered, for the readback test to look for.
+ *
+ * Module state between two tests rather than one longer test, because the two
+ * halves need different credentials: the send is a device with a bearer token
+ * and no cookies, the readback is a signed-in administrator in a browser.
+ * `workers: 1` and `fullyParallel: false` in this config are what make the
+ * order dependable; the readback skips itself rather than failing if the send
+ * did not get that far, so one failure does not report as two.
+ */
+let registered: { last: string; ownerId: string; petId: string } | null = null;
+
+/** Sign in the way the field app does, and hand back the bearer token. */
+async function signIn(request: APIRequestContext, role: keyof typeof ACCOUNTS): Promise<string> {
+  const response = await request.post("/api/auth/token", {
+    data: { grant: "password", email: ACCOUNTS[role].email, password: PASSWORD },
+  });
+
+  expect(
+    response.status(),
+    `${ACCOUNTS[role].email} could not sign in: ${await response.text()}`,
+  ).toBe(200);
+
+  const session = (await response.json()) as { accessToken?: string; role?: string };
+  expect(session.accessToken, "no access token in the session response").toBeTruthy();
+  expect(session.role).toBe(role);
+
+  return session.accessToken!;
+}
+
+interface Outcome {
+  clientOperationId: string;
+  status: "applied" | "duplicate" | "rejected" | "failed";
+  entityId?: string;
+  reason?: string;
+}
+
+async function postBatch(
+  request: APIRequestContext,
+  token: string,
+  operations: unknown[],
+): Promise<Outcome[]> {
+  const response = await request.post("/api/sync", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { operations },
+  });
+
+  expect(response.status(), `sync refused the batch: ${await response.text()}`).toBe(200);
+
+  const body = (await response.json()) as { outcomes: Outcome[] };
+  return body.outcomes;
+}
+
+test.describe("a device draining its outbox", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test("registers a household, its animal and its location in one batch", async ({ request }) => {
+    const token = await signIn(request, "field_personnel");
+
+    // Unique per run: this suite does not reset the database between runs, so
+    // a fixed surname would collide with yesterday's household.
+    const last = `Sync${Date.now()}`;
+    const ownerOp = randomUUID();
+    const petOp = randomUUID();
+    const locationOp = randomUUID();
+    const capturedAt = Date.now() - 45 * 60 * 1000;
+
+    const operations = [
+      {
+        clientOperationId: ownerOp,
+        entity: "owner_draft",
+        capturedAt,
+        payload: {
+          firstName: "Rosalinda",
+          middleName: "",
+          lastName: last,
+          contactNumber: "09171234567",
+          email: "",
+          addressLine: "12 Sitio Bagong Buhay",
+          barangayId: "",
+        },
+      },
+      {
+        clientOperationId: petOp,
+        entity: "pet_draft",
+        capturedAt: capturedAt + 60_000,
+        /*
+          The animal names the OPERATION that creates its household, not an id.
+          Offline the household has no server id yet, and this is the whole
+          reason that route exists — a field worker who could register a
+          household but none of its animals would be using a feature that does
+          not do the job it was built for.
+        */
+        ownerClientOperationId: ownerOp,
+        payload: {
+          name: "Chichay",
+          species: "dog",
+          breed: "Aspin",
+          sex: "female",
+          color: "Brown and white",
+          birthDate: "",
+          distinguishingMarks: "",
+        },
+      },
+      {
+        clientOperationId: locationOp,
+        entity: "household_location",
+        capturedAt: capturedAt + 120_000,
+        ownerClientOperationId: ownerOp,
+        payload: {
+          longitude: 124.6472,
+          latitude: 8.4822,
+          accuracyM: 12,
+          source: "device_gps",
+          consentGiven: true,
+        },
+      },
+    ];
+
+    const outcomes = await postBatch(request, token, operations);
+
+    expect(outcomes).toHaveLength(3);
+    for (const outcome of outcomes) {
+      expect(outcome.status, `${outcome.clientOperationId}: ${outcome.reason ?? ""}`).toBe(
+        "applied",
+      );
+      expect(outcome.entityId).toBeTruthy();
+    }
+
+    /*
+      The location's entity id is the HOUSEHOLD's, not a row of its own — the
+      point is a column on `owners`. Asserting it here is what proves the
+      operation resolved through the ledger to the owner created moments
+      earlier, rather than quietly attaching itself to nothing.
+    */
+    const [owner, pet, location] = outcomes;
+    expect(location!.entityId).toBe(owner!.entityId);
+    expect(pet!.entityId).not.toBe(owner!.entityId);
+
+    /*
+      Handed to the readback test below rather than checked here. Reading the
+      register needs a signed-in browser, and this describe block has its
+      cookies deliberately cleared — mixing the two would give these requests
+      a session and quietly stop testing the token path.
+    */
+    registered = { last, ownerId: owner!.entityId!, petId: pet!.entityId! };
+  });
+
+  test("a replayed batch creates nothing and returns the same ids", async ({ request }) => {
+    const token = await signIn(request, "field_personnel");
+
+    const last = `Replay${Date.now()}`;
+    const ownerOp = randomUUID();
+    const capturedAt = Date.now() - 10 * 60 * 1000;
+
+    const batch = [
+      {
+        clientOperationId: ownerOp,
+        entity: "owner_draft",
+        capturedAt,
+        payload: {
+          firstName: "Teodoro",
+          middleName: "",
+          lastName: last,
+          contactNumber: "09181234567",
+          email: "",
+          addressLine: "",
+          barangayId: "",
+        },
+      },
+    ];
+
+    const first = await postBatch(request, token, batch);
+    expect(first[0]!.status).toBe("applied");
+
+    /*
+      The same batch again, byte for byte, as a phone that never saw the reply
+      would send it. This is the property the whole contract turns on: the
+      device CANNOT tell "the request never arrived" from "the reply never came
+      back", so it must retry, and a retry must not register the household a
+      second time.
+    */
+    const second = await postBatch(request, token, batch);
+    expect(second[0]!.status).toBe("duplicate");
+    expect(second[0]!.entityId).toBe(first[0]!.entityId);
+
+    // A third time, because idempotency that holds once and not twice is a
+    // race that has not been triggered yet rather than a property.
+    const third = await postBatch(request, token, batch);
+    expect(third[0]!.status).toBe("duplicate");
+    expect(third[0]!.entityId).toBe(first[0]!.entityId);
+  });
+
+  /**
+   * The refusal, and that it is a refusal rather than a crash.
+   *
+   * A location for an EXISTING household goes through
+   * `can_view_exact_location` — the same gate the web action uses. Field
+   * personnel earn that per household by scanning one of its animals, so
+   * without a scan this must come back `rejected`: terminal, so the outbox
+   * stops retrying, and with a reason a person holding a phone can act on.
+   *
+   * Getting this wrong in the safe direction would be a device retrying a
+   * refusal forever. Getting it wrong in the other direction would let any
+   * field worker's phone write coordinates onto any household in the register.
+   */
+  test("refuses a location for a household nobody scanned, and says so terminally", async ({
+    request,
+  }) => {
+    const token = await signIn(request, "field_personnel");
+
+    // A household created by this same device, then referenced by ID rather
+    // than by operation — which is exactly the path an existing household
+    // takes, and is the one the entitlement guards.
+    const seedOp = randomUUID();
+    const [created] = await postBatch(request, token, [
+      {
+        clientOperationId: seedOp,
+        entity: "owner_draft",
+        capturedAt: Date.now(),
+        payload: {
+          firstName: "Marilou",
+          middleName: "",
+          lastName: `Unscanned${Date.now()}`,
+          contactNumber: "",
+          email: "",
+          addressLine: "",
+          barangayId: "",
+        },
+      },
+    ]);
+    expect(created!.status).toBe("applied");
+
+    const [refused] = await postBatch(request, token, [
+      {
+        clientOperationId: randomUUID(),
+        entity: "household_location",
+        capturedAt: Date.now(),
+        ownerId: created!.entityId,
+        payload: {
+          longitude: 124.6472,
+          latitude: 8.4822,
+          accuracyM: 8,
+          source: "device_gps",
+          consentGiven: true,
+        },
+      },
+    ]);
+
+    expect(refused!.status).toBe("rejected");
+    expect(refused!.reason).toMatch(/valid scan/i);
+
+    /*
+      And the ledger holds nothing for it — a rejection must leave no row, or
+      the retry the device is entitled to make would come back `duplicate`
+      forever against work that never happened.
+    */
+    const replay = await postBatch(request, token, [
+      {
+        clientOperationId: randomUUID(),
+        entity: "household_location",
+        capturedAt: Date.now(),
+        ownerId: created!.entityId,
+        payload: {
+          longitude: 124.6472,
+          latitude: 8.4822,
+          accuracyM: 8,
+          source: "device_gps",
+          consentGiven: true,
+        },
+      },
+    ]);
+    expect(replay[0]!.status).toBe("rejected");
+  });
+
+  /** No token, no write. The endpoint's whole reason for using getApiViewer. */
+  test("refuses a batch carrying no credential", async ({ request }) => {
+    const response = await request.post("/api/sync", {
+      data: {
+        operations: [
+          {
+            clientOperationId: randomUUID(),
+            entity: "owner_draft",
+            capturedAt: Date.now(),
+            payload: {
+              firstName: "Nobody",
+              middleName: "",
+              lastName: "Anonymous",
+              contactNumber: "",
+              email: "",
+              addressLine: "",
+              barangayId: "",
+            },
+          },
+        ],
+      },
+    });
+
+    expect(response.status()).toBe(401);
+  });
+});
+
+/**
+ * The register, afterwards.
+ *
+ * A 200 from the endpoint says the function returned. It does not say a row
+ * survived the transaction, that the animal is attached to the right
+ * household, or that the point landed on the household rather than nowhere.
+ * Somebody who was not the device has to be able to see the visit.
+ */
+test.describe("what the office sees the next morning", () => {
+  test.use({ storageState: statePath("administrator") });
+
+  test("the household, its animal and its point are all there", async ({ page }) => {
+    test.skip(registered === null, "the batch this reads back did not get sent");
+    const { last, ownerId, petId } = registered!;
+
+    await page.goto(`/owners/${ownerId}`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+
+    /*
+      A field capture is a DRAFT, never a verified record. The function writes
+      that status itself rather than taking it from the payload, so a queued
+      phone submission cannot promote itself past the review a person is
+      supposed to do. Read from the data attribute rather than the label, the
+      way the scan spec reads tag status — the label is presentation and the
+      attribute is the claim.
+    */
+    await expect(page.locator("[data-registration-status]").first()).toHaveAttribute(
+      "data-registration-status",
+      "draft",
+    );
+
+    /*
+      The point landed on THIS household, at the coordinates the device sent.
+      An administrator holds `view_exact_location`, so the exact figures are
+      rendered to six decimal places; anyone without it sees the household with
+      no coordinates at all, which is what `map-precision.db.spec.ts` covers.
+    */
+    await expect(page.getByText("124.647200").first()).toBeVisible();
+    await expect(page.getByText("8.482200").first()).toBeVisible();
+
+    /*
+      Captured is not verified. The function nulls `location_verified_at` on
+      every capture, so a point recorded at a door still waits for somebody
+      holding the capability to confirm it.
+    */
+    await expect(page.getByText("Not yet verified").first()).toBeVisible();
+
+    // The animal is attached to THIS household, which is what resolving
+    // through the ledger was for.
+    await expect(page.getByRole("link", { name: /Chichay/ }).first()).toBeVisible();
+
+    await page.goto(`/pets/${petId}`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Chichay");
+    await expect(page.getByText(last).first()).toBeVisible();
+  });
+});
+
+/**
+ * The synced location reaches the audit trail.
+ *
+ * This is the half that lives in TypeScript rather than in the RPC: `applyBatch`
+ * calls `record()` after the function returns, so it is a SECOND request, on
+ * the same bearer token, into `record_audit` — a different policy, evaluated
+ * separately. A field worker who may capture a location but whose audit insert
+ * is refused would leave the register holding a household point that the trail
+ * says nobody ever recorded, and every screen would look correct.
+ *
+ * Read back as an administrator through the browser, because `view_audit_log`
+ * is what the trail is gated on and the device does not hold it.
+ */
+test.describe("what the trail says about a synced capture", () => {
+  test.use({ storageState: statePath("administrator") });
+
+  test("records the capture, attributed to the field worker who sent it", async ({
+    request,
+    page,
+  }) => {
+    const token = await signIn(request, "field_personnel");
+
+    const ownerOp = randomUUID();
+    const last = `Audited${Date.now()}`;
+
+    const outcomes = await postBatch(request, token, [
+      {
+        clientOperationId: ownerOp,
+        entity: "owner_draft",
+        capturedAt: Date.now() - 5 * 60 * 1000,
+        payload: {
+          firstName: "Corazon",
+          middleName: "",
+          lastName: last,
+          contactNumber: "",
+          email: "",
+          addressLine: "",
+          barangayId: "",
+        },
+      },
+      {
+        clientOperationId: randomUUID(),
+        entity: "household_location",
+        capturedAt: Date.now() - 4 * 60 * 1000,
+        ownerClientOperationId: ownerOp,
+        payload: {
+          longitude: 124.65,
+          latitude: 8.48,
+          accuracyM: 15,
+          source: "device_gps",
+          consentGiven: true,
+        },
+      },
+    ]);
+
+    for (const outcome of outcomes) {
+      expect(outcome.status, outcome.reason ?? "").toBe("applied");
+    }
+    const householdId = outcomes[0]!.entityId!;
+
+    await page.goto("/audit");
+
+    const entry = page
+      .getByTestId("audit-entry")
+      .filter({ hasText: "synced from a device" })
+      .filter({ hasText: ACCOUNTS.field_personnel.name })
+      .first();
+
+    await expect(entry).toBeVisible();
+
+    /*
+      And the coordinates are NOT in it. `view_audit_log` is a weaker bar than
+      `view_exact_location`, so a trail that recorded the numbers would be a
+      way round the gate that protects them — which is the same shape as the
+      column-level revoke this project already had to fix once.
+    */
+    await expect(entry).not.toContainText("124.65");
+    await expect(entry).not.toContainText("8.48");
+
+    // The entry points at the household, so an auditor can follow it.
+    expect(householdId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});

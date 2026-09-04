@@ -14,6 +14,12 @@
  *   node scripts/mutation-check.mjs            # all mutations
  *   node scripts/mutation-check.mjs scan-auth  # one, by id
  *
+ * An entry's `spec` decides how it runs: a `.test.ts` under `tests/` goes to
+ * Vitest, anything else to Playwright. An entry carrying `"suite": "db"` uses
+ * `playwright.db.config.ts` instead, so guards whose only honest coverage is
+ * against a real PostgreSQL can be checked the same way as the rest. Those
+ * need Docker and a seeded stack, exactly as `pnpm test:e2e:db` does.
+ *
  * KILLED   = tests failed while the guard was broken. The guard is covered.
  * SURVIVED = tests passed while the guard was broken. The coverage is fake.
  * VACUOUS  = the spec/grep matched no tests, so nothing ran and neither verdict
@@ -67,12 +73,26 @@ if (selected.length === 0) {
  * Read from `e2e/support/origins.ts` rather than written here, because the
  * defect described below was two copies of a port number drifting apart.
  */
-const SUITE_PORT = (() => {
+function portOf(constant) {
   const origins = readFileSync(join(here, "..", "e2e", "support", "origins.ts"), "utf8");
-  const port = /APP_ORIGIN\s*=\s*"http:\/\/localhost:(\d+)"/.exec(origins)?.[1];
-  if (!port) throw new Error("could not read APP_ORIGIN's port from e2e/support/origins.ts");
+  const port = new RegExp(`${constant}\\s*=\\s*"http://localhost:(\\d+)"`).exec(origins)?.[1];
+  if (!port) throw new Error(`could not read ${constant}'s port from e2e/support/origins.ts`);
   return port;
-})();
+}
+
+const SUITE_PORT = portOf("APP_ORIGIN");
+
+/**
+ * The database suite's port, for entries carrying `"suite": "db"`.
+ *
+ * Those run `playwright.db.config.ts` against a build pointed at PostgreSQL,
+ * on its own port rather than the fixtures suite's. Killing the wrong one
+ * between mutations would leave a stale server serving unmutated code to the
+ * next run — which is a version of the exact defect this script exists to find
+ * in other people's tests, and it is why the port is read from one place
+ * instead of typed twice.
+ */
+const DB_SUITE_PORT = portOf("DB_ORIGIN");
 
 /**
  * Each mutation leaves the in-memory store in whatever state the broken run
@@ -90,13 +110,13 @@ const SUITE_PORT = (() => {
  * It was written when the suite did use 3000. The port moved and this did not,
  * which is why the number is now read from one place instead of typed twice.
  */
-function stopServer() {
+function stopServer(port = SUITE_PORT) {
   try {
     const out = execSync("netstat -ano", { encoding: "utf8" });
     const pids = new Set(
       out
         .split("\n")
-        .filter((l) => l.includes(`:${SUITE_PORT}`) && l.includes("LISTENING"))
+        .filter((l) => l.includes(`:${port}`) && l.includes("LISTENING"))
         .map((l) => l.trim().split(/\s+/).pop())
         .filter((p) => p && p !== "0"),
     );
@@ -206,7 +226,7 @@ function run(mutation) {
       };
     }
 
-    stopServer();
+    stopServer(mutation.suite === "db" ? DB_SUITE_PORT : SUITE_PORT);
 
     /*
       Unit specs run under Vitest, not Playwright.
@@ -225,7 +245,33 @@ function run(mutation) {
       return runUnitSpec(mutation);
     }
 
-    const args = ["playwright", "test", mutation.spec, "--project=chromium", "--reporter=line"];
+    /*
+      Which suite, and therefore which config and which project.
+
+      Until this existed the checker could only reach `playwright.config.ts`,
+      so every guard whose real coverage lives in `e2e-db/` — the suite that
+      runs against PostgreSQL, where the policies actually decide — was not
+      mutation-testable at all. That is the worst place to have the gap: those
+      thirty tests are the ones asserting that a refusal comes from the
+      database rather than from a TypeScript branch mirroring it, and an
+      untested assertion of that shape is exactly the "passes with the guard
+      deleted" case this script was written for.
+
+      The database entries cost more than the fixtures ones — each run builds
+      and starts a server pointed at Docker — so they are opt-in per entry
+      rather than the default, and `mutations.json` says which is which.
+    */
+    const args =
+      mutation.suite === "db"
+        ? [
+            "playwright",
+            "test",
+            "--config=playwright.db.config.ts",
+            mutation.spec,
+            "--project=postgres",
+            "--reporter=line",
+          ]
+        : ["playwright", "test", mutation.spec, "--project=chromium", "--reporter=line"];
     /*
       QUOTED. `shell: true` joins these args with spaces and hands the string
       to a shell, which re-splits it on whitespace — so a multi-word grep like
@@ -299,7 +345,10 @@ for (const mutation of selected) {
   process.stdout.write(`${result.verdict}\n`);
 }
 
-stopServer();
+// Both, because a run may have started either kind of server and leaving one
+// listening is how the next run silently tests a build nobody mutated.
+stopServer(SUITE_PORT);
+stopServer(DB_SUITE_PORT);
 
 console.log("\n-------------------------------------------------------------");
 for (const r of results) {

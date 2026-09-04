@@ -539,5 +539,84 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "sync-db-reaches-postgres",
+    "suite": "db",
+    "guard": "The database sync suite really goes through PostgreSQL, not the in-memory ledger",
+    "why": "Every test in e2e-db exists to assert that a rule is enforced by the database rather than by TypeScript mirroring it. If the sync path silently fell back to the fixture backend, most of those assertions would still pass -- an in-memory Map keeps the same idempotency promise -- and the suite would go on reporting green while proving nothing about Postgres at all. This mutation makes the backend switch always choose fixtures; the suite must notice.",
+    "file": "src/lib/sync/apply.ts",
+    "edits": [
+      {
+        "find": "  return DATA_SOURCE === \"supabase\" ? supabase : fixtures;",
+        "replace": "  return fixtures; /* MUTANT: the database is never reached */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/sync.db.spec.ts"
+  },
+  {
+    "id": "sync-db-location-audited",
+    "suite": "db",
+    "guard": "A location synced from a device is written to the audit trail in PostgreSQL",
+    "why": "The audit entry is written by TypeScript AFTER the RPC returns, as a second request on the same bearer token into record_audit -- a different policy, evaluated separately. A field worker whose capture is allowed but whose audit insert is refused would leave the register holding a household point that the trail says nobody ever recorded, and every screen would look correct. Only a test that reads the trail back as somebody holding view_audit_log can see it.",
+    "file": "src/lib/sync/apply.ts",
+    "edits": [
+      {
+        "find": "  if (outcome.status === \"applied\" && operation.entity === \"household_location\") {",
+        "replace": "  if (outcome.status === \"applied\" && operation.entity === \"household_location\" && operation.capturedAt < 0) { /* MUTANT: capturedAt is non-negative by schema, so the entry is never written */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/sync.db.spec.ts",
+    "grep": "attributed to the field worker who sent it"
+  },
+  {
+    "id": "sync-db-audit-redaction",
+    "suite": "db",
+    "guard": "Synced coordinates never reach the audit trail, through the real record_audit round trip",
+    "why": "The fixtures entry of the same name proves the redaction rule. This one proves it survives the journey the real trail makes: projected into before_data/after_data JSONB by record_audit, read back out, and rendered on /audit for somebody holding view_audit_log -- which is a weaker bar than view_exact_location, so a value that slipped through would route straight round the gate protecting it.",
+    "file": "src/lib/sync/apply.ts",
+    "edits": [
+      {
+        "find": "      changes: [{ field: \"householdLocation\", before: null, after: \"recorded\" }],",
+        "replace": "      changes: [{ field: \"householdLocation\", before: null, after: String(operation.payload.longitude) }], /* MUTANT */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/sync.db.spec.ts",
+    "grep": "attributed to the field worker who sent it"
+  },
+  {
+    "id": "audit-db-written",
+    "suite": "db",
+    "guard": "The audit trail is really written to PostgreSQL, and record_audit's policy accepts it",
+    "why": "Audit writes are fire-and-forget from the point of view of every screen: a refused insert changes nothing a user can see. The register holds household addresses and the brief requires audited corrections rather than deletion, so a trail that silently stopped recording would leave the application working perfectly and the log shorter than the truth. The fixtures suite cannot see this at all -- it asserts against an array that record() pushes to directly, which cannot be refused by anything.",
+    "file": "src/lib/audit/record.ts",
+    "edits": [
+      {
+        "find": "  if (DATA_SOURCE === \"supabase\") {\n    return supabaseAudit.record({",
+        "replace": "  if (DATA_SOURCE === \"supabase\" && input.entityTable !== \"\") {\n    return Promise.resolve(); /* MUTANT: the entry never reaches the database */\n  }\n  if (DATA_SOURCE === \"supabase\") {\n    return supabaseAudit.record({",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/audit-trail.db.spec.ts",
+    "grep": "records an action, who did it, and the reason they gave"
+  },
+  {
+    "id": "scan-db-seed-digest",
+    "suite": "db",
+    "guard": "The seed and the application agree on what a tag digest is a digest OF",
+    "why": "This is the first defect the database suite ever found, and it is invisible to every fixtures test by construction: the fixtures compute their own digests the same way the application does, so the two agree whatever the rule is. The seed is a separate file that has to agree independently. It hashed the PREFIXED payload while the application hashes the bare token, so not one seeded tag resolved -- and the failure looked exactly like an unknown tag, which is a sentence somebody reads at a doorstep.",
+    "file": "src/lib/tags/token.ts",
+    "edits": [
+      {
+        "find": "  return createHash(\"sha256\").update(token, \"utf8\").digest(\"hex\");",
+        "replace": "  return createHash(\"sha256\").update(`identipet:v1:${token}`, \"utf8\").digest(\"hex\"); /* MUTANT: hashes the prefixed payload, as the seed once did */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/scan.db.spec.ts",
+    "grep": "the seeded test code resolves to the animal the seed says it belongs to"
   }
 ]

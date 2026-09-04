@@ -35,7 +35,7 @@ that renders the form — a Server Action is a callable endpoint.
 Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
 probes, 23 schema invariants and 47 sync/tags/storage probes against a real database — and the
 application now reads and writes through it.** The two have since met: a Next.js server runs with
-`IDENTIPET_DATA_SOURCE=supabase` set and 30 end-to-end tests drive it as four real signed-in
+`IDENTIPET_DATA_SOURCE=supabase` set and 36 end-to-end tests drive it as four real signed-in
 accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
 substitute does not prove.
 See §10.
@@ -1661,7 +1661,7 @@ What stands in for the rest, and what each thing does and does not prove:
 | `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                   |
 | `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column                |
 | 587 E2E (fixtures)           | The application's behaviour                                                                            | Anything about PostgreSQL — this suite runs on fixtures    |
-| 30 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
+| 36 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
 
 **A fifth defect, found by the new suite on its second day: permission
 exceptions had never worked against PostgreSQL at all.**
@@ -1751,6 +1751,39 @@ them, each verified by putting the defect back:
 | `issued` tag reported as deactivated                  | the issued-but-unverified test                       |
 | Location entitlement (`SECURITY DEFINER` → `INVOKER`) | the "verified household they have just scanned" test |
 
+**The offline outbox is covered there too, and it is the one path with no
+browser anywhere in it.** `e2e-db/sync.db.spec.ts` signs in against GoTrue the
+way the field app does, gets a bearer token, and posts a batch to `/api/sync` —
+which calls `apply_sync_operation`, an INVOKER function, so every policy still
+decides. Nothing had exercised that whole chain: `check:db` calls the RPC
+directly in SQL with no HTTP request and no token, and the fixtures suite posts
+to the route but reaches an in-memory Map where `auth.uid()` does not exist.
+Each half was covered and the seam between them was not, which is where this
+project has found every one of its defects. It asserts that a household, its
+animal and its point land in one batch and read back as a DRAFT from the
+register; that a replayed batch returns `duplicate` with the same ids and
+creates nothing, three times over; that a location for a household nobody
+scanned is refused terminally rather than retried forever; and that the capture
+reaches the audit trail attributed to the field worker, without the coordinates.
+Its cookies are cleared to nothing, so the bearer token is the only credential
+the requests carry — with a session cookie present the assertions would pass and
+prove nothing about the path a phone actually uses.
+
+**The mutation checker can now run against this suite.** An entry in
+`scripts/mutations.json` carrying `"suite": "db"` runs under
+`playwright.db.config.ts` instead of the fixtures config. Until that existed,
+the thirty-odd tests asserting that a refusal comes from the DATABASE rather
+than from TypeScript mirroring it were the only ones in the repository exempt
+from the "break it and see" discipline — the worst possible place for the gap.
+Five guards are checked that way now, all KILLED: that the sync path really
+reaches PostgreSQL rather than silently falling back to the in-memory ledger
+(most of the suite would still pass if it did); that a synced location is
+written to the trail and that its coordinates are not; that the audit trail
+reaches the database at all, which the fixtures suite cannot see because it
+asserts against an array `record()` pushes to directly; and that the seed and
+the application agree on what a tag digest is a digest of, which is the first
+defect this suite ever found and is invisible to fixtures by construction.
+
 It has its own config and script rather than joining `pnpm test:e2e`, because
 Playwright starts every `webServer` in a config whenever any project in it runs
 — folding it in would make the ordinary suite require Docker. Same convention as
@@ -1770,7 +1803,7 @@ only showed up when a human signed in and scanned a tag.
        see §12.0 for the probes added along with the fixes.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every
-       policy evaluates against a real `auth.uid()`. Thirty tests covering the paths whose answer
+       policy evaluates against a real `auth.uid()`. Thirty-six tests covering the paths whose answer
        differs from the fixtures backend, and three of the four defects in §12.0 have a test here
        that was verified by putting the defect back: reverting the seed digest fails three of them,
        reverting the `issued` scan message fails one, and reverting the location fix's
