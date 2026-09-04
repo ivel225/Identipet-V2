@@ -145,6 +145,14 @@ the form accepts a value PostgreSQL then refuses, so the clerk sees a constraint
 violation on a screen that told them a different number. Fifteen field/column
 pairs are compared; the one it cannot pair is printed rather than passed over.
 
+`check:sync-payload` guards the seam between the offline contract and the SQL
+that applies it. The sync payload schemas are the same ones the web forms use,
+so adding a field to a form adds it to what the mobile app queues — and
+`apply_sync_operation` reads keys one at a time in PL/pgSQL, so a key it does not
+name is dropped. Nothing fails: the record syncs, the operation reports applied,
+and the field is simply absent on everything captured at a doorstep while the
+same form on a desk saves it correctly.
+
 ```bash
 pnpm check:db
 ```
