@@ -1598,6 +1598,8 @@ What stands in for the rest, and what each thing does and does not prove:
 | `backend-parity.test.ts`     | Both backends implement every dispatched call                                                          | That the PostgreSQL one is correct                       |
 | `pnpm check:db`              | 47 probes and invariants against a live database                                                       | That the seeded DATA is what the app expects             |
 | `pnpm check:root-credential` | The service-role client is built only where a written reason allows it, and used only for `auth.admin` | That the policy it defers to is itself correct           |
+| `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                 |
+| `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column              |
 | 563 E2E                      | The application's behaviour                                                                            | Anything about PostgreSQL — every suite runs on fixtures |
 
 Today proved the gap those leave is real, not hypothetical: a defect sat in every row's blind spot

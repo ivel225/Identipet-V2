@@ -107,6 +107,53 @@ test.describe("caching policy", () => {
     expect(foreign).toEqual([]);
   });
 
+  /**
+   * The two tests above pass with their rule DELETED.
+   *
+   * That was checked, not assumed: removing the `/api/` line from
+   * `mustNeverCache`, and separately the cross-origin line, leaves both green.
+   * They pass because `isCacheableAsset` is an allow-list and neither an
+   * `/api/` path nor a tile path is on it — so the deny-list never had to do
+   * anything, and a test that would notice if it stopped working never existed.
+   *
+   * The one below is the only rule in `mustNeverCache` whose removal is
+   * observable, and it is proven: it fetches an allow-listed path with a bearer
+   * token, which cache-first would otherwise store.
+   *
+   * The `/api/` and cross-origin rules cannot be caught this way, and it is
+   * worth saying so rather than writing a test that appears to. `/api/` is not
+   * on the allow-list, and a cross-origin response is either blocked outright
+   * or opaque with `status: 0` — and the asset branch only stores a response
+   * when `response.ok`. Both are belt-and-braces behind two other mechanisms.
+   * That does not make them wasted: they state the intent at the top of the
+   * file, where the next person changing `isCacheableAsset` will read it.
+   * It does mean no test can hold them in place, which is the honest position.
+   *
+   * Keeping the two originals matters regardless: they assert the outcome the
+   * brief actually cares about, whichever mechanism delivers it.
+   */
+  test("a request carrying an Authorization header is never cached, even for an allowed path", async ({
+    page,
+  }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/");
+    await page.evaluate(() => navigator.serviceWorker.ready);
+
+    /*
+      `/icon.svg` is on the allow-list, so cache-first would normally store it.
+      The bearer token is what must stop that: the field app authenticates this
+      way, and a response fetched under somebody's credentials must not be left
+      on the device for whoever holds it next.
+    */
+    await page.evaluate(() =>
+      fetch("/icon.svg", { headers: { Authorization: "Bearer test-token" } }).then((r) => r.text()),
+    );
+    await page.waitForTimeout(500);
+
+    const urls = await cachedUrls(page);
+    expect(urls.filter((u) => u.endsWith("/icon.svg"))).toEqual([]);
+  });
+
   test("DOES cache static assets, which is what makes a cold offline load work", async ({
     page,
   }) => {

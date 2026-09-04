@@ -510,5 +510,20 @@
     ],
     "spec": "e2e/tags.spec.ts",
     "grep": "an issued but unverified tag says so"
+  },
+  {
+    "id": "sw-authorization-never-cached",
+    "guard": "the service worker must not cache a response fetched with an Authorization header",
+    "why": "The field app authenticates with bearer tokens. `isCacheableAsset` is an allow-list keyed on pathname alone, so an allow-listed asset fetched under somebody's credentials would be stored cache-first and served to whoever holds the device next. This is the only rule in mustNeverCache whose removal is observable: /api/ paths are not on the allow-list, and a cross-origin response is blocked or opaque and fails the response.ok gate, so those two are belt-and-braces that no test can hold in place.",
+    "file": "public/sw.js",
+    "spec": "e2e/offline.spec.ts",
+    "grep": "Authorization header",
+    "edits": [
+      {
+        "find": "  if (request.headers.has(\"Authorization\")) return true;",
+        "replace": "  // mutation: Authorization responses become cacheable",
+        "occurrences": 1
+      }
+    ]
   }
 ]
