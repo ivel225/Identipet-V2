@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import {
   changeRole,
   clearCapability,
@@ -475,6 +475,23 @@ export function CreateAccountForm() {
     IDLE_FORM_STATE,
   );
 
+  /*
+    Clear the fields once an account exists, but not the panel.
+
+    The next thing an administrator does here is create a DIFFERENT person, and
+    leaving the last one's name and address in the boxes means that attempt
+    starts from the one state guaranteed to be refused as a duplicate. On a
+    refusal the values stay, because then they are the ones being corrected.
+
+    The panel itself stays open and the one-time password renders outside the
+    form, so nothing that was just issued disappears.
+  */
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (state.status === "success") formRef.current?.reset();
+  }, [state]);
+
   return (
     <Card className="mb-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -492,7 +509,11 @@ export function CreateAccountForm() {
       </div>
 
       {open ? (
-        <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+        <form
+          ref={formRef}
+          action={action}
+          className="border-border-base mt-3 space-y-3 border-t pt-3"
+        >
           <FormMessage status={state.status} message={state.message} />
 
           <div>

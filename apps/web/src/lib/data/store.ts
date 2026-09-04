@@ -54,6 +54,23 @@ interface MutableStore {
   /** Staff records. Mutable: roles and activation are administered in-app. */
   profiles: Profile[];
   /**
+   * Sign-in addresses, keyed by profile id.
+   *
+   * Held SEPARATELY for the same reason as household locations, and it is not
+   * an implementation convenience. `public.profiles` has no email column —
+   * the address lives in `auth.users`, which Supabase Auth owns and this store
+   * does not model. Putting it on the Profile object would invent a field the
+   * real schema does not have, and the next `select *` would start returning
+   * it.
+   *
+   * It exists at all so the duplicate-account refusal is reproduced on the
+   * rule PostgreSQL actually applies. Keying that check on the display name
+   * instead — which is what this backend did at first — refuses two staff who
+   * happen to share a name and accepts two who share an address, which is the
+   * real rule backwards in both directions.
+   */
+  staffEmails: Map<string, string>;
+  /**
    * Per-person permission exceptions, in both directions. A revocation is
    * stored as a record rather than as an absence so "why can this person not
    * do X" stays answerable.
@@ -74,6 +91,18 @@ function createStore(): MutableStore {
     scanEvents: SCAN_EVENTS.map((e) => ({ ...e })),
     auditEvents: [],
     profiles: PROFILES.map((p) => ({ ...p })),
+    /*
+      The four seeded accounts' addresses, matching supabase/seed.sql, so that
+      creating a duplicate of a SEEDED person is refused here as it would be
+      there. Seeding only the ones created at runtime would leave the most
+      likely duplicate — a second Ana Reyes — accepted.
+    */
+    staffEmails: new Map([
+      ["a0000000-0000-4000-8000-000000000001", "ana.reyes@cdo.local"],
+      ["a0000000-0000-4000-8000-000000000002", "lito.santos@cdo.local"],
+      ["a0000000-0000-4000-8000-000000000003", "jonas.uy@cdo.local"],
+      ["a0000000-0000-4000-8000-000000000004", "lorna.vergara@cdo.local"],
+    ]),
     capabilityGrants: [],
     householdLocations: new Map(
       OWNERS.filter((o) => o.hasHouseholdLocation).map((o, i) => [

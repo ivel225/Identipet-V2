@@ -382,13 +382,20 @@ export async function setArchiveState(
  * failure an administrator will actually hit, and a backend that cheerfully
  * accepts a second Ana Reyes would let the interface be built against a
  * success that PostgreSQL will not give it.
+ *
+ * It keys on the EMAIL, from the store's stand-in for `auth.users`, because
+ * that is what the real constraint is. An earlier version of this matched on
+ * the display name — which refuses two staff who happen to share a name, and
+ * accepts two who share an address, while telling the administrator in both
+ * cases that the email was taken. The end-to-end test passed either way,
+ * because it used the same name AND email.
  */
 export async function createStaffAccount(
   input: StaffAccountInput,
 ): Promise<WriteOutcome<StaffAccountCreated>> {
-  const taken = store().profiles.some(
-    (p) => p.displayName.toLowerCase() === input.displayName.trim().toLowerCase(),
-  );
+  const email = input.email.trim().toLowerCase();
+  const taken = [...store().staffEmails.values()].some((e) => e.toLowerCase() === email);
+
   if (taken) {
     return {
       ok: false,
@@ -406,6 +413,7 @@ export async function createStaffAccount(
   };
 
   store().profiles.push(profile);
+  store().staffEmails.set(profile.id, email);
 
   return { ok: true, value: { profile, temporaryPassword: generateTemporaryPassword() } };
 }

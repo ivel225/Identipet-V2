@@ -416,7 +416,16 @@ test.describe("creating a staff account", () => {
 
     const before = await page.getByRole("listitem").count();
 
-    await page.getByLabel("Name").fill(staff.name);
+    /*
+      A DIFFERENT name on the same address, which is the point.
+
+      Reusing both fields would pass whether the backend keys the refusal on
+      the email or on the display name, and the fixture backend keyed it on the
+      name for a while — refusing two staff who share a name and accepting two
+      who share an address, the real rule backwards in both directions, while
+      this test went green.
+    */
+    await page.getByLabel("Name").fill(`${staff.name} (second)`);
     await page.getByLabel("Email address").fill(staff.email);
     await page.getByLabel("Reason").fill("Deliberate duplicate, to check the refusal is clean.");
     await createPanel(page).getByRole("button", { name: "Create account" }).click();
@@ -424,6 +433,37 @@ test.describe("creating a staff account", () => {
     await expect(createPanel(page).getByRole("alert")).toContainText(/already exists/);
     // No half-created account: the list is exactly as long as it was.
     await expect(page.getByRole("listitem")).toHaveCount(before);
+  });
+
+  /**
+   * The other half of the same rule, and the one nothing was checking.
+   *
+   * Two staff members may share a name — a municipal office is exactly where
+   * that happens — and refusing the second would be a defect an administrator
+   * could not work around, because the name is not what identifies an account.
+   */
+  test("two staff who share a name are both allowed, on different addresses", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/users");
+
+    const first = uniqueStaff("twin1");
+    const second = uniqueStaff("twin2");
+    const sharedName = `Maria Santos ${Date.now()}`;
+
+    // Opened once: the panel stays open after a success, so the toggle then
+    // reads "Cancel" and clicking it again would close the form.
+    await page.getByRole("button", { name: "Add account" }).click();
+
+    for (const staff of [first, second]) {
+      await page.getByLabel("Name").fill(sharedName);
+      await page.getByLabel("Email address").fill(staff.email);
+      await page.getByLabel("Reason").fill("Two staff members who happen to share a name.");
+      await createPanel(page).getByRole("button", { name: "Create account" }).click();
+
+      await expect(createPanel(page).getByRole("alert")).toContainText(/can now sign in/);
+    }
+
+    await expect(page.getByRole("listitem").filter({ hasText: sharedName })).toHaveCount(2);
   });
 
   /**
