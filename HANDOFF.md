@@ -1385,7 +1385,42 @@ from one that never had to, except deliberately breaking the thing it guards.
   reference profiles — but it means a mistyped account stays in the list,
   deactivated.
 
-### 10.9 Other
+### 10.9 Device revocation exists in the schema and nowhere else
+
+`public.trusted_devices` is a complete table — profile, label, user agent,
+registered and last-seen timestamps, `revoked_at`, `revoked_by`, `expires_at` —
+with an index and an RLS policy. Nothing in either application reads or writes
+it. Its own comment says "Revoking a device is what forces its local protected
+cache to be purged", and the service worker has a purge handler built for
+exactly that message.
+
+So the two ends of device revocation exist and the middle does not. That is
+worth knowing before a pilot on shared phones, because the schema reads as
+though the feature is there.
+
+**One half of it was missing and is now fixed.** `purgeOfflineCaches` is
+documented as "call on sign-out and on device revocation" and had **no caller
+anywhere**. The worker caches every page a person navigates to, so
+`/owners/<id>` and `/pets/<id>` — household names, contact numbers, barangays —
+sat in Cache Storage, and signing out did not touch them: the cookie went, the
+server refused the next request, and offline the worker went on serving the
+copies it had. On a shared field phone that is the previous officer's register,
+readable by whoever picks it up. Sign-out now purges first, before the action
+redirects, and signs out anyway if storage refuses.
+
+Covered by `tests/unit/sign-out-purges-caches.test.tsx` and mutation-proven as
+`signout-purges-offline-caches`. It is a unit test rather than an end-to-end
+one because the two halves cannot be in one running system today: the worker
+registers only in a production build, and the suite's production project runs
+on fixtures, where there is no session and `SignOutButton` is never rendered.
+So the wiring is asserted; a cache actually being emptied is not observed.
+
+**Still missing**: the revocation half. It needs `trusted_devices` to be
+written to at sign-in and read by an administrator, plus a way to push the
+purge to a device that is not currently open. That is a feature, not a fix, and
+belongs to whoever scopes the pilot.
+
+### 10.10 Other
 
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
 - Barangay boundary validation is written in SQL but unexecuted, so pilot-area checks are not enforced.
@@ -1581,7 +1616,7 @@ run, `expo-secure-store` was stood in for by a browser's `localStorage` in this 
 exercised itself, and camera/gallery/GPS permission prompts are still only the simulator's own
 stubs. None of those can be closed without a physical Android phone. `pnpm check:db` still passes 47
 of 47 after this pass (no new probe was needed — nothing in the database broke), and the full
-565-test E2E suite, `pnpm verify`, and the mobile app's own `pnpm typecheck` and now 133-test
+587-test E2E suite, `pnpm verify`, and the mobile app's own `pnpm typecheck` and now 133-test
 `pnpm test` all pass clean on a fresh run. The database was reset to a clean seeded state after
 every testing pass in this section; nothing from any of it (Bruno's issued tag, Bantay's test
 photograph and replaced tag and corrected vaccination, Carmela's re-captured location, Rosalinda

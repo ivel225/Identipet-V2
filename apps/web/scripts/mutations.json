@@ -525,5 +525,19 @@
         "occurrences": 1
       }
     ]
+  },
+  {
+    "id": "signout-purges-offline-caches",
+    "guard": "signing out clears the offline caches, not just the session cookie",
+    "why": "The service worker caches every page NAVIGATED to, so /owners/<id> and /pets/<id> — household names, contact numbers, barangays — sit in Cache Storage. Ending the session does not touch them: offline, the worker still serves the copies it kept, which on a shared field phone is the previous officer's register readable by whoever picks it up. purgeOfflineCaches existed and was documented as 'call on sign-out' and had no caller anywhere. No end-to-end test can cover this: the worker only registers in a production build and the suite's production project runs on fixtures, where SignOutButton is never rendered at all.",
+    "file": "src/components/auth/sign-out-button.tsx",
+    "spec": "tests/unit/sign-out-purges-caches.test.tsx",
+    "edits": [
+      {
+        "find": "    <form action={handleSignOut}>",
+        "replace": "    <form action={signOut}> {/* mutation: session ends, caches stay */}",
+        "occurrences": 1
+      }
+    ]
   }
 ]
