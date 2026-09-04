@@ -1779,7 +1779,21 @@ it is not the right thing to ship.
         deployment environment**, with the real variables set — its strongest rule matches the
         VALUES of the secrets actually present, so on a machine with an empty environment it
         silently proves less. It says so in its own output.
-13. [ ] **Move all three rate limiters to a shared store** (Redis, or a Postgres table) before
+13. [ ] **Set `SUPABASE_SERVICE_ROLE_KEY` server-side, and prove it by creating a staff account.**
+        This became a real runtime dependency only recently: until staff-account administration
+        existed, `createAdminClient()` had no callers at all, so a deployment could omit the key
+        entirely with nothing to show for it. Creating an account and resetting a password both need
+        it now, because Supabase Auth owns `auth.users`, no application role may write that table,
+        and so there is no version of those two features that Row Level Security could carry
+        instead. The failure mode is late and quiet, which is why this is a checklist item and not a
+        note — the application boots, every screen works, sign-in works, and the first person to
+        find the omission is an administrator adding their first colleague. `createAdminClient()`
+        throws a message naming the missing variable, so it is obvious once reached; reaching it is
+        what takes weeks. It is a ROOT credential: server-side only, never a `NEXT_PUBLIC_` name,
+        never in the client bundle. Item 12 is the check for that, and `pnpm check:root-credential`
+        in `verify` keeps its use confined to `auth.admin` operations.
+
+14. [ ] **Move all three rate limiters to a shared store** (Redis, or a Postgres table) before
         running more than one instance — scanning, syncing, and sign-in. They hold their windows in
         process memory, which is honest for a single-instance pilot and wrong beyond it: each
         instance grants its own full allowance, multiplying the effective limit by the instance
@@ -1788,12 +1802,12 @@ it is not the right thing to ship.
         instances double the guesses per window, and a deploy resets them. Only the storage changes,
         not the decision logic.
 
-14. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
+15. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
         context, so four separate features fail quietly without it.
-15. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
+16. [ ] Move every header in `next.config.ts` into the CDN or proxy configuration if static hosting
         is used — `headers()` is not emitted by a static export, and neither are Route Handlers or
         Server Actions.
-16. [ ] Agree a backup and restore procedure, and rehearse a restore.
+17. [ ] Agree a backup and restore procedure, and rehearse a restore.
 
 ### 12.5 Hardware and data
 
