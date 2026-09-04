@@ -421,7 +421,7 @@ ignores entirely. So an unauthenticated phone against a real server is nobody, w
 against a fixtures server behaves as it always did.
 
 Signing in through the app's own form, correctly, against a live Supabase-backed server, is no
-longer hypothetical — it happened in `expo start --web` (§12.1 item 5): `jonas.uy@cdo.local` signed
+longer hypothetical — it happened in `expo start --web` (§12.1 item 6): `jonas.uy@cdo.local` signed
 in, the Settings tab showed his name and role, and the Scan and Capture screens both then acted as
 him against real data. What that run did NOT cover, because a browser session is not a phone,
 stays unchecked below:
@@ -1464,14 +1464,14 @@ checked.**
 | RLS policy matrix                           | ✅ 47 of 47 probes pass against a live database — see §12.0                                                                                                                                     |
 | Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
 | Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
-| Mobile NFC                                  | 🟡 Read, write and lock built; `checkNfc()`'s unsupported-fallback confirmed running — see §12.1 item 5 — but the radio operations themselves still need a dev build and a physical tag, see §8 |
+| Mobile NFC                                  | 🟡 Read, write and lock built; `checkNfc()`'s unsupported-fallback confirmed running — see §12.1 item 6 — but the radio operations themselves still need a dev build and a physical tag, see §8 |
 | Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                                                                                                                              |
 | Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions                                                                                                                |
 | Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                                                                                                                            |
 | Barangay boundary geometry                  | ⛔ Not loaded — pilot-area validation fails closed, so it is not running                                                                                                                        |
-| Mobile screens                              | ✅ Rendered and driven for real in `expo start --web` — sign-in, scan lookup, offline capture, sync — see §12.1 item 5                                                                          |
+| Mobile screens                              | ✅ Rendered and driven for real in `expo start --web` — sign-in, scan lookup, offline capture, sync — see §12.1 item 6                                                                          |
 | Mobile capture on a real device             | 🟡 The Capture screen ran and synced for real in a browser; camera, gallery and GPS permission prompts are still only exercised through the simulator's own stubs, not a phone's                |
-| Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 6                                                                                                                                               |
+| Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 7                                                                                                                                               |
 | `expo-secure-store` specifically            | ⛔ Web mode substitutes a `localStorage` shim; the real Keychain/Keystore path is untested                                                                                                      |
 | Creating a staff account                    | ✅ Verified against a live database — account created, signed in with the generated password, RLS refusal for non-admins confirmed — see §10.8                                                  |
 | Resetting / changing a password             | ✅ Verified live: old password dead, new one works, other sessions revoked (4 → 1), nothing logged — see §10.8                                                                                  |
@@ -1479,7 +1479,7 @@ checked.**
 
 **Still open, and the only item of substance left**: any operation that actually touches NFC
 hardware, and the small set of things a browser cannot stand in for (the real `expo-secure-store`
-path, camera, gallery, GPS permission prompts) — see §12.0's closing paragraph and §12.1 item 5.
+path, camera, gallery, GPS permission prompts) — see §12.0's closing paragraph and §12.1 item 6.
 
 ---
 
@@ -1648,17 +1648,41 @@ behind.
 
 What stands in for the rest, and what each thing does and does not prove:
 
-| Check                        | Proves                                                                                                 | Does not prove                                           |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| `pnpm check:sql`             | Policies exist, definers pin `search_path`, the column revoke is real                                  | That any of it runs                                      |
-| `pnpm check:columns`         | All 510 column references exist in the schema                                                          | That the right column is read from the right table       |
-| `pnpm check:rpcs`            | All 11 RPC calls name a real function and pass what it declares                                        | That the function behaves                                |
-| `backend-parity.test.ts`     | Both backends implement every dispatched call                                                          | That the PostgreSQL one is correct                       |
-| `pnpm check:db`              | 47 probes and invariants against a live database                                                       | That the seeded DATA is what the app expects             |
-| `pnpm check:root-credential` | The service-role client is built only where a written reason allows it, and used only for `auth.admin` | That the policy it defers to is itself correct           |
-| `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                 |
-| `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column              |
-| 563 E2E                      | The application's behaviour                                                                            | Anything about PostgreSQL — every suite runs on fixtures |
+| Check                        | Proves                                                                                                 | Does not prove                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `pnpm check:sql`             | Policies exist, definers pin `search_path`, the column revoke is real                                  | That any of it runs                                        |
+| `pnpm check:columns`         | All 510 column references exist in the schema                                                          | That the right column is read from the right table         |
+| `pnpm check:rpcs`            | All 11 RPC calls name a real function and pass what it declares                                        | That the function behaves                                  |
+| `backend-parity.test.ts`     | Both backends implement every dispatched call                                                          | That the PostgreSQL one is correct                         |
+| `pnpm check:db`              | 47 probes and invariants against a live database                                                       | That the seeded DATA is what the app expects               |
+| `pnpm check:root-credential` | The service-role client is built only where a written reason allows it, and used only for `auth.admin` | That the policy it defers to is itself correct             |
+| `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                   |
+| `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column                |
+| 587 E2E (fixtures)           | The application's behaviour                                                                            | Anything about PostgreSQL — this suite runs on fixtures    |
+| 10 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
+
+**Part of that gap is now closed by a suite rather than by hand.**
+`pnpm --filter @identipet/web test:e2e:db` runs a small end-to-end suite against
+a production build pointed at PostgreSQL, signing in as real seeded accounts
+through the real form — there is no development role switcher in that build, so
+a session obtained this way carries a real JWT and every policy evaluates
+against a real `auth.uid()`.
+
+It is deliberately small. The point is not to re-run 587 tests against Postgres;
+it is to run the handful whose ANSWER DIFFERS between the backends, and to keep
+running them. Three of the four defects above now have a test that reproduces
+them, each verified by putting the defect back:
+
+| Defect                                                | Reverting it fails                                   |
+| ----------------------------------------------------- | ---------------------------------------------------- |
+| Seed digest hashed the whole `identipet:v1:` payload  | 3 scan tests                                         |
+| `issued` tag reported as deactivated                  | the issued-but-unverified test                       |
+| Location entitlement (`SECURITY DEFINER` → `INVOKER`) | the "verified household they have just scanned" test |
+
+It has its own config and script rather than joining `pnpm test:e2e`, because
+Playwright starts every `webServer` in a config whenever any project in it runs
+— folding it in would make the ordinary suite require Docker. Same convention as
+`check:db` being kept out of `verify`.
 
 Today proved the gap those leave is real, not hypothetical: a defect sat in every row's blind spot
 at once — correct policies, correct columns, correct RPC signatures, a passing `check:db` — and
@@ -1671,14 +1695,25 @@ only showed up when a human signed in and scanned a tag.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
        database, not in the application. — 47 of 47 as of this write-up, up from 36 at the start of
        this section's work; see §12.0 for the probe added along with the third fix.
-3. [x] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. — Opened: dashboard, owners
+3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
+       signed in as real seeded accounts through the real form rather than a role cookie, so every
+       policy evaluates against a real `auth.uid()`. Ten tests covering the paths whose answer
+       differs from the fixtures backend, and three of the four defects in §12.0 have a test here
+       that was verified by putting the defect back: reverting the seed digest fails three of them,
+       reverting the `issued` scan message fails one, and reverting the location fix's
+       `SECURITY DEFINER` to `INVOKER` fails another with the defect's exact symptom. Needs Docker
+       and a seeded database, like `check:db`, and is deliberately not part of `pnpm test:e2e` —
+       Playwright starts every `webServer` in a config whenever any project in it runs, so folding
+       it in would make the ordinary suite require a daemon.
+
+4. [x] Set `IDENTIPET_DATA_SOURCE=supabase` and open every screen. — Opened: dashboard, owners
        list, pets list, a pet detail page with its tag section, the household map, all three CSV
        exports (owners, vaccinations-due, pets — each read directly and confirmed against real
        seeded data with the correct BOM and headers), the audit log, and user management. The
        in-memory store throws loudly if anything still reaches for it, so an unwired path is a
        visible error rather than fixture data appearing beside real records — none did, on any
        screen.
-4. [x] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
+5. [x] Sign in as each of the four seeded staff accounts and confirm each sees exactly what the
        capability matrix says. — Signed in as all four: `ana.reyes@cdo.local` (administrator),
        `lito.santos@cdo.local` (veterinary staff), `jonas.uy@cdo.local` (field personnel), and
        `lorna.vergara@cdo.local` (field personnel) — the Field Personnel dashboard rendered
@@ -1690,7 +1725,7 @@ only showed up when a human signed in and scanned a tag.
        personnel: the same upload was refused with 403 (`edit_verified_records` missing), while
        reading the photo already on file still succeeded with 200 (`is_active_staff` is the only
        gate on reads). Migration 011's revoke did not break either policy.
-5. [~] Repeat the exercise on the field app, signed in, against the same server. — The field app's
+6. [~] Repeat the exercise on the field app, signed in, against the same server. — The field app's
    four server-side endpoints (sign-in, pet search, tag issue, sync) were all called directly
    with real bearer tokens against the live database. A full offline batch — register a
    household, register its pet, capture its location, all in one request, then replayed to
@@ -1732,7 +1767,7 @@ only showed up when a human signed in and scanned a tag.
    and anything native-only (camera capture, GPS, gallery picker) that a browser's own permission
    model does not exercise the same way a phone's does.
 
-6. [x] **Leave a browser tab idle past the access-token lifetime, then use the map.** Measured
+7. [x] **Leave a browser tab idle past the access-token lifetime, then use the map.** Measured
        directly rather than left as a guess: `jwt_expiry` was dropped to 60s, the stack restarted,
        and — from one signed-in tab, with no page navigation in between, so `proxy.ts` never ran —
        an API call was made once immediately (403, correctly authenticated) and again 80 real
