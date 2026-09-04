@@ -46,7 +46,7 @@ application decides who may create staff.
 
 ### Why this is stated so carefully
 
-Running the application against a real database found **five defects that every static check and all
+Running the application against a real database found **six defects that every static check and all
 587 end-to-end tests had missed**, because those tests run on fixtures, which have no policies. The
 worst: field personnel could never capture a location for a _verified_ household however validly
 they had scanned it — invisible to an administrator or veterinary-staff account, because both

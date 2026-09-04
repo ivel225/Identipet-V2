@@ -1688,6 +1688,26 @@ half of the problem: a caller who supplies `granted_by` has it believed, so
 forgeable. Both are covered by probes in `rls-matrix.sql`, each verified by
 removing the migration and watching them fail.
 
+**A sixth, found by sweeping for the same shape.** `granted_by` broke loudly
+because it was `not null`. The schema has eight other `_by` columns and every
+one of them is nullable, so the same omission there is silent — which is worse.
+Checking each: `created_by` and `updated_by` on `owners`, `pets` and
+`vaccination_records` were populated for seeded rows and for rows the offline
+sync created, and left null by every write through the web form, whose column
+list is built in TypeScript and does not include them.
+
+Nothing broke, and that is the point. A column true for some rows and empty for
+others answers "which households did this officer register?" with the field
+captures alone, silently, and the answer looks complete. Verified by registering
+a household through the real form against a live database and reading the row
+back: `created_by is null`, beside seeded households that had it.
+
+Migration 014 fills both from `auth.uid()` in a trigger — `coalesce` rather than
+overwrite, unlike 013, because the seed and future migrations legitimately write
+rows with no authenticated caller and their attribution has to survive
+`db reset`. Two probes in `rls-matrix.sql`, verified by removing the migration:
+the author comes back as "nobody recorded".
+
 **Part of that gap is now closed by a suite rather than by hand.**
 `pnpm --filter @identipet/web test:e2e:db` runs a small end-to-end suite against
 a production build pointed at PostgreSQL, signing in as real seeded accounts

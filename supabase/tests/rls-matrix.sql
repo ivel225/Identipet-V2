@@ -376,6 +376,42 @@ from public.profile_capability_grants
 where profile_id = 'a0000000-0000-4000-8000-000000000004'
   and capability = 'view_audit_log';
 
+-- === A record records who created it, whichever door it came through =======
+/*
+  `created_by` and `updated_by` were populated for seeded rows and for rows the
+  offline sync created, and null for anything registered through the web form —
+  which builds its column list in TypeScript and does not include them. Nothing
+  broke, because both are nullable; the column was simply true for some rows and
+  empty for others, so "which households did this officer register?" answered
+  with the field captures and silently omitted the rest.
+
+  Migration 014 fills them from `auth.uid()`. `coalesce`, not overwrite, unlike
+  `granted_by` in 013: there the value IS the security property, here the seed
+  and future migrations legitimately write rows with no authenticated caller and
+  their attribution must survive.
+*/
+
+-- Two statements, not one. Written as a single SELECT with the insert in a
+-- subquery, PostgreSQL is free to scan `owners` before the function runs — and
+-- it did, matching nothing and adding no probe at all, which reads exactly like
+-- a suite that got smaller for no reason.
+insert into results (persona, what, expected, actual) values
+  ('veterinary_staff', 'register a household through an ordinary insert', 'ALLOWED',
+     pg_temp.write_allowed(:vet,
+     $q$insert into public.owners (first_name, last_name, registration_status)
+        values ('Stamped', 'ByTrigger', 'draft')$q$));
+
+insert into results (persona, what, expected, actual)
+select 'veterinary_staff',
+       'that household records who created it, without being told',
+       :vet,
+       -- Coalesced so a missing author shows as a readable mismatch in the
+       -- table rather than as a not-null violation on `results.actual`, which
+       -- reads like a broken test instead of a failing one.
+       coalesce(created_by::text, 'nobody recorded')
+from public.owners
+where last_name = 'ByTrigger';
+
 -- === Verified records need edit_verified_records ===========================
 -- Field personnel may create DRAFTS. A queued field capture must never be able
 -- to skip the review step by declaring itself verified.
