@@ -46,11 +46,16 @@ application decides who may create staff.
 
 ### Why this is stated so carefully
 
-Running the application against a real database found **four defects that every static check and all
+Running the application against a real database found **five defects that every static check and all
 587 end-to-end tests had missed**, because those tests run on fixtures, which have no policies. The
 worst: field personnel could never capture a location for a _verified_ household however validly
 they had scanned it — invisible to an administrator or veterinary-staff account, because both
 satisfy the policy on their own and mask the missing branch. `HANDOFF.md` §12.0 has all four.
+
+One of the five was found by that new suite rather than by a person: permission exceptions — the
+brief's mechanism for granting a capability outside a role — had never recorded a single row against
+PostgreSQL, because a `not null` column was never supplied. The screen said so plainly and nobody had
+ever seen it, since every test of that feature runs on fixtures where the column does not exist.
 
 Two more came from asking a different question — not "does this pass?" but "would this fail if the
 thing it guards were removed?" Two service-worker tests asserting the brief's caching rules stayed

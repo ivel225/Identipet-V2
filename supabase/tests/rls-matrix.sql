@@ -332,6 +332,50 @@ insert into results (persona, what, expected, actual) values
      $q$insert into public.profiles (id, display_name, role)
         values ('77777777-7777-4777-8777-777777777777', 'Sneaky', 'administrator')$q$));
 
+-- === A permission exception records who granted it, from the JWT ===========
+/*
+  `granted_by` is `not null` with no default, and nothing ever supplied it — so
+  every permission exception written against PostgreSQL failed on the not-null
+  constraint and the screen said "That exception could not be recorded". The
+  mechanism the brief asks for, to represent exceptional permissions
+  explicitly, had never worked against the database it runs on.
+
+  The end-to-end suite could not see it: on fixtures the same function pushes
+  an object into an array. `check:columns` could not either — every column the
+  query NAMES exists; the defect was a column it did not name.
+
+  Migration 013 stamps it from `auth.uid()` in a trigger. Both probes matter.
+  The first is the defect. The second is why it is a trigger and not a default:
+  a caller who supplies the column must not be able to attribute the grant to
+  somebody else, because "who gave this person export access" is precisely the
+  question an audit asks.
+*/
+
+insert into results (persona, what, expected, actual) values
+  ('administrator', 'record a permission exception without naming an author', 'ALLOWED',
+     pg_temp.write_allowed(:admin,
+     $q$insert into public.profile_capability_grants (profile_id, capability, granted, reason)
+        values ('a0000000-0000-4000-8000-000000000003', 'export_reports', true,
+                'Weekly count for the city office.')$q$)),
+  ('administrator', 'an exception naming somebody else as its author is still allowed', 'ALLOWED',
+     pg_temp.write_allowed(:admin,
+     $q$insert into public.profile_capability_grants
+          (profile_id, capability, granted, reason, granted_by)
+        values ('a0000000-0000-4000-8000-000000000004', 'view_audit_log', true,
+                'Attempting to attribute this exception to somebody else.',
+                'a0000000-0000-4000-8000-000000000002')$q$));
+
+-- ...and the author it actually recorded is the caller, not the one supplied.
+insert into results (persona, what, expected, actual)
+select 'administrator',
+       'the author recorded is the real caller, not the one the caller supplied',
+       -- `admin` already carries its own quotes; :'admin' would double them.
+       :admin,
+       granted_by::text
+from public.profile_capability_grants
+where profile_id = 'a0000000-0000-4000-8000-000000000004'
+  and capability = 'view_audit_log';
+
 -- === Verified records need edit_verified_records ===========================
 -- Field personnel may create DRAFTS. A queued field capture must never be able
 -- to skip the review step by declaring itself verified.

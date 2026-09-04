@@ -1661,6 +1661,33 @@ What stands in for the rest, and what each thing does and does not prove:
 | 587 E2E (fixtures)           | The application's behaviour                                                                            | Anything about PostgreSQL — this suite runs on fixtures    |
 | 10 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
 
+**A fifth defect, found by the new suite on its second day: permission
+exceptions had never worked against PostgreSQL at all.**
+`profile_capability_grants.granted_by` is `not null` with no default, and
+`upsertCapabilityGrant` never supplied it — so every attempt failed on the
+not-null constraint and the screen said "That exception could not be recorded."
+The brief asks for exceptional permissions to be represented as explicit
+capabilities rather than by hiding controls; the table, the policies and the
+screen all existed, and the mechanism had never once recorded a row in the
+database it is meant to run on.
+
+Nothing could have caught it. The end-to-end suite runs on fixtures, where the
+same function pushes an object into an array and the column does not exist.
+`check:columns` is satisfied too, and correctly: every column the query NAMES
+exists — the defect was a column it did not name. It surfaced only because a
+test needed to grant `export_reports` to somebody without `view_exact_location`,
+against Postgres, in order to ask a different question entirely.
+
+Fixed in migration 013 with a `before insert or update` trigger stamping
+`auth.uid()`. A trigger rather than a DEFAULT because `upsertCapabilityGrant` is
+an upsert and a default does not apply on the UPDATE path, so a replaced
+exception would go on naming whoever created the first one. And stamped rather
+than accepted from the request, because reverting the trigger showed the second
+half of the problem: a caller who supplies `granted_by` has it believed, so
+"who gave this person export access" — the question an audit asks — was
+forgeable. Both are covered by probes in `rls-matrix.sql`, each verified by
+removing the migration and watching them fail.
+
 **Part of that gap is now closed by a suite rather than by hand.**
 `pnpm --filter @identipet/web test:e2e:db` runs a small end-to-end suite against
 a production build pointed at PostgreSQL, signing in as real seeded accounts
