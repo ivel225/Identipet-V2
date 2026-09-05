@@ -701,6 +701,27 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**The mutation manifest could rot silently, and `pnpm verify` now says so.** Every entry in
+`scripts/mutations.json` is a string match against a source file. Rename a function, reword a
+condition, reformat a line, and the entry stops matching — the guard it names is then untested and
+nothing announces it. The full mutation check would catch it, but that takes a build and a test run
+per entry and is therefore run rarely, so between runs the manifest can go stale and a stale
+manifest looks exactly like a clean one. `node scripts/mutation-check.mjs --manifest` applies every
+edit in memory, writes nothing, runs nothing, and finishes in under a second; it is now
+`pnpm check:mutations` inside `verify`. It says only that the manifest points at real code — KILLED
+is still the full check's word — and its self-test hands it an entry naming a string no file
+contains and fails if that is reported as matching. Verified against a real move as well: rewording
+`hashTagToken` to assign before returning made exactly one entry go red and name it.
+
+**A clean clone on Windows failed `pnpm verify` on the first command.** There was no
+`.gitattributes`, and the default Windows Git install sets `core.autocrlf=true`, so checkout writes
+CRLF into the working tree while Prettier's `endOfLine` defaults to `lf` — which this repository
+does not override. Every file git had just written would have failed `format:check`, which is the
+first step of the first gate HANDOFF tells a new reader to run, for a reason that has nothing to do
+with anything they did. It surfaced the way it would have surfaced for them: restoring one file with
+`git checkout --` made that file, and only that file, fail formatting. `* text=auto eol=lf` fixes it
+for every platform without changing a byte of content.
+
 **The scan window was a number written twice with nothing comparing them.**
 `view_exact_location` is held outright by administrators and veterinary staff and EARNED per
 household by field personnel through a recent scan of one of that household's animals — and how

@@ -108,7 +108,9 @@ secrets, and eight static checks that each guard a seam the compiler cannot see:
 | `check:contrast`        | A colour pairing that fails its contrast requirement                                    |
 
 Each has a `--self-test` that breaks its own rules to prove they fire, because a check that cannot
-fail reads exactly like a codebase with nothing wrong. Their headers say what each one is for and,
+fail reads exactly like a codebase with nothing wrong. One of them, `check:mutations`, checks the
+checkers: it confirms every entry in the mutation manifest still finds the guard it claims to
+break, since a renamed function silently disarms one otherwise. Their headers say what each one is for and,
 where it applies, the regression that motivated it.
 
 ```bash

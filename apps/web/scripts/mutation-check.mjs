@@ -13,6 +13,7 @@
  *
  *   node scripts/mutation-check.mjs            # all mutations
  *   node scripts/mutation-check.mjs scan-auth  # one, by id
+ *   node scripts/mutation-check.mjs --manifest # do the entries still match? (fast)
  *
  * An entry's `spec` decides how it runs: a `.test.ts` under `tests/` goes to
  * Vitest, anything else to Playwright. An entry carrying `"suite": "db"` uses
@@ -57,7 +58,7 @@ function treeState() {
 
 const baseline = treeState();
 
-const only = process.argv[2];
+const only = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : undefined;
 const selected = only ? manifest.filter((m) => m.id === only) : manifest;
 
 if (selected.length === 0) {
@@ -153,6 +154,113 @@ function apply(mutation, source) {
     next = next.split(edit.find).join(edit.replace);
   }
   return { source: next };
+}
+
+/**
+ * Do the manifest's edits still find the code they name?
+ *
+ *   node scripts/mutation-check.mjs --manifest
+ *
+ * A mutation entry is a string match against a source file. Rename a function,
+ * reword a condition or reformat a line, and the entry stops matching — the
+ * guard is then untested and nothing says so until somebody runs the full
+ * check, which takes a build and a test run per entry and is therefore run
+ * rarely. Between those runs a manifest can rot quietly, and a rotted manifest
+ * looks exactly like a clean one.
+ *
+ * So this half is separated out: it applies every edit in memory, writes
+ * nothing, runs no tests, and finishes in under a second. That makes it cheap
+ * enough for `pnpm verify`, which is the only way it gets run often enough to
+ * be useful.
+ *
+ * It does NOT say a guard is covered — only that the manifest still points at
+ * real code. KILLED is still the full check's word.
+ */
+function staleEntries(entries) {
+  const stale = [];
+
+  for (const mutation of entries) {
+    const file = join(root, mutation.file);
+    let original;
+    try {
+      original = readFileSync(file, "utf8");
+    } catch {
+      stale.push({ id: mutation.id, detail: `${mutation.file} does not exist` });
+      continue;
+    }
+
+    const mutated = apply(mutation, original.replace(/\r\n/g, "\n"));
+    if (mutated.error) stale.push({ id: mutation.id, detail: mutated.error });
+  }
+
+  return stale;
+}
+
+/** The same list, reported. Split so the self-test can drive the check itself. */
+function checkManifest() {
+  const stale = staleEntries(selected);
+
+  console.log(
+    `Mutation manifest: ${selected.length} entr${selected.length === 1 ? "y" : "ies"} checked ` +
+      "against the code they name.\n",
+  );
+
+  if (stale.length === 0) {
+    console.log("  ok    every entry still finds the guard it breaks.");
+    console.log(
+      "\n  This says the manifest points at real code, not that the guards are\n" +
+        "  covered. `node scripts/mutation-check.mjs` is what decides that.",
+    );
+    return 0;
+  }
+
+  console.log(
+    `  FAIL  ${stale.length} ` +
+      `${stale.length === 1 ? "entry no longer matches" : "entries no longer match"}:\n`,
+  );
+  for (const entry of stale) console.log(`        ${entry.id}: ${entry.detail}`);
+  console.log(
+    "\nEach of those guards is currently untested and nothing else would have said\n" +
+      "so. Update scripts/mutations.json to point at where the code moved to — and\n" +
+      "re-run that entry, because a `find` that matches again is not evidence that\n" +
+      "the guard is still covered.",
+  );
+  return 1;
+}
+
+if (process.argv.includes("--manifest")) {
+  /*
+    A checker that cannot fail is not a checker, and this one is quiet by
+    nature: it prints the same reassuring line whether it examined 47 entries
+    or silently examined none. So before trusting it, hand it an entry naming a
+    string no source file contains and require it to object.
+  */
+  if (process.argv.includes("--self-test")) {
+    const impossible = [
+      {
+        id: "self-test",
+        file: selected[0].file,
+        edits: [
+          {
+            find: "// a line no source file in this repository contains //",
+            replace: "",
+            occurrences: 1,
+          },
+        ],
+      },
+    ];
+
+    if (staleEntries(impossible).length === 0) {
+      console.error(
+        "[self-test] FAILED — an entry naming a string that does not exist was " +
+          "reported as matching. The manifest check is not looking at anything.",
+      );
+      process.exit(2);
+    }
+    console.log("[self-test] ok       an entry that names missing code is reported stale\n");
+  }
+
+  process.exit(checkManifest());
 }
 
 /**

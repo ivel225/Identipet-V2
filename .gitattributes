@@ -1,0 +1,30 @@
+# Line endings, decided here rather than by each machine's git config.
+#
+# Without this file, `core.autocrlf=true` — the default on a Windows install of
+# Git — writes CRLF into the working tree on checkout. Prettier's `endOfLine`
+# defaults to `lf` and this repository does not override it, so every file git
+# had just written would fail `pnpm format:check`.
+#
+# That is not a theoretical annoyance. It means somebody cloning this on Windows
+# and running `pnpm verify` — the first thing HANDOFF.md tells them to do — gets
+# a red gate on a clean checkout, for a reason that has nothing to do with any
+# change they made. It was found the same way it would find them: restoring one
+# file with `git checkout --` made that file, and only that file, fail
+# formatting.
+#
+# `text=auto eol=lf` stores LF (which git already does) and checks out LF on
+# every platform, so the working tree matches what the formatter expects
+# everywhere. No file content changes; only the bytes git writes on checkout.
+* text=auto eol=lf
+
+# Binary files git must not touch. Left explicit rather than relying on
+# detection, because a mangled PNG is a confusing thing to debug.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
