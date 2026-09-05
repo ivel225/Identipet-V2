@@ -33,7 +33,7 @@ that renders the form — a Server Action is a callable endpoint.
 3. Row Level Security refuses the _data_, regardless of how it was asked for.
 
 Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
-probes, 23 schema invariants and 47 sync/tags/storage probes against a real database — and the
+probes, 29 schema invariants and 47 sync/tags/storage probes against a real database — and the
 application now reads and writes through it.** The two have since met: a Next.js server runs with
 `IDENTIPET_DATA_SOURCE=supabase` set and 45 end-to-end tests drive it as four real signed-in
 accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
@@ -701,6 +701,23 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**A blank middle name made a household unfindable by its own name.** `full_name` is a generated
+column and the schema calls it the one canonical target for search and duplicate detection. Its
+expression reads a NULL middle name correctly and a BLANK one badly: `coalesce(btrim('') || ' ', '')`
+yields a bare space, so `('Ana', '', 'Reyes')` stores `'Ana  Reyes'` and the outer `btrim` cannot
+reach the middle. `listOwners` searches `full_name ilike '%Ana Reyes%'`, which does not match it, so
+a clerk looking for a household they registered is told it does not exist. The fixture store builds
+the name with `filter(Boolean)` and produces the single-spaced version, so it is also a place the
+two backends disagree.
+
+No path in the application can currently write one — `optionalText` turns an empty string into NULL
+before any write and the sync RPC wraps the field in `nullif` — but the database accepted it, and a
+direct insert, an import or a second write path would not have announced it. Migration 016 makes it
+unreachable with a CHECK rather than by rebuilding the generated column and its trigram index, which
+is the same outcome for every row the database will accept and is reversible. Six schema invariants
+cover it in both directions, including the two names it must produce, and they were confirmed
+failing with the constraint dropped from the running database. `check:db` is now 49/29/47.
+
 **The register was capped at a thousand households and said nothing.** PostgREST caps every
 response at `max_rows`, which `supabase/config.toml` sets to 1000, and reports it only in a
 `Content-Range` header nothing was reading. Reproduced rather than inferred: a thousand rows added
@@ -1135,7 +1152,7 @@ this was the largest risk in the project. That is no longer true, and what
 happened when it finally ran is the reason the section is worth reading.**
 
 Docker's engine started once, and every migration in `supabase/migrations/`
-was applied against a real PostgreSQL. There are fifteen of them now — the
+was applied against a real PostgreSQL. There are sixteen of them now — the
 four that existed when this section was written, plus the pilot-area and
 vaccine seeds, the sync RPC, the bulk point functions, photo storage, the scan
 resolver, the definer execute grants, the location write entitlement fix, and
@@ -1621,7 +1638,7 @@ checked.**
 
 | Item                                        | Status                                                                                                                                                                                          |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All fifteen migrations                      | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
+| All sixteen migrations                      | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
 | RLS policy matrix                           | ✅ 49 of 49 probes pass against a live database — see §12.0                                                                                                                                     |
 | Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
 | Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
@@ -2024,10 +2041,10 @@ only showed up when a human signed in and scanned a tag.
 ### 12.1 Run it, before anything else
 
 1. [x] Start Docker and `npx supabase start`. Apply every migration; fix what breaks. — Done. All
-       fifteen applied clean on `db reset`.
+       sixteen applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
        database, not in the application. — 49 of 49 policy probes as of this write-up, up from 36 at
-       the start of this section's work, plus 23 schema invariants and 47 sync/tags/storage probes;
+       the start of this section's work, plus 29 schema invariants and 47 sync/tags/storage probes;
        see §12.0 for the probes added along with the fixes.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every

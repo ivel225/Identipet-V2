@@ -238,6 +238,50 @@ insert into results (area, what, expected, actual) values
                 'b1000000-0000-4000-8000-000000000001', 'draft')$q$));
 
 -- ---------------------------------------------------------------------------
+-- The generated name, and the input that would break it
+-- ---------------------------------------------------------------------------
+-- `full_name` is generated and the schema calls it the one canonical target for
+-- search and duplicate detection. Its expression handles a NULL middle name and
+-- mishandles a BLANK one: `coalesce(btrim('') || ' ', '')` yields a bare space,
+-- so the stored name carries two spaces in the middle and the outer btrim
+-- cannot reach them.
+--
+-- What that costs is not cosmetic. `listOwners` searches
+-- `full_name ilike '%Ana Reyes%'`, which does not match `'Ana  Reyes'`, so the
+-- household becomes unfindable by its own name. It is also where the two
+-- backends disagree: the fixture store drops an empty part with
+-- `filter(Boolean)` and produces the single-spaced name.
+--
+-- Migration 016 makes the input unreachable. These probe both directions,
+-- because a constraint that refuses everything would satisfy the first alone.
+
+insert into results (area, what, expected, actual) values
+  ('names', 'a middle name that is present but empty', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, middle_name, last_name, registration_status)
+        values ('Ana', '', 'Reyes', 'draft')$q$)),
+  ('names', 'a middle name of nothing but spaces', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, middle_name, last_name, registration_status)
+        values ('Ana', '   ', 'Reyes', 'draft')$q$)),
+  ('names', 'no middle name at all', 'ACCEPTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, middle_name, last_name, registration_status)
+        values ('Ana', null, 'Reyes', 'draft')$q$)),
+  ('names', 'a real middle name', 'ACCEPTED', pg_temp.accepted(
+     $q$insert into public.owners (first_name, middle_name, last_name, registration_status)
+        values ('Ana', 'B.', 'Reyes', 'draft')$q$));
+
+-- A separate statement: these read rows the statement above inserted, and a
+-- single statement sees the snapshot from before it started.
+insert into results (area, what, expected, actual)
+select 'names', 'the name a missing middle produces', 'Ana Reyes',
+       (select full_name from public.owners
+         where first_name = 'Ana' and last_name = 'Reyes' and middle_name is null);
+
+insert into results (area, what, expected, actual)
+select 'names', 'the name a real middle produces', 'Ana B. Reyes',
+       (select full_name from public.owners
+         where first_name = 'Ana' and last_name = 'Reyes' and middle_name = 'B.');
+
+-- ---------------------------------------------------------------------------
 -- Soft archive and soft deactivation, coherently
 -- ---------------------------------------------------------------------------
 -- The brief asks for archive rather than deletion. A half-archived row — a
