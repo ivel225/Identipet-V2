@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
+import { assertComplete } from "@/lib/data/completeness";
 import type { HouseholdLocation, LocationSource } from "@identipet/domain";
 
 /**
@@ -164,22 +165,52 @@ export async function listHouseholdPointsInBounds(bounds: {
   north: number;
 }): Promise<HouseholdPoints> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("households_in_bounds", {
-    p_west: bounds.west,
-    p_south: bounds.south,
-    p_east: bounds.east,
-    p_north: bounds.north,
-  });
+  const { data, error, count } = await supabase.rpc(
+    "households_in_bounds",
+    {
+      p_west: bounds.west,
+      p_south: bounds.south,
+      p_east: bounds.east,
+      p_north: bounds.north,
+    },
+    { count: "exact" },
+  );
 
   if (error) return new Map();
+
+  /*
+    PostgREST caps a function's result set the same way it caps a table's, and
+    a map missing pins is a map somebody plans vaccination rounds from. See
+    `lib/data/completeness.ts`: a short list is refused rather than drawn.
+
+    NOT folded into the `if (error)` above. That branch fails CLOSED on
+    purpose — a transient fault must render as no pins rather than as pins
+    nobody checked — and completeness is a different question from
+    entitlement. Answering it with an empty map would turn "there are more
+    households here than one response can carry" into "this area is empty",
+    which is the more misleading of the two.
+  */
+  assertComplete("households_in_bounds", Array.isArray(data) ? data : [], count);
   return toPoints(data);
 }
 
 /** Every exact point, for the CSV export. Gated on export_reports as well. */
 export async function listAllHouseholdPoints(): Promise<HouseholdPoints> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("household_points_for_export");
+  const { data, error, count } = await supabase.rpc(
+    "household_points_for_export",
+    {},
+    { count: "exact" },
+  );
 
   if (error) return new Map();
+
+  /*
+    The same cap, and here it is worse than a short map: this backs a CSV the
+    office acts on. Reproduced at 1000 of 1128 against a seeded database with
+    a thousand extra households on it, with nothing in the payload to say the
+    file was short.
+  */
+  assertComplete("household_points_for_export", Array.isArray(data) ? data : [], count);
   return toPoints(data);
 }

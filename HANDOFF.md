@@ -714,6 +714,21 @@ list in TypeScript, so past the cap the duplicate warning stops seeing most of t
 stops warning — the exact failure it exists to prevent. And the truncation follows the sort, so it
 is never a random sample: it is always the same end of the alphabet that vanishes.
 
+The cap applies to FUNCTIONS as well as tables, so the two bulk-point RPCs were truncated the same
+way: `household_points_for_export` — which backs the CSV of exact household coordinates — came back
+1000 of 1128, and `households_in_bounds` would drop pins off a map somebody plans vaccination rounds
+from. Both now check completeness too, and deliberately not inside their `if (error)` branch: that
+branch fails CLOSED on purpose, because a transient fault must render as no pins rather than as pins
+nobody checked, and answering "there are more households here than one response can carry" with an
+empty map is the more misleading of the two.
+
+**The two RPC call sites are verified by observation, not by an automated test.** Both were watched
+firing with real numbers against a database with eleven hundred extra households on it — `1000 of
+1128` for the export, `1000 of 1165` for `listOwners` — and those rows were then deleted. Covering
+them automatically would mean a suite that builds a thousand-row register on every run, and the
+rule they call is unit-tested and mutation-covered on its own. This is the same kind of gap as the
+NFC hardware checklist: named rather than papered over.
+
 `listOwners`, `listPets` and `listActiveTags` now ask for an exact count and REFUSE a short list
 rather than under-report it, on the same reasoning as `orThrow` — an error a person can act on
 beats a page that looks right and is not, and nobody files a bug about households they cannot see.
