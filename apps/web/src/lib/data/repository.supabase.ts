@@ -234,6 +234,45 @@ export async function listProfiles(): Promise<Profile[]> {
 // Owners
 // ---------------------------------------------------------------------------
 
+/**
+ * A substring search term, as an `ilike` pattern that means what it says.
+ *
+ * `%` and `_` are LIKE wildcards and `\` is LIKE's escape character. Wrapping a
+ * raw term in `%…%` therefore hands the user's own text to the pattern matcher
+ * as syntax, and the two backends stop agreeing: the fixture store searches
+ * with `includes()`, so `%` there matches a per cent sign, while here it
+ * matched anything at all.
+ *
+ * That was neither theoretical nor small. Typing a single per cent sign into
+ * the search box returned EVERY household in the register — 54 of 54 against
+ * the seeded database — where the fixture backend returns none. `_` is the
+ * quieter half: it matches exactly one character, so `a_b` found "Carmela B."
+ * and produced a plausible wrong answer rather than an obvious one. The
+ * comment in `listOwners` says the two backends have to agree about what a
+ * search RETURNS and gives that as the reason for not reaching for full-text
+ * search; this is what makes the claim true rather than aspirational.
+ *
+ * The backslash is escaped FIRST, or the backslashes added in front of `%` and
+ * `_` would themselves be doubled and the pattern would go looking for a
+ * literal backslash. PostgREST passes the pattern through to PostgreSQL
+ * unchanged, so LIKE's default escape character is the one that applies —
+ * checked against the running database rather than assumed.
+ *
+ * Commas are stripped rather than escaped, and that is a different problem: a
+ * comma separates the terms of PostgREST's `or=(…)`, so it is filter SYNTAX
+ * rather than pattern syntax. Nobody searches for one, and a broken filter is
+ * worse than a slightly narrowed one.
+ */
+function likePattern(search: string): string {
+  const term = search
+    .replace(/[,]/g, " ")
+    .trim()
+    .replace(/\\/g, "\\\\")
+    .replace(/%/g, "\\%")
+    .replace(/_/g, "\\_");
+  return `%${term}%`;
+}
+
 export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   const supabase = await createClient();
 
@@ -255,12 +294,10 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
       would tokenise "0917" and "Corrales Ave" differently from `includes()`,
       so the parity test would fail for a reason that is not a bug.
 
-      Commas separate the `or` terms, so a comma in the query would be read as
-      another condition. Stripped rather than escaped: nobody searches for one,
-      and a broken filter is worse than a slightly narrowed one.
+      The term itself is escaped by `likePattern`, which is where the reasons
+      about wildcards and commas live — stated once so the two cannot drift.
     */
-    const term = search.replace(/[,]/g, " ").trim();
-    const like = `%${term}%`;
+    const like = likePattern(search);
     query = query.or(
       [
         `full_name.ilike.${like}`,
@@ -325,7 +362,7 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
 
   const search = filters.search?.trim();
   if (search) {
-    const like = `%${search.replace(/[,]/g, " ").trim()}%`;
+    const like = likePattern(search);
     query = query.or(
       [
         `name.ilike.${like}`,

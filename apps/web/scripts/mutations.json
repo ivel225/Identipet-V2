@@ -728,5 +728,20 @@
     ],
     "spec": "e2e-db/archive.db.spec.ts",
     "grep": "revokes its collar tag"
+  },
+  {
+    "id": "search-escapes-wildcards",
+    "suite": "db",
+    "guard": "A search term is a substring, not a SQL pattern",
+    "why": "`%` and `_` are LIKE wildcards. Handed to `ilike` unescaped, a search for a single per cent sign returned every household in the register -- 54 of 54 -- and `a_b` matched 'Carmela B.'. The fixture store searches with `includes()`, where both are ordinary characters, so the two backends disagreed about what a search RETURNS while the code's own comment gave that agreement as its reason for avoiding full-text search. The fixtures suite cannot see this: there is no pattern matcher behind it. This mutation stops escaping the term.",
+    "file": "src/lib/data/repository.supabase.ts",
+    "edits": [
+      {
+        "find": "    .replace(/\\\\/g, \"\\\\\\\\\")\n    .replace(/%/g, \"\\\\%\")\n    .replace(/_/g, \"\\\\_\");",
+        "replace": "    .replace(/never-matches/g, \"\"); /* MUTANT: wildcards go through unescaped */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/search.db.spec.ts"
   }
 ]

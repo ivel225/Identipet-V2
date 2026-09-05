@@ -701,6 +701,19 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**A search for a per cent sign returned the whole register.** `repository.supabase.ts` says the two
+backends "have to agree about what a search RETURNS", and gives that as its reason for matching
+substrings with `ilike` rather than reaching for full-text search. They did not agree. `%` and `_`
+are LIKE wildcards, so wrapping a raw term in `%…%` handed the user's own text to the pattern matcher
+as syntax: typing a single per cent sign into the search box listed every household — 54 of 54
+against the seeded database — where the fixture store, which searches with `includes()`, returns
+none. `_` was the quieter half, matching exactly one character, so `a_b` found "Carmela B." and
+produced a plausible wrong answer rather than an obvious one. The fixtures suite cannot see any of
+it: there is no pattern matcher behind it, so both are ordinary characters there and always were.
+The term is now escaped — backslash first, or the backslashes added in front of `%` and `_` would
+themselves be doubled — and `e2e-db/search.db.spec.ts` covers it, with the two defect-reproducing
+tests confirmed failing against the code as it stood. Registered as `search-escapes-wildcards`.
+
 **Soft archive now has end-to-end coverage against PostgreSQL.** "Use soft archive/deactivate and
 audited corrections rather than hard deletion" is one of the brief's rules, and the schema takes it
 literally — there is no DELETE policy anywhere on `owners` or `pets`. The SQL suites proved the
