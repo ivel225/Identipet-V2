@@ -1,19 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The verified-record rule, checked at the endpoint rather than at the button.
+ * Capability checks, at the endpoint rather than at the button.
  *
  * The brief this project was built to says it in one line: **"Represent
  * exceptional permissions as explicit capabilities. Do not authorize only by
  * hiding UI controls."**
  *
- * The end-to-end suite was doing exactly the thing that forbids. Three tests
- * cover verified records — field personnel are offered no Edit link, field
- * personnel cannot open the edit form, veterinary staff can — and all three
- * describe the UI. None of them submits anything. So when the mutation harness
- * inverted the capability check inside `updateOwner` and `updatePet`, making
- * the action admit precisely the people it exists to refuse, both mutants
- * SURVIVED the entire suite.
+ * The end-to-end suite was doing exactly the thing that forbids, and not in
+ * one place. Inverting the capability check inside `updateOwner`, `updatePet`,
+ * the vaccination guard and the tag guard — making each action admit precisely
+ * the people it exists to refuse — left EVERY one of those mutants alive
+ * through the entire suite.
+ *
+ * The reason is the same each time. The tests that cover these rules describe
+ * the screen: no Edit link, no Record-a-vaccination form, no Issue-a-tag
+ * button. None of them submits anything, so none of them describes a caller
+ * who did not get the screen.
  *
  * A Server Action is a public POST endpoint. Every export of a `"use server"`
  * module is callable from a browser with arguments of the browser's choosing,
@@ -44,6 +47,8 @@ vi.mock("@/lib/session/viewer", () => ({
 
 const { updateOwner } = await import("@/app/actions/owners");
 const { updatePet } = await import("@/app/actions/pets");
+const { createVaccination } = await import("@/app/actions/vaccinations");
+const { issueTag, replaceTag, deactivateTag, verifyTag } = await import("@/app/actions/tags");
 const { BARANGAYS, OWNERS, PETS } = await import("@/lib/data/fixtures");
 const { resetStore } = await import("@/lib/data/store");
 
@@ -188,5 +193,113 @@ describe("a caller with no session at all", () => {
     expect(
       (await updatePet(pet.id, pet.version, IDLE, petForm(pet.name, pet.ownerId))).status,
     ).toBe("error");
+  });
+});
+
+describe("recording a vaccination", () => {
+  function vaccinationForm(petId: string) {
+    const form = new FormData();
+    form.set("petId", petId);
+    form.set("vaccineName", "Rabies");
+    form.set("dateAdministered", "2026-09-01");
+    form.set("nextDueDate", "");
+    form.set("dose", "");
+    form.set("manufacturer", "");
+    form.set("batchLot", "");
+    form.set("administeredBy", "Somebody with no permission");
+    form.set("facility", "");
+    form.set("notes", "");
+    return form;
+  }
+
+  it("is refused without manage_vaccinations", async () => {
+    /*
+      A vaccination record is a clinical statement — it is what a certificate
+      is written from and what a rabies round is reconciled against. The screen
+      hides the form; hiding a form is not authorization.
+    */
+    asRole("field_personnel");
+
+    const result = await createVaccination(IDLE, vaccinationForm(PETS[0]!.id));
+
+    expect(result.status).toBe("error");
+    expect(result.message).toMatch(/permission/i);
+  });
+
+  it("does not write", async () => {
+    asRole("field_personnel");
+    const petId = PETS[0]!.id;
+
+    const { listVaccinationsForPet } = await import("@/lib/data/repository");
+    const before = (await listVaccinationsForPet(petId)).length;
+    await createVaccination(IDLE, vaccinationForm(petId));
+
+    expect((await listVaccinationsForPet(petId)).length).toBe(before);
+  });
+
+  it("is allowed for somebody who holds it", async () => {
+    asRole("veterinary_staff");
+    const petId = PETS[0]!.id;
+
+    const { listVaccinationsForPet } = await import("@/lib/data/repository");
+    const before = (await listVaccinationsForPet(petId)).length;
+    const result = await createVaccination(IDLE, vaccinationForm(petId));
+
+    expect(result.status).not.toBe("error");
+    expect((await listVaccinationsForPet(petId)).length).toBe(before + 1);
+  });
+});
+
+describe("the four tag actions", () => {
+  /*
+    All four share one guard, so all four are checked — a guard shared by four
+    endpoints is four endpoints' worth of exposure, and it is the sharing that
+    makes it easy to assume one test covers it.
+
+    A collar tag is the identity a stray animal is resolved by. Issuing one to
+    the wrong pet, or deactivating one, is not recoverable by looking at the
+    animal.
+  */
+  it("are all refused without manage_tags", async () => {
+    asRole("field_personnel");
+    const petId = PETS[0]!.id;
+
+    const outcomes = [
+      await issueTag(petId),
+      await verifyTag("t-does-not-matter", "a".repeat(32)),
+      await replaceTag("t-does-not-matter", "a reason long enough to pass validation"),
+      await deactivateTag("t-does-not-matter", "a reason long enough to pass validation"),
+    ];
+
+    for (const outcome of outcomes) {
+      expect(outcome.status).toBe("error");
+      expect(outcome.message).toMatch(/permission/i);
+    }
+  });
+
+  it("refuse before touching the record, not after", async () => {
+    // The tag ids above are deliberately nonsense. A guard that ran after the
+    // lookup would answer "that tag could not be found", which leaks that the
+    // caller got far enough to be told — and would pass a test that only
+    // checked for SOME error.
+    asRole("field_personnel");
+
+    const outcome = await replaceTag("t-does-not-matter", "a reason long enough to pass");
+    expect(outcome.message).toMatch(/permission/i);
+    expect(outcome.message).not.toMatch(/could not be found/i);
+  });
+
+  it("do not refuse somebody who holds it", async () => {
+    /*
+      Asserted as "not a PERMISSION refusal" rather than as success. Issuing
+      may still be refused for a business reason — this pet already has a live
+      tag, and one live tag per pet is a rule of its own — and conflating the
+      two would make this test fail for a reason that has nothing to do with
+      what it is checking.
+    */
+    asRole("veterinary_staff");
+
+    const outcome = await issueTag(PETS[0]!.id);
+    expect(outcome.message ?? "").not.toMatch(/permission/i);
   });
 });

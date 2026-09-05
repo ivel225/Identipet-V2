@@ -750,6 +750,15 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**Every capability check in a Server Action was tested only at the button.** Not one rule — four.
+Inverting the check inside `updateOwner`, `updatePet`, the vaccination guard and the tag guard, so each
+action admits exactly the people it exists to refuse, left EVERY mutant alive through the whole suite.
+The reason was the same each time: the tests describe the screen — no Edit link, no vaccination form, no
+Issue-a-tag button — and none of them submits anything, so none describes a caller who did not get the
+screen. A Server Action is a public POST endpoint. `tests/unit/action-authorization.test.ts` now drives
+all of them directly, asserting the absent WRITE rather than the message, and covering the caller with no
+session at all.
+
 **The verified-record rule was enforced, and only tested at the button.** Three end-to-end tests cover
 verified records — field personnel get no Edit link, cannot open the form, veterinary staff can — and all
 three describe the UI. None submits anything. Inverting the capability check inside `updateOwner` and

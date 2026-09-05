@@ -1248,7 +1248,7 @@
         "occurrences": 1
       }
     ],
-    "spec": "tests/unit/verified-records-are-protected.test.ts",
+    "spec": "tests/unit/action-authorization.test.ts",
     "grep": "is refused for somebody without the capability"
   },
   {
@@ -1263,7 +1263,7 @@
         "occurrences": 1
       }
     ],
-    "spec": "tests/unit/verified-records-are-protected.test.ts",
+    "spec": "tests/unit/action-authorization.test.ts",
     "grep": "is refused for somebody without the capability"
   },
   {
@@ -1280,5 +1280,35 @@
     ],
     "spec": "e2e/forms.spec.ts",
     "grep": "drafts, not verified records"
+  },
+  {
+    "id": "vaccination-writes-need-the-capability",
+    "guard": "Recording or correcting a vaccination needs manage_vaccinations",
+    "why": "A vaccination record is a clinical statement -- it is what a certificate is written from and what a rabies round is reconciled against. The screen hides the controls from people without the capability, and hiding a control is not authorization: the action is a public POST endpoint. This mutation inverts the check so exactly the people it exists to refuse are admitted. It survived its first outing, like every other capability check in an action: the tests that cover these rules describe the screen, and none of them submits anything.",
+    "file": "src/app/actions/vaccinations.ts",
+    "edits": [
+      {
+        "find": "  if (!can(viewer, \"manage_vaccinations\")) {",
+        "replace": "  if (can(viewer, \"manage_vaccinations\")) { /* MUTANT: the capability is inverted */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/action-authorization.test.ts",
+    "grep": "refused without manage_vaccinations"
+  },
+  {
+    "id": "tag-writes-need-the-capability",
+    "guard": "Issuing, verifying, replacing or deactivating a tag needs manage_tags",
+    "why": "A collar tag is the identity a stray animal is resolved by. Issuing one to the wrong pet, or deactivating one, is not recoverable by looking at the animal. All four tag actions share one guard, so one inversion tests all four -- and the screen hiding the buttons is not what enforces it, because the action is a public POST endpoint. It survived its first outing for the same reason as the rest: the tag tests check which buttons appear.",
+    "file": "src/app/actions/tags.ts",
+    "edits": [
+      {
+        "find": "  if (!can(viewer, \"manage_tags\")) {",
+        "replace": "  if (can(viewer, \"manage_tags\")) { /* MUTANT: the capability is inverted */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/action-authorization.test.ts",
+    "grep": "refused without manage_tags"
   }
 ]
