@@ -430,8 +430,8 @@
     "grep": "sends the skeleton ahead of its records",
     "edits": [
       {
-        "find": "      <Suspense key={`${query ?? \"\"}|${status ?? \"\"}`} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} status={status} />\n      </Suspense>",
-        "replace": "      <OwnerResults query={query} status={status} />",
+        "find": "      <Suspense key={`${query ?? \"\"}|${status ?? \"\"}|${page ?? 1}`} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} status={status} page={page} pageSize={pageSize} />\n      </Suspense>",
+        "replace": "      {/* MUTANT: awaited in the page body, so nothing streams */}\n      <OwnerResults query={query} status={status} page={page} pageSize={pageSize} />",
         "occurrences": 1
       }
     ]
@@ -445,8 +445,8 @@
     "grep": "narrows the list to the requested status",
     "edits": [
       {
-        "find": "const pets = await listPets({ search: query, species, status });",
-        "replace": "const pets = await listPets({ search: query, species });",
+        "find": "  const result = await listPetsPage({ search: query, species, status }, { page, pageSize });",
+        "replace": "  const result = await listPetsPage({ search: query, species }, { page, pageSize }); /* MUTANT: the status filter is dropped */",
         "occurrences": 1
       }
     ]

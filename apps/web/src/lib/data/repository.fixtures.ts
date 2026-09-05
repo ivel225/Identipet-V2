@@ -1,6 +1,7 @@
 import { canonicalName, pilotDateOf, pilotToday, rankByNameSimilarity } from "@identipet/domain";
 import { BARANGAYS } from "./fixtures";
 import { store } from "./store";
+import { resolvePage, toPage } from "./page-request";
 import type {
   Barangay,
   CapabilityGrant,
@@ -15,6 +16,8 @@ import type {
   DashboardCounts,
   DuplicateOwnerMatch,
   OwnerFilters,
+  Page,
+  PageRequest,
   PetFilters,
 } from "./repository.types";
 
@@ -74,6 +77,28 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   });
 
   return sortByName(matched);
+}
+
+/**
+ * One page of households, and how many there are in total.
+ *
+ * Cut from the same filtered list `listOwners` builds, so the two cannot
+ * disagree about which households match — which is the whole point of both
+ * backends answering the same questions the same way. The Supabase backend
+ * asks the database for the window instead, because there the list is a table
+ * and slicing it in this process would mean fetching every row to show fifty.
+ */
+export async function listOwnersPage(
+  filters: OwnerFilters = {},
+  request: PageRequest = {},
+): Promise<Page<Owner>> {
+  const matched = await listOwners(filters);
+  const resolved = resolvePage(request, matched.length);
+  return toPage(
+    matched.slice(resolved.from, resolved.from + resolved.pageSize),
+    matched.length,
+    resolved,
+  );
 }
 
 /**
@@ -139,6 +164,20 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   });
 
   return sortByName(matched);
+}
+
+/** One page of animals, and how many there are in total. See `listOwnersPage`. */
+export async function listPetsPage(
+  filters: PetFilters = {},
+  request: PageRequest = {},
+): Promise<Page<Pet>> {
+  const matched = await listPets(filters);
+  const resolved = resolvePage(request, matched.length);
+  return toPage(
+    matched.slice(resolved.from, resolved.from + resolved.pageSize),
+    matched.length,
+    resolved,
+  );
 }
 
 /** One pet, INCLUDING archived. See getOwner for why. */

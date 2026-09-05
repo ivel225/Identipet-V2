@@ -1682,29 +1682,31 @@ written to at sign-in and read by an administrator, plus a way to push the
 purge to a device that is not currently open. That is a feature, not a fix, and
 belongs to whoever scopes the pilot.
 
-### 10.10 There is no pagination, and the register is capped at a thousand
+### 10.10 Pagination — built; the duplicate check is what still reads the whole register
 
-Every register-wide read — `listOwners`, `listPets`, `listActiveTags` — asks for the whole table.
-PostgREST caps a response at `max_rows`, which `supabase/config.toml` sets to 1000, so past a
-thousand households none of them can return the register. **They now refuse rather than
-under-report** (see §12.0 for the reproduction and why refusing is the honest interim), which turns
-a silent wrong answer into a loud one — but a loud one is still a stop.
+**This section previously said there was no pagination and that the register errored past a
+thousand. That is fixed.** It is kept, rather than deleted, because one caller still reads
+everything and it is worth knowing which.
 
-What that means concretely, in the order the pilot would hit it:
+The list screens are paged. `/owners` and `/pets` take `?page=` and `?pageSize=` — fifty by default,
+two hundred at most — and the control below each list says where you are ("3–4 of 6 owners", "Page 2
+of 3"), carries the search and filters through every hop, and clamps a page number past the end onto
+the last page rather than showing an empty register to somebody following an old bookmark. It is
+links and no client JavaScript, so the back button works and a page can be shared.
 
-1. the owners and pets lists error instead of rendering;
-2. the three CSV exports error instead of producing a file with records missing from it;
-3. the duplicate warning on registration errors instead of quietly failing to warn.
+The paths that genuinely need the whole register — the three CSV exports, and the map's join of
+households to animals — walk PostgREST's response cap in pages of a thousand instead. Verified
+against a database carrying fifteen hundred households: the exports produce a complete file where
+before this they produced 1000 of 1513 and said nothing.
 
-None of that is acceptable for a register that is meant to grow, and none of it is a small change:
-list pagination, a paged export that streams rather than materialising, and a duplicate check that
-asks the database for near matches — `pg_trgm`'s GIN index from migration 002 exists for exactly
-that and is not yet used — rather than fetching every household and ranking in TypeScript.
-`repository.supabase.ts` already says as much about the duplicate query, calling the TypeScript
-ranking "a deliberate first step, not the end state".
-
-**This is the first thing to build after the pilot's first few hundred households**, and the
-threshold is not a guess: it is `max_rows` in `supabase/config.toml`.
+**What still reads everything: `findPossibleDuplicateOwners`.** It fetches the register and ranks it
+in TypeScript. That now works at any size, because the fetch walks pages — but it is O(n) per
+registration and `repository.supabase.ts` has always said so, calling the TypeScript ranking "a
+deliberate first step, not the end state". The end state is a `similarity()` query against the
+`pg_trgm` GIN index from migration 002, and today's `check:trigram-parity` is what makes that safe
+to do: the mirror and pg_trgm are now proven to score 2,485 name pairs identically, so moving the
+ranking into SQL can no longer change which households get flagged. That is the next piece of work
+here, and `performance.spec.ts` already budgets the path.
 
 ### 10.11 Other
 

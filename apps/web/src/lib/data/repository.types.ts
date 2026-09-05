@@ -23,6 +23,41 @@ export interface DuplicateOwnerMatch {
   exact: boolean;
 }
 
+/**
+ * How much of a list a screen wants.
+ *
+ * A register is browsed a page at a time, not held whole: PostgREST caps a
+ * response at a thousand rows, and a screen listing every household in one
+ * scroll is unusable long before it reaches that.
+ *
+ * `page` is 1-based because it appears in a URL that a person reads and can
+ * type. Out-of-range values are clamped rather than refused — a stale
+ * bookmark pointing at page nine of a register that now has three should show
+ * the last page, not an error.
+ */
+export interface PageRequest {
+  page?: number;
+  pageSize?: number;
+}
+
+/** One page of a list, and enough to say where it sits in the whole. */
+export interface Page<T> {
+  rows: T[];
+  /**
+   * How many rows the FILTERS match, not how many are on this page.
+   *
+   * This is what lets a screen say "51–100 of 1,513" — and it is the number
+   * the old `owners.length` was silently standing in for, which was correct
+   * only while every row fit in one response.
+   */
+  total: number;
+  /** 1-based, and clamped into range. */
+  page: number;
+  pageSize: number;
+  /** At least 1, so an empty register is page 1 of 1 rather than page 1 of 0. */
+  pageCount: number;
+}
+
 export interface PetFilters {
   search?: string;
   ownerId?: string;

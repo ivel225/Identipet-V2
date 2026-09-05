@@ -3,7 +3,9 @@ import { Suspense } from "react";
 import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui/primitives";
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
-import { listOwners } from "@/lib/data/repository";
+import { listOwnersPage } from "@/lib/data/repository";
+import { pageParam, pageSizeParam } from "@/lib/data/page-request";
+import { Pagination } from "@/components/ui/pagination";
 import type { RegistrationStatus } from "@identipet/domain";
 
 /** Same filter, same reason as pets/page.tsx — see the note there. */
@@ -34,10 +36,21 @@ export const metadata = { title: "Owners" };
  * which `performance.spec.ts` budgets and expects to be the first thing to
  * become quadratic. This is the page where the skeleton earns its keep.
  */
-async function OwnerResults({ query, status }: { query?: string; status?: RegistrationStatus }) {
-  const owners = await listOwners({ search: query, status });
+async function OwnerResults({
+  query,
+  status,
+  page,
+  pageSize,
+}: {
+  query?: string;
+  status?: RegistrationStatus;
+  page?: number;
+  pageSize?: number;
+}) {
+  const result = await listOwnersPage({ search: query, status }, { page, pageSize });
+  const owners = result.rows;
 
-  if (owners.length === 0) {
+  if (result.total === 0) {
     return query || status ? (
       <NoResultsState query={query} />
     ) : (
@@ -50,11 +63,6 @@ async function OwnerResults({ query, status }: { query?: string; status?: Regist
 
   return (
     <>
-      <p aria-live="polite" className="text-text-subtle mb-2 text-xs">
-        {owners.length} {owners.length === 1 ? "owner" : "owners"}
-        {query ? ` matching “${query}”` : ""}
-      </p>
-
       {/*
         One container, rules between the records — not one card each.
 
@@ -65,7 +73,7 @@ async function OwnerResults({ query, status }: { query?: string; status?: Regist
         it.
       */}
       <Card className="!p-0" elevation="resting">
-        <ul className="divide-border-base divide-y">
+        <ul data-testid="register-list" className="divide-border-base divide-y">
           {owners.map((owner) => (
             <li key={owner.id}>
               <Link
@@ -98,6 +106,23 @@ async function OwnerResults({ query, status }: { query?: string; status?: Regist
           ))}
         </ul>
       </Card>
+
+      {/*
+        The count moved BELOW the list and into the pagination control.
+
+        It used to sit above as "6 owners", which was the whole register when
+        the whole register fit on one screen. It cannot say that any more, and
+        two places reporting a total is two places to get it wrong — so the
+        control that knows which page this is is the one that says how many
+        there are.
+      */}
+      <Pagination
+        page={result}
+        base="/owners"
+        params={{ q: query, status, pageSize: pageSize ? String(pageSize) : undefined }}
+        noun={{ one: "owner", many: "owners" }}
+        matching={query}
+      />
     </>
   );
 }
@@ -107,6 +132,8 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
   const rawQuery = params.q;
   const query = typeof rawQuery === "string" ? rawQuery : undefined;
   const status = asStatus(params.status);
+  const page = pageParam(params.page);
+  const pageSize = pageSizeParam(params.pageSize);
 
   return (
     <>
@@ -156,9 +183,13 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         Keyed on the query, so a new search re-suspends and shows the skeleton.
         Without the key React keeps the previous results on screen for the whole
         of the next fetch, which reads as a search that ignored you.
+
+        The page number is part of the key for the same reason: paging is a
+        fetch, and leaving the previous fifty households on screen while it runs
+        reads as a Next button that did nothing.
       */}
-      <Suspense key={`${query ?? ""}|${status ?? ""}`} fallback={<ListSkeleton />}>
-        <OwnerResults query={query} status={status} />
+      <Suspense key={`${query ?? ""}|${status ?? ""}|${page ?? 1}`} fallback={<ListSkeleton />}>
+        <OwnerResults query={query} status={status} page={page} pageSize={pageSize} />
       </Suspense>
     </>
   );

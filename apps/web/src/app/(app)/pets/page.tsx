@@ -9,7 +9,9 @@ import {
 } from "@/components/ui/primitives";
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
-import { getOwner, listPets, listVaccinationsForPet } from "@/lib/data/repository";
+import { getOwner, listPetsPage, listVaccinationsForPet } from "@/lib/data/repository";
+import { pageParam, pageSizeParam } from "@/lib/data/page-request";
+import { Pagination } from "@/components/ui/pagination";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
 import type { PetSpecies, RegistrationStatus } from "@identipet/domain";
 
@@ -70,22 +72,33 @@ async function PetResults({
   query,
   species,
   status,
+  page,
+  pageSize,
 }: {
   query?: string;
   species?: PetSpecies;
   status?: RegistrationStatus;
+  page?: number;
+  pageSize?: number;
 }) {
-  const pets = await listPets({ search: query, species, status });
+  /*
+    Paged, and this page needed it more than the owners one did.
+
+    Each animal costs an owner read and a vaccination read below, so listing
+    the whole register was N+1 twice over across every household in the city.
+    Fifty rows bounds that to something the two-second budget can hold.
+  */
+  const result = await listPetsPage({ search: query, species, status }, { page, pageSize });
 
   const rows = await Promise.all(
-    pets.map(async (pet) => ({
+    result.rows.map(async (pet) => ({
       pet,
       owner: await getOwner(pet.ownerId),
       standing: vaccinationStanding(await listVaccinationsForPet(pet.id)),
     })),
   );
 
-  if (rows.length === 0) {
+  if (result.total === 0) {
     return query || species || status ? (
       <NoResultsState query={query} />
     ) : (
@@ -98,13 +111,9 @@ async function PetResults({
 
   return (
     <>
-      <p aria-live="polite" className="text-text-subtle mb-2 text-xs">
-        {rows.length} {rows.length === 1 ? "pet" : "pets"}
-      </p>
-
       {/* One list, rules between records — see the note in owners/page.tsx. */}
       <Card className="!p-0" elevation="resting">
-        <ul className="divide-border-base divide-y">
+        <ul data-testid="register-list" className="divide-border-base divide-y">
           {rows.map(({ pet, owner, standing }) => (
             <li key={pet.id}>
               <Link
@@ -137,6 +146,15 @@ async function PetResults({
           ))}
         </ul>
       </Card>
+
+      {/* The count lives here now — see the note in owners/page.tsx. */}
+      <Pagination
+        page={result}
+        base="/pets"
+        params={{ q: query, species, status, pageSize: pageSize ? String(pageSize) : undefined }}
+        noun={{ one: "pet", many: "pets" }}
+        matching={query}
+      />
     </>
   );
 }
@@ -146,6 +164,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
   const query = typeof params.q === "string" ? params.q : undefined;
   const species = asSpecies(params.species);
   const status = asStatus(params.status);
+  const page = pageParam(params.page);
+  const pageSize = pageSizeParam(params.pageSize);
 
   return (
     <>
@@ -214,8 +234,17 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         screen for the whole of the next fetch, which reads as a search that
         silently ignored you.
       */}
-      <Suspense key={`${query ?? ""}|${species ?? ""}|${status ?? ""}`} fallback={<ListSkeleton />}>
-        <PetResults query={query} species={species} status={status} />
+      <Suspense
+        key={`${query ?? ""}|${species ?? ""}|${status ?? ""}|${page ?? 1}`}
+        fallback={<ListSkeleton />}
+      >
+        <PetResults
+          query={query}
+          species={species}
+          status={status}
+          page={page}
+          pageSize={pageSize}
+        />
       </Suspense>
     </>
   );

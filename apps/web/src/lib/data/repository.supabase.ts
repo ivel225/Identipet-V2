@@ -4,6 +4,7 @@ import { canonicalName, pilotDayStartInstant, rankByNameSimilarity } from "@iden
 import { createClient } from "@/lib/supabase/server";
 import { assertComplete } from "./completeness";
 import { fetchEveryPage } from "./paging";
+import { resolvePage, toPage } from "./page-request";
 import type {
   Barangay,
   Capability,
@@ -19,6 +20,8 @@ import type {
   DashboardCounts,
   DuplicateOwnerMatch,
   OwnerFilters,
+  Page,
+  PageRequest,
   PetFilters,
 } from "./repository.types";
 
@@ -366,6 +369,70 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   return rows.map(toOwner);
 }
 
+/**
+ * One page of households, and how many there are in total.
+ *
+ * What a SCREEN calls. `listOwners` reads the whole register by walking pages
+ * and exists for the CSV exports and the map's join; putting that behind a
+ * list somebody scrolls would mean rendering every household in the city to
+ * show the first fifty of them.
+ *
+ * Two requests rather than one, deliberately: the count is asked with
+ * `head: true` so no rows cross the wire for it, and the page is asked with
+ * the row window. Combining them would work — PostgREST returns both — but the
+ * page number has to be clamped against the total BEFORE the window is
+ * chosen, or a stale bookmark pointing past the end fetches nothing and the
+ * screen shows an empty register rather than the last page.
+ */
+export async function listOwnersPage(
+  filters: OwnerFilters = {},
+  request: PageRequest = {},
+): Promise<Page<Owner>> {
+  const supabase = await createClient();
+
+  const build = (columns: string, head: boolean) => {
+    let query = supabase
+      .from("owners")
+      .select(columns, { count: "exact", head })
+      .is("archived_at", null);
+
+    if (filters.barangayId) query = query.eq("barangay_id", filters.barangayId);
+    if (filters.status) query = query.eq("registration_status", filters.status);
+
+    const search = filters.search?.trim();
+    if (search) {
+      const like = likePattern(search);
+      query = query.or(
+        [
+          `full_name.ilike.${like}`,
+          `contact_number.ilike.${like}`,
+          `address_line.ilike.${like}`,
+        ].join(","),
+      );
+    }
+    return query;
+  };
+
+  const counted = await build("id", true);
+  if (counted.error) throw new Error(`listOwnersPage: ${counted.error.message}`);
+  const total = counted.count ?? 0;
+
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage<Owner>([], 0, resolved);
+
+  const { data, error } = await build(`${OWNER_COLUMNS}, barangays ( name )`, false)
+    // Same tie-break as the walked read: two people can share a full name, and
+    // an unstable order makes page two overlap page one.
+    .order("full_name")
+    .order("id")
+    .range(resolved.from, resolved.to);
+
+  if (error) throw new Error(`listOwnersPage: ${error.message}`);
+  const rows = (data ?? []) as unknown as OwnerRow[];
+
+  return toPage(rows.map(toOwner), total, resolved);
+}
+
 /** One owner, INCLUDING archived. See the fixture implementation for why. */
 export async function getOwner(id: string): Promise<Owner | null> {
   const supabase = await createClient();
@@ -439,6 +506,56 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   })) as unknown as PetRow[];
 
   return rows.map(toPet);
+}
+
+/** One page of animals, and how many there are in total. See `listOwnersPage`. */
+export async function listPetsPage(
+  filters: PetFilters = {},
+  request: PageRequest = {},
+): Promise<Page<Pet>> {
+  const supabase = await createClient();
+
+  const build = (columns: string, head: boolean) => {
+    let query = supabase
+      .from("pets")
+      .select(columns, { count: "exact", head })
+      .is("archived_at", null);
+
+    if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
+    if (filters.species) query = query.eq("species", filters.species);
+    if (filters.status) query = query.eq("registration_status", filters.status);
+
+    const search = filters.search?.trim();
+    if (search) {
+      const like = likePattern(search);
+      query = query.or(
+        [
+          `name.ilike.${like}`,
+          `breed.ilike.${like}`,
+          `color.ilike.${like}`,
+          `distinguishing_marks.ilike.${like}`,
+        ].join(","),
+      );
+    }
+    return query;
+  };
+
+  const counted = await build("id", true);
+  if (counted.error) throw new Error(`listPetsPage: ${counted.error.message}`);
+  const total = counted.count ?? 0;
+
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage<Pet>([], 0, resolved);
+
+  const { data, error } = await build(PET_COLUMNS, false)
+    .order("name")
+    .order("id")
+    .range(resolved.from, resolved.to);
+
+  if (error) throw new Error(`listPetsPage: ${error.message}`);
+  const rows = (data ?? []) as unknown as PetRow[];
+
+  return toPage(rows.map(toPet), total, resolved);
 }
 
 /** One pet, INCLUDING archived. */

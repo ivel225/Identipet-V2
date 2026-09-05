@@ -15,6 +15,8 @@ import type {
   DashboardCounts,
   DuplicateOwnerMatch,
   OwnerFilters,
+  Page,
+  PageRequest,
   PetFilters,
 } from "./repository.types";
 
@@ -77,6 +79,20 @@ export async function listProfiles(): Promise<Profile[]> {
 // Owners
 // ---------------------------------------------------------------------------
 
+/**
+ * One page of households. What a list SCREEN calls.
+ *
+ * `listOwners` reads the whole register — it walks PostgREST's response cap to
+ * do it — and exists for the CSV exports and the map's join. A screen that
+ * called it would render every household in the city to show the first fifty.
+ */
+export async function listOwnersPage(
+  filters: OwnerFilters = {},
+  request: PageRequest = {},
+): Promise<Page<Owner>> {
+  return backend().listOwnersPage(filters, request);
+}
+
 export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   return backend().listOwners(filters);
 }
@@ -104,6 +120,14 @@ export async function findPossibleDuplicateOwners(
 // ---------------------------------------------------------------------------
 // Pets
 // ---------------------------------------------------------------------------
+
+/** One page of animals. See `listOwnersPage`. */
+export async function listPetsPage(
+  filters: PetFilters = {},
+  request: PageRequest = {},
+): Promise<Page<Pet>> {
+  return backend().listPetsPage(filters, request);
+}
 
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   return backend().listPets(filters);
