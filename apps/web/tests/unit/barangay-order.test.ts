@@ -44,10 +44,10 @@ describe("named barangays", () => {
   it("puts a hyphenated name where a reader expects it", () => {
     // Camaman-an and Pigsag-an are real barangays. A code-point sort places the
     // hyphen oddly against letters; `localeCompare` does not.
-    const shuffled = ["Barangay Canitoan", "Barangay Camaman-an", "Barangay Carmen"];
+    const shuffled = ["Barangay Canito-an", "Barangay Camaman-an", "Barangay Carmen"];
     expect([...shuffled].sort(compareBarangayNames)).toEqual([
       "Barangay Camaman-an",
-      "Barangay Canitoan",
+      "Barangay Canito-an",
       "Barangay Carmen",
     ]);
   });

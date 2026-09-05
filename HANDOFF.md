@@ -86,10 +86,13 @@ real ones: Carmen, Lapasan, Macasandig and Kauswagan. Cagayan de Oro has 80 bara
 the pilot scope, and adding the rest is an insert rather than a schema change. The **households** are
 invented; only the geography is real.
 
-Barangay boundary geometry has **not** been imported, so `is_within_pilot_area()` returns false for
-every point and pilot-area validation is effectively off. That is deliberate — the function refuses
-to accept everything just because no polygon is loaded — but it means a household can currently be
-registered at coordinates outside the city with no complaint.
+Barangay boundary geometry **is** loaded now (migration 022, from the NAMRIA/PSA COD-AB dataset),
+so the map draws real districts under the pins. Pilot-area validation is still off: nothing calls
+`is_within_pilot_area()`, deliberately, because the loaded outlines are simplified — median edge
+230 m — and are fit for drawing districts, not for adjudicating whether a particular household is
+inside one. So a household can still be registered at coordinates outside the city with no
+complaint, and turning that check on needs survey-precision geometry plus a decision about what an
+out-of-area capture should do. See §10.11.
 
 **Test counts as of this handoff:** 283 unit (258 web, 25 mobile), 479 end-to-end, and 29
 mutation guards, every one of which has been shown to fail when the thing it guards is broken.
@@ -1794,14 +1797,15 @@ and `duplicate-rule-excludes-middle-name` is in the mutation manifest.
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
 - **All eighty barangays are seeded.** Migration 006 had the four pilot ones and said adding the rest
   was "an insert, not a schema change"; migration 020 is that insert — forty named and forty numbered
-  ("Barangay 1" through "Barangay 40"). **The names still need checking against the PSGC register**:
-  they were compiled without access to it from this environment, and a misspelling becomes a
-  household filed under the wrong barangay. That risk is accepted and stated rather than hidden, and
-  it is a different order of risk from inventing boundary GEOMETRY — a wrong name is visible to any
-  local user the first time they open the filter, a wrong polygon looks authoritative and silently
-  refuses a household. PSGC codes are deliberately NOT reproduced; the codes here are local
-  (`CDO-CARMEN`, `CDO-BRGY-07`), because a plausible-looking identifier that is wrong is worse than an
-  obviously local one.
+  ("Barangay 1" through "Barangay 40"). **The names have now been checked against the PSGC
+  register**, which this file carried as an open risk while the list was compiled without access to
+  it. The check found two: `Canitoan` is officially **Canito-an** — the hyphen is not decorative,
+  since Camaman-an and Pigsag-an keep theirs — and `F.S. Catanico` is officially **F. S. Catanico**.
+  Both are corrected, and both were exactly the predicted failure: a name that looks completely
+  right on screen and fails an exact join to any national dataset. `tests/unit/psgc-barangays.test.ts`
+  holds the list against `supabase/reference/psgc-cdo-barangays.json` (NAMRIA/PSA, CC BY-IGO) so it
+  cannot drift again. The register's own codes stay local (`CDO-CARMEN`, `CDO-BRGY-07`); the PSGC
+  code now travels with the boundary file instead, which is where a refresh needs it.
 
   The list is ordered naturally rather than lexically. Sorted as text the numbered ones come out 1,
   10, 11, … 19, 2, 20, which in an eighty-item select element is the difference between finding your
@@ -1867,7 +1871,7 @@ checked.**
 | Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                                                                                                                              |
 | Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions                                                                                                                |
 | Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                                                                                                                            |
-| Barangay boundary geometry                  | ⛔ Not loaded — the import path and its validation are built and self-tested; the polygons need an authoritative source, see §10.11                                                             |
+| Barangay boundary geometry                  | ✅ Loaded from NAMRIA/PSA (migration 022) — 80 of 80, measured in PostGIS as zero-overlap and zero-gap; simplified, so fit for drawing and NOT for containment, see §10.11                      |
 | Mobile screens                              | ✅ Rendered and driven for real in `expo start --web` — sign-in, scan lookup, offline capture, sync — see §12.1 item 6                                                                          |
 | Mobile capture on a real device             | 🟡 The Capture screen ran and synced for real in a browser; camera, gallery and GPS permission prompts are still only exercised through the simulator's own stubs, not a phone's                |
 | Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 7                                                                                                                                               |
@@ -1882,10 +1886,13 @@ checked.**
    for — the real `expo-secure-store` Keychain/Keystore path, and camera, gallery and GPS permission
    prompts as an operating system actually presents them. All four need an Android device and a
    custom dev build; Expo Go cannot reach NFC. See §12.0's closing paragraph and §12.1 item 6.
-2. **Barangay boundary geometry.** The import path, its validation and its self-test are built
-   (§10.11) and the polygons are not loaded, because they must come from an authoritative source
-   rather than be drawn from nothing — these lines decide whether a real household counts as inside
-   the pilot. Enabling the check once they exist is a separate product decision.
+2. **Survey-precision barangay geometry, and the decision that depends on it.** Real outlines are
+   loaded (§10.11) and the map draws them. They are not accurate enough to adjudicate a household:
+   measured over their 1,858 edges, the median is 230 m and the longest is a 7.83 km straight line,
+   where a real boundary follows a river or a ridge. So `is_within_pilot_area()` is still called by
+   nothing. Turning it on needs boundaries from the city's own GIS office **and** a decision about
+   what an out-of-area capture should do — a household near a boundary, or one whose fix is fifty
+   metres out, must not be turned away by arithmetic.
 
 Everything else that was listed here as missing has been built: pagination and the paged exports,
 the duplicate check in the database, device revocation end to end, and photographs shrunk before
@@ -2433,8 +2440,10 @@ it is not the right thing to ship.
         field app sign-in checks and the write-and-lock checks.
 18. [ ] Build the field app as a custom development build and exercise capture, photographs,
         location and provisioning on a real device. Expo Go cannot reach NFC.
-19. [ ] Load real barangay boundary geometry for Cagayan de Oro. Until then `is_within_pilot_area()`
-        returns false for every point, so pilot-area validation fails closed but is not running.
+19. [ ] Replace the drawn barangay geometry with survey-precision boundaries from the city's own
+        GIS office, and then decide what pilot-area validation should DO. Migration 022 loads the
+        NAMRIA/PSA outlines and the map draws them, but their median edge is 230 m, so they cannot
+        adjudicate a household near a line. `is_within_pilot_area()` is still called by nothing.
 20. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
         scan-to-status budget is the one most likely to move.
 

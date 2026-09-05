@@ -106,8 +106,16 @@ function activeCodes(containerName) {
  * file" check. A GeoJSON with latitude and longitude transposed, or a national
  * dataset that was never filtered, lands far outside this and is worth
  * refusing loudly rather than loading.
+ *
+ * The southern edge was 8.2°N, guessed, and the first real file refused two
+ * coordinates because of it: the NAMRIA/PSA outline reaches 8.1944°N in the
+ * upland barangays. A sanity bound that rejects the authoritative source is
+ * not a sanity bound. It now matches CITY_BOUNDS in
+ * `apps/web/src/components/map/config.ts`, which is the envelope the maps
+ * already refuse to pan outside — one description of how big the city is,
+ * rather than two that disagree by a barangay.
  */
-const CITY_BOUNDS = { west: 124.4, east: 125.0, south: 8.2, north: 8.7 };
+const CITY_BOUNDS = { west: 124.35, east: 125.05, south: 8.15, north: 8.75 };
 
 function fail(message) {
   console.error(message);

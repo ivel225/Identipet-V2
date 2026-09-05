@@ -61,7 +61,7 @@ export const BARANGAYS: Barangay[] = [
     code: "CDO-CAMAMAN-AN",
     name: "Barangay Camaman-an",
   },
-  { id: "b1000000-0000-4000-8000-000000000016", code: "CDO-CANITOAN", name: "Barangay Canitoan" },
+  { id: "b1000000-0000-4000-8000-000000000016", code: "CDO-CANITO-AN", name: "Barangay Canito-an" },
   {
     id: "b1000000-0000-4000-8000-000000000017",
     code: "CDO-CONSOLACION",
@@ -76,7 +76,7 @@ export const BARANGAYS: Barangay[] = [
   {
     id: "b1000000-0000-4000-8000-000000000020",
     code: "CDO-FS-CATANICO",
-    name: "Barangay F.S. Catanico",
+    name: "Barangay F. S. Catanico",
   },
   { id: "b1000000-0000-4000-8000-000000000021", code: "CDO-GUSA", name: "Barangay Gusa" },
   { id: "b1000000-0000-4000-8000-000000000022", code: "CDO-INDAHAG", name: "Barangay Indahag" },

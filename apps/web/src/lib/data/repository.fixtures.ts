@@ -6,6 +6,7 @@ import {
   sortByBarangayName,
 } from "@identipet/domain";
 import { BARANGAYS } from "./fixtures";
+import boundaries from "./barangay-boundaries.json";
 import { store } from "./store";
 import { resolvePage, toPage } from "./page-request";
 import type {
@@ -28,6 +29,12 @@ import type {
   PageRequest,
   PetFilters,
 } from "./repository.types";
+
+/** One feature of `barangay-boundaries.json`, which is plain GeoJSON. */
+interface BoundaryFeature {
+  properties: { code: string; name: string; psgc: string };
+  geometry: unknown;
+}
 
 /**
  * Read-side data access, backed by in-memory fixtures.
@@ -71,7 +78,26 @@ export async function listBarangays(): Promise<Barangay[]> {
  * backends agree, and the layer is exercised in its real state.
  */
 export async function listBarangayBoundaries(): Promise<BarangayBoundary[]> {
-  return [];
+  /*
+    The same eighty outlines the database serves, so the two backends agree.
+
+    This returned an empty array for as long as the column was empty, and by
+    the time real geometry was loaded into PostgreSQL that had quietly become a
+    parity gap rather than a shared truth: the map drew districts against
+    Supabase and a blank basemap against fixtures, which is the default and the
+    one the 600-odd end-to-end tests run against. A layer that only exists in
+    the backend nobody develops against is a layer nothing can catch a bug in.
+
+    Read from the same checked-in source the migration was generated from --
+    copied here rather than imported across the workspace root so the Next
+    build can resolve it, with `tests/unit/barangay-boundary-parity.test.ts`
+    holding the two copies together.
+  */
+  return (boundaries.features as BoundaryFeature[]).map((feature) => ({
+    code: feature.properties.code,
+    name: feature.properties.name,
+    geometry: feature.geometry,
+  }));
 }
 
 export async function listProfiles(): Promise<Profile[]> {

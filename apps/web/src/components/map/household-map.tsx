@@ -132,6 +132,12 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
 
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
+    // Started now so it runs alongside the style download; applied inside
+    // `load`, where the source it feeds exists. See the note further down.
+    const outlines = fetch("/api/map/barangays")
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+
     m.on("load", () => {
       /*
         Barangay outlines, added BEFORE the household source so their layers sit
@@ -201,6 +207,33 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
           "text-halo-color": "#ffffff",
           "text-halo-width": 1.2,
         },
+      });
+
+      void outlines.then((collection) => {
+        if (!collection) return;
+        const source = m.getSource(BOUNDARY_SOURCE) as
+          { setData: (data: unknown) => void } | undefined;
+        if (!source) return;
+        source.setData(collection);
+
+        /*
+          Whether the districts are actually on the canvas, on the element.
+
+          Deliberately read back from the MAP rather than counted off the
+          response. The first version of this recorded the length of what was
+          fetched, which is a fact about the network and not about the screen —
+          and the mutation harness proved the point immediately: deleting
+          `setData` left the attribute reporting eighty outlines over a blank
+          basemap, and the test that watched it stayed green.
+
+          `queryRenderedFeatures` can only answer once the data is in the
+          source and the layer has drawn, so it cannot be satisfied by a fetch
+          alone. That is the whole reason it is used here.
+        */
+        m.once("idle", () => {
+          const drawn = m.queryRenderedFeatures({ layers: ["barangay-fill"] });
+          container.current?.setAttribute("data-boundaries", drawn.length > 0 ? "drawn" : "none");
+        });
       });
 
       m.addSource(SOURCE, {
@@ -323,32 +356,34 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
     m.on("moveend", () => void refresh(m));
 
     /*
-      The outlines, fetched once.
+      The outlines, requested once and applied when there is somewhere to put
+      them.
 
-      Not on every pan like the households: boundaries do not depend on the
-      viewport or on the filters, and re-downloading eighty polygons because
-      somebody adjusted a species filter is the kind of waste a municipal
-      connection notices. The endpoint sets a short private cache for the same
-      reason.
+      Not fetched on every pan like the households: boundaries do not depend on
+      the viewport or on the filters, and re-downloading eighty polygons
+      because somebody adjusted a species filter is the kind of waste a
+      municipal connection notices. The endpoint sets a short private cache for
+      the same reason.
 
-      A failure here is swallowed on purpose. The households are the point of
+      The request starts here, next to the map's own construction, so it runs
+      alongside the style download rather than after it. But the SOURCE it
+      feeds is created in the `load` handler, and for as long as this fetch
+      also applied its result here it was a race: whenever the network beat the
+      style, `getSource` returned undefined, `setData` was a no-op on nothing,
+      and — because the fetch happens exactly once — the outlines were gone for
+      the life of the map.
+
+      That bug sat here unseen for as long as the endpoint returned an empty
+      collection, because a map drawn from no outlines and a map that dropped
+      its outlines look identical. It appeared the moment real geometry was
+      loaded. So the promise is created here and awaited inside `load`, where
+      the source is guaranteed to exist.
+
+      A failure is still swallowed on purpose. The households are the point of
       the screen; losing the district outlines is a degraded map, and refusing
       to draw the pins because the outlines did not arrive would turn a
-      cosmetic problem into an outage. It also renders empty in the ordinary
-      case, because no geometry ships.
+      cosmetic problem into an outage.
     */
-    void (async () => {
-      try {
-        const response = await fetch("/api/map/barangays");
-        if (!response.ok) return;
-        const collection = await response.json();
-        const source = m.getSource(BOUNDARY_SOURCE) as
-          { setData: (data: unknown) => void } | undefined;
-        source?.setData(collection);
-      } catch {
-        /* A map without district outlines still shows every household. */
-      }
-    })();
 
     return () => {
       m.remove();

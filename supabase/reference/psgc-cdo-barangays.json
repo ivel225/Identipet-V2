@@ -1,0 +1,330 @@
+{
+  "_source": "Philippines - Subnational Administrative Boundaries (COD-AB), admin level 4.",
+  "_authority": "National Mapping and Resource Information Authority (NAMRIA) and the Philippine Statistics Authority (PSA), published via the Humanitarian Data Exchange.",
+  "_licence": "CC BY-IGO.",
+  "_retrieved": "2026-09-06",
+  "_city": "Cagayan de Oro City (Capital), PH104305000, Misamis Oriental, Region X.",
+  "_note": "Names are verbatim from the source. The register drops the '(Pob.)' suffix the source puts on the forty numbered poblacion barangays and prefixes every name with 'Barangay'; tests/unit/psgc-barangays.test.ts holds that rule and nothing else.",
+  "barangays": [
+    {
+      "psgc": "PH104305001",
+      "name": "Agusan"
+    },
+    {
+      "psgc": "PH104305002",
+      "name": "Baikingon"
+    },
+    {
+      "psgc": "PH104305003",
+      "name": "Bulua"
+    },
+    {
+      "psgc": "PH104305004",
+      "name": "Balubal"
+    },
+    {
+      "psgc": "PH104305005",
+      "name": "Balulang"
+    },
+    {
+      "psgc": "PH104305006",
+      "name": "Barangay 10 (Pob.)"
+    },
+    {
+      "psgc": "PH104305007",
+      "name": "Barangay 11 (Pob.)"
+    },
+    {
+      "psgc": "PH104305008",
+      "name": "Barangay 12 (Pob.)"
+    },
+    {
+      "psgc": "PH104305009",
+      "name": "Barangay 13 (Pob.)"
+    },
+    {
+      "psgc": "PH104305010",
+      "name": "Barangay 14 (Pob.)"
+    },
+    {
+      "psgc": "PH104305011",
+      "name": "Barangay 15 (Pob.)"
+    },
+    {
+      "psgc": "PH104305012",
+      "name": "Barangay 16 (Pob.)"
+    },
+    {
+      "psgc": "PH104305013",
+      "name": "Barangay 17 (Pob.)"
+    },
+    {
+      "psgc": "PH104305014",
+      "name": "Barangay 18 (Pob.)"
+    },
+    {
+      "psgc": "PH104305015",
+      "name": "Barangay 19 (Pob.)"
+    },
+    {
+      "psgc": "PH104305016",
+      "name": "Barangay 2 (Pob.)"
+    },
+    {
+      "psgc": "PH104305017",
+      "name": "Barangay 21 (Pob.)"
+    },
+    {
+      "psgc": "PH104305018",
+      "name": "Barangay 22 (Pob.)"
+    },
+    {
+      "psgc": "PH104305019",
+      "name": "Barangay 23 (Pob.)"
+    },
+    {
+      "psgc": "PH104305020",
+      "name": "Barangay 24 (Pob.)"
+    },
+    {
+      "psgc": "PH104305021",
+      "name": "Barangay 26 (Pob.)"
+    },
+    {
+      "psgc": "PH104305022",
+      "name": "Barangay 27 (Pob.)"
+    },
+    {
+      "psgc": "PH104305023",
+      "name": "Barangay 28 (Pob.)"
+    },
+    {
+      "psgc": "PH104305024",
+      "name": "Barangay 3 (Pob.)"
+    },
+    {
+      "psgc": "PH104305025",
+      "name": "Barangay 30 (Pob.)"
+    },
+    {
+      "psgc": "PH104305026",
+      "name": "Barangay 32 (Pob.)"
+    },
+    {
+      "psgc": "PH104305027",
+      "name": "Barangay 33 (Pob.)"
+    },
+    {
+      "psgc": "PH104305028",
+      "name": "Barangay 34 (Pob.)"
+    },
+    {
+      "psgc": "PH104305029",
+      "name": "Barangay 38 (Pob.)"
+    },
+    {
+      "psgc": "PH104305030",
+      "name": "Barangay 39 (Pob.)"
+    },
+    {
+      "psgc": "PH104305031",
+      "name": "Barangay 4 (Pob.)"
+    },
+    {
+      "psgc": "PH104305032",
+      "name": "Barangay 40 (Pob.)"
+    },
+    {
+      "psgc": "PH104305033",
+      "name": "Barangay 6 (Pob.)"
+    },
+    {
+      "psgc": "PH104305034",
+      "name": "Barangay 8 (Pob.)"
+    },
+    {
+      "psgc": "PH104305035",
+      "name": "Barangay 9 (Pob.)"
+    },
+    {
+      "psgc": "PH104305036",
+      "name": "Barangay 5 (Pob.)"
+    },
+    {
+      "psgc": "PH104305037",
+      "name": "Bayabas"
+    },
+    {
+      "psgc": "PH104305038",
+      "name": "Bayanga"
+    },
+    {
+      "psgc": "PH104305039",
+      "name": "Besigan"
+    },
+    {
+      "psgc": "PH104305040",
+      "name": "Bonbon"
+    },
+    {
+      "psgc": "PH104305041",
+      "name": "Bugo"
+    },
+    {
+      "psgc": "PH104305042",
+      "name": "Camaman-an"
+    },
+    {
+      "psgc": "PH104305043",
+      "name": "Canito-an"
+    },
+    {
+      "psgc": "PH104305044",
+      "name": "Carmen"
+    },
+    {
+      "psgc": "PH104305045",
+      "name": "Consolacion"
+    },
+    {
+      "psgc": "PH104305046",
+      "name": "Cugman"
+    },
+    {
+      "psgc": "PH104305047",
+      "name": "Dansolihon"
+    },
+    {
+      "psgc": "PH104305048",
+      "name": "F. S. Catanico"
+    },
+    {
+      "psgc": "PH104305049",
+      "name": "Gusa"
+    },
+    {
+      "psgc": "PH104305050",
+      "name": "Indahag"
+    },
+    {
+      "psgc": "PH104305051",
+      "name": "Iponan"
+    },
+    {
+      "psgc": "PH104305052",
+      "name": "Kauswagan"
+    },
+    {
+      "psgc": "PH104305053",
+      "name": "Lapasan"
+    },
+    {
+      "psgc": "PH104305054",
+      "name": "Lumbia"
+    },
+    {
+      "psgc": "PH104305055",
+      "name": "Macabalan"
+    },
+    {
+      "psgc": "PH104305056",
+      "name": "Macasandig"
+    },
+    {
+      "psgc": "PH104305057",
+      "name": "Mambuaya"
+    },
+    {
+      "psgc": "PH104305058",
+      "name": "Nazareth"
+    },
+    {
+      "psgc": "PH104305059",
+      "name": "Pagalungan"
+    },
+    {
+      "psgc": "PH104305060",
+      "name": "Pagatpat"
+    },
+    {
+      "psgc": "PH104305061",
+      "name": "Patag"
+    },
+    {
+      "psgc": "PH104305062",
+      "name": "Pigsag-an"
+    },
+    {
+      "psgc": "PH104305063",
+      "name": "Puerto"
+    },
+    {
+      "psgc": "PH104305064",
+      "name": "Puntod"
+    },
+    {
+      "psgc": "PH104305065",
+      "name": "San Simon"
+    },
+    {
+      "psgc": "PH104305067",
+      "name": "Tablon"
+    },
+    {
+      "psgc": "PH104305068",
+      "name": "Taglimao"
+    },
+    {
+      "psgc": "PH104305069",
+      "name": "Tagpangi"
+    },
+    {
+      "psgc": "PH104305070",
+      "name": "Tignapoloan"
+    },
+    {
+      "psgc": "PH104305071",
+      "name": "Tuburan"
+    },
+    {
+      "psgc": "PH104305072",
+      "name": "Tumpagon"
+    },
+    {
+      "psgc": "PH104305073",
+      "name": "Barangay 1 (Pob.)"
+    },
+    {
+      "psgc": "PH104305074",
+      "name": "Barangay 7 (Pob.)"
+    },
+    {
+      "psgc": "PH104305075",
+      "name": "Barangay 20 (Pob.)"
+    },
+    {
+      "psgc": "PH104305076",
+      "name": "Barangay 25 (Pob.)"
+    },
+    {
+      "psgc": "PH104305077",
+      "name": "Barangay 29 (Pob.)"
+    },
+    {
+      "psgc": "PH104305078",
+      "name": "Barangay 31 (Pob.)"
+    },
+    {
+      "psgc": "PH104305079",
+      "name": "Barangay 35 (Pob.)"
+    },
+    {
+      "psgc": "PH104305080",
+      "name": "Barangay 36 (Pob.)"
+    },
+    {
+      "psgc": "PH104305081",
+      "name": "Barangay 37 (Pob.)"
+    }
+  ]
+}

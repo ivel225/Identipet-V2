@@ -950,5 +950,35 @@
     ],
     "spec": "e2e/location.spec.ts",
     "grep": "stops being a device reading"
+  },
+  {
+    "id": "barangay-names-match-psgc",
+    "guard": "Barangay names match the national PSGC register",
+    "why": "A barangay spelled the way somebody in the office says it, rather than the way the national register writes it, looks completely correct on screen. It surfaces later -- when a return is filed, an export is joined to PSA population figures, or a vaccination round is reconciled -- against a barangay that officially does not exist under that name. Two were wrong when this check was first run: Canitoan for Canito-an, and F.S. Catanico for F. S. Catanico. This mutation puts one of them back.",
+    "file": "src/lib/data/fixtures.ts",
+    "edits": [
+      {
+        "find": "code: \"CDO-CANITO-AN\", name: \"Barangay Canito-an\"",
+        "replace": "code: \"CDO-CANITO-AN\", name: \"Barangay Canitoan\" /* MUTANT: the spelling the register carried before it was checked */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/psgc-barangays.test.ts",
+    "grep": "match the PSGC register"
+  },
+  {
+    "id": "map-applies-the-outlines-it-fetched",
+    "guard": "The fetched outlines are applied where the source exists",
+    "why": "The boundary request is started next to the map's construction so it runs alongside the style download, but the source it feeds is created in the load handler. Applying the result at the fetch site was a race: whenever the network beat the style, getSource returned undefined, setData was a no-op, and -- the fetch happening exactly once -- the outlines were gone for the life of the map. It sat unseen for as long as the endpoint returned nothing, because a map drawn from no outlines and a map that dropped its outlines are the same blank basemap. This mutation puts the application back outside the load handler. The first attempt at covering this watched a count taken off the response, and this same mutation walked straight through it: eighty outlines reported over a blank basemap. The check now reads back from the map.",
+    "file": "src/components/map/household-map.tsx",
+    "edits": [
+      {
+        "find": "        if (!source) return;\n        source.setData(collection);",
+        "replace": "        if (!source) return;\n        void collection; /* MUTANT: the outlines are fetched and then dropped */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/map-boundaries.spec.ts",
+    "grep": "actually applies the outlines"
   }
 ]
