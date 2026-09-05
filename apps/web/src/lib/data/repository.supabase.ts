@@ -1,6 +1,6 @@
 import "server-only";
 
-import { canonicalName, pilotDayStartInstant, rankByNameSimilarity } from "@identipet/domain";
+import { canonicalName, DUPLICATE_NAME_THRESHOLD, pilotDayStartInstant } from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
 import { assertComplete } from "./completeness";
 import { fetchEveryPage } from "./paging";
@@ -447,26 +447,75 @@ export async function getOwner(id: string): Promise<Owner | null> {
 }
 
 /**
- * Owners whose canonical name closely matches a candidate.
+ * Households whose first-and-last name closely matches a candidate.
  *
- * The ranking runs in TypeScript against the same trigram implementation the
- * fixture backend uses, rather than as a `similarity()` query against the GIN
- * index from migration 002. That is a deliberate first step, not the end
- * state: doing it in SQL means the two backends could rank differently, and
- * the parity test exists precisely to catch that. Moving it into the database
- * is worth doing once the register outgrows a single fetch — and
- * `performance.spec.ts` already budgets this path for exactly that reason.
+ * Ranked by PostgreSQL now, against the trigram index migration 018 builds for
+ * exactly this. It used to fetch the whole register and sort it here, which
+ * `repository.supabase.ts` called "a deliberate first step, not the end state"
+ * and would not move because "doing it in SQL means the two backends could rank
+ * differently, and the parity test exists precisely to catch that."
+ *
+ * That objection is now discharged rather than ignored.
+ * `pnpm check:trigram-parity` proves the two scoring implementations agree
+ * across 2,485 name pairs, and `pnpm check:duplicate-parity` proves the whole
+ * RULE agrees — normalisation, threshold, exact match and ordering — between
+ * this and `rankByNameSimilarity`. Running the first of those found the mirror
+ * genuinely wrong for every name containing `ñ`, which is why this move was not
+ * safe before and is now.
+ *
+ * The threshold travels from the domain package rather than living in the SQL,
+ * so `DUPLICATE_NAME_THRESHOLD` stays the one place it is decided.
+ *
+ * Two round trips, not one: the function returns ids and scores, and the rows
+ * are read through the ordinary column list. That list is what keeps
+ * `household_location` out of every query in this file, and a second column
+ * list inside a migration is a second thing to keep in step.
  */
 export async function findPossibleDuplicateOwners(
   firstName: string,
   lastName: string,
   excludeId?: string,
 ): Promise<DuplicateOwnerMatch[]> {
-  const candidates = (await listOwners()).filter((o) => o.id !== excludeId);
+  const supabase = await createClient();
 
-  return rankByNameSimilarity(canonicalName(firstName, lastName), candidates, (o) =>
-    canonicalName(o.firstName, o.lastName),
-  ).map(({ item, score, exact }) => ({ owner: item, score, exact }));
+  const { data, error } = await supabase.rpc("find_similar_owners", {
+    p_name: canonicalName(firstName, lastName),
+    p_exclude: excludeId ?? null,
+    p_threshold: DUPLICATE_NAME_THRESHOLD,
+  });
+
+  if (error) throw new Error(`findPossibleDuplicateOwners: ${error.message}`);
+
+  const ranked = (data ?? []) as { owner_id: string; score: number; exact: boolean }[];
+  if (ranked.length === 0) return [];
+
+  const { data: rows, error: readError } = await supabase
+    .from("owners")
+    .select(`${OWNER_COLUMNS}, barangays ( name )`)
+    .in(
+      "id",
+      ranked.map((r) => r.owner_id),
+    );
+
+  if (readError) throw new Error(`findPossibleDuplicateOwners: ${readError.message}`);
+
+  const byId = new Map((rows as unknown as OwnerRow[]).map((row) => [row.id, toOwner(row)]));
+
+  /*
+    Ordered by the RANKING, not by the second query.
+
+    `in()` returns rows in whatever order the planner produces, and a duplicate
+    warning that lists a 0.5 match above a 1.0 one is worse than no ordering at
+    all — the exact match is the whole point of the screen. A household the
+    second read cannot see is dropped rather than rendered blank: the policy
+    refused it, and inventing a placeholder would disclose that it exists.
+  */
+  return ranked
+    .map((r) => {
+      const owner = byId.get(r.owner_id);
+      return owner ? { owner, score: r.score, exact: r.exact } : null;
+    })
+    .filter((m): m is DuplicateOwnerMatch => m !== null);
 }
 
 // ---------------------------------------------------------------------------

@@ -1682,7 +1682,7 @@ written to at sign-in and read by an administrator, plus a way to push the
 purge to a device that is not currently open. That is a feature, not a fix, and
 belongs to whoever scopes the pilot.
 
-### 10.10 Pagination — built; the duplicate check is what still reads the whole register
+### 10.10 Pagination — built, and the duplicate check moved into the database
 
 **This section previously said there was no pagination and that the register errored past a
 thousand. That is fixed.** It is kept, rather than deleted, because one caller still reads
@@ -1699,14 +1699,25 @@ households to animals — walk PostgREST's response cap in pages of a thousand i
 against a database carrying fifteen hundred households: the exports produce a complete file where
 before this they produced 1000 of 1513 and said nothing.
 
-**What still reads everything: `findPossibleDuplicateOwners`.** It fetches the register and ranks it
-in TypeScript. That now works at any size, because the fetch walks pages — but it is O(n) per
-registration and `repository.supabase.ts` has always said so, calling the TypeScript ranking "a
-deliberate first step, not the end state". The end state is a `similarity()` query against the
-`pg_trgm` GIN index from migration 002, and today's `check:trigram-parity` is what makes that safe
-to do: the mirror and pg_trgm are now proven to score 2,485 name pairs identically, so moving the
-ranking into SQL can no longer change which households get flagged. That is the next piece of work
-here, and `performance.spec.ts` already budgets the path.
+**The duplicate check no longer reads the register either.** It used to fetch every household and
+rank them in TypeScript, which `repository.supabase.ts` called "a deliberate first step, not the end
+state" and would not move, for a stated reason: doing it in SQL means the two backends could rank
+differently. That objection was discharged rather than ignored — `check:trigram-parity` proves the
+two scoring implementations agree across 2,485 name pairs, and running it the first time found the
+mirror genuinely wrong for every name containing `ñ`. So the wait was justified and the move is now
+safe. Migration 018 adds `find_similar_owners`, INVOKER rights so `owners_select` still decides what
+is visible, ranked against a trigram index on the expression the rule actually uses.
+
+That last part is the detail that would have changed behaviour silently. The rule compares FIRST AND
+LAST name only — middle names are recorded as full, initial or nothing, so including one makes
+"Maria C. Santos" and "Maria Santos" look less alike than they are — while `owners.full_name`
+includes the middle name and already carried the trigram index from migration 002. Ranking against
+that index because it was already there would have been the easy mistake. `check:duplicate-parity`
+compares the whole rule against the register, not just the scores: normalisation, the
+three-character floor, exact matches scoring 1, the threshold, and the ORDER, since a warning
+listing a 0.5 match above a 1.0 one is worse than no ordering at all. Its self-test folds the middle
+name back in and fails if that does not disagree. Four PostgreSQL end-to-end tests cover the screen,
+and `duplicate-rule-excludes-middle-name` is in the mutation manifest.
 
 ### 10.11 Other
 

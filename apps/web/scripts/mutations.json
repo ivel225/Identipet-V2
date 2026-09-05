@@ -800,5 +800,20 @@
       }
     ],
     "spec": "tests/unit/paging.test.ts"
+  },
+  {
+    "id": "duplicate-rule-excludes-middle-name",
+    "suite": "db",
+    "guard": "The duplicate check compares first-and-last name, not the full name",
+    "why": "Middle names are recorded inconsistently -- full, initial, or omitted -- so folding one into the comparison makes 'Maria C. Santos' and 'Maria Santos' look less alike than they are, which is the wrong direction for a check whose whole job is catching the second registration of one household. It is also the easy mistake now that the ranking is a SQL query: `owners.full_name` includes the middle name and already carries a trigram index from migration 002, so ranking against it would look like the obvious thing to do. This mutation passes the full name instead.",
+    "file": "src/lib/data/repository.supabase.ts",
+    "edits": [
+      {
+        "find": "    p_name: canonicalName(firstName, lastName),",
+        "replace": "    p_name: `${firstName} DelaRosa ${lastName}`, /* MUTANT: a middle name in the comparison */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/duplicates.db.spec.ts"
   }
 ]

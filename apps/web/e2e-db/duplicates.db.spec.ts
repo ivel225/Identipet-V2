@@ -1,0 +1,111 @@
+import { test, expect, type Page } from "@playwright/test";
+import { statePath } from "./support/accounts";
+import { uniqueName } from "./support/records";
+
+/**
+ * The duplicate warning, now that PostgreSQL is what ranks.
+ *
+ * `findPossibleDuplicateOwners` used to fetch the whole register and sort it in
+ * TypeScript. It is now a `similarity()` query against the trigram index
+ * migration 018 builds — so the code the fixtures suite exercises and the code
+ * the pilot runs are, for this feature, entirely different implementations.
+ *
+ * `pnpm check:duplicate-parity` proves the two rank identically over the seeded
+ * register: same households, same order, same scores. What it cannot show is
+ * that the SCREEN still works — that the ids the function returns are read back
+ * through a policy-checked query, ordered by the ranking rather than by
+ * whatever the second read produced, and rendered where a clerk will see them
+ * before pressing Create.
+ *
+ * That is what this covers, and it is the half a parity check structurally
+ * cannot reach.
+ */
+
+const warning = (page: Page) => page.getByRole("status").filter({ hasText: "Possible duplicate" });
+
+test.describe("registering a household that already exists", () => {
+  test.use({ storageState: statePath("administrator") });
+
+  async function register(page: Page, first: string, last: string): Promise<string> {
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill(first);
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+    return new URL(page.url()).pathname.split("/").pop()!;
+  }
+
+  test("the second one is flagged, and names the first", async ({ page }) => {
+    const last = uniqueName("Duplicado");
+
+    const first = await register(page, "Rosalia", last);
+    await register(page, "Rosalia", last);
+
+    /*
+      Read on the SECOND record's page: the warning is what a clerk sees when
+      they open the household they have just created, and it has to name the
+      other one for them to act on it.
+    */
+    await expect(warning(page)).toBeVisible();
+    await expect(warning(page)).toContainText(`Rosalia ${last}`);
+
+    // And it links to the record it is warning about, not just to its name.
+    await expect(warning(page).getByRole("link")).toHaveAttribute("href", `/owners/${first}`);
+  });
+
+  /**
+   * A near miss is flagged too, which is the case the trigram measure is for.
+   *
+   * An exact match could be caught by an equality check. A transposed letter
+   * could not, and a clerk typing from a handwritten form is exactly where the
+   * duplicate comes from.
+   */
+  test("a one-letter difference is still flagged", async ({ page }) => {
+    const stem = uniqueName("Villanuev");
+
+    await register(page, "Rodrigo", `${stem}a`);
+    await register(page, "Rodrigo", `${stem}o`);
+
+    await expect(warning(page)).toBeVisible();
+    await expect(warning(page)).toContainText(`Rodrigo ${stem}a`);
+  });
+
+  /**
+   * A household that resembles nothing is not flagged.
+   *
+   * Without this the suite passes against a query that flags everything, which
+   * is the failure mode a threshold exists to prevent — and a warning that
+   * appears on every registration is a warning nobody reads by the second week.
+   */
+  test("an unrelated household is not flagged", async ({ page }) => {
+    await register(page, "Bienvenido", uniqueName("Sinsemejanza"));
+    await expect(warning(page)).toHaveCount(0);
+  });
+
+  /**
+   * The middle name is not part of the comparison, and this is the case that
+   * would have changed silently when the ranking moved into SQL.
+   *
+   * `owners.full_name` includes the middle name and carries the trigram index
+   * migration 002 built. The rule compares first-and-last only, on purpose:
+   * middle names are recorded as full, initial or nothing, so including one
+   * makes "Maria C. Santos" and "Maria Santos" look less alike than they are.
+   * Ranking against `full_name` because its index was already there would have
+   * been the easy mistake.
+   */
+  test("a middle name does not hide a duplicate", async ({ page }) => {
+    const last = uniqueName("Interpuesto");
+
+    const plain = await register(page, "Consuelo", last);
+
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Consuelo");
+    await page.getByLabel("Middle name").fill("Dela Rosa");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+
+    await expect(warning(page)).toBeVisible();
+    await expect(warning(page).getByRole("link")).toHaveAttribute("href", `/owners/${plain}`);
+  });
+});
