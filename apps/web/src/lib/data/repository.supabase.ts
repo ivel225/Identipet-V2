@@ -2,6 +2,7 @@ import "server-only";
 
 import { canonicalName, rankByNameSimilarity } from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
+import { assertComplete } from "./completeness";
 import type {
   Barangay,
   Capability,
@@ -63,6 +64,23 @@ function orThrow<T>(
   }
   if (result.data === null) throw new Error(`${what}: no data and no error`);
   return result.data;
+}
+
+/**
+ * The same, for a query that must return the WHOLE set or nothing.
+ *
+ * The rule itself is in `completeness.ts`, which is a plain module so it can be
+ * unit-tested — this file is `server-only` and nothing in it can be reached
+ * from Vitest. Read that file for why a truncated list is refused rather than
+ * rendered, and for the reproduction.
+ */
+function orThrowComplete<T>(
+  what: string,
+  result: { data: T[] | null; error: { message: string } | null; count: number | null },
+): T[] {
+  const rows = orThrow(what, result);
+  assertComplete(what, rows, result.count);
+  return rows;
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +296,7 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
 
   let query = supabase
     .from("owners")
-    .select(`${OWNER_COLUMNS}, barangays ( name )`)
+    .select(`${OWNER_COLUMNS}, barangays ( name )`, { count: "exact" })
     .is("archived_at", null)
     .order("full_name");
 
@@ -307,7 +325,7 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
     );
   }
 
-  const rows = orThrow("listOwners", await query);
+  const rows = orThrowComplete("listOwners", await query);
   return (rows as unknown as OwnerRow[]).map(toOwner);
 }
 
@@ -354,7 +372,11 @@ export async function findPossibleDuplicateOwners(
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const supabase = await createClient();
 
-  let query = supabase.from("pets").select(PET_COLUMNS).is("archived_at", null).order("name");
+  let query = supabase
+    .from("pets")
+    .select(PET_COLUMNS, { count: "exact" })
+    .is("archived_at", null)
+    .order("name");
 
   if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
   if (filters.species) query = query.eq("species", filters.species);
@@ -373,7 +395,7 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
     );
   }
 
-  const rows = orThrow("listPets", await query);
+  const rows = orThrowComplete("listPets", await query);
   return (rows as unknown as PetRow[]).map(toPet);
 }
 
@@ -761,9 +783,9 @@ export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
  */
 export async function listActiveTags(): Promise<NfcTag[]> {
   const supabase = await createClient();
-  const rows = orThrow(
+  const rows = orThrowComplete(
     "listActiveTags",
-    await supabase.from("nfc_tags").select(TAG_COLUMNS).eq("status", "active"),
+    await supabase.from("nfc_tags").select(TAG_COLUMNS, { count: "exact" }).eq("status", "active"),
   );
 
   return rows.map((r) => ({

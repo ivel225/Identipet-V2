@@ -701,6 +701,31 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**The register was capped at a thousand households and said nothing.** PostgREST caps every
+response at `max_rows`, which `supabase/config.toml` sets to 1000, and reports it only in a
+`Content-Range` header nothing was reading. Reproduced rather than inferred: a thousand rows added
+to the seeded database made `GET /owners` answer `Content-Range: 0-999/1059` — a thousand of one
+thousand and fifty-nine — with nothing in the payload to say so, and the application would have
+rendered that as the register.
+
+Three things make it worse than a short page. The CSV exports are built from these lists, so a
+report the office acts on would quietly omit records. `findPossibleDuplicateOwners` ranks the whole
+list in TypeScript, so past the cap the duplicate warning stops seeing most of the register and
+stops warning — the exact failure it exists to prevent. And the truncation follows the sort, so it
+is never a random sample: it is always the same end of the alphabet that vanishes.
+
+`listOwners`, `listPets` and `listActiveTags` now ask for an exact count and REFUSE a short list
+rather than under-report it, on the same reasoning as `orThrow` — an error a person can act on
+beats a page that looks right and is not, and nobody files a bug about households they cannot see.
+The cap is deliberately not raised: that moves the cliff and gives up the protection against an
+unbounded query. **Real pagination is the fix and it is not built** — this turns a silent wrong
+answer into a loud one, which is the honest interim, and it belongs on the list of things the pilot
+needs before the register grows. The rule lives in `lib/data/completeness.ts` rather than beside the
+query because `repository.supabase.ts` is `server-only` and nothing in it can be reached from a unit
+test; it is covered by `tests/unit/completeness.test.ts` and by the `truncated-list-refused`
+mutation. The fix was also watched firing against the real thousand-row register before those rows
+were removed.
+
 **A search for a per cent sign returned the whole register.** `repository.supabase.ts` says the two
 backends "have to agree about what a search RETURNS", and gives that as its reason for matching
 substrings with `ilike` rather than reaching for full-text search. They did not agree. `%` and `_`
@@ -1095,10 +1120,11 @@ this was the largest risk in the project. That is no longer true, and what
 happened when it finally ran is the reason the section is worth reading.**
 
 Docker's engine started once, and every migration in `supabase/migrations/`
-was applied against a real PostgreSQL. There are ten of them now — the four
-that existed when this section was written, plus the pilot-area and vaccine
-seeds, the sync RPC, the bulk point functions, photo storage, and the scan
-resolver. What the database actually
+was applied against a real PostgreSQL. There are fifteen of them now — the
+four that existed when this section was written, plus the pilot-area and
+vaccine seeds, the sync RPC, the bulk point functions, photo storage, the scan
+resolver, the definer execute grants, the location write entitlement fix, and
+the three that stamp who did what. What the database actually
 contains, verified by querying the catalogue rather than by reading the DDL:
 
 - 13 tables, RLS **enabled** on every one, and `force row level security` on
@@ -1539,7 +1565,31 @@ written to at sign-in and read by an administrator, plus a way to push the
 purge to a device that is not currently open. That is a feature, not a fix, and
 belongs to whoever scopes the pilot.
 
-### 10.10 Other
+### 10.10 There is no pagination, and the register is capped at a thousand
+
+Every register-wide read — `listOwners`, `listPets`, `listActiveTags` — asks for the whole table.
+PostgREST caps a response at `max_rows`, which `supabase/config.toml` sets to 1000, so past a
+thousand households none of them can return the register. **They now refuse rather than
+under-report** (see §12.0 for the reproduction and why refusing is the honest interim), which turns
+a silent wrong answer into a loud one — but a loud one is still a stop.
+
+What that means concretely, in the order the pilot would hit it:
+
+1. the owners and pets lists error instead of rendering;
+2. the three CSV exports error instead of producing a file with records missing from it;
+3. the duplicate warning on registration errors instead of quietly failing to warn.
+
+None of that is acceptable for a register that is meant to grow, and none of it is a small change:
+list pagination, a paged export that streams rather than materialising, and a duplicate check that
+asks the database for near matches — `pg_trgm`'s GIN index from migration 002 exists for exactly
+that and is not yet used — rather than fetching every household and ranking in TypeScript.
+`repository.supabase.ts` already says as much about the duplicate query, calling the TypeScript
+ranking "a deliberate first step, not the end state".
+
+**This is the first thing to build after the pilot's first few hundred households**, and the
+threshold is not a guess: it is `max_rows` in `supabase/config.toml`.
+
+### 10.11 Other
 
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
 - Barangay boundary validation is written in SQL but unexecuted, so pilot-area checks are not enforced.

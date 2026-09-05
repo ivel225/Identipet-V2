@@ -743,5 +743,19 @@
       }
     ],
     "spec": "e2e-db/search.db.spec.ts"
+  },
+  {
+    "id": "truncated-list-refused",
+    "guard": "A list cut short by PostgREST's row cap is refused, not rendered as the register",
+    "why": "PostgREST caps a response at max_rows -- 1000 in supabase/config.toml -- and says so only in a Content-Range header nobody read. Reproduced by adding a thousand rows to the seeded database: GET /owners answered 0-999/1059 and the application would have shown that as the whole register, alphabetically missing the tail. The CSV exports build from these lists, and findPossibleDuplicateOwners ranks the whole list in TypeScript, so past the cap the duplicate warning stops seeing most of the register and stops warning. This mutation makes the short-list branch unreachable.",
+    "file": "src/lib/data/completeness.ts",
+    "edits": [
+      {
+        "find": "  if (rows.length < count) {",
+        "replace": "  if (rows.length > count) { /* MUTANT: a short list is never short */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/completeness.test.ts"
   }
 ]
