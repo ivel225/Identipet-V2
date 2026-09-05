@@ -1355,5 +1355,50 @@
     ],
     "spec": "e2e/duplicates.spec.ts",
     "grep": "typo is flagged"
+  },
+  {
+    "id": "one-live-tag-per-pet",
+    "guard": "A pet cannot be issued a second live tag",
+    "why": "Two live tags on one animal means two tokens resolving to the same pet and no way to tell from the register which collar is on it. A found dog scanned by a field officer would resolve, and the replacement history -- the chain that says which tag superseded which -- would have a fork in it that nothing can reconcile. The partial unique index in the database is the real enforcement; this is the check that turns it into a sentence. This mutation lets the second one through.",
+    "file": "src/lib/tags/issue.ts",
+    "edits": [
+      {
+        "find": "  if (await getActiveTagForPet(petId)) {",
+        "replace": "  if (false && (await getActiveTagForPet(petId))) { /* MUTANT: a pet may hold two live tags */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/device-api.spec.ts",
+    "grep": "refuses a second live tag"
+  },
+  {
+    "id": "a-failed-audit-write-refuses-the-change",
+    "guard": "A failed audit write throws rather than being swallowed",
+    "why": "Every caller has just changed a record or is about to. If the change lands and the audit entry does not, the register holds an unexplained edit -- precisely the state the trail exists to make impossible, and undetectable afterwards because the missing row leaves nothing behind. Throwing puts the action into its error path, so somebody sees a refusal they can retry; a silent gap is permanent. This mutation swallows the failure. It was unreachable from the suite until now: every end-to-end test runs against a database that works, so no test described the one condition it was written for.",
+    "file": "src/lib/audit/record.supabase.ts",
+    "edits": [
+      {
+        "find": "    throw new Error(`recordAudit(${input.action}): ${error.message}`);",
+        "replace": "    void error; /* MUTANT: a failed audit write is swallowed */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/failing-closed.test.ts",
+    "grep": "failed audit write"
+  },
+  {
+    "id": "a-revoked-device-is-not-trusted-on-error",
+    "guard": "An error checking device trust means untrusted",
+    "why": "Failing open here would mean a transient fault silently restores a revoked phone -- a security control that stops working exactly when the system is unhealthy, which is when it is most likely to be needed. Failing closed signs somebody out, which is visible, recoverable and something they report. This mutation fails open. Unreachable for the same reason, and covered the same way.",
+    "file": "src/lib/session/device.ts",
+    "edits": [
+      {
+        "find": "  if (error) return false;\n  return data === true;",
+        "replace": "  if (error) return true; /* MUTANT: a fault restores a revoked device */\n  return data === true;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/failing-closed.test.ts",
+    "grep": "device trust when the check itself fails"
   }
 ]
