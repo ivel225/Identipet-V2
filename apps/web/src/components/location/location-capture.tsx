@@ -8,14 +8,62 @@ import {
   IDLE_FORM_STATE,
   type FormState,
   type HouseholdLocation,
+  type LocationSource,
 } from "@identipet/domain";
 
+/**
+ * Why a refusal has three separate kinds rather than one.
+ *
+ * The browser reports all three as `PERMISSION_DENIED`, and the remedy for
+ * each is different — so collapsing them into one message means at least two
+ * thirds of the people who see it are told to do something that cannot work.
+ *
+ *   * `insecure`  — the page is not on a secure origin. Chrome refuses
+ *     geolocation outright and reports it as a denial, with no prompt ever
+ *     shown. This is not hypothetical here: the NFC step of this pilot has to
+ *     be run from a physical Android phone, which reaches a dev server as
+ *     `http://<lan-ip>:3000`. Telling that person to "allow it for this site"
+ *     sends them into browser settings to look for a switch that does not
+ *     exist.
+ *   * `blocked`   — the permission is denied in site settings. The browser
+ *     will not prompt again, so pressing the button harder does nothing; it
+ *     has to be changed from the address bar.
+ *   * `dismissed` — the prompt was declined or closed this once. Pressing the
+ *     button again really does ask again.
+ */
 type GeoState =
   | { kind: "idle" }
   | { kind: "locating" }
-  | { kind: "denied" }
+  | { kind: "insecure" }
+  | { kind: "blocked" }
+  | { kind: "dismissed" }
   | { kind: "unavailable"; message: string }
   | { kind: "got"; longitude: number; latitude: number; accuracyM: number };
+
+const LOCATION_SOURCE_LABEL: Record<LocationSource, string> = {
+  device_gps: "Device GPS",
+  manual_pin: "Placed by hand",
+  address_lookup: "From the address",
+};
+
+/**
+ * Whether the browser has permanently refused, as opposed to declining once.
+ *
+ * `navigator.permissions` is the only way to tell, and it is not universal —
+ * the descriptor name is rejected by some engines. An unanswerable question
+ * gets the milder answer: telling somebody the prompt may come back when it
+ * will not is a smaller failure than sending them to change a setting that is
+ * already correct.
+ */
+async function permissionIsBlocked(): Promise<boolean> {
+  try {
+    if (!navigator.permissions?.query) return false;
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    return status.state === "denied";
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Household location capture.
@@ -42,13 +90,48 @@ export function LocationCapture({
 
   const [geo, setGeo] = useState<GeoState>({ kind: "idle" });
   const [manual, setManual] = useState(false);
+  /*
+    Whether a coordinate field has been typed into since the last device fix.
+
+    This exists to keep the audit trail honest. `locationSource` is written to
+    the audit log, and it used to be derived from whether the manual panel was
+    open — so somebody who took a GPS reading and then opened the panel merely
+    to LOOK at the numbers had their reading filed as a hand-placed pin. That
+    is a false statement in the one record kept specifically to be trusted.
+    Opening a panel is not editing; typing is.
+  */
+  const [edited, setEdited] = useState(false);
+
+  /*
+    Every failure path opens manual entry, rather than only saying the words
+    "enter the coordinates by hand".
+
+    Without this the advice is a dead end: the fields it refers to are behind a
+    second button with a different label, so the person following the
+    instruction has to work out that "Enter coordinates" is what was meant.
+    Whoever is standing in the field has already lost the fix; do not also make
+    them hunt for the fallback.
+  */
+  const failWith = useCallback((next: GeoState) => {
+    setGeo(next);
+    setManual(true);
+  }, []);
 
   const useCurrentLocation = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGeo({
+      failWith({
         kind: "unavailable",
         message: "This device or browser cannot report a location.",
       });
+      return;
+    }
+
+    // Checked before asking, not after being refused. On an insecure origin
+    // the call is refused with no prompt, and the refusal is indistinguishable
+    // from a real denial — so the reason has to be established here, where it
+    // is still knowable.
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      failWith({ kind: "insecure" });
       return;
     }
 
@@ -56,6 +139,7 @@ export function LocationCapture({
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        setEdited(false);
         setGeo({
           kind: "got",
           longitude: position.coords.longitude,
@@ -65,23 +149,29 @@ export function LocationCapture({
       },
       (error) => {
         if (error.code === error.PERMISSION_DENIED) {
-          setGeo({ kind: "denied" });
-        } else {
-          setGeo({
-            kind: "unavailable",
-            message:
-              error.code === error.TIMEOUT
-                ? "Getting a fix took too long. Try again outdoors, or enter the coordinates by hand."
-                : "No location fix was available. Try again, or enter the coordinates by hand.",
-          });
+          void permissionIsBlocked().then((blocked) =>
+            failWith({ kind: blocked ? "blocked" : "dismissed" }),
+          );
+          return;
         }
+
+        failWith({
+          kind: "unavailable",
+          message:
+            error.code === error.TIMEOUT
+              ? "Getting a fix took too long. Try again outdoors, or enter the coordinates below by hand."
+              : "No location fix was available. Try again, or enter the coordinates below by hand.",
+        });
       },
       // High accuracy matters here: a 500m fix is not a household.
       { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
     );
-  }, []);
+  }, [failWith]);
 
   const captured = geo.kind === "got" ? geo : null;
+  // A device fix stays a device fix while nobody has retyped it, whether or
+  // not the manual panel happens to be open.
+  const fromDevice = captured !== null && !edited;
   const errors = state.fieldErrors ?? {};
 
   if (accessBasis === "none") {
@@ -120,6 +210,18 @@ export function LocationCapture({
             <dt className="text-text-subtle text-xs">Status</dt>
             <dd>{existing.verifiedAt ? "Verified" : "Not yet verified"}</dd>
           </div>
+          {/*
+            How the point was obtained. This was already stored, already
+            written to the audit trail, and shown nowhere — so a clerk deciding
+            whether to trust a pin had no way to tell a satellite fix from a
+            number somebody typed, and a mislabelled reading was invisible.
+            Whether a point is worth verifying depends on this more than on the
+            accuracy figure beside it.
+          */}
+          <div>
+            <dt className="text-text-subtle text-xs">Source</dt>
+            <dd>{LOCATION_SOURCE_LABEL[existing.source]}</dd>
+          </div>
         </dl>
       ) : (
         <p className="text-text-muted text-sm">No household location has been captured yet.</p>
@@ -147,15 +249,43 @@ export function LocationCapture({
           </button>
         </div>
 
-        {geo.kind === "denied" ? (
-          <p className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs">
-            Location permission was refused. Allow it for this site, or enter the coordinates by
-            hand.
+        {geo.kind === "insecure" ? (
+          <p
+            role="status"
+            className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
+          >
+            This page is not on a secure origin, so the browser refuses to report a location and
+            will not offer a permission prompt. Open IdentiPet over <code>https</code> or on{" "}
+            <code>localhost</code>, or enter the coordinates below by hand.
+          </p>
+        ) : null}
+
+        {geo.kind === "blocked" ? (
+          <p
+            role="status"
+            className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
+          >
+            Location is blocked for this site in your browser, so pressing the button again will not
+            ask. Allow it from the location icon in the address bar and try again, or enter the
+            coordinates below by hand.
+          </p>
+        ) : null}
+
+        {geo.kind === "dismissed" ? (
+          <p
+            role="status"
+            className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
+          >
+            The location request was declined. Press &ldquo;Use current location&rdquo; to be asked
+            again, or enter the coordinates below by hand.
           </p>
         ) : null}
 
         {geo.kind === "unavailable" ? (
-          <p className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs">
+          <p
+            role="status"
+            className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
+          >
             {geo.message}
           </p>
         ) : null}
@@ -184,6 +314,7 @@ export function LocationCapture({
               inputMode="decimal"
               defaultValue={captured?.longitude ?? existing?.longitude ?? ""}
               key={`lon-${captured?.longitude ?? "none"}`}
+              onInput={() => setEdited(true)}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
             {errors.longitude ? (
@@ -200,6 +331,7 @@ export function LocationCapture({
               inputMode="decimal"
               defaultValue={captured?.latitude ?? existing?.latitude ?? ""}
               key={`lat-${captured?.latitude ?? "none"}`}
+              onInput={() => setEdited(true)}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
             {errors.latitude ? (
@@ -216,6 +348,7 @@ export function LocationCapture({
               inputMode="numeric"
               defaultValue={captured?.accuracyM ?? existing?.accuracyM ?? ""}
               key={`acc-${captured?.accuracyM ?? "none"}`}
+              onInput={() => setEdited(true)}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
           </div>
@@ -230,11 +363,7 @@ export function LocationCapture({
           </>
         ) : null}
 
-        <input
-          type="hidden"
-          name="source"
-          value={captured && !manual ? "device_gps" : "manual_pin"}
-        />
+        <input type="hidden" name="source" value={fromDevice ? "device_gps" : "manual_pin"} />
 
         <div className="border-border-base rounded-lg border p-3">
           <label htmlFor="consentGiven" className="flex items-start gap-2 text-sm">

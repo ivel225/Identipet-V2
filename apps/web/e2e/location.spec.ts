@@ -207,3 +207,175 @@ test.describe("capturing a location", () => {
     await expect(page.getByText("Not yet verified")).toBeVisible();
   });
 });
+
+/**
+ * The fix that comes from the device, which nothing exercised until now.
+ *
+ * Every earlier test in this file reaches the coordinates through "Enter
+ * coordinates" and types them, so the whole `useCurrentLocation` branch — the
+ * permission handling, the failure messages, and the provenance recorded
+ * against the household — shipped untested. That is where it broke in use.
+ *
+ * Playwright emulates the Geolocation API for real here rather than stubbing
+ * it: `permissions` and `geolocation` drive the same `navigator.geolocation`
+ * the component calls, so a granted fix is a genuine round trip through the
+ * browser's implementation and not through a fake of our own design.
+ */
+test.describe("a fix taken from the device", () => {
+  test.use({
+    permissions: ["geolocation"],
+    // Somewhere in Cagayan de Oro, and deliberately not a round number: a
+    // truncation bug rounding to four places would still show these digits.
+    geolocation: { longitude: 124.651234, latitude: 8.482345, accuracy: 9 },
+  });
+
+  test("is offered for confirmation and filed as a device reading", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "Gps"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+
+    // Obtaining a fix is not recording one. The reading is shown for
+    // confirmation and consent is still required.
+    await expect(page.getByText(/Fix obtained, accurate to about 9 m/)).toBeVisible();
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+    await expect(page.getByText("124.651234")).toBeVisible();
+    await expect(page.getByText("Device GPS")).toBeVisible();
+  });
+
+  test("stays a device reading when the panel is opened to look at it", async ({
+    page,
+    request,
+  }, testInfo) => {
+    /*
+      The defect this pins down. Provenance used to be decided by whether the
+      manual panel happened to be open, so somebody who took a satellite fix
+      and then opened the panel merely to READ the numbers had the reading
+      filed as a pin they had placed by hand — and `locationSource` goes into
+      the audit trail, so that is a false entry in the record kept
+      specifically to be trusted. Opening a panel is not editing.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "GpsLook"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+    await expect(page.getByText(/Fix obtained/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Enter coordinates" }).click();
+    await expect(page.getByLabel("Longitude")).toHaveValue("124.651234");
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+    await expect(page.getByText("Device GPS")).toBeVisible();
+    await expect(page.getByText("Placed by hand")).toHaveCount(0);
+  });
+
+  test("becomes a hand-placed pin once the numbers are retyped", async ({
+    page,
+    request,
+  }, testInfo) => {
+    // The other half of the same rule, and the reason it cannot simply be
+    // "device_gps whenever a fix was taken": a reading that has been corrected
+    // by hand is no longer the reading the satellite gave.
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "GpsEdit"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+    await expect(page.getByText(/Fix obtained/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Enter coordinates" }).click();
+    await page.getByLabel("Longitude").fill("124.640000");
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+    await expect(page.getByText("124.640000")).toBeVisible();
+    await expect(page.getByText("Placed by hand")).toBeVisible();
+  });
+
+  test("says so plainly when the page is not on a secure origin", async ({
+    page,
+    request,
+  }, testInfo) => {
+    /*
+      Chrome refuses geolocation on an insecure origin and reports it as
+      PERMISSION_DENIED with no prompt ever shown, which is indistinguishable
+      from a real refusal. Told to "allow it for this site", the person goes
+      looking for a switch that does not exist.
+
+      This is not a hypothetical: the NFC step of this pilot has to be run from
+      a physical Android phone, and a phone reaches a dev server over the LAN
+      as plain http.
+
+      Permission IS granted for this test, so without the secure-origin guard
+      the fix succeeds and this assertion fails — which is what makes it a
+      test of the guard rather than of the emulator.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "Insecure"));
+
+    await viewAs(page, "administrator");
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "isSecureContext", { get: () => false });
+    });
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+
+    await expect(page.getByText(/not on a secure origin/)).toBeVisible();
+    // And the fallback it names is actually on screen, not behind a button.
+    await expect(page.getByLabel("Longitude")).toBeVisible();
+  });
+});
+
+test.describe("when the browser refuses to report a location", () => {
+  // No `permissions` grant, so the API refuses exactly as it does for somebody
+  // who has blocked the site.
+
+  test("opens manual entry instead of pointing at a button", async ({
+    page,
+    request,
+  }, testInfo) => {
+    /*
+      The message has always said "enter the coordinates by hand" while the
+      fields it refers to stayed hidden behind a second button with a different
+      label. Whoever is standing at the gate has already lost the fix; making
+      them work out that "Enter coordinates" is the thing meant is the point at
+      which a household stops getting recorded at all.
+
+      Asserted on the shared half of the wording, because which refusal this is
+      — blocked in settings, or declined once — legitimately differs between
+      engines, and the remedy offered here does not.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "Refused"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+
+    await expect(page.getByLabel("Longitude")).toBeHidden();
+    await page.getByRole("button", { name: "Use current location" }).click();
+
+    await expect(page.getByText(/enter the coordinates below by hand/)).toBeVisible();
+    await expect(page.getByLabel("Longitude")).toBeVisible();
+
+    // And the fallback works: the household is still recorded.
+    await page.getByLabel("Longitude").fill("124.633000");
+    await page.getByLabel("Latitude").fill("8.469000");
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+    await expect(page.getByText("Placed by hand")).toBeVisible();
+  });
+});

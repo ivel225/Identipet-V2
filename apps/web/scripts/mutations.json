@@ -844,5 +844,50 @@
     ],
     "spec": "tests/unit/downscale.test.ts",
     "grep": "came out bigger"
+  },
+  {
+    "id": "location-source-not-decided-by-panel",
+    "guard": "A device fix stays a device fix until somebody retypes it",
+    "why": "locationSource goes into the audit trail. It used to be derived from whether the manual coordinate panel happened to be open, so somebody who took a satellite fix and then opened the panel merely to READ the numbers had the reading filed as a pin they had placed by hand. The point is stored correctly either way -- only the provenance is wrong -- so nothing looks broken, and the false statement sits in the one record kept specifically to be trusted. This mutation restores the old rule.",
+    "file": "src/components/location/location-capture.tsx",
+    "edits": [
+      {
+        "find": "  const fromDevice = captured !== null && !edited;",
+        "replace": "  const fromDevice = captured !== null && !manual; /* MUTANT: opening the panel relabels a GPS fix */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "stays a device reading"
+  },
+  {
+    "id": "location-failure-opens-manual-entry",
+    "guard": "Every geolocation failure reveals the manual coordinate fields",
+    "why": "The refusal message tells the reader to enter the coordinates by hand while the fields it refers to stay hidden behind a second button with a different label. The advice is then a dead end, and the person it is addressed to is standing at a gate with a lost fix -- which is where a household stops getting recorded at all. This mutation leaves the panel shut.",
+    "file": "src/components/location/location-capture.tsx",
+    "edits": [
+      {
+        "find": "  const failWith = useCallback((next: GeoState) => {\n    setGeo(next);\n    setManual(true);\n  }, []);",
+        "replace": "  const failWith = useCallback((next: GeoState) => {\n    setGeo(next);\n    setManual(false); /* MUTANT: the offered fallback stays hidden */\n  }, []);",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "opens manual entry"
+  },
+  {
+    "id": "location-insecure-origin-named",
+    "guard": "An insecure origin is reported as such, not as a refused permission",
+    "why": "Chrome refuses geolocation outright on an insecure origin and reports it as PERMISSION_DENIED with no prompt ever shown, which is indistinguishable from somebody having blocked the site. Told to allow it for this site, the reader goes looking for a switch that does not exist. This is the ordinary case on a phone: the NFC step of this pilot has to be run from a physical Android handset, which reaches a dev server over the LAN as plain http. This mutation stops the origin being checked, so the call is left to fail and be misdiagnosed.",
+    "file": "src/components/location/location-capture.tsx",
+    "edits": [
+      {
+        "find": "    if (typeof window !== \"undefined\" && !window.isSecureContext) {",
+        "replace": "    if (typeof window === \"undefined\") { /* MUTANT: the secure-origin guard never fires */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "not on a secure origin"
   }
 ]

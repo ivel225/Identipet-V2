@@ -44,29 +44,29 @@ See §10.
 
 ## 2. Implemented features
 
-| Area                   | State                                                                                                                                                 |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states                                                        |
-| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                                                                      |
-| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                                                                              |
-| Vaccinations           | ✅ Record, and audited correction that preserves the original                                                                                         |
-| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                                                                             |
-| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                                                                    |
-| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                                                                        |
-| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks                                                                                |
-| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                                                                   |
-| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                                                                    |
-| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                                                                           |
-| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                                                               |
-| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                                                                     |
-| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                                                                    |
-| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                                                                          |
-| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                                                                    |
-| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                                                                            |
-| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting                                                |
-| Mobile app             | 🟡 Scan, then household → animals (with photographs) → location as one visit, queue. NFC tap-to-scan is **built but unverified on hardware** — see §8 |
-| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                                                                      |
-| Database               | 🟡 **Migrations applied and policies verified; the app still reads fixtures.** See §10.1                                                              |
+| Area                   | State                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Role-aware shell       | ✅ Desktop sidebar, mobile bottom bar, overflow menu, all empty/error/permission-denied states                                                                                                |
+| Owners                 | ✅ Search, list, detail, create, edit, duplicate warning, optimistic concurrency                                                                                                              |
+| Pets                   | ✅ Search, list, detail, create, edit, derived age, distinguishing marks                                                                                                                      |
+| Vaccinations           | ✅ Record, and audited correction that preserves the original                                                                                                                                 |
+| Vaccine catalog        | ✅ Species-filtered picker, proposed booster date, free-text escape hatch                                                                                                                     |
+| Collar tags            | ✅ Issue, verify, replace, deactivate; one live tag per pet; only a SHA-256 stored                                                                                                            |
+| Scan resolution        | ✅ All six outcomes, hash lookup, role-filtered response, every attempt logged                                                                                                                |
+| Household location     | ✅ One-shot geolocation, manual entry, mandatory consent, range checks, recorded provenance shown back, refusals diagnosed (insecure origin / blocked / declined) rather than lumped together |
+| Exact-location privacy | ✅ Capability, or earned per household for one hour by a valid scan                                                                                                                           |
+| Household map          | ✅ MapLibre, clustered, filtered, bounds-only, summary-only popups                                                                                                                            |
+| Offline sync           | ✅ Idempotent endpoint + device outbox with backoff; replay creates nothing                                                                                                                   |
+| Web offline            | ✅ Service worker (deny-first cache), offline page, connectivity banner                                                                                                                       |
+| CSV reports            | ✅ Three reports, capability-gated, coordinate redaction, audited                                                                                                                             |
+| Audit trail            | ✅ Every mutation recorded, append-only, sensitive values redacted                                                                                                                            |
+| Staff administration   | ✅ Roles, activation, permission exceptions with expiry; self-lockout guards                                                                                                                  |
+| Archive and restore    | ✅ Soft archive for owners and pets, reasoned and audited; no hard delete anywhere                                                                                                            |
+| Pet photographs        | ✅ Private, capability-gated, EXIF stripped before storage                                                                                                                                    |
+| Accessibility          | ✅ 22 states audited against WCAG 2.1 AA on both viewports, four of them reachable only by interacting                                                                                        |
+| Mobile app             | 🟡 Scan, then household → animals (with photographs) → location as one visit, queue. NFC tap-to-scan is **built but unverified on hardware** — see §8                                         |
+| Authentication         | ⛔ **Not built.** A development role switcher stands in. See §10                                                                                                                              |
+| Database               | 🟡 **Migrations applied and policies verified; the app still reads fixtures.** See §10.1                                                                                                      |
 
 Archive behaviour worth knowing before the pilot, because it is deliberate rather than incidental:
 
