@@ -1340,5 +1340,20 @@
     ],
     "spec": "e2e/users.spec.ts",
     "grep": "permission"
+  },
+  {
+    "id": "duplicate-threshold-decides-what-is-flagged",
+    "guard": "A near-identical household name is flagged as a possible duplicate",
+    "why": "The duplicate warning is what stops one household being registered twice under slightly different spellings -- which in a vaccination register means one animal counted twice and another never followed up. The threshold decides what a clerk is shown; raise it and the warning silently stops appearing, with the screen looking exactly as it does when there is genuinely nothing similar. This mutation raises it past every realistic near-match.",
+    "file": "../../packages/domain/src/similarity.ts",
+    "edits": [
+      {
+        "find": "export const DUPLICATE_NAME_THRESHOLD = 0.45;",
+        "replace": "export const DUPLICATE_NAME_THRESHOLD = 0.99; /* MUTANT: only byte-identical names are flagged */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/duplicates.spec.ts",
+    "grep": "typo is flagged"
   }
 ]

@@ -31,6 +31,28 @@ export async function canViewExactLocation(ownerId: string): Promise<boolean> {
   */
   if (error) return false;
   return data === true;
+  /*
+    A note on what this is worth, in this backend.
+
+    It is ADVISORY here, and that was measured rather than assumed: making this
+    return `true` unconditionally was run against the real database and changed
+    nothing a test could see. It cannot, because in Supabase mode nothing
+    depends on it for enforcement —
+
+      * the READ deliberately bypasses it (see `access.ts`), because
+        `get_household_location` checks entitlement itself and is the only path
+        that records the access, refusals included;
+      * the CAPTURE goes through `capture_household_location`, which is
+        SECURITY INVOKER, so `owners_update` decides regardless of what this
+        said.
+
+    What it still buys is the sentence. Without it a field worker capturing a
+    point for a household nobody scanned gets a policy violation instead of
+    "only after a valid scan of one of their pets". That is worth keeping and
+    is not worth mistaking for the gate: the database is the gate. In the
+    fixtures backend, which has no policies, the TypeScript check in
+    `access.ts` IS the gate, and that one is covered.
+  */
 }
 
 export async function getHouseholdLocation(ownerId: string): Promise<HouseholdLocation | null> {
