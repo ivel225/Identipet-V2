@@ -71,8 +71,8 @@ function typescriptMatrix() {
   return matrix;
 }
 
-/** The same matrix, from the running database. */
-function databaseMatrix() {
+/** The running database, or a refusal that says how to start one. */
+function containerName() {
   let container;
   try {
     container = execSync('docker ps --format "{{.Names}}"', { encoding: "utf8" })
@@ -90,6 +90,12 @@ function databaseMatrix() {
     );
     process.exit(2);
   }
+  return container;
+}
+
+/** The same matrix, from the running database. */
+function databaseMatrix() {
+  const container = containerName();
 
   const out = execFileSync(
     "docker",
@@ -171,6 +177,84 @@ for (const role of ROLES) {
   }
 }
 
+/*
+  The other half of the same authorization model: the window.
+
+  `view_exact_location` is held outright by administrators and veterinary
+  staff, and EARNED per household by field personnel through a recent scan of
+  one of that household's animals. How recent is a privacy decision — a field
+  officer needs the address of the household whose dog is in front of them, not
+  a browsable directory of where everyone in the city lives — and it is written
+  in two places: `location_scan_window()` in SQL, and `LOCATION_SCAN_WINDOW_MS`
+  in `lib/location/access.ts`, whose comment says only "Mirrors
+  location_scan_window()".
+
+  Nothing checked that. Shortening the SQL window for privacy would leave the
+  fixture-backed suite passing against the old number, and the two would
+  disagree about how long a field officer may see an address with nothing
+  anywhere going red.
+*/
+function typescriptScanWindowMs() {
+  const path = join(here, "..", "apps", "web", "src", "lib", "location", "access.ts");
+  const match = /LOCATION_SCAN_WINDOW_MS\s*=\s*([^;]+);/.exec(readFileSync(path, "utf8"));
+  if (!match) throw new Error(`LOCATION_SCAN_WINDOW_MS not found in ${path}`);
+
+  /*
+    Evaluated rather than matched against the literal `60 * 60 * 1000`. What
+    has to agree is the VALUE, and a check that recognises only one spelling of
+    an hour breaks the moment somebody writes it another way — which then reads
+    as the rule being broken rather than the parser.
+
+    Constrained to plain arithmetic first, so this cannot run whatever a future
+    edit happens to put on that line.
+  */
+  const expression = match[1].trim();
+  if (!/^[\d\s*+_]+$/.test(expression)) {
+    throw new Error(
+      `LOCATION_SCAN_WINDOW_MS is \`${expression}\`, which this will not evaluate. ` +
+        "Keep it plain arithmetic, or teach this check to read the new shape.",
+    );
+  }
+  return Number(new Function(`return (${expression.replace(/_/g, "")});`)());
+}
+
+function databaseScanWindowMs(container) {
+  const out = execFileSync(
+    "docker",
+    [
+      "exec",
+      container,
+      "psql",
+      "-U",
+      "postgres",
+      "-d",
+      "postgres",
+      "-tAc",
+      "select extract(epoch from public.location_scan_window()) * 1000;",
+    ],
+    { encoding: "utf8" },
+  );
+  return Number(out.trim());
+}
+
+const tsWindow = typescriptScanWindowMs();
+const dbWindow = databaseScanWindowMs(containerName());
+const windowsAgree = tsWindow === dbWindow;
+const minutes = (ms) => `${ms / 60000} minute(s)`;
+
+console.log("\nHow long a scan keeps justifying access:\n");
+console.log(
+  `  ${windowsAgree ? " ok " : "FAIL"}  location_scan_window   ` +
+    `${minutes(tsWindow)} in TypeScript, ${minutes(dbWindow)} in the database`,
+);
+
+if (!windowsAgree) {
+  problems.push(
+    `the scan window is ${minutes(tsWindow)} in TypeScript and ${minutes(dbWindow)} in the ` +
+      "database — the two disagree about how long a field officer may see a household's address",
+  );
+}
+
 if (problems.length > 0) {
   console.error(`\n${problems.length} disagreement(s):\n`);
   for (const problem of problems) console.error(`  ${problem}`);
@@ -179,5 +263,5 @@ if (problems.length > 0) {
 
 console.log(
   `\nThe two matrices are identical across ${ROLES.length} roles and ` +
-    `${totalTs} capability assignments.`,
+    `${totalTs} capability assignments, and both sides time-box a scan the same way.`,
 );

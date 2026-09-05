@@ -701,6 +701,18 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**The scan window was a number written twice with nothing comparing them.**
+`view_exact_location` is held outright by administrators and veterinary staff and EARNED per
+household by field personnel through a recent scan of one of that household's animals — and how
+recent is a privacy decision, since the difference between "the household whose dog is in front of
+me" and "a browsable directory of where everyone in the city lives" is the whole design.
+`location_scan_window()` says 60 minutes; `LOCATION_SCAN_WINDOW_MS` says 60 minutes and comments
+only "Mirrors location_scan_window()". Nothing checked it. Shortening the SQL window for privacy
+would have left the fixture-backed suite passing against the old number with nothing anywhere going
+red. `check:db`'s capability parity now compares the two values as well as the matrix, and was
+verified by shortening the SQL window to 15 minutes in the running database and watching it fail
+before being restored.
+
 **The scan rule is written twice, and now something exercises both copies.**
 `packages/domain/src/scan-contract.ts` says of its own four branches that "a rule written once in
 TypeScript and once in PL/pgSQL is a rule that drifts — silently, because no single test exercises
