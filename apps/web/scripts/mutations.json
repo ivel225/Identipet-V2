@@ -1070,5 +1070,95 @@
     ],
     "spec": "tests/unit/page-request.test.ts",
     "grep": "cannot request the whole register"
+  },
+  {
+    "id": "eviction-cannot-be-used-to-clear-a-window",
+    "guard": "Eviction drops the keys with the most allowance left, never the one at its limit",
+    "why": "Forgetting a key is fail-open for that caller, so eviction order decides whether the key table is a limit or a bypass. The module names two orderings that look reasonable and are bypasses: insertion order (a Map does not reorder on set, so that is creation order, and the caller being limited is usually the oldest entry) and least-recently-active (worse -- a caller that has spent its budget is blocked, stops producing hits, becomes least recently active, and is evicted first). Either lets an attacker clear their own window by flooding the table with fresh keys. This mutation restores the least-recently-active ordering.",
+    "file": "../../packages/domain/src/rate-limit.ts",
+    "edits": [
+      {
+        "find": "      const spent = a[1].times.length - b[1].times.length;\n      if (spent !== 0) return spent;\n      // Tie-break on age, so equally-spent keys go oldest first.\n",
+        "replace": "      /* MUTANT: least-recently-active, a documented bypass */\n",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/rate-limit.test.ts",
+    "grep": "evict"
+  },
+  {
+    "id": "a-refused-request-is-not-counted",
+    "guard": "A refused request does not extend the window",
+    "why": "Counting a refusal against the window means every retry pushes the window forward, so a client politely obeying Retry-After locks itself out indefinitely by its own compliance -- and the better-behaved the client, the worse it is treated. This mutation counts refusals.",
+    "file": "../../packages/domain/src/rate-limit.ts",
+    "edits": [
+      {
+        "find": "      const isFirstRefusalInWindow = reportedAt === 0 || now - reportedAt >= this.#windowMs;\n      this.#windows.set(key, { times, reportedAt: isFirstRefusalInWindow ? now : reportedAt });",
+        "replace": "      const isFirstRefusalInWindow = reportedAt === 0 || now - reportedAt >= this.#windowMs;\n      times.push(now); /* MUTANT: a refusal extends the window */\n      this.#windows.set(key, { times, reportedAt: isFirstRefusalInWindow ? now : reportedAt });",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/rate-limit.test.ts",
+    "grep": "does not extend the window"
+  },
+  {
+    "id": "a-flood-cannot-flood-the-audit",
+    "guard": "At most one refusal is reported per key per window",
+    "why": "Recording every refusal hands the caller exactly the outcome the limit exists to prevent: an audit trail too noisy to read, in a system whose entire purpose is to be auditable. Recording none is worse in the other direction -- a rogue device could hammer the register continuously and leave no trace. This mutation reports every refusal.",
+    "file": "../../packages/domain/src/rate-limit.ts",
+    "edits": [
+      {
+        "find": "      const isFirstRefusalInWindow = reportedAt === 0 || now - reportedAt >= this.#windowMs;",
+        "replace": "      const isFirstRefusalInWindow = true; /* MUTANT: every refusal is reported */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/rate-limit.test.ts",
+    "grep": "flood"
+  },
+  {
+    "id": "birth-date-rejects-a-day-that-never-existed",
+    "guard": "A calendar date Date silently rolls over is refused",
+    "why": "new Date('2026-02-31') is 2026-03-03 without complaint, so without the round-trip check a pet is registered on a day that never happened. The value is not transformed, only validated, so the impossible string is what gets stored -- accepted by the fixtures backend and refused by PostgreSQL's date type, which is the two backends disagreeing about what is valid. This mutation drops the round-trip check. The check appears twice -- the pet birth date and the vaccination date -- and both are mutated, because it is one rule in two places. Nothing covered it: the whole validation layer had no unit test and no mutation entry, and the end-to-end forms spec only exercises a FUTURE date, which a rolled-over past date is not.",
+    "file": "../../packages/domain/src/schemas.ts",
+    "edits": [
+      {
+        "find": "      if (parsed.toISOString().slice(0, 10) !== v) return false;",
+        "replace": "      /* MUTANT: a rolled-over date is accepted */",
+        "occurrences": 2
+      }
+    ],
+    "spec": "tests/unit/schemas.test.ts",
+    "grep": "is not a real day"
+  },
+  {
+    "id": "contact-number-shape-is-checked",
+    "guard": "A contact number has to look like one",
+    "why": "The number is how the office reaches a household about a rabies exposure. Kept permissive on purpose, but not absent: without the pattern any text at all is stored as a phone number and the failure only shows up when somebody needs to make the call. This mutation accepts anything.",
+    "file": "../../packages/domain/src/schemas.ts",
+    "edits": [
+      {
+        "find": "  .refine((v) => v.length === 0 || /^[0-9+][0-9 ()+-]{6,19}$/.test(v), {\n    message: \"Enter a valid contact number, e.g. +63 917 555 0101\",\n  })",
+        "replace": "  .refine(() => true, {\n    message: \"Enter a valid contact number, e.g. +63 917 555 0101\",\n  }) /* MUTANT: any text is a phone number */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/forms.spec.ts",
+    "grep": "owner"
+  },
+  {
+    "id": "consent-is-required-for-a-location",
+    "guard": "A household point cannot be stored without recorded consent",
+    "why": "The database refuses a household_location with no location_consent_at, and the action is what turns the unticked box into that refusal. Consent for recording where somebody lives is the entire basis on which this data is collected -- a point captured without it is not a data-quality problem, it is a record that should not exist. This mutation assumes consent instead of reading it.",
+    "file": "src/app/actions/location.ts",
+    "edits": [
+      {
+        "find": "    consentGiven: formData.get(\"consentGiven\") === \"on\" || formData.get(\"consentGiven\") === \"true\",",
+        "replace": "    consentGiven: true, /* MUTANT: consent is assumed rather than recorded */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "refuses without recorded consent"
   }
 ]
