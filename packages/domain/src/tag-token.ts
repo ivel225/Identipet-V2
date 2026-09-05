@@ -48,12 +48,26 @@ export function formatTagPayload(token: string): string {
  * and the server end up disagreeing about what counts as a valid input.
  *
  * This only reshapes the string. Validity is still decided by parseTagPayload.
+ *
+ * ## Everything is lowercased, including an already-prefixed payload
+ *
+ * It used to test `trimmed.toLowerCase().startsWith(prefix)` and then return
+ * `trimmed` — recognising a shouted prefix and handing it back still shouted.
+ * `parseTagPayload` compares the scheme segment exactly, so the result was
+ * refused as `wrong_scheme`: "This tag was not issued by IdentiPet", about a
+ * tag this system issued. The same token typed as a BARE token worked, because
+ * that branch did lowercase it, so one tag read two ways gave opposite answers
+ * and the wrong one accused the tag.
+ *
+ * Not a hypothetical case. QR's alphanumeric mode encodes uppercase only —
+ * it is the mode a short payload like this gets encoded in, because it is
+ * smaller — so a scanner reading a printed code hands this function
+ * `IDENTIPET:V1:...`. The token is hex and the prefix is lowercase, so
+ * lowercasing the whole string is not merely safe, it is the canonical form.
  */
 export function toTagPayload(input: string): string {
-  const trimmed = input.trim();
-  return trimmed.toLowerCase().startsWith(TAG_PAYLOAD_PREFIX)
-    ? trimmed
-    : `${TAG_PAYLOAD_PREFIX}${trimmed.toLowerCase()}`;
+  const trimmed = input.trim().toLowerCase();
+  return trimmed.startsWith(TAG_PAYLOAD_PREFIX) ? trimmed : `${TAG_PAYLOAD_PREFIX}${trimmed}`;
 }
 
 export function parseTagPayload(input: unknown): TagPayloadParseResult {

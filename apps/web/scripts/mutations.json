@@ -1010,5 +1010,20 @@
     ],
     "spec": "e2e/offline.spec.ts",
     "grep": "still registers when the offline page"
+  },
+  {
+    "id": "tag-payload-case-is-canonicalised",
+    "guard": "Any casing of a payload resolves to the same tag",
+    "why": "toTagPayload tested `trimmed.toLowerCase().startsWith(prefix)` and then returned `trimmed` -- recognising a shouted prefix and handing it back still shouted. parseTagPayload compares the scheme segment exactly, so the result was refused as wrong_scheme: 'This tag was not issued by IdentiPet', about a tag this system issued. The same token typed BARE in uppercase worked, because that branch did lowercase it, so one tag read two ways gave opposite answers and the wrong one accused the tag. QR's alphanumeric mode encodes uppercase only and is the mode a payload this short gets encoded in, so a scanner reading a printed code hands this function exactly the failing form. A unit test asserted the broken output and passed, because it stopped at the shape of the string instead of ending at the parser. This mutation restores the old branch.",
+    "file": "../../packages/domain/src/tag-token.ts",
+    "edits": [
+      {
+        "find": "  const trimmed = input.trim().toLowerCase();\n  return trimmed.startsWith(TAG_PAYLOAD_PREFIX) ? trimmed : `${TAG_PAYLOAD_PREFIX}${trimmed}`;",
+        "replace": "  const trimmed = input.trim();\n  return trimmed.toLowerCase().startsWith(TAG_PAYLOAD_PREFIX)\n    ? trimmed /* MUTANT: a shouted payload is handed back shouted */\n    : `${TAG_PAYLOAD_PREFIX}${trimmed.toLowerCase()}`;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/tag-token.test.ts",
+    "grep": "every casing of the same tag"
   }
 ]
