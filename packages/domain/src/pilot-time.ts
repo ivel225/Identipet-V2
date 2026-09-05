@@ -101,3 +101,25 @@ export function isAfterPilotToday(date: string, now: number = Date.now()): boole
   if (!DATE_ONLY.test(date)) return false;
   return date > pilotToday(now);
 }
+
+/**
+ * Whether an instant falls inside an inclusive range of PILOT calendar dates.
+ *
+ * The map's "registered from / to" filters asked this by slicing ten
+ * characters off a UTC timestamp, which gives the UTC date. Cagayan de Oro is
+ * UTC+8, so a household registered at 02:00 local was filed under the previous
+ * day, and a planner filtering "registered from the 6th" silently lost every
+ * registration made in the first eight hours of the 6th. Early field work and
+ * an overnight outbox drain both land squarely in that window.
+ *
+ * An unreadable instant is outside every range rather than inside all of them.
+ * A row whose timestamp cannot be read should not appear in a filtered result
+ * claiming to be a specific span of days.
+ */
+export function pilotDateWithin(instant: string, from?: string, to?: string): boolean {
+  const on = pilotDateOf(instant);
+  if (on === null) return false;
+  if (from && on < from) return false;
+  if (to && on > to) return false;
+  return true;
+}

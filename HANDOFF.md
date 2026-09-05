@@ -750,6 +750,14 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**Registrations made before eight in the morning were filed under the previous day.** The map's
+"registered from / to" filters sliced ten characters off a UTC timestamp, which gives the UTC date, so a
+household registered at 02:00 local counted as the day before. A planner asking for "registered from the
+6th" silently lost every registration made in the first eight hours of it — the map simply drew fewer
+pins. Early field work and an overnight outbox drain both land in that window. The same slice was
+displaying archive, tag-issue and device dates a day early for those eight hours. All of it now goes
+through `pilotDateWithin` / `pilotDateOf`. FOURTH instance of this mistake.
+
 **Vaccination standing changed category at eight in the morning.** `vaccinationStanding` compared UTC
 midnight of the due date against `Date.now()`, so how many days remained depended on the time of day —
 and the pilot is UTC+8. A dose due TODAY read "Due soon" until 08:00 Manila and "Overdue" for the rest

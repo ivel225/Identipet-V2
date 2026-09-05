@@ -23,6 +23,7 @@ import {
   type FormState,
   type Profile,
   type UserRole,
+  pilotDateOf,
 } from "@identipet/domain";
 
 /**
@@ -210,8 +211,8 @@ function UserCard({
                 )}
                 <span className="text-text-subtle">
                   {" "}
-                  · registered {device.registeredAt.slice(0, 10)}
-                  {device.lastSeenAt ? ` · last seen ${device.lastSeenAt.slice(0, 10)}` : ""}
+                  · registered {pilotDateOf(device.registeredAt) ?? device.registeredAt}
+                  {device.lastSeenAt ? ` · last seen ${pilotDateOf(device.lastSeenAt)}` : ""}
                   {device.revokedByName ? ` · by ${device.revokedByName}` : ""}
                 </span>
                 {device.revokedAt ? null : <RevokeDeviceForm deviceId={device.id} />}

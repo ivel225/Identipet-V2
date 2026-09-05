@@ -2,7 +2,7 @@ import { z } from "zod";
 import { listOwners, listPets, listVaccinationsForPet } from "@/lib/data/repository";
 import { listHouseholdPointsInBounds } from "@/lib/location/access";
 import { getApiViewer } from "@/lib/session/viewer";
-import { can, vaccinationStanding } from "@identipet/domain";
+import { can, pilotDateWithin, vaccinationStanding } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 import type { PetSpecies, RegistrationStatus, VaccinationStanding } from "@identipet/domain";
 
@@ -182,8 +182,17 @@ export async function GET(request: NextRequest) {
 
     if (f.barangayId && owner.barangayId !== f.barangayId) continue;
     if (f.status && owner.registrationStatus !== f.status) continue;
-    if (f.registeredFrom && owner.createdAt.slice(0, 10) < f.registeredFrom) continue;
-    if (f.registeredTo && owner.createdAt.slice(0, 10) > f.registeredTo) continue;
+    /*
+      The date a household was registered ON, where the register is used.
+
+      `createdAt` is a UTC instant, and slicing ten characters off it gives the
+      UTC date. Cagayan de Oro is UTC+8, so a household registered at 02:00
+      local is filed under the PREVIOUS day by that arithmetic — and a planner
+      filtering "registered from the 6th" silently loses every registration
+      made in the first eight hours of the 6th. Early field work and an
+      overnight outbox drain both land squarely in that window.
+    */
+    if (!pilotDateWithin(owner.createdAt, f.registeredFrom, f.registeredTo)) continue;
 
     const pets = petsByOwner.get(owner.id) ?? [];
     if (f.species && !pets.some((p) => p.species === f.species)) continue;

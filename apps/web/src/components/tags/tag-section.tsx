@@ -5,6 +5,7 @@ import { deactivateTag, issueTag, replaceTag, verifyTag } from "@/app/actions/ta
 import type { TagActionResult } from "@/app/actions/tags";
 import { Card, TagBadge } from "@/components/ui/primitives";
 import { TagWriter } from "@/components/tags/tag-writer";
+import { pilotDateOf } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
 /**
@@ -209,7 +210,7 @@ export function TagSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <TagBadge status={tag.status} />
                   <time dateTime={tag.issuedAt} className="text-text-subtle text-xs tabular-nums">
-                    Issued {tag.issuedAt.slice(0, 10)}
+                    Issued {pilotDateOf(tag.issuedAt) ?? tag.issuedAt}
                   </time>
                   {tag.replacedTagId ? (
                     <span className="text-text-subtle text-xs">· replacement</span>

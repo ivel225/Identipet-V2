@@ -4,7 +4,7 @@ import { useActionState, useState, useTransition } from "react";
 import { archiveOwner, archivePet, restoreOwner, restorePet } from "@/app/actions/archive";
 import { FormMessage } from "@/components/forms/fields";
 import { Card } from "@/components/ui/primitives";
-import { IDLE_FORM_STATE, type FormState } from "@identipet/domain";
+import { IDLE_FORM_STATE, pilotDateOf, type FormState } from "@identipet/domain";
 
 /**
  * Archive and restore.
@@ -41,8 +41,8 @@ export function ArchivePanel({
       <Card className="border-warning/40 mt-6">
         <h2 className="text-sm font-semibold">This record is archived</h2>
         <p className="text-text-muted mt-1 text-sm">
-          Archived {archivedAt.slice(0, 10)}. It does not appear in searches, but it is retained and
-          still referenced by its scan and audit history.
+          Archived {pilotDateOf(archivedAt) ?? archivedAt}. It does not appear in searches, but it
+          is retained and still referenced by its scan and audit history.
         </p>
         {archiveReason ? (
           <p className="mt-1 text-sm">

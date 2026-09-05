@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  PILOT_UTC_OFFSET_MINUTES,
   isAfterPilotToday,
   pilotDateOf,
+  pilotDateWithin,
   pilotDayStartInstant,
   pilotToday,
-  PILOT_UTC_OFFSET_MINUTES,
 } from "@identipet/domain";
 
 /**
@@ -160,5 +161,53 @@ describe("when the pilot's day starts", () => {
 
   it("returns null for something that is not an instant", () => {
     expect(pilotDateOf("not-a-time")).toBeNull();
+  });
+});
+
+/**
+ * Filtering by the date something was registered ON.
+ *
+ * The map's "registered from / to" filters sliced ten characters off a UTC
+ * timestamp, which gives the UTC date. The pilot is UTC+8, so everything
+ * recorded between midnight and eight in the morning local time was filed
+ * under the previous day — and a planner asking for "registered from the 6th"
+ * lost all of it, with the map simply showing fewer pins and no explanation.
+ *
+ * Early field work and an overnight outbox drain both land in that window,
+ * which is what makes it the ordinary case rather than an edge one.
+ */
+describe("pilotDateWithin", () => {
+  // 02:00 on 6 September in Cagayan de Oro, which is still the 5th in UTC.
+  const earlyOnTheSixth = "2026-09-05T18:00:00Z";
+
+  it("counts an early-morning registration as that local day", () => {
+    expect(earlyOnTheSixth.slice(0, 10)).toBe("2026-09-05"); // what it used to compare
+    expect(pilotDateOf(earlyOnTheSixth)).toBe("2026-09-06"); // what it means locally
+
+    expect(pilotDateWithin(earlyOnTheSixth, "2026-09-06", undefined)).toBe(true);
+    expect(pilotDateWithin(earlyOnTheSixth, undefined, "2026-09-06")).toBe(true);
+    expect(pilotDateWithin(earlyOnTheSixth, "2026-09-06", "2026-09-06")).toBe(true);
+  });
+
+  it("excludes it from the day it merely looks like in UTC", () => {
+    expect(pilotDateWithin(earlyOnTheSixth, "2026-09-05", "2026-09-05")).toBe(false);
+  });
+
+  it("is inclusive at both ends", () => {
+    const noon = "2026-09-06T04:00:00Z"; // midday in Manila
+    expect(pilotDateWithin(noon, "2026-09-06", "2026-09-06")).toBe(true);
+    expect(pilotDateWithin(noon, "2026-09-07", undefined)).toBe(false);
+    expect(pilotDateWithin(noon, undefined, "2026-09-05")).toBe(false);
+  });
+
+  it("matches everything when no range is given", () => {
+    expect(pilotDateWithin(earlyOnTheSixth)).toBe(true);
+  });
+
+  it("puts an unreadable instant outside every range, not inside all of them", () => {
+    // A row whose timestamp cannot be read must not appear in a result that
+    // claims to be a specific span of days.
+    expect(pilotDateWithin("not a timestamp", "2026-09-01", "2026-12-31")).toBe(false);
+    expect(pilotDateWithin("not a timestamp")).toBe(false);
   });
 });

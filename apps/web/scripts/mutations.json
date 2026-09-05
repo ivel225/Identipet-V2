@@ -1205,5 +1205,20 @@
     ],
     "spec": "tests/unit/derive.test.ts",
     "grep": "does not depend on the time of day"
+  },
+  {
+    "id": "registered-on-is-the-local-day",
+    "guard": "A registration date filter uses the pilot's day, not UTC's",
+    "why": "The map's registered-from/to filters sliced ten characters off a UTC timestamp, which gives the UTC date. Cagayan de Oro is UTC+8, so a household registered at 02:00 local was filed under the previous day, and a planner asking for 'registered from the 6th' silently lost every registration made in the first eight hours of it -- the map just showed fewer pins, with nothing to say why. Early field work and an overnight outbox drain both land in that window, which makes it the ordinary case. The project's fourth UTC-versus-Manila mistake. This mutation restores the UTC slice.",
+    "file": "../../packages/domain/src/pilot-time.ts",
+    "edits": [
+      {
+        "find": "  const on = pilotDateOf(instant);\n  if (on === null) return false;",
+        "replace": "  const on = instant.slice(0, 10); /* MUTANT: the UTC date, not the local one */\n  if (on === \"\") return false;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/pilot-time.test.ts",
+    "grep": "pilotDateWithin"
   }
 ]
