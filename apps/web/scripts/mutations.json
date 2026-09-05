@@ -1025,5 +1025,50 @@
     ],
     "spec": "tests/unit/tag-token.test.ts",
     "grep": "every casing of the same tag"
+  },
+  {
+    "id": "stale-bookmark-clamps-to-the-last-page",
+    "guard": "A page number past the end lands on the last page",
+    "why": "The page is clamped after the count is known, which is why resolvePage takes the total at all. Without the upper clamp a bookmark pointing at page nine of a register that now has three produces an offset past every row, and the screen that comes back is empty -- which reads as 'the records are gone', not as 'that page no longer exists'. This mutation lets the requested page through unclamped.",
+    "file": "src/lib/data/page-request.ts",
+    "edits": [
+      {
+        "find": "  const page = bounded(request?.page, 1, 1, pageCount);",
+        "replace": "  const page = bounded(request?.page, 1, 1, Number.MAX_SAFE_INTEGER); /* MUTANT: a stale bookmark is not clamped */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/pagination.spec.ts",
+    "grep": "past the end lands on the last page"
+  },
+  {
+    "id": "an-empty-register-is-page-one-of-one",
+    "guard": "An empty result set is page 1 of 1, not page 1 of 0",
+    "why": "Math.max(1, ...) is what stops a register that matched nothing reporting 'page 1 of 0'. Worse than the wording: with pageCount 0 the page itself clamps to 0, so the offset arithmetic goes negative and the control has no valid page to point at. An empty search result is an ordinary daily occurrence, not an edge case. This mutation removes the floor. The end-to-end suite could not reach it: every paging test runs against a fixture register that has rows in it.",
+    "file": "src/lib/data/page-request.ts",
+    "edits": [
+      {
+        "find": "  const pageCount = Math.max(1, Math.ceil(Math.max(0, total) / pageSize));",
+        "replace": "  const pageCount = Math.ceil(Math.max(0, total) / pageSize); /* MUTANT: an empty register has zero pages */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/page-request.test.ts",
+    "grep": "page 1 of 1"
+  },
+  {
+    "id": "page-size-cannot-request-the-whole-register",
+    "guard": "A URL cannot ask for a page bigger than MAX_PAGE_SIZE",
+    "why": "pageSize comes straight off the query string, and the cap is the only thing standing between a bookmarked URL and a single response carrying the entire register -- which is both the row cap this project already had to fix once and, on a register holding household PII, a much larger disclosure in one place than any screen intends. This mutation lets the URL name its own page size. No rendered page could tell the difference either -- a URL asking for a hundred thousand rows returns the same 54 fixture owners whether the cap holds or not -- which is why this one is asserted on the resolved number directly.",
+    "file": "src/lib/data/page-request.ts",
+    "edits": [
+      {
+        "find": "  const pageSize = bounded(request?.pageSize, DEFAULT_PAGE_SIZE, 1, MAX_PAGE_SIZE);",
+        "replace": "  const pageSize = bounded(request?.pageSize, DEFAULT_PAGE_SIZE, 1, Number.MAX_SAFE_INTEGER); /* MUTANT: the URL sets the page size */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/page-request.test.ts",
+    "grep": "cannot request the whole register"
   }
 ]
