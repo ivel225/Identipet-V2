@@ -1310,5 +1310,35 @@
     ],
     "spec": "tests/unit/action-authorization.test.ts",
     "grep": "refused without manage_tags"
+  },
+  {
+    "id": "archiving-needs-the-capability",
+    "guard": "Archiving or restoring a record needs edit_verified_records",
+    "why": "Archiving is this system's substitute for deletion -- the brief requires soft archive rather than hard delete precisely so a record can come back. That only holds if who may archive is enforced: an archived household drops out of every search and every list, so to anybody using the register it has gone. The screen hides the panel, and hiding a panel is not authorization at a public POST endpoint. This mutation inverts the check.",
+    "file": "src/app/actions/archive.ts",
+    "edits": [
+      {
+        "find": "  if (!can(viewer, \"edit_verified_records\")) {",
+        "replace": "  if (can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/archive.spec.ts",
+    "grep": "archive"
+  },
+  {
+    "id": "user-management-needs-the-capability",
+    "guard": "Creating or changing a staff account needs manage_users",
+    "why": "This is the action that mints accounts and their temporary passwords, changes roles, and deactivates people. Somebody who can call it without the capability can grant themselves every other capability in the system, which makes it the one guard whose failure defeats all the rest. This mutation inverts the check.",
+    "file": "src/app/actions/users.ts",
+    "edits": [
+      {
+        "find": "  if (!can(viewer, \"manage_users\")) {",
+        "replace": "  if (can(viewer, \"manage_users\")) { /* MUTANT: the capability is inverted */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/users.spec.ts",
+    "grep": "permission"
   }
 ]
