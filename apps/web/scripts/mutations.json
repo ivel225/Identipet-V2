@@ -1220,5 +1220,65 @@
     ],
     "spec": "tests/unit/pilot-time.test.ts",
     "grep": "pilotDateWithin"
+  },
+  {
+    "id": "tag-verification-parses-what-it-was-given",
+    "guard": "Tag verification parses the scanned payload rather than trusting the browser to",
+    "why": "What arrives is whatever the reader produced -- a bare token, a full identipet:v1: payload, in whatever case the scanner chose. The browser stripped the prefix with its own regex before calling the action, which worked and put the rule in the one place a public endpoint cannot rely on; schemas.ts states that rule for this project. It also produced the wrong sentence: a malformed payload is not 'a different tag', and telling somebody holding the right collar that they have the wrong one sends them looking for a second tag that does not exist. This mutation hashes the raw input again.",
+    "file": "src/app/actions/tags.ts",
+    "edits": [
+      {
+        "find": "  const parsed = parseTagPayload(toTagPayload(scannedToken));\n\n  if (!parsed.ok) {\n    return { status: \"error\", message: PARSE_FAILURE_MESSAGES[parsed.reason] };\n  }\n\n  if (hashTagToken(parsed.token) !== tag.tokenHash) {",
+        "replace": "  if (hashTagToken(scannedToken.trim()) !== tag.tokenHash) { /* MUTANT: the raw input is hashed */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/tags.spec.ts",
+    "grep": "however the reader cased it"
+  },
+  {
+    "id": "a-verified-owner-needs-the-amend-capability",
+    "guard": "Amending a verified owner needs edit_verified_records",
+    "why": "A verified record is a clinical and administrative statement of fact. Without this check anybody who can open the edit form can rewrite one, and the register loses the distinction between 'somebody typed this' and 'somebody checked it'. The RLS policy refuses it too, so the mutation is caught either way -- but the application check is what turns a policy refusal into a sentence a clerk can read instead of a failed save with no reason. This mutation removes it. It survived its first outing: the three end-to-end tests covering verified records all describe the UI -- no Edit link, the form will not open -- and none of them submits anything, which is precisely the authorization-by-hidden-control the brief forbids.",
+    "file": "src/app/actions/owners.ts",
+    "edits": [
+      {
+        "find": "  if (existing.registrationStatus === \"verified\" && !can(viewer, \"edit_verified_records\")) {",
+        "replace": "  if (existing.registrationStatus === \"verified\" && can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted, so anybody without it may amend a verified owner */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/verified-records-are-protected.test.ts",
+    "grep": "is refused for somebody without the capability"
+  },
+  {
+    "id": "a-verified-pet-needs-the-amend-capability",
+    "guard": "Amending a verified pet needs edit_verified_records",
+    "why": "Same rule, other register. A verified pet record carries the animal's identity and its vaccination history is hung off it; letting anybody amend one silently removes the meaning of the word verified. This mutation removes the check. It survived its first outing: the three end-to-end tests covering verified records all describe the UI -- no Edit link, the form will not open -- and none of them submits anything, which is precisely the authorization-by-hidden-control the brief forbids.",
+    "file": "src/app/actions/pets.ts",
+    "edits": [
+      {
+        "find": "  if (existing.registrationStatus === \"verified\" && !can(viewer, \"edit_verified_records\")) {",
+        "replace": "  if (existing.registrationStatus === \"verified\" && can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted, so anybody without it may amend a verified pet */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/verified-records-are-protected.test.ts",
+    "grep": "is refused for somebody without the capability"
+  },
+  {
+    "id": "field-personnel-create-drafts-not-pending",
+    "guard": "Somebody without the capability creates a draft, not a pending record",
+    "why": "The status a new record starts in decides whether it needs checking before it counts. Field personnel capture in the field, often from a doorstep conversation; that is a draft. Starting those at 'pending' quietly promotes unreviewed field capture into the queue of things somebody is expected to verify, and the difference is invisible on the screen that created it. This mutation starts every record at pending.",
+    "file": "src/app/actions/owners.ts",
+    "edits": [
+      {
+        "find": "  const registrationStatus = can(viewer, \"edit_verified_records\") ? \"pending\" : \"draft\";",
+        "replace": "  const registrationStatus = \"pending\" as const; /* MUTANT: field capture starts as pending */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/forms.spec.ts",
+    "grep": "drafts, not verified records"
   }
 ]

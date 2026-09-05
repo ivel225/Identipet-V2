@@ -11,7 +11,14 @@ import { hashTagToken } from "@/lib/tags/token";
 import { issueTagForActor } from "@/lib/tags/issue";
 import { actorFrom, record as recordAudit } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
-import { can, generateTagToken, formatTagPayload } from "@identipet/domain";
+import {
+  can,
+  generateTagToken,
+  formatTagPayload,
+  parseTagPayload,
+  toTagPayload,
+  PARSE_FAILURE_MESSAGES,
+} from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
 /**
@@ -113,7 +120,29 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
     return { status: "error", message: "Only a newly issued tag can be verified." };
   }
 
-  if (hashTagToken(scannedToken.trim().toLowerCase()) !== tag.tokenHash) {
+  /*
+    Parsed here, not trimmed here.
+
+    What arrives is whatever the reader produced — a bare token, a full
+    `identipet:v1:` payload, in whatever case the scanner chose. The browser
+    used to strip the prefix with its own regex before calling this, which
+    worked and was the wrong place for it: every export of a `"use server"`
+    module is a public endpoint, and `schemas.ts` states the rule this file has
+    to follow — never assume a value reached the action through your form.
+
+    It also produced the wrong sentence. A malformed payload is not "a
+    different tag"; it is a tag that could not be read, and telling somebody
+    holding the right collar that they have the wrong one sends them looking
+    for a second tag that does not exist. The parser already has a named reason
+    for every way a payload can be wrong, so it says which.
+  */
+  const parsed = parseTagPayload(toTagPayload(scannedToken));
+
+  if (!parsed.ok) {
+    return { status: "error", message: PARSE_FAILURE_MESSAGES[parsed.reason] };
+  }
+
+  if (hashTagToken(parsed.token) !== tag.tokenHash) {
     return {
       status: "error",
       message: "That is a different tag. Scan the one you just wrote.",

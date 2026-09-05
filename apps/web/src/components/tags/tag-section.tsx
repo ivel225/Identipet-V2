@@ -138,10 +138,10 @@ export function TagSection({
               disabled={pending || !scannedBack.trim()}
               onClick={() =>
                 run(() =>
-                  verifyTag(
-                    awaitingVerification.id,
-                    scannedBack.trim().replace(/^identipet:v1:/i, ""),
-                  ),
+                  // Sent as scanned. The action parses it — stripping the
+                  // prefix here duplicated the parser and put the rule in the
+                  // one place a public endpoint cannot rely on.
+                  verifyTag(awaitingVerification.id, scannedBack),
                 )
               }
               className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"

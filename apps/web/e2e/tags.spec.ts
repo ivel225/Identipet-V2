@@ -166,6 +166,52 @@ test.describe("verification", () => {
     ).toBeVisible();
     await expect(page.getByText("Issued, not verified")).toBeVisible();
   });
+
+  test("accepts the payload however the reader cased it", async ({ page, request }, testInfo) => {
+    /*
+      QR's alphanumeric mode encodes uppercase only, and it is the mode a
+      payload this short gets encoded in. The same normalisation the scan path
+      uses now runs here, on the server: this used to depend on a regex in the
+      browser stripping the prefix before the action ever saw it, which worked
+      and put the rule in the one place a public endpoint cannot rely on.
+    */
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(request, label(testInfo));
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Issue a tag" }).click();
+    const payload = await readIssuedPayload(page);
+
+    await page.getByLabel("Scanned tag code").fill(payload.toUpperCase());
+    await page.getByRole("button", { name: "Verify" }).click();
+
+    await expect(page.getByText("Tag verified and active.")).toBeVisible();
+  });
+
+  test("says a damaged code is damaged, not that it is a different tag", async ({
+    page,
+    request,
+  }, testInfo) => {
+    /*
+      Two different problems with two different remedies. "That is a different
+      tag" sends somebody holding the right collar to look for a second one
+      that does not exist; what actually happened is that the read came back
+      unreadable, and the answer is to scan again.
+    */
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(request, label(testInfo));
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Issue a tag" }).click();
+    await readIssuedPayload(page);
+
+    await page.getByLabel("Scanned tag code").fill("identipet:v1:not-a-token");
+    await page.getByRole("button", { name: "Verify" }).click();
+
+    await expect(page.getByText(/identifier is damaged or invalid/)).toBeVisible();
+    await expect(page.getByText("That is a different tag.")).toHaveCount(0);
+    await expect(page.getByText("Issued, not verified")).toBeVisible();
+  });
 });
 
 test.describe("the issued token actually resolves", () => {

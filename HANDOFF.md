@@ -750,6 +750,15 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**The verified-record rule was enforced, and only tested at the button.** Three end-to-end tests cover
+verified records — field personnel get no Edit link, cannot open the form, veterinary staff can — and all
+three describe the UI. None submits anything. Inverting the capability check inside `updateOwner` and
+`updatePet`, so the action admits exactly the people it exists to refuse, left both mutants alive through
+the whole suite. A Server Action is a public POST endpoint and an absent link stops nobody who does not
+need the link; the brief says it directly — _do not authorize only by hiding UI controls_. The actions are
+now driven directly, including the caller with no session at all, and the refusal is asserted as an absent
+WRITE rather than as a message.
+
 **Registrations made before eight in the morning were filed under the previous day.** The map's
 "registered from / to" filters sliced ten characters off a UTC timestamp, which gives the UTC date, so a
 household registered at 02:00 local counted as the day before. A planner asking for "registered from the
@@ -2454,15 +2463,15 @@ it is not the right thing to ship.
 
 ### 12.5 Hardware and data
 
-17. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware, including the
+18. [ ] Complete the physical NFC checklist (§8) on the actual pilot hardware, including the
         field app sign-in checks and the write-and-lock checks.
-18. [ ] Build the field app as a custom development build and exercise capture, photographs,
+19. [ ] Build the field app as a custom development build and exercise capture, photographs,
         location and provisioning on a real device. Expo Go cannot reach NFC.
-19. [ ] Replace the drawn barangay geometry with survey-precision boundaries from the city's own
+20. [ ] Replace the drawn barangay geometry with survey-precision boundaries from the city's own
         GIS office, and then decide what pilot-area validation should DO. Migration 022 loads the
         NAMRIA/PSA outlines and the map draws them, but their median edge is 230 m, so they cannot
         adjudicate a household near a line. `is_within_pilot_area()` is still called by nothing.
-20. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
+21. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
         scan-to-status budget is the one most likely to move.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
