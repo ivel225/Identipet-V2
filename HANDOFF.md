@@ -750,6 +750,16 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**Vaccination standing changed category at eight in the morning.** `vaccinationStanding` compared UTC
+midnight of the due date against `Date.now()`, so how many days remained depended on the time of day —
+and the pilot is UTC+8. A dose due TODAY read "Due soon" until 08:00 Manila and "Overdue" for the rest
+of it: the same animal, the same day, changing category mid-morning with nothing having happened. It was
+also wrong in the same direction all day, since a dose due today has not been missed — overdue starts the
+day after. Which of those two words appears decides whether an animal joins the chase-now list or the
+follow-up-later one, and in a rabies programme that gap is measured in weeks of exposure. It now compares
+calendar dates in the pilot's day. This was the THIRD instance of the same UTC-versus-Manila mistake, and
+the boundary had no test at all — every existing case sat weeks from the edge.
+
 **"Scans today" counted the wrong day.** The dashboard computed its boundary as
 `new Date(); setHours(0, 0, 0, 0)` — midnight wherever the process thought it was. On a UTC
 container that is eight in the morning in Cagayan de Oro, so the figure started at eight and missed

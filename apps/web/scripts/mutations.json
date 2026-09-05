@@ -1160,5 +1160,50 @@
     ],
     "spec": "e2e/location.spec.ts",
     "grep": "refuses without recorded consent"
+  },
+  {
+    "id": "standing-follows-the-soonest-dose",
+    "guard": "Vaccination standing follows the SOONEST due dose",
+    "why": "An animal usually carries several vaccinations with different schedules. Taking the latest due date instead of the earliest means a distemper booster not due for six months masks a rabies dose that lapsed in March -- the badge reads 'Up to date' over an overdue rabies vaccination, in a register whose whole purpose is rabies control. Nothing about the record looks wrong; only the summary does, and the summary is what anybody actually reads. This mutation takes the latest.",
+    "file": "../../packages/domain/src/derive.ts",
+    "edits": [
+      {
+        "find": "    if (soonest === null || due < soonest) soonest = due;",
+        "replace": "    if (soonest === null || due > soonest) soonest = due; /* MUTANT: the latest dose decides */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/derive.test.ts",
+    "grep": "standing"
+  },
+  {
+    "id": "a-dose-one-day-late-is-overdue",
+    "guard": "A dose past its due date is overdue, not due soon",
+    "why": "The boundary decides which list an animal appears on. A dose that lapsed yesterday reading as 'Due soon' puts it in the follow-up-later pile rather than the chase-now pile, and the difference between those two piles in a rabies programme is measured in weeks of exposure. This mutation moves the boundary by one day. It survived its first outing: every existing case sat weeks from the edge, which is where the interesting behaviour is.",
+    "file": "../../packages/domain/src/derive.ts",
+    "edits": [
+      {
+        "find": "  if (daysUntilDue < 0) return \"overdue\";",
+        "replace": "  if (daysUntilDue < -1) return \"overdue\"; /* MUTANT: a dose one day late is still 'due soon' */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/derive.test.ts",
+    "grep": "overdue boundary"
+  },
+  {
+    "id": "standing-is-measured-in-the-pilots-day",
+    "guard": "Vaccination standing is measured against the pilot's calendar day",
+    "why": "This compared UTC midnight of the due date against Date.now(), so how many days remained depended on the time of day -- and Cagayan de Oro is UTC+8. A dose due TODAY read 'Due soon' until eight in the morning and 'Overdue' for the rest of it: the same animal, the same day, changing category mid-morning with nothing having happened. It was also wrong in the same direction all day, since a dose due today has not been missed. Which of those two words appears decides whether an animal joins the chase-now list or the follow-up-later one. The project's third UTC-versus-Manila mistake. This mutation restores the instant arithmetic.",
+    "file": "../../packages/domain/src/derive.ts",
+    "edits": [
+      {
+        "find": "  const daysUntilDue = daysFrom(pilotToday(now.getTime()), soonest);",
+        "replace": "  const daysUntilDue = Math.floor((Date.parse(`${soonest}T00:00:00Z`) - now.getTime()) / DAY); /* MUTANT: measured against the server's clock */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/derive.test.ts",
+    "grep": "does not depend on the time of day"
   }
 ]

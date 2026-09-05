@@ -1,3 +1,4 @@
+import { pilotToday } from "./pilot-time";
 import type { VaccinationRecord, VaccinationStanding } from "./types";
 
 /** Milliseconds in a day. */
@@ -51,6 +52,20 @@ const DUE_SOON_DAYS = 30;
  * pet overdue, even if a different vaccine is current. Staff need the worst
  * case, not an average.
  */
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Whole days from one calendar date to another, both `YYYY-MM-DD`.
+ *
+ * Anchored at UTC midnight on both sides, so the subtraction is an exact
+ * number of days rather than a duration that depends on what time it is.
+ */
+function daysFrom(fromDate: string, toDate: string): number {
+  return Math.round(
+    (Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / DAY,
+  );
+}
+
 export function vaccinationStanding(
   records: readonly VaccinationRecord[],
   now: Date = new Date(),
@@ -59,17 +74,42 @@ export function vaccinationStanding(
 
   if (live.length === 0) return "none";
 
-  let soonest = Infinity;
+  /*
+    The soonest due DATE, compared as a date rather than as an instant.
+
+    ISO dates sort correctly as strings, so the earliest is just the smallest.
+    Malformed values are skipped, as they were before — a record whose due date
+    cannot be read must not silently become the one that decides.
+  */
+  let soonest: string | null = null;
 
   for (const record of live) {
-    const due = new Date(`${record.nextDueDate}T00:00:00Z`).getTime();
-    if (Number.isNaN(due)) continue;
-    if (due < soonest) soonest = due;
+    const due = record.nextDueDate;
+    if (due === null || !DATE_ONLY.test(due)) continue;
+    if (soonest === null || due < soonest) soonest = due;
   }
 
-  if (soonest === Infinity) return "none";
+  if (soonest === null) return "none";
 
-  const daysUntilDue = Math.floor((soonest - now.getTime()) / DAY);
+  /*
+    Measured against the pilot's day, not the server's clock.
+
+    This compared UTC midnight of the due date against `Date.now()`, so how
+    many days remained depended on the time of day — and Cagayan de Oro is
+    UTC+8. A dose due TODAY read "Due soon" until eight in the morning and
+    "Overdue" for the rest of it: the same animal, the same day, changing
+    category mid-morning with nothing having happened.
+
+    It was also wrong in the same direction all day. A dose due today is not
+    past its due date, so it is not overdue; overdue starts the day after.
+    Which of those two words appears decides whether an animal goes on the
+    chase-now list or the follow-up-later one, and in a rabies programme the
+    gap between those lists is measured in weeks of exposure.
+
+    This is the third time this project has found the same UTC-versus-Manila
+    mistake — see `pilot-time.ts`, which exists because of the first two.
+  */
+  const daysUntilDue = daysFrom(pilotToday(now.getTime()), soonest);
 
   if (daysUntilDue < 0) return "overdue";
   if (daysUntilDue <= DUE_SOON_DAYS) return "due_soon";
