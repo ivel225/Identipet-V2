@@ -38,6 +38,20 @@ const CENTER: [number, number] = [
 const ZOOM = Number(process.env.NEXT_PUBLIC_PILOT_DEFAULT_ZOOM ?? 13);
 
 const SOURCE = "households";
+const BOUNDARY_SOURCE = "barangays";
+
+/**
+ * How far the map may be panned.
+ *
+ * Cagayan de Oro's envelope with a little slack. Without it a stray drag takes
+ * a clerk into the Bohol Sea with no pins and no way to tell whether the
+ * register is empty or the map simply is not looking at the city any more —
+ * and getting back means knowing where the city was.
+ */
+const CITY_BOUNDS: [[number, number], [number, number]] = [
+  [124.35, 8.15],
+  [125.05, 8.75],
+];
 
 /**
  * Serve MapLibre's worker ourselves.
@@ -150,6 +164,7 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
       style: STYLE_URL,
       center: CENTER,
       zoom: ZOOM,
+      maxBounds: CITY_BOUNDS,
       attributionControl: { compact: true },
     });
     map.current = m;
@@ -157,6 +172,76 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
     m.on("load", () => {
+      /*
+        Barangay outlines, added BEFORE the household source so their layers sit
+        underneath the pins. MapLibre draws in insertion order, and a fill drawn
+        afterwards would cover the very dots the screen exists to show.
+
+        `barangays.boundary` has existed since migration 002 and nothing ever
+        read it, so the map drew households on a blank basemap. A pin with no
+        boundary around it answers "where is this household" and not "which
+        barangay is under-covered", which is the question a vaccination round is
+        planned from.
+
+        This renders NOTHING until real geometry is imported — no polygons ship
+        with this project and they are deliberately not invented, because these
+        lines decide whether a real household counts as inside the pilot. See
+        `supabase/import-barangay-boundaries.mjs`. An empty collection is the
+        honest picture of "no boundary data"; a guessed outline would look
+        authoritative and be wrong.
+      */
+      m.addSource(BOUNDARY_SOURCE, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      });
+
+      m.addLayer({
+        id: "barangay-fill",
+        type: "fill",
+        source: BOUNDARY_SOURCE,
+        paint: {
+          // Barely there. The fill exists to separate one district from the
+          // next, not to compete with the pins for attention — and a saturated
+          // wash under coloured dots would change how those colours read.
+          "fill-color": "#0f766e",
+          "fill-opacity": 0.06,
+        },
+      });
+
+      m.addLayer({
+        id: "barangay-outline",
+        type: "line",
+        source: BOUNDARY_SOURCE,
+        paint: {
+          "line-color": "#0f766e",
+          "line-opacity": 0.45,
+          // Thinner when zoomed out, where eighty outlines at a uniform width
+          // read as a single dark mesh rather than as districts.
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 13, 1.2, 16, 2],
+        },
+      });
+
+      m.addLayer({
+        id: "barangay-label",
+        type: "symbol",
+        source: BOUNDARY_SOURCE,
+        // Only once a district is big enough on screen for its name to sit
+        // inside it; below that the labels collide into unreadable clutter.
+        minzoom: 12.5,
+        layout: {
+          "text-field": ["get", "name"],
+          "text-size": 11,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#0f766e",
+          // A halo, because the label sits over a basemap whose colour this
+          // does not control.
+          "text-halo-color": "#ffffff",
+          "text-halo-width": 1.2,
+        },
+      });
+
       m.addSource(SOURCE, {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
@@ -275,6 +360,34 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
     });
 
     m.on("moveend", () => void refresh(m));
+
+    /*
+      The outlines, fetched once.
+
+      Not on every pan like the households: boundaries do not depend on the
+      viewport or on the filters, and re-downloading eighty polygons because
+      somebody adjusted a species filter is the kind of waste a municipal
+      connection notices. The endpoint sets a short private cache for the same
+      reason.
+
+      A failure here is swallowed on purpose. The households are the point of
+      the screen; losing the district outlines is a degraded map, and refusing
+      to draw the pins because the outlines did not arrive would turn a
+      cosmetic problem into an outage. It also renders empty in the ordinary
+      case, because no geometry ships.
+    */
+    void (async () => {
+      try {
+        const response = await fetch("/api/map/barangays");
+        if (!response.ok) return;
+        const collection = await response.json();
+        const source = m.getSource(BOUNDARY_SOURCE) as
+          { setData: (data: unknown) => void } | undefined;
+        source?.setData(collection);
+      } catch {
+        /* A map without district outlines still shows every household. */
+      }
+    })();
 
     return () => {
       m.remove();

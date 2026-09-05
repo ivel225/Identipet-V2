@@ -1,9 +1,16 @@
-import { canonicalName, pilotDateOf, pilotToday, rankByNameSimilarity } from "@identipet/domain";
+import {
+  canonicalName,
+  pilotDateOf,
+  pilotToday,
+  rankByNameSimilarity,
+  sortByBarangayName,
+} from "@identipet/domain";
 import { BARANGAYS } from "./fixtures";
 import { store } from "./store";
 import { resolvePage, toPage } from "./page-request";
 import type {
   Barangay,
+  BarangayBoundary,
   CapabilityGrant,
   NfcTag,
   Owner,
@@ -47,7 +54,24 @@ function sortByName<T extends { fullName?: string; name?: string }>(items: T[]):
 // ---------------------------------------------------------------------------
 
 export async function listBarangays(): Promise<Barangay[]> {
-  return [...BARANGAYS].sort((a, b) => a.name.localeCompare(b.name));
+  // Naturally, not lexically: "Barangay 1, Barangay 10, … Barangay 2" is not
+  // how anybody looks for one in a list of eighty. The rule is shared with the
+  // PostgreSQL backend so the two cannot order the same list differently.
+  return sortByBarangayName(BARANGAYS);
+}
+
+/**
+ * Active barangay outlines. Always empty here.
+ *
+ * The fixture store holds no geometry and will not be given any: a made-up
+ * polygon for a real city would be drawn on a map somebody plans vaccination
+ * rounds from, and "the fixtures are only for testing" is not a property that
+ * survives a screenshot. The map's boundary layer renders nothing, which is
+ * what it also does against a database with no boundaries loaded — so the two
+ * backends agree, and the layer is exercised in its real state.
+ */
+export async function listBarangayBoundaries(): Promise<BarangayBoundary[]> {
+  return [];
 }
 
 export async function listProfiles(): Promise<Profile[]> {

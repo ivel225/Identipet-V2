@@ -3,6 +3,7 @@ import * as fixtures from "./repository.fixtures";
 import * as supabase from "./repository.supabase";
 import type {
   Barangay,
+  BarangayBoundary,
   CapabilityGrant,
   NfcTag,
   Owner,
@@ -70,6 +71,11 @@ function backend() {
 
 export async function listBarangays(): Promise<Barangay[]> {
   return backend().listBarangays();
+}
+
+/** Active barangay outlines, for the map. Empty until geometry is imported. */
+export async function listBarangayBoundaries(): Promise<BarangayBoundary[]> {
+  return backend().listBarangayBoundaries();
 }
 
 export async function listProfiles(): Promise<Profile[]> {

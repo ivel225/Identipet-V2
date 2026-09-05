@@ -7,7 +7,10 @@ import { BARANGAYS } from "@/lib/data/fixtures";
  * The pilot-area barangays must be the same in SQL and in the fixtures.
  *
  * The pilot is CAGAYAN DE ORO CITY. `apps/web/src/lib/data/fixtures.ts` is what
- * the app reads today; migration 006 is what it reads once the database exists.
+ * the fixtures build reads; migrations 006 and 020 are what the database holds.
+ * BOTH are parsed: 006 seeded the four pilot barangays and 020 added the other
+ * seventy-six, and a test that read only the first would have reported four
+ * against eighty and been "fixed" by trimming the fixture list.
  * Owner records reference a barangay by id, so a mismatch is not cosmetic —
  * a household registered against a barangay id the database has never heard of
  * fails its foreign key at the worst possible moment, during the migration.
@@ -15,12 +18,26 @@ import { BARANGAYS } from "@/lib/data/fixtures";
  * This parses the migration rather than trusting a comment to keep them aligned.
  */
 
-const MIGRATION = join(
-  import.meta.dirname,
-  "../../../../supabase/migrations/20260902000006_cdo_barangay_seed.sql",
-);
+const MIGRATIONS = [
+  "20260902000006_cdo_barangay_seed.sql",
+  "20260906000020_cdo_all_barangays.sql",
+].map((file) => join(import.meta.dirname, "../../../../supabase/migrations", file));
 
-const sql = readFileSync(MIGRATION, "utf8");
+/*
+  Concatenated, so the parser below sees every insert. Each file has its own
+  `values … on conflict` pair, so they are parsed separately rather than as one
+  run of text — see `parseSeed`.
+*/
+const sources = MIGRATIONS.map((path) => readFileSync(path, "utf8"));
+
+/**
+ * Both files as one string, for the assertions that ask whether SOMETHING is
+ * said anywhere — that the pilot city is named, that no insert writes a
+ * boundary. The row parsing below deliberately does not use this: each file
+ * has its own `values … on conflict` pair, and slicing across the join would
+ * stop at the first of them.
+ */
+const sql = sources.join("\n");
 
 interface SeedRow {
   id: string;
@@ -30,22 +47,30 @@ interface SeedRow {
 }
 
 function parseSeed(): SeedRow[] {
-  const start = sql.indexOf("values");
-  const end = sql.indexOf("on conflict");
-  expect(start, "the insert's VALUES clause").toBeGreaterThan(-1);
-  expect(end, "the ON CONFLICT clause").toBeGreaterThan(start);
-
   const rows: SeedRow[] = [];
   const tuple =
     /\(\s*'([0-9a-f-]{36})'\s*,\s*'([^']+)'\s*,\s*'((?:[^']|'')*)'\s*,\s*(true|false)\s*\)/gi;
 
-  for (const m of sql.slice(start, end).matchAll(tuple)) {
-    rows.push({
-      id: m[1]!,
-      code: m[2]!,
-      name: m[3]!.replace(/''/g, "'"),
-      active: m[4]!.toLowerCase() === "true",
-    });
+  /*
+    Per FILE, not over the concatenation. Each migration has its own
+    `values … on conflict` pair, and slicing across both would either stop at
+    the first `on conflict` — reading only migration 006 — or, if the bounds
+    were taken from the joined text, sweep up whatever sat between them.
+  */
+  for (const source of sources) {
+    const start = source.indexOf("values");
+    const end = source.indexOf("on conflict");
+    expect(start, "the insert's VALUES clause").toBeGreaterThan(-1);
+    expect(end, "the ON CONFLICT clause").toBeGreaterThan(start);
+
+    for (const m of source.slice(start, end).matchAll(tuple)) {
+      rows.push({
+        id: m[1]!,
+        code: m[2]!,
+        name: m[3]!.replace(/''/g, "'"),
+        active: m[4]!.toLowerCase() === "true",
+      });
+    }
   }
   return rows;
 }
@@ -85,8 +110,21 @@ describe("SQL and fixtures agree", () => {
 });
 
 describe("the deactivation guard lists exactly the seeded codes", () => {
+  /**
+   * Read from the LATEST migration that carries one, not from the joined text.
+   *
+   * Every barangay migration ends with "anything not in this list is
+   * deactivated", so the one that runs last is the authoritative list. Taking
+   * the FIRST match found the four pilot codes from migration 006 and compared
+   * them against all eighty seeded rows — a failure that reads as a broken
+   * seed when what is broken is the search.
+   */
   it("so a barangay dropped from the insert is deactivated, not left live", () => {
-    const guard = /where\s+code\s+not\s+in\s*\(([^)]*)\)/i.exec(sql);
+    const pattern = /where\s+code\s+not\s+in\s*\(([^)]*)\)/i;
+    const withGuard = sources.filter((source) => pattern.test(source));
+    expect(withGuard.length, "at least one migration carries the guard").toBeGreaterThan(0);
+
+    const guard = pattern.exec(withGuard[withGuard.length - 1]!);
     expect(guard, "the `where code not in (...)` guard").not.toBeNull();
 
     const listed = [...guard![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);

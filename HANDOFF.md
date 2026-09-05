@@ -1226,7 +1226,7 @@ this was the largest risk in the project. That is no longer true, and what
 happened when it finally ran is the reason the section is worth reading.**
 
 Docker's engine started once, and every migration in `supabase/migrations/`
-was applied against a real PostgreSQL. There are nineteen of them now — the
+was applied against a real PostgreSQL. There are twenty-one of them now — the
 four that existed when this section was written, plus the pilot-area and
 vaccine seeds, the sync RPC, the bulk point functions, photo storage, the scan
 resolver, the definer execute grants, the location write entitlement fix, and
@@ -1792,6 +1792,33 @@ and `duplicate-rule-excludes-middle-name` is in the mutation manifest.
 ### 10.11 Other
 
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
+- **All eighty barangays are seeded.** Migration 006 had the four pilot ones and said adding the rest
+  was "an insert, not a schema change"; migration 020 is that insert — forty named and forty numbered
+  ("Barangay 1" through "Barangay 40"). **The names still need checking against the PSGC register**:
+  they were compiled without access to it from this environment, and a misspelling becomes a
+  household filed under the wrong barangay. That risk is accepted and stated rather than hidden, and
+  it is a different order of risk from inventing boundary GEOMETRY — a wrong name is visible to any
+  local user the first time they open the filter, a wrong polygon looks authoritative and silently
+  refuses a household. PSGC codes are deliberately NOT reproduced; the codes here are local
+  (`CDO-CARMEN`, `CDO-BRGY-07`), because a plausible-looking identifier that is wrong is worse than an
+  obviously local one.
+
+  The list is ordered naturally rather than lexically. Sorted as text the numbered ones come out 1,
+  10, 11, … 19, 2, 20, which in an eighty-item select element is the difference between finding your
+  barangay and scrolling past it twice. `barangay-order.ts` holds the rule and both backends use it,
+  so they cannot order the same list differently.
+
+- **The map draws district outlines now — when there are any.** `barangays.boundary` had existed
+  since migration 002 with nothing reading it, so the map drew pins on a blank basemap and importing
+  geometry would have changed nothing anybody could see. `barangay_boundaries()` (migration 021)
+  returns active outlines as GeoJSON, simplified with `ST_SimplifyPreserveTopology` at about ten
+  metres so shared edges between neighbours stay identical — a plain `ST_Simplify` per barangay opens
+  white seams between districts. The source geometry is untouched, so `is_within_pilot_area()` still
+  tests points at full precision. `/api/map/barangays` serves it behind `view_aggregate_map`, and the
+  map adds fill, outline and label layers UNDER the household pins, fetched once rather than on every
+  pan. The map is also bounded to the city now, so a stray drag cannot leave a clerk in the Bohol Sea
+  wondering whether the register is empty.
+
 - **Barangay boundary geometry is still not loaded, and the geometry is the missing half — not the
   code.** `is_within_pilot_area()` has existed since migration 002 and has never been able to answer
   anything: `boundary` is NULL on every row and the function returns FALSE when no active barangay
@@ -1832,7 +1859,7 @@ checked.**
 
 | Item                                        | Status                                                                                                                                                                                          |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All nineteen migrations                     | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
+| All twenty-one migrations                   | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
 | RLS policy matrix                           | ✅ 49 of 49 probes pass against a live database — see §12.0                                                                                                                                     |
 | Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
 | Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
@@ -2246,7 +2273,7 @@ only showed up when a human signed in and scanned a tag.
 ### 12.1 Run it, before anything else
 
 1. [x] Start Docker and `npx supabase start`. Apply every migration; fix what breaks. — Done. All
-       nineteen applied clean on `db reset`.
+       twenty-one applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
        database, not in the application. — 49 of 49 policy probes as of this write-up, up from 36 at
        the start of this section's work, plus 35 schema invariants and 47 sync/tags/storage probes;

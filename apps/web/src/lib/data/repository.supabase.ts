@@ -1,12 +1,18 @@
 import "server-only";
 
-import { canonicalName, DUPLICATE_NAME_THRESHOLD, pilotDayStartInstant } from "@identipet/domain";
+import {
+  canonicalName,
+  DUPLICATE_NAME_THRESHOLD,
+  pilotDayStartInstant,
+  sortByBarangayName,
+} from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
 import { assertComplete } from "./completeness";
 import { fetchEveryPage } from "./paging";
 import { resolvePage, toPage } from "./page-request";
 import type {
   Barangay,
+  BarangayBoundary,
   Capability,
   CapabilityGrant,
   NfcTag,
@@ -246,9 +252,41 @@ export async function listBarangays(): Promise<Barangay[]> {
       .from("barangays")
       .select("id, code, name, active", { count: "exact" })
       .eq("active", true)
+      // Ordered here too, so a caller that ignores the sort below still gets
+      // something stable rather than the planner's whim.
       .order("name"),
   );
-  return rows.map((r) => ({ id: r.id, code: r.code, name: r.name, active: r.active }));
+
+  /*
+    Re-ordered naturally. PostgREST can order by a column and not by an
+    expression, and "Barangay 1, Barangay 10, Barangay 11 … Barangay 2" is not
+    how anybody looks for a barangay in a list of eighty. See
+    `barangay-order.ts` for why this is presentation rather than schema.
+  */
+  return sortByBarangayName(
+    rows.map((r) => ({ id: r.id, code: r.code, name: r.name, active: r.active })),
+  );
+}
+
+/**
+ * Active barangay outlines, for the map to draw under the pins.
+ *
+ * Empty until real geometry is imported, which is the honest rendering of "no
+ * boundary data" — see `supabase/import-barangay-boundaries.mjs` for why the
+ * polygons are not invented here.
+ *
+ * Not walked in pages: eighty simplified outlines is one response, and the
+ * completeness guard is what would say so if a city with more than a thousand
+ * barangays ever loaded this.
+ */
+export async function listBarangayBoundaries(): Promise<BarangayBoundary[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("barangay_boundaries");
+
+  if (error) throw new Error(`listBarangayBoundaries: ${error.message}`);
+
+  const rows = (data ?? []) as { code: string; name: string; geometry: unknown }[];
+  return rows.map((r) => ({ code: r.code, name: r.name, geometry: r.geometry }));
 }
 
 export async function listProfiles(): Promise<Profile[]> {

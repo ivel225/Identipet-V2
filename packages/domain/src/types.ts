@@ -274,6 +274,24 @@ export interface ScanEvent {
  * Storage — and sign-out is the only thing that purges them. A device nobody
  * signed out of needs a lever somewhere else, and this is it.
  */
+/**
+ * A barangay outline, for drawing.
+ *
+ * The geometry is whatever `ST_AsGeoJSON` produced — a GeoJSON Polygon or
+ * MultiPolygon object — and is deliberately typed loosely: this crosses into a
+ * map library that validates it far better than a hand-written type would, and
+ * a narrower type here would be a second, weaker copy of the GeoJSON spec.
+ *
+ * Simplified for display only. `is_within_pilot_area()` still tests points
+ * against the full-precision column, because a household near a boundary must
+ * not be judged by a line that was smoothed to save bytes.
+ */
+export interface BarangayBoundary {
+  code: string;
+  name: string;
+  geometry: unknown;
+}
+
 export interface TrustedDevice {
   id: string;
   profileId: string;

@@ -51,8 +51,53 @@
 import { execFileSync, execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-/** Seeded pilot barangays, from migration 006. */
-const EXPECTED = ["CDO-CARMEN", "CDO-LAPASAN", "CDO-MACASANDIG", "CDO-KAUSWAGAN"];
+/**
+ * The barangays a file is matched against, for the SELF-TEST only.
+ *
+ * A real run reads the list from the database — see `activeCodes` — because
+ * that is the list the geometry has to cover, and it has already changed once:
+ * migration 006 seeded four pilot barangays and migration 020 added the other
+ * seventy-six. A hardcoded four would report "4 of 4 found" against a file
+ * holding the whole city and call a partial import complete, which is the one
+ * mistake the partial-import guard exists to prevent.
+ *
+ * The self-test runs inside `pnpm verify`, which must work without Docker, so
+ * it cannot ask the database — and the shapes it checks (a Point where a
+ * polygon belongs, a transposed coordinate, a duplicate) do not depend on how
+ * many barangays exist.
+ */
+const SELF_TEST_EXPECTED = ["CDO-CARMEN", "CDO-LAPASAN", "CDO-MACASANDIG", "CDO-KAUSWAGAN"];
+
+/** Active barangay codes, from the running database. */
+function activeCodes(containerName) {
+  const out = execFileSync(
+    "docker",
+    [
+      "exec",
+      containerName,
+      "psql",
+      "-U",
+      "postgres",
+      "-d",
+      "postgres",
+      "-tAc",
+      "select code from public.barangays where active order by code;",
+    ],
+    { encoding: "utf8" },
+  );
+
+  const codes = out
+    .trim()
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (codes.length === 0) {
+    console.error("The barangays table holds no active rows.\n  npx supabase db reset\n");
+    process.exit(2);
+  }
+  return codes;
+}
 
 /**
  * Cagayan de Oro's rough envelope, as a sanity bound.
@@ -150,7 +195,7 @@ export function problemsWithFeature(feature, index) {
 }
 
 /** Which seeded barangay a feature is for, by code then by name. */
-export function matchBarangay(feature, expected = EXPECTED) {
+export function matchBarangay(feature, expected) {
   const properties = feature?.properties ?? {};
   const code = String(properties.code ?? properties.PSGC ?? properties.psgc ?? "").toUpperCase();
   if (expected.includes(code)) return code;
@@ -164,7 +209,7 @@ export function matchBarangay(feature, expected = EXPECTED) {
 }
 
 /** Everything wrong with a whole file, plus what it would load. */
-export function inspect(collection, expected = EXPECTED) {
+export function inspect(collection, expected) {
   const problems = [];
   const matched = new Map();
 
@@ -215,8 +260,7 @@ function container() {
   return name;
 }
 
-function apply(matched) {
-  const name = container();
+function apply(matched, name) {
   const statements = ["begin;"];
 
   for (const [code, geometry] of matched) {
@@ -286,7 +330,7 @@ if (process.argv.includes("--self-test")) {
     type: "FeatureCollection",
     features: [{ properties: { code: "CDO-CARMEN" }, geometry: square(124.6, 8.47, 124.62, 8.49) }],
   };
-  const goodResult = inspect(good);
+  const goodResult = inspect(good, SELF_TEST_EXPECTED);
   if (goodResult.problems.length !== 0 || goodResult.matched.size !== 1) {
     fail(`[self-test] FAILED — a valid feature was rejected: ${goodResult.problems.join("; ")}`);
   }
@@ -344,7 +388,7 @@ if (process.argv.includes("--self-test")) {
   ];
 
   for (const [what, collection] of cases) {
-    if (inspect(collection).problems.length === 0) {
+    if (inspect(collection, SELF_TEST_EXPECTED).problems.length === 0) {
       fail(`[self-test] FAILED — ${what} was accepted.`);
     }
   }
@@ -356,7 +400,7 @@ if (process.argv.includes("--self-test")) {
       { properties: { name: "Barangay Lapasan" }, geometry: square(124.66, 8.48, 124.67, 8.49) },
     ],
   };
-  if (!inspect(byName).matched.has("CDO-LAPASAN")) {
+  if (!inspect(byName, SELF_TEST_EXPECTED).matched.has("CDO-LAPASAN")) {
     fail("[self-test] FAILED — a feature named 'Barangay Lapasan' did not match CDO-LAPASAN.");
   }
 
@@ -381,13 +425,23 @@ try {
   fail(`Could not read ${path} as JSON: ${error.message}`);
 }
 
-const { problems, matched } = inspect(collection);
+const containerName = container();
+const expected = activeCodes(containerName);
+const { problems, matched } = inspect(collection, expected);
 
 console.log(`${path}\n`);
-for (const code of EXPECTED) {
-  console.log(`  ${matched.has(code) ? " ok " : "MISS"}  ${code}`);
-}
-console.log(`\n  ${matched.size} of ${EXPECTED.length} pilot barangays found.`);
+
+/*
+  Only the misses are listed now that the whole city is in the table. Eighty
+  "ok" lines is a wall somebody scrolls past; the barangays WITHOUT geometry are
+  what the next action depends on.
+*/
+const missing = expected.filter((code) => !matched.has(code));
+for (const code of missing) console.log(`  MISS  ${code}`);
+console.log(
+  `\n  ${matched.size} of ${expected.length} active barangays found` +
+    `${missing.length > 0 ? `, ${missing.length} without geometry` : ""}.`,
+);
 
 if (problems.length > 0) {
   console.error(`\n${problems.length} problem(s):\n`);
@@ -395,15 +449,15 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-if (matched.size < EXPECTED.length && !process.argv.includes("--allow-partial")) {
+if (matched.size < expected.length && !process.argv.includes("--allow-partial")) {
   console.error(
     "\nRefusing to load a partial set.\n\n" +
       "`is_within_pilot_area()` fails closed only while NO active barangay has geometry. Give one\n" +
       "of them a boundary and it starts answering — and it answers FALSE for every point in the\n" +
       "barangays that still have none, which turns 'validation is off' into 'validation refuses\n" +
       "most of the pilot' with nothing announcing the change.\n\n" +
-      "Load all four, deactivate the ones you have no geometry for, or pass --allow-partial if you\n" +
-      "know that and want it anyway.",
+      "Load every active barangay, deactivate the ones you have no geometry for, or pass\n" +
+      "--allow-partial if you know that and want it anyway.",
   );
   process.exit(1);
 }
@@ -413,7 +467,8 @@ if (!process.argv.includes("--apply")) {
   process.exit(0);
 }
 
-console.log(`\n${apply(matched)}`);
+console.log(`
+${apply(matched, containerName)}`);
 console.log(
   "Loaded. Note that this does NOT switch pilot-area validation on: nothing in the\n" +
     "application calls is_within_pilot_area() yet, and whether an out-of-area capture is\n" +
