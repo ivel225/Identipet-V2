@@ -35,7 +35,7 @@ that renders the form — a Server Action is a callable endpoint.
 Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
 probes, 35 schema invariants and 47 sync/tags/storage probes against a real database — and the
 application now reads and writes through it.** The two have since met: a Next.js server runs with
-`IDENTIPET_DATA_SOURCE=supabase` set and 45 end-to-end tests drive it as four real signed-in
+`IDENTIPET_DATA_SOURCE=supabase` set and 60 end-to-end tests drive it as four real signed-in
 accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
 substitute does not prove.
 See §10.
@@ -130,7 +130,7 @@ IdentiPet/
 │   │   │   ├── check-contrast.mjs         WCAG contrast, both themes (pnpm check:contrast)
 │   │   │   ├── check-negative-assertions.mjs  assertions that cannot fail (pnpm check:assertions)
 │   │   │   ├── mutation-check.mjs         breaks each guard, runs its tests
-│   │   │   ├── mutations.json             the 29 guards and what breaks them
+│   │   │   ├── mutations.json             the 93 guards and what breaks them
 │   │   │   └── copy-maplibre-worker.mjs
 │   │   ├── src/
 │   │   │   ├── app/
