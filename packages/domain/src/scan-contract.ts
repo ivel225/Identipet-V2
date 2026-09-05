@@ -101,9 +101,21 @@ export function resolveScanOutcome({ tag, petIsLive }: ScanSubject): ScanOutcome
     An active tag on an archived animal reads as UNKNOWN, and this branch
     exists for that distinction alone.
 
-    `inactive` NAMES a pet. Naming an archived one would tell whoever is
-    holding the collar that a withdrawn record still exists, which is precisely
-    what archiving is meant to stop. So it answers unknown and carries no id.
+    `inactive` NAMES a pet — in the OUTCOME, which is what `scan_events`
+    records and what `can_view_exact_location` later looks for. It is not what
+    the scanner is shown: the `inactive` response carries a sentence about the
+    tag and no animal at all. The distinction being protected here is therefore
+    the `known` branch, which returns the animal's details in full, and
+    answering `unknown` rather than `inactive` is what keeps an archived record
+    from being confirmed to exist by the shape of the reply.
+
+    The branch order means a RETIRED tag on an archived animal still answers
+    `inactive` and still records the pet id. That is deliberate and safe for
+    the same reason: nothing about the animal reaches the caller, and the
+    entitlement `can_view_exact_location` grants is keyed on `known` scans
+    only. `pnpm check:scan-parity` prints all nine combinations, so this is
+    visible rather than something a reader has to reconstruct from the order of
+    two `if`s.
   */
   if (!petIsLive) return { result: "unknown", petId: null };
 

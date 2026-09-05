@@ -701,6 +701,27 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**The scan rule is written twice, and now something exercises both copies.**
+`packages/domain/src/scan-contract.ts` says of its own four branches that "a rule written once in
+TypeScript and once in PL/pgSQL is a rule that drifts — silently, because no single test exercises
+both", and then states the position that left: "the SQL is the version that runs in the pilot; this
+is the version that is tested." `pnpm check:scan-parity` is that single test. It builds all nine
+states a scan can find — no tag, and each of the four tag statuses against a live animal and an
+archived one — in a transaction that rolls back, calls `resolve_scan` as seeded staff, and compares
+the answer with `resolveScanOutcome` for the same inputs. The two agree today; the point is that
+they will keep being asked. Its self-test runs a rule that names archived animals and fails if that
+does NOT disagree. It does not compare the `unauthorized` branch, which the SQL settles before it
+looks at a tag and the TypeScript settles before it calls the rule at all — comparing those would
+be comparing two functions that were never meant to answer the same question.
+
+Writing it also settled a question the comments left open: a RETIRED tag on an ARCHIVED animal
+answers `inactive` and records the pet id, which reads at first like the disclosure the
+archived-animal branch exists to prevent. It is not. `inactive` names the animal only in the
+OUTCOME — the value `scan_events` stores and `can_view_exact_location` keys on — while the response
+the scanner receives carries a sentence about the tag and no animal. What the archived branch
+protects is the `known` reply, which returns the animal in full. That is now written down in the
+contract rather than left to be reconstructed from the order of two `if`s.
+
 **And the trigram implementation it ranks by was wrong, in a way specific to this city.**
 `packages/domain/src/similarity.ts` says of itself that it "deliberately reproduces pg_trgm's
 algorithm rather than inventing a comparable one", because a merely similar mirror "would change
