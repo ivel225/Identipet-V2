@@ -701,6 +701,21 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**Soft archive now has end-to-end coverage against PostgreSQL.** "Use soft archive/deactivate and
+audited corrections rather than hard deletion" is one of the brief's rules, and the schema takes it
+literally — there is no DELETE policy anywhere on `owners` or `pets`. The SQL suites proved the
+constraints and the fixtures suite proved the screens; what neither covered was the chain that
+crosses both, where every link is decided by the database: archive an animal, its live tag is
+revoked, and the tag stops resolving to it.
+
+The covering test asserts `inactive` and not merely "no longer known", and the distinction is the
+whole point. A tag left ACTIVE on an archived animal answers `unknown`, because `resolve_scan`
+refuses to name a withdrawn record — so a test that only checked "not known" would pass with the
+deactivation deleted, protected by the archived-record branch rather than by the thing it claims to
+cover. Verified by breaking it: looking the tag up against a household that carries none makes the
+archive find nothing to revoke, and the test fails. That is now `archive-revokes-tag` in the
+manifest, so it stays covered.
+
 **The mutation manifest could rot silently, and `pnpm verify` now says so.** Every entry in
 `scripts/mutations.json` is a string match against a source file. Rename a function, reword a
 condition, reformat a line, and the entry stops matching — the guard it names is then untested and

@@ -712,5 +712,21 @@
     ],
     "spec": "e2e-db/capability-expiry.db.spec.ts",
     "grep": "yesterday's is over, in the interface and in the database alike"
+  },
+  {
+    "id": "archive-revokes-tag",
+    "suite": "db",
+    "guard": "Archiving an animal revokes the tag on its collar",
+    "why": "Without it a collar in the world keeps resolving to a record the register has withdrawn. The archive screen looks identical either way -- it is the tag row and the scan reply that change -- so nothing about the interface would say so. The covering test asserts `inactive` rather than merely 'not known', because a tag left ACTIVE on an archived animal answers `unknown`: the archived-record branch would protect the animal's name and the deactivation could be deleted unnoticed. This mutation looks the tag up against a household id that carries none, so the archive finds nothing to revoke.",
+    "file": "src/app/actions/archive.ts",
+    "edits": [
+      {
+        "find": "  const liveTag = await getActiveTagForPet(petId);",
+        "replace": "  const liveTag = await getActiveTagForPet(\"00000000-0000-4000-8000-000000000000\"); /* MUTANT: no tag is ever found */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/archive.db.spec.ts",
+    "grep": "revokes its collar tag"
   }
 ]
