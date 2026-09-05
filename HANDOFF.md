@@ -328,15 +328,24 @@ Studio `http://127.0.0.1:54323`, Postgres `postgresql://…@127.0.0.1:54322/post
 
 ## 7. Seeded roles
 
-**There are no accounts and no passwords, because there is no authentication.** The header carries a
-role switcher; it sets an unsigned cookie and grants nothing. Four seeded staff records exist:
+**There are real accounts in the Supabase build and none in the fixtures one**, and the same four
+people exist in both. This section previously said there was no authentication at all and named two
+of them wrongly — the fixture store and `seed.sql` had drifted into calling the same staff member
+"Dr. Miguel Santos" and "Dr. Lito Santos". They now agree.
 
-| Display name      | Role             | Holds                                                     |
-| ----------------- | ---------------- | --------------------------------------------------------- |
-| Ana Reyes         | Administrator    | Everything                                                |
-| Dr. Miguel Santos | Veterinary Staff | Tags, vaccinations, amend verified, exact location, map   |
-| Jonas Delacruz    | Field Personnel  | Nothing by default; earns exact location via a valid scan |
-| Lorna Vergara     | Field Personnel  | Same defaults — exists so tests have someone to grant to  |
+| Display name    | Email (Supabase build)    | Role             | Holds                                                     |
+| --------------- | ------------------------- | ---------------- | --------------------------------------------------------- |
+| Ana Reyes       | `ana.reyes@cdo.local`     | Administrator    | Everything                                                |
+| Dr. Lito Santos | `lito.santos@cdo.local`   | Veterinary Staff | Tags, vaccinations, amend verified, exact location, map   |
+| Jonas Uy        | `jonas.uy@cdo.local`      | Field Personnel  | Nothing by default; earns exact location via a valid scan |
+| Lorna Vergara   | `lorna.vergara@cdo.local` | Field Personnel  | Same defaults — exists so tests have someone to grant to  |
+
+In the Supabase build these are `auth.users` rows and you sign in as them; the password is in
+`seed.sql`, in plaintext, and is not a secret — the accounts exist only inside a container that
+`supabase db reset` destroys and they grant nothing anywhere else.
+
+In the fixtures build there are no passwords at all. The header carries a role switcher that sets an
+unsigned cookie, grants nothing, and says so in a banner on every page.
 
 Lorna is not reachable from the role switcher, which resolves Field Personnel to Jonas. Select her
 with the `identipet_dev_profile` cookie set to her profile id. She exists because granting a
@@ -1301,11 +1310,31 @@ reports success for the wrong reason.
   caused precisely by a default privilege. Re-run `pnpm check:db` against any
   environment before trusting it there.
 
-### 10.2 There is no authentication
+### 10.2 Authentication, and the development session that is not it
 
-`lib/session/viewer.ts` reads an unsigned cookie to decide which seeded staff member you are viewing
-as. It refuses to operate outside development. It grants nothing — but nothing else grants anything
-either, because RLS is not running.
+**This section said "There is no authentication" for most of this project's life, and it now
+describes only the FIXTURES build.** Left as it was, a reader arriving here first would conclude the
+project has no authentication at all, which is the opposite of what §12.0 verified.
+
+There are two builds, chosen at request time by `IDENTIPET_DATA_SOURCE`:
+
+- **`supabase` — the real one.** Supabase Auth issues the session; `getSupabaseViewer` verifies the
+  token with the auth server on every request and loads the profile and its capability grants fresh.
+  Row Level Security is running and is what refuses things: `pnpm check:db` proves 49 policy probes
+  against it, and 52 end-to-end tests drive the application signed in as four real `auth.users`
+  accounts. Sign-in was confirmed for every seeded account, staff accounts can be created and their
+  passwords reset, and every refusal in the matrix is the database's, not the application's.
+- **`fixtures` — the default for `pnpm dev`.** `lib/session/viewer.ts` reads an unsigned cookie to
+  decide which seeded staff member you are viewing as. That is NOT authentication and the interface
+  says so on every page, in an amber banner. It refuses to operate outside development and it grants
+  nothing — and in that build nothing else grants anything either, because there is no database
+  behind it to refuse anyone.
+
+The distinction that matters: the dev session cannot become an authorization hole in the real build,
+because `DEV_SESSION_ENABLED` gates it and `getViewer()` has exactly one answer in Supabase mode — a
+verified token and a profile row, with no permissive default. That default is why `getExplicitViewer`
+and `getApiViewer` exist at all; it shipped once on two API routes and served the whole register to
+anonymous callers.
 
 **The application had no Content Security Policy.** `next.config.ts` set one on
 `/sw.js` and nothing else, so the pages holding household names, contact
@@ -1385,24 +1414,39 @@ reintroduced from the other end. That exclusion is mutation-tested.
 Note the file is `proxy.ts`, not `middleware.ts` — the middleware convention is deprecated in
 Next.js 16 and renamed.
 
-### 10.3 Data does not persist
+### 10.3 Data persists in the real build, and not in the fixtures one
 
-All state lives in the dev server's memory. Restarting loses everything.
+**This section said "Data does not persist" flatly, which is now true of only one of the two
+builds.**
+
+With `IDENTIPET_DATA_SOURCE=supabase` every record is a row in PostgreSQL and survives everything
+except `supabase db reset`. That is the build the database gates and the 52-test end-to-end suite
+run against.
+
+In the fixtures build all state lives on `globalThis` in the dev server's process, and restarting
+loses it. That is deliberate and is what makes the 587-test suite fast and parallel — each worker
+mutates a store the others cannot see — and it is also the blind spot every defect in §12.0 was
+hiding in: an in-memory store has no policies, no CHECK constraints and no pattern matcher, so a
+whole class of failure is invisible to all 587 of them at once.
 
 ### 10.4 Offline caching is runtime, not precache
 
 A route works offline only after being visited online once. Acceptable for a pilot where staff sign
 in before going out; still a real constraint.
 
-### 10.5 Photographs are stored in memory, and there are no thumbnails
+### 10.5 Photographs: stored for real, still no thumbnails
 
-Upload, validation, private serving and metadata stripping are built and tested. Two gaps remain.
+**This section said the bytes live in memory. That is now true of the fixtures build only** — the
+migration it described as future work has happened.
 
-The bytes live on `globalThis`, like the rest of the data, and vanish when the server restarts.
-Migrating to Supabase Storage replaces `src/lib/photos/store.ts` and nothing else, provided callers
-keep going through `putPhoto`/`getPhoto` — which is why the underlying map is not exported.
+Upload, validation, private serving and metadata stripping are built and tested. In the Supabase
+build the bytes are in a private Storage bucket, confirmed against the real thing in both capability
+directions: `store.supabase.ts` is the backend, `store.fixtures.ts` keeps the in-memory version for
+the fast suite, and `store.ts` is the seam. The bucket's own policies are probed by `check:db` —
+that it is private, that storing needs the capability, that field personnel may look and not
+replace, and that direct SQL deletion is refused outright.
 
-There are no thumbnails. One image per animal, capped at 8 MB, served to a signed-in staff member;
+One gap remains, not two. There are no thumbnails. One image per animal, capped at 8 MB, served to a signed-in staff member;
 resizing would need an image codec this project deliberately does not carry.
 
 **The part worth reading before touching any of it.** A photo taken at the household carries the

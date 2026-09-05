@@ -17,7 +17,7 @@ import { APP_ORIGIN } from "./support/origins";
 test.describe.configure({ mode: "serial" });
 
 const ADMIN = "Ana Reyes";
-const FIELD = "Jonas Delacruz";
+const FIELD = "Jonas Uy";
 
 /**
  * A second Field Personnel, existing only to be granted and revoked.
