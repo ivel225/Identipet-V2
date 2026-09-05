@@ -1,8 +1,10 @@
 "use client";
 
 import { useActionState, useCallback, useState } from "react";
+import dynamic from "next/dynamic";
 import { captureHouseholdLocation } from "@/app/actions/location";
 import { FormMessage } from "@/components/forms/fields";
+import type { PickedPoint } from "@/components/map/location-picker";
 import {
   accuracyAdvice,
   IDLE_FORM_STATE,
@@ -39,6 +41,31 @@ type GeoState =
   | { kind: "dismissed" }
   | { kind: "unavailable"; message: string }
   | { kind: "got"; longitude: number; latitude: number; accuracyM: number };
+
+/**
+ * The map, loaded only if somebody asks for it.
+ *
+ * MapLibre and its style are the largest thing this app can pull down, and an
+ * owner's record is opened dozens of times a day for reasons that have nothing
+ * to do with where the house is. Shipping the renderer to every one of those
+ * visits would put the cost of the feature on the people not using it — on a
+ * municipal connection, and on whatever handset the field team was issued.
+ *
+ * `ssr: false` because the map needs a DOM and a canvas; there is nothing
+ * useful to render on the server, and pretending otherwise only produces a
+ * hydration mismatch.
+ */
+const LocationPicker = dynamic(
+  () => import("@/components/map/location-picker").then((m) => m.LocationPicker),
+  {
+    ssr: false,
+    loading: () => (
+      <p role="status" className="text-text-muted text-xs">
+        Loading the map…
+      </p>
+    ),
+  },
+);
 
 const LOCATION_SOURCE_LABEL: Record<LocationSource, string> = {
   device_gps: "Device GPS",
@@ -103,6 +130,22 @@ export function LocationCapture({
   const [edited, setEdited] = useState(false);
 
   /*
+    The pin, and whether the map is open.
+
+    A pin is an edit: it decides the numbers, so it marks the point as
+    hand-placed for the same reason typing does. Somebody who takes a device
+    fix and then nudges the pin down the street has not taken a satellite
+    reading of where the pin ended up.
+  */
+  const [pin, setPin] = useState<PickedPoint | null>(null);
+  const [mapOpen, setMapOpen] = useState(false);
+
+  const placePin = useCallback((point: PickedPoint) => {
+    setPin(point);
+    setEdited(true);
+  }, []);
+
+  /*
     Every failure path opens manual entry, rather than only saying the words
     "enter the coordinates by hand".
 
@@ -139,6 +182,16 @@ export function LocationCapture({
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        /*
+          A fresh reading replaces the pin outright.
+
+          Without this, a fix taken after a pin was placed would leave the pin
+          winning the coordinates while `edited` reset to false put "Device
+          GPS" on the record — the reading measured one point and the register
+          would claim the satellite saw another. Clearing it keeps the value
+          and the provenance describing the same place.
+        */
+        setPin(null);
         setEdited(false);
         setGeo({
           kind: "got",
@@ -169,9 +222,42 @@ export function LocationCapture({
   }, [failWith]);
 
   const captured = geo.kind === "got" ? geo : null;
-  // A device fix stays a device fix while nobody has retyped it, whether or
-  // not the manual panel happens to be open.
+  /*
+    A device fix stays a device fix while nobody has changed the numbers,
+    whether or not the manual panel happens to be open.
+
+    One rule, deliberately, and `pin === null` is NOT repeated here even
+    though placing a pin must also disqualify a fix. It was, briefly, and the
+    mutation harness reported the guard as SURVIVED: with two mechanisms
+    enforcing the same thing, breaking either one changed nothing observable,
+    so neither could be shown to work. Belt and braces is how a guard becomes
+    untestable. Placing a pin sets `edited`, and this is the only place that
+    decides.
+  */
   const fromDevice = captured !== null && !edited;
+
+  /*
+    The point this form will submit, whichever of the three ways put it there.
+    A pin wins over a fix, because it is the later decision.
+  */
+  const chosen: PickedPoint | null =
+    pin ?? (captured ? { longitude: captured.longitude, latitude: captured.latitude } : null);
+
+  /*
+    What the map should show. Falls back to the point already on file, so
+    opening the map on a household that has one starts by looking at it —
+    correcting a pin is at least as common as placing the first.
+  */
+  const shown: PickedPoint | null =
+    chosen ?? (existing ? { longitude: existing.longitude, latitude: existing.latitude } : null);
+
+  /*
+    Accuracy belongs to a measurement, so a hand-placed pin clears it rather
+    than inheriting the figure from whatever reading came before. "±8 m" beside
+    a point somebody pointed at is a claim the system cannot support, and it
+    would survive into planning as though it had been measured.
+  */
+  const accuracyValue = pin ? "" : (captured?.accuracyM ?? existing?.accuracyM ?? "");
   const errors = state.fieldErrors ?? {};
 
   if (accessBasis === "none") {
@@ -241,6 +327,14 @@ export function LocationCapture({
           </button>
           <button
             type="button"
+            onClick={() => setMapOpen((open) => !open)}
+            aria-expanded={mapOpen}
+            className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
+          >
+            {mapOpen ? "Hide the map" : "Place a pin on the map"}
+          </button>
+          <button
+            type="button"
             onClick={() => setManual((m) => !m)}
             aria-expanded={manual}
             className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
@@ -248,6 +342,14 @@ export function LocationCapture({
             {manual ? "Hide manual entry" : "Enter coordinates"}
           </button>
         </div>
+
+        {/*
+          The map is mounted only while it is open, so closing it releases the
+          renderer rather than leaving a WebGL context running behind a
+          `hidden` attribute for the rest of the session. The pin survives in
+          state, so reopening returns to it.
+        */}
+        {mapOpen ? <LocationPicker value={shown} onChange={placePin} /> : null}
 
         {geo.kind === "insecure" ? (
           <p
@@ -312,8 +414,8 @@ export function LocationCapture({
               id="longitude"
               name="longitude"
               inputMode="decimal"
-              defaultValue={captured?.longitude ?? existing?.longitude ?? ""}
-              key={`lon-${captured?.longitude ?? "none"}`}
+              defaultValue={chosen?.longitude ?? existing?.longitude ?? ""}
+              key={`lon-${chosen?.longitude ?? "none"}`}
               onInput={() => setEdited(true)}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
@@ -329,8 +431,8 @@ export function LocationCapture({
               id="latitude"
               name="latitude"
               inputMode="decimal"
-              defaultValue={captured?.latitude ?? existing?.latitude ?? ""}
-              key={`lat-${captured?.latitude ?? "none"}`}
+              defaultValue={chosen?.latitude ?? existing?.latitude ?? ""}
+              key={`lat-${chosen?.latitude ?? "none"}`}
               onInput={() => setEdited(true)}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
@@ -346,8 +448,8 @@ export function LocationCapture({
               id="accuracyM"
               name="accuracyM"
               inputMode="numeric"
-              defaultValue={captured?.accuracyM ?? existing?.accuracyM ?? ""}
-              key={`acc-${captured?.accuracyM ?? "none"}`}
+              defaultValue={accuracyValue}
+              key={`acc-${pin ? "pin" : (captured?.accuracyM ?? "none")}`}
               onInput={() => setEdited(true)}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
@@ -355,11 +457,18 @@ export function LocationCapture({
         </div>
 
         {/* Hidden mirrors so a device fix submits without opening manual entry. */}
-        {captured && !manual ? (
+        {chosen && !manual ? (
           <>
-            <input type="hidden" name="longitude" value={captured.longitude} />
-            <input type="hidden" name="latitude" value={captured.latitude} />
-            <input type="hidden" name="accuracyM" value={captured.accuracyM} />
+            <input type="hidden" name="longitude" value={chosen.longitude} />
+            <input type="hidden" name="latitude" value={chosen.latitude} />
+            {/*
+              Accuracy only when a device measured it. A pin placed on the map
+              submits no accuracy at all rather than a blank that later reads
+              as zero.
+            */}
+            {fromDevice && captured ? (
+              <input type="hidden" name="accuracyM" value={captured.accuracyM} />
+            ) : null}
           </>
         ) : null}
 

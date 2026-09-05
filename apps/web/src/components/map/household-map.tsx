@@ -6,12 +6,12 @@ import {
   MapLibreMap,
   NavigationControl,
   Popup,
-  setWorkerUrl,
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Barangay } from "@identipet/domain";
+import { CITY_BOUNDS, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
 
 /**
  * Clustered map of registered households.
@@ -29,47 +29,8 @@ import type { Barangay } from "@identipet/domain";
  * someone else's data, and it is not what makes this app useful offline.
  */
 
-const STYLE_URL =
-  process.env.NEXT_PUBLIC_MAP_STYLE_URL ?? "https://tiles.openfreemap.org/styles/liberty";
-const CENTER: [number, number] = [
-  Number(process.env.NEXT_PUBLIC_PILOT_CENTER_LNG ?? 124.6459),
-  Number(process.env.NEXT_PUBLIC_PILOT_CENTER_LAT ?? 8.4772),
-];
-const ZOOM = Number(process.env.NEXT_PUBLIC_PILOT_DEFAULT_ZOOM ?? 13);
-
 const SOURCE = "households";
 const BOUNDARY_SOURCE = "barangays";
-
-/**
- * How far the map may be panned.
- *
- * Cagayan de Oro's envelope with a little slack. Without it a stray drag takes
- * a clerk into the Bohol Sea with no pins and no way to tell whether the
- * register is empty or the map simply is not looking at the city any more —
- * and getting back means knowing where the city was.
- */
-const CITY_BOUNDS: [[number, number], [number, number]] = [
-  [124.35, 8.15],
-  [125.05, 8.75],
-];
-
-/**
- * Serve MapLibre's worker ourselves.
- *
- * MapLibre 6 starts its worker from `new Worker(new URL('./maplibre-gl-worker.mjs',
- * import.meta.url))`. Turbopack does not emit that as an asset, so the request
- * falls through to the Next.js router, returns the HTML 404 page, and the
- * browser rejects it on MIME type.
- *
- * The failure is completely silent from the app's point of view: MapLibre emits
- * no `error` event, `load` and `idle` never fire, and the map renders a blank
- * canvas that only populates if the user happens to pan. Worth the comment —
- * it is not guessable from the symptom.
- *
- * scripts/copy-maplibre-worker.mjs places the worker and its shared chunk in
- * public/maplibre/ during predev and prebuild.
- */
-setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
 
 export interface MapFilters {
   barangayId: string;
@@ -162,8 +123,8 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
     const m = new MapLibreMap({
       container: container.current,
       style: STYLE_URL,
-      center: CENTER,
-      zoom: ZOOM,
+      center: PILOT_CENTER,
+      zoom: PILOT_ZOOM,
       maxBounds: CITY_BOUNDS,
       attributionControl: { compact: true },
     });

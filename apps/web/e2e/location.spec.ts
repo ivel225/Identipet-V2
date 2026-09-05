@@ -379,3 +379,160 @@ test.describe("when the browser refuses to report a location", () => {
     await expect(page.getByText("Placed by hand")).toBeVisible();
   });
 });
+
+/**
+ * Placing the pin on the map.
+ *
+ * The third way to answer "where is this house", and the one PLAN.md chunk 16
+ * called for and nothing built. A device fix needs the phone to be at the
+ * house; typing coordinates needs somebody to already have them in decimal
+ * degrees, in the right order. Neither describes a clerk at a counter with a
+ * household in front of them describing where they live.
+ *
+ * These assert on the values that get SUBMITTED, not on where the pin looks
+ * like it is. A pin on a canvas is not something a test can read, and the
+ * question that matters is what reaches the register.
+ */
+test.describe("placing the pin on the map", () => {
+  test("writes a point into the fields that get submitted", async ({ page, request }, testInfo) => {
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "Pin"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+
+    // The picker's own readiness signal, which does not wait on the basemap —
+    // the coordinates are the map's, not the picture's.
+    await expect(page.getByText(/Tap the map to place the pin/)).toBeVisible({ timeout: 30_000 });
+
+    const canvas = page.locator('[data-testid="location-picker-map"] canvas').first();
+    await canvas.click({ position: { x: 160, y: 120 } });
+
+    await expect(page.getByText(/Pin placed at /)).toBeVisible();
+
+    /*
+      A click anywhere on this map has to land inside the pilot envelope,
+      because the map cannot be panned outside it and the picker clamps on top
+      of that. Asserted as a range rather than an exact pair: the projection
+      decides the pair, and a test that pins it down would be asserting
+      MapLibre's arithmetic rather than this feature.
+    */
+    const longitude = Number(await page.getByLabel("Longitude").inputValue());
+    const latitude = Number(await page.getByLabel("Latitude").inputValue());
+    expect(longitude).toBeGreaterThan(124.35);
+    expect(longitude).toBeLessThan(125.05);
+    expect(latitude).toBeGreaterThan(8.15);
+    expect(latitude).toBeLessThan(8.75);
+  });
+
+  test("is recorded as hand-placed, and invents no accuracy", async ({
+    page,
+    request,
+  }, testInfo) => {
+    /*
+      Both halves matter. A pin filed as "Device GPS" would put a false
+      statement in the audit trail; a pin carrying an accuracy figure would put
+      a false one in the record itself, and "±10 m" survives into planning as
+      though something measured it. A dropped pin has no accuracy, so it
+      submits none.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "PinSrc"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+    await expect(page.getByText(/Tap the map to place the pin/)).toBeVisible({ timeout: 30_000 });
+
+    await page
+      .locator('[data-testid="location-picker-map"] canvas')
+      .first()
+      .click({ position: { x: 120, y: 90 } });
+    await expect(page.getByText(/Pin placed at /)).toBeVisible();
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+    await expect(page.getByText("Placed by hand")).toBeVisible();
+    await expect(page.getByText("Device GPS")).toHaveCount(0);
+    await expect(page.getByText("Unknown")).toBeVisible();
+  });
+
+  test("does not ship the map to people who never open it", async ({ page, request }, testInfo) => {
+    /*
+      MapLibre is the largest thing this app can pull down, and an owner's
+      record is opened dozens of times a day for reasons unrelated to where the
+      house is. If the renderer arrived with every one of those visits, the
+      cost of this feature would fall on the people not using it — over a
+      municipal connection, on whatever handset the field team was issued.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "PinLazy"));
+
+    const scripts: string[] = [];
+    page.on("request", (r) => {
+      if (r.resourceType() === "script") scripts.push(r.url());
+    });
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await expect(page.getByRole("button", { name: "Place a pin on the map" })).toBeVisible();
+    await page.waitForTimeout(1000);
+
+    const before = scripts.length;
+    expect(scripts.some((u) => u.includes("maplibre"))).toBe(false);
+
+    // And it does arrive once somebody asks for it, so the assertion above is
+    // about laziness rather than about the map being absent altogether.
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+    await expect(page.getByText(/Tap the map to place the pin/)).toBeVisible({ timeout: 30_000 });
+    expect(scripts.length).toBeGreaterThan(before);
+  });
+});
+
+test.describe("a pin moved after a device fix", () => {
+  test.use({
+    permissions: ["geolocation"],
+    geolocation: { longitude: 124.651234, latitude: 8.482345, accuracy: 9 },
+  });
+
+  test("stops being a device reading, and drops the accuracy with it", async ({
+    page,
+    request,
+  }, testInfo) => {
+    /*
+      The combination, which is the one that can quietly lie. A reading is
+      taken, then somebody nudges the pin to the house next door because the
+      phone was standing in the road. What is stored is now a point the
+      satellite never saw — and if the provenance still says "Device GPS" with
+      "±9 m" beside it, the record claims a measurement of a place nobody
+      measured. Both have to fall away together: the two fields describe the
+      same act, so they cannot be allowed to describe different ones.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "FixPin"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+    await expect(page.getByText(/Fix obtained, accurate to about 9 m/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+    await expect(page.getByText(/Pin placed at 124.651234/)).toBeVisible({ timeout: 30_000 });
+
+    // Away from the centre, where the pin already is.
+    await page
+      .locator('[data-testid="location-picker-map"] canvas')
+      .first()
+      .click({ position: { x: 110, y: 70 } });
+    await expect(page.getByText(/Pin placed at 124.651234/)).toHaveCount(0);
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+    await expect(page.getByText("Placed by hand")).toBeVisible();
+    await expect(page.getByText("Device GPS")).toHaveCount(0);
+    // The reading's accuracy does not survive onto a point it does not describe.
+    await expect(page.getByText("±9 m")).toHaveCount(0);
+    await expect(page.getByText("Unknown")).toBeVisible();
+  });
+});

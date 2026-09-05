@@ -920,5 +920,35 @@
     "spec": "e2e-db/concurrency.db.spec.ts",
     "suite": "db",
     "grep": "stale save is refused"
+  },
+  {
+    "id": "pin-makes-the-point-hand-placed",
+    "guard": "Moving the pin marks the point as hand-placed",
+    "why": "A reading is taken, then somebody nudges the pin to the house next door because the phone was standing in the road. What is stored is a point the satellite never saw. If placing the pin does not count as an edit, locationSource stays device_gps and the register -- and the audit trail -- claim a measurement of a place nobody measured. Nothing about the saved record looks wrong; only the provenance is false, which is the part kept in order to be trusted. This mutation makes a pin a passive observer rather than a decision.",
+    "file": "src/components/location/location-capture.tsx",
+    "edits": [
+      {
+        "find": "  const placePin = useCallback((point: PickedPoint) => {\n    setPin(point);\n    setEdited(true);\n  }, []);",
+        "replace": "  const placePin = useCallback((point: PickedPoint) => {\n    setPin(point);\n    /* MUTANT: placing a pin no longer counts as editing the point */\n  }, []);",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "stops being a device reading"
+  },
+  {
+    "id": "pin-carries-no-measured-accuracy",
+    "guard": "A hand-placed pin submits no accuracy figure",
+    "why": "Accuracy belongs to a measurement. A pin dropped after a device fix would otherwise inherit that fix's figure, so the record shows a point somebody pointed at with a plus-or-minus nine metres beside it -- and that number survives into reports and vaccination-round planning as though something had measured it. An admitted blank is worth more than a plausible number nobody can stand behind. This mutation lets the old reading's accuracy follow the pin.",
+    "file": "src/components/location/location-capture.tsx",
+    "edits": [
+      {
+        "find": "  const accuracyValue = pin ? \"\" : (captured?.accuracyM ?? existing?.accuracyM ?? \"\");",
+        "replace": "  const accuracyValue = captured?.accuracyM ?? existing?.accuracyM ?? \"\"; /* MUTANT: a pin inherits the last measured accuracy */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "stops being a device reading"
   }
 ]
