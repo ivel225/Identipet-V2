@@ -17,6 +17,10 @@
  *     not what makes this app useful offline.
  *   * Any request that is not a GET.
  *   * Any request carrying an Authorization header.
+ *   * Any response that is not the page that was asked for — an error page, or
+ *     a followed redirect. See `worthKeeping`; both were being stored under
+ *     the requesting URL, and a redirect to /sign-in is the ordinary outcome
+ *     of an expired session.
  *
  * WHAT IS CACHED: the app shell (visited routes) and same-origin static assets.
  *
@@ -37,10 +41,24 @@ const OWNED_CACHES = [SHELL_CACHE, ASSET_CACHE];
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
-      // The offline fallback is the one thing worth fetching up front: it is
-      // what a user sees when they open the app with no connection at all.
-      const cache = await caches.open(SHELL_CACHE);
-      await cache.add(new Request(OFFLINE_URL, { cache: "reload" }));
+      /*
+        The offline fallback is the one thing worth fetching up front: it is
+        what a user sees when they open the app with no connection at all.
+
+        Failing to get it must not fail the INSTALL. `cache.add` rejects on any
+        network hiccup, an unhandled rejection here aborts installation, and
+        the result is no service worker at all — no offline support, no purge
+        handler, nothing — decided by one bad moment on a municipal connection
+        and announced nowhere. The fetch handler already falls back to a plain
+        503 when the offline page is missing, so installing without it is
+        strictly better than not installing.
+      */
+      try {
+        const cache = await caches.open(SHELL_CACHE);
+        await cache.add(new Request(OFFLINE_URL, { cache: "reload" }));
+      } catch {
+        /* Degraded, not broken. The worker still caches and still purges. */
+      }
       await self.skipWaiting();
     })(),
   );
@@ -83,6 +101,37 @@ function mustNeverCache(request, url) {
   return false;
 }
 
+/**
+ * Whether a navigation's response is the page it was asked for.
+ *
+ * The cache is keyed by the REQUEST url, and `fetch` is perfectly happy to
+ * return something else under it. Two ways that happened here:
+ *
+ *   * A REDIRECT. `(app)/layout.tsx` sends anyone without a viewer to
+ *     /sign-in — an expired session, a revoked device — so the first
+ *     navigation on a phone left overnight follows that redirect and comes
+ *     back 200 carrying the sign-in page. Stored, that body becomes the cached
+ *     copy of /owners. The worker had no check for this on the assumption that
+ *     `Cache.put` refuses a redirected response; it does not. It refuses an
+ *     `opaqueredirect`, which is a different thing, and a followed redirect
+ *     goes straight in. So the good offline copy of a page is replaced by a
+ *     login form, and the person who signs back in and walks out of signal is
+ *     shown it with nothing to explain why.
+ *
+ *   * An ERROR PAGE. A 404 or a 500 is `ok: false` and was cached like any
+ *     other body, so a transient blip during one navigation became that URL's
+ *     offline copy until the next successful online visit. Offline, a record's
+ *     address would then answer "Record not found" — telling somebody at a
+ *     gate that a household is not registered, when the truth is that we
+ *     cannot say. A confident wrong answer, in place of the offline page.
+ *
+ * The asset branch has always checked `response.ok`. This is that check, plus
+ * the one the redirect needs.
+ */
+function worthKeeping(response) {
+  return response.ok && !response.redirected;
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -102,8 +151,22 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         try {
           const response = await fetch(request);
-          const cache = await caches.open(SHELL_CACHE);
-          cache.put(request, response.clone());
+          if (worthKeeping(response)) {
+            const copy = response.clone();
+            /*
+              `waitUntil`, so the write survives the worker being shut down
+              between returning the response and finishing the copy. Without it
+              a page can appear to have been cached and simply not be there.
+            */
+            event.waitUntil(
+              caches
+                .open(SHELL_CACHE)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {
+                  /* A page that failed to cache is a page that loads online. */
+                }),
+            );
+          }
           return response;
         } catch {
           const cached = await caches.match(request);

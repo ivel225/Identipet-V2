@@ -980,5 +980,35 @@
     ],
     "spec": "e2e/map-boundaries.spec.ts",
     "grep": "actually applies the outlines"
+  },
+  {
+    "id": "navigation-cache-refuses-a-redirect",
+    "guard": "A redirect is not stored under the address that was asked for",
+    "why": "The shell cache is keyed by the request URL and fetch will return something else under it. (app)/layout.tsx redirects to /sign-in whenever there is no viewer -- an expired session, a revoked device -- so the first navigation on a phone left overnight follows that redirect and returns 200 carrying the sign-in page. Stored, that body becomes the cached copy of /owners: the good one is gone, and somebody who signs back in and walks out of signal is shown a login form for a page they may read, with nothing to explain it. This was assumed impossible on the belief that Cache.put refuses a redirected response; it refuses an opaqueredirect, and a followed redirect goes straight in. This mutation keeps whatever came back.",
+    "file": "public/sw.js",
+    "edits": [
+      {
+        "find": "function worthKeeping(response) {\n  return response.ok && !response.redirected;\n}",
+        "replace": "function worthKeeping(response) {\n  return true; /* MUTANT: a navigation caches whatever came back */\n}",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/offline.spec.ts",
+    "grep": "does not store a redirect"
+  },
+  {
+    "id": "install-survives-a-missing-offline-page",
+    "guard": "Failing to fetch the offline page does not abort installation",
+    "why": "cache.add rejects on any network hiccup, and an unhandled rejection in the install handler aborts installation outright: no service worker, so no offline support, no shell cache and no purge handler for sign-out or device revocation -- decided by one bad moment on a municipal connection and announced nowhere. The fetch handler already falls back to a plain 503 when the offline page is missing, so installing without it is strictly better than not installing. This mutation lets the failure escape again.",
+    "file": "public/sw.js",
+    "edits": [
+      {
+        "find": "      try {\n        const cache = await caches.open(SHELL_CACHE);\n        await cache.add(new Request(OFFLINE_URL, { cache: \"reload\" }));\n      } catch {",
+        "replace": "      if (true) {\n        const cache = await caches.open(SHELL_CACHE);\n        await cache.add(new Request(OFFLINE_URL, { cache: \"reload\" })); /* MUTANT: a failed fetch aborts install */\n      }\n      if (false) {",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/offline.spec.ts",
+    "grep": "still registers when the offline page"
   }
 ]
