@@ -683,19 +683,17 @@
   },
   {
     "id": "grant-expiry-stored-as-instant",
-    "suite": "db",
-    "guard": "A dated exception is in force for the whole of the day it is dated",
-    "why": "`expires_at` is a timestamptz and the write used to put the administrator's YYYY-MM-DD straight into it. PostgreSQL reads a bare date as MIDNIGHT AT THE START of that day, so has_capability refused from the first second of the day the exception was meant to cover -- an exception granted 'until Thursday' was dead all Thursday, and the /users screen went on listing it. Only a test that grants and then USES the permission against a real policy can see this.",
-    "file": "src/lib/data/writes.supabase.ts",
+    "guard": "A dated exception expires at the END of the stated day, in the pilot's timezone",
+    "why": "The column is a timestamptz and the write used to put the administrator's bare date in it, which PostgreSQL reads as midnight at the START of that day -- so an exception granted 'until Thursday' was dead all Thursday. This mutation restores that reading.\n\nIt targets the FUNCTION rather than the write, and that is the point of this entry's history. It was originally pointed at `writes.supabase.ts` and covered by the database end-to-end test, and the harness reported it SURVIVED -- because the two interpretations are sixteen hours apart, so 'is this grant in force' can only tell them apart for sixteen hours out of twenty-four. The run happened at 00:38 in Cagayan de Oro, when UTC was still the previous day and a grant dated today was in the future under BOTH readings. The unit tests inject their own clock, so they are sensitive at any hour.",
+    "file": "../../packages/domain/src/grant-expiry.ts",
     "edits": [
       {
-        "find": "      expires_at: grantExpiryInstant(grant.expiresAt),",
-        "replace": "      expires_at: grant.expiresAt, /* MUTANT: midnight at the START of the stated day */",
+        "find": "  const parsed = new Date(`${date}T23:59:59.999+08:00`);",
+        "replace": "  const parsed = new Date(`${date}T00:00:00.000+08:00`); /* MUTANT: the START of the stated day */",
         "occurrences": 1
       }
     ],
-    "spec": "e2e-db/capability-expiry.db.spec.ts",
-    "grep": "is still in force, in the interface and in the database alike"
+    "spec": "tests/unit/grant-expiry.test.ts"
   },
   {
     "id": "grant-expiry-actually-enforced",
@@ -805,12 +803,12 @@
     "id": "duplicate-rule-excludes-middle-name",
     "suite": "db",
     "guard": "The duplicate check compares first-and-last name, not the full name",
-    "why": "Middle names are recorded inconsistently -- full, initial, or omitted -- so folding one into the comparison makes 'Maria C. Santos' and 'Maria Santos' look less alike than they are, which is the wrong direction for a check whose whole job is catching the second registration of one household. It is also the easy mistake now that the ranking is a SQL query: `owners.full_name` includes the middle name and already carries a trigram index from migration 002, so ranking against it would look like the obvious thing to do. This mutation passes the full name instead.",
+    "why": "Middle names are recorded inconsistently -- full, initial, or omitted -- so folding one into the comparison makes 'Maria C. Santos' and 'Maria Santos' look less alike than they are, which is the wrong direction for a check whose job is catching the second registration of one household. It is also the easy mistake now that the ranking is a SQL query: `owners.full_name` includes the middle name and already carries a trigram index from migration 002, so ranking against it would look like the obvious thing to do.\n\nThe mutation puts the middle name the covering test actually enters into the compared name, which is what ranking against `full_name` would amount to. Its first version inserted a short fixed string and SURVIVED: eight extra characters against a seventeen-character name leaves the trigram score at 0.68, well above the 0.45 threshold, so the warning appeared either way. The enforcement itself lives in SQL, in `owner_match_name`, which the harness cannot mutate -- `check:duplicate-parity` is what gates that half, and its own self-test folds the middle name back in and disagrees on 14 of 16 candidates.",
     "file": "src/lib/data/repository.supabase.ts",
     "edits": [
       {
         "find": "    p_name: canonicalName(firstName, lastName),",
-        "replace": "    p_name: `${firstName} DelaRosa ${lastName}`, /* MUTANT: a middle name in the comparison */",
+        "replace": "    p_name: `${firstName} Bartolome Villanueva Concepcion ${lastName}`, /* MUTANT: the middle name is part of the comparison */",
         "occurrences": 1
       }
     ],

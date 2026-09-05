@@ -23,6 +23,24 @@ import { DB_ORIGIN } from "../e2e/support/origins";
  * symptom was a screen that refused somebody who could see the permission
  * listed against their own name.
  *
+ * ## What this test can and cannot notice
+ *
+ * It is the INTEGRATION check — that the write, the policy and the session all
+ * agree — and its sensitivity depends on the hour. The two readings of a dated
+ * expiry are sixteen hours apart (end of day in Manila against midnight UTC),
+ * so "is this grant in force" can only tell them apart for sixteen hours out
+ * of twenty-four. Between local midnight and eight in the morning, UTC is
+ * still the previous day and a grant dated today is in the future under both
+ * readings.
+ *
+ * That is not a flaw to be cleverly fixed: no choice of date distinguishes
+ * them in that window, because liveness is a single comparison against a
+ * moving clock. It is why the mutation for this rule points at
+ * `grantExpiryInstant` and is covered by unit tests that inject their own
+ * clock. The harness found this the hard way — the mutation was originally
+ * aimed at the write, and it SURVIVED a run that happened at 00:38 in Cagayan
+ * de Oro.
+ *
  * ## Why the assertion is the two halves together
  *
  * Either half alone can be satisfied by the wrong fix. "The server allows it"

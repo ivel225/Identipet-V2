@@ -710,6 +710,30 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**The whole mutation harness was run, and three of fifty-six guards SURVIVED.** All three were
+tests written the same day, and each failed for a different reason worth carrying forward:
+
+1. **`sync-db-location-audited`** — deleting the audit write entirely left the test green, because
+   it asserted "there is an entry saying `synced from a device`" and the trail is append-only in a
+   suite that never resets. Every previous run satisfied it. Audit entries now carry
+   `data-entity-id`, and the test keys on the household it just created.
+2. **`grant-expiry-stored-as-instant`** — the two readings of a dated expiry are sixteen hours apart,
+   so "is this grant in force" can only tell them apart for sixteen hours out of twenty-four. The
+   run happened at 00:38 in Cagayan de Oro, when UTC was still the previous day and a grant dated
+   today was in the future under both readings. **No choice of date fixes that**, because liveness is
+   one comparison against a moving clock — so the mutation now targets `grantExpiryInstant`, covered
+   by unit tests that inject their own clock, and the integration test says in its own docstring what
+   it can and cannot notice.
+3. **`duplicate-rule-excludes-middle-name`** — the mutation inserted eight characters into a
+   seventeen-character name, which leaves the trigram score at 0.68 against a threshold of 0.45. The
+   warning appeared either way. The test now uses short names either side of a long middle name,
+   measured at 0.36 rather than guessed.
+
+The other fifty-three killed. Read the pattern rather than the three fixes: **two of the three
+passed on residue or on a clock, not on behaviour**, and both are hazards this suite creates for
+itself — records are deliberately left behind, and the machine's timezone happens to match the
+pilot's. A green mutation run is the only thing that finds either.
+
 **This machine cannot see a timezone defect, and that is why two of them lasted.** The development
 machine this was written on is set to UTC+8 — the same offset as Cagayan de Oro. So every rule that
 asked "the server's local day" produced the right answer here and the wrong one on any UTC host,

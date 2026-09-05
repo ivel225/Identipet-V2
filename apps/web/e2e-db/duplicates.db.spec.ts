@@ -102,19 +102,33 @@ test.describe("registering a household that already exists", () => {
    * been the easy mistake.
    */
   test("a middle name does not hide a duplicate", async ({ page }) => {
-    const last = distinctName("Interpuesto");
+    const last = distinctName("Int");
 
-    const plain = await register(page, "Consuelo", last);
+    const plain = await register(page, "Ana", last);
 
+    /*
+      A LONG middle name, and short names either side of it.
+
+      The first version used "Dela Rosa" against a ten-letter surname, and the
+      mutation checker reported the guard SURVIVED: folding a short middle name
+      into a long name barely moves the trigram score — 0.68 against a
+      threshold of 0.45 — so the warning appeared either way and the test could
+      not tell the two rules apart. Three names of real length take it to 0.36,
+      below the threshold, so a rule that compares the middle name genuinely
+      stops flagging this household and the test says so.
+
+      Measured rather than guessed: `similarity` was run against the same
+      strings before this was written.
+    */
     await page.goto("/owners/new");
-    await page.getByLabel("First name").fill("Consuelo");
-    await page.getByLabel("Middle name").fill("Dela Rosa");
+    await page.getByLabel("First name").fill("Ana");
+    await page.getByLabel("Middle name").fill("Bartolome Villanueva Concepcion");
     await page.getByLabel("Last name").fill(last);
     await page.getByRole("button", { name: "Create owner" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
 
     await expect(warning(page)).toBeVisible();
-    await expect(warning(page).getByRole("link", { name: `Consuelo ${last}` })).toHaveAttribute(
+    await expect(warning(page).getByRole("link", { name: `Ana ${last}` })).toHaveAttribute(
       "href",
       `/owners/${plain}`,
     );

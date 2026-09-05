@@ -458,13 +458,20 @@ test.describe("what the trail says about a synced capture", () => {
 
     await page.goto("/audit");
 
-    const entry = page
-      .getByTestId("audit-entry")
-      .filter({ hasText: "synced from a device" })
-      .filter({ hasText: ACCOUNTS.field_personnel.name })
-      .first();
+    /*
+      Keyed on the household THIS test created, not on the wording.
+
+      The trail is append-only and this suite never resets the database, so
+      "there is an entry saying `synced from a device`" is satisfied by every
+      previous run — and it was: the mutation checker reported this guard
+      SURVIVED, because deleting the audit write entirely left the assertion
+      passing against yesterday's rows. The entity id is unique to this run.
+    */
+    const entry = page.locator(`[data-testid="audit-entry"][data-entity-id="${householdId}"]`);
 
     await expect(entry).toBeVisible();
+    await expect(entry).toContainText("synced from a device");
+    await expect(entry).toContainText(ACCOUNTS.field_personnel.name);
 
     /*
       And the coordinates are NOT in it. `view_audit_log` is a weaker bar than

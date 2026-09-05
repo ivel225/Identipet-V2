@@ -106,7 +106,21 @@ async function AuditTrail() {
   return (
     <ul className="space-y-2">
       {events.map((event) => (
-        <li key={event.id} data-testid="audit-entry">
+        <li
+          key={event.id}
+          data-testid="audit-entry"
+          /*
+            Which record the entry is about, as an attribute.
+
+            The trail is append-only and this suite never resets the database,
+            so an assertion phrased as "there is an entry saying X" matches
+            whatever a previous run left behind. One of today's tests passed
+            that way with its guard deliberately broken, and only the mutation
+            harness said so. An entry can now be addressed by the record it
+            concerns, which is unique to the run that made it.
+          */
+          data-entity-id={event.entityId ?? undefined}
+        >
           <Card>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <Badge tone={NOTABLE.has(event.action) ? "warning" : "neutral"}>
