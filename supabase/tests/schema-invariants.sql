@@ -238,6 +238,51 @@ insert into results (area, what, expected, actual) values
                 'b1000000-0000-4000-8000-000000000001', 'draft')$q$));
 
 -- ---------------------------------------------------------------------------
+-- Whose day "not in the future" is measured in
+-- ---------------------------------------------------------------------------
+-- Cagayan de Oro is UTC+8 and every session that reaches these tables is UTC,
+-- so for eight hours out of twenty-four — local midnight to eight in the
+-- morning — `current_date` is still yesterday and a dose given TODAY was
+-- refused as being in the future. Migration 017 measures the day where the
+-- register is used.
+--
+-- The behavioural probes below are only decisive during those eight hours: for
+-- the rest of the day the two answers agree, which is exactly why nothing
+-- caught this. So the structural probe is the one that holds the fix in place —
+-- it fails if the expression goes back to `current_date`, whatever time the
+-- suite happens to run at.
+
+insert into results (area, what, expected, actual)
+select 'dates', 'the dose rule measures the day in the pilot city', 'Asia/Manila',
+       case when pg_get_constraintdef(oid) like '%Asia/Manila%' then 'Asia/Manila' else 'UTC' end
+  from pg_constraint
+ where conrelid = 'public.vaccination_records'::regclass
+   and conname = 'vaccination_records_administered_not_future';
+
+insert into results (area, what, expected, actual)
+select 'dates', 'the birth date rule measures the same day', 'Asia/Manila',
+       case when pg_get_constraintdef(oid) like '%Asia/Manila%' then 'Asia/Manila' else 'UTC' end
+  from pg_constraint
+ where conrelid = 'public.pets'::regclass
+   and conname = 'pets_birth_date_not_future';
+
+insert into results (area, what, expected, actual) values
+  ('dates', 'a dose given today, locally', 'ACCEPTED', pg_temp.accepted(
+     $q$insert into public.vaccination_records (pet_id, vaccine_name, date_administered)
+        values ('cccccccc-0000-4000-8000-000000000001', 'Rabies',
+                (now() at time zone 'Asia/Manila')::date)$q$)),
+  ('dates', 'a dose given tomorrow, locally', 'REJECTED', pg_temp.accepted(
+     $q$insert into public.vaccination_records (pet_id, vaccine_name, date_administered)
+        values ('cccccccc-0000-4000-8000-000000000001', 'Rabies',
+                (now() at time zone 'Asia/Manila')::date + 1)$q$)),
+  ('dates', 'an animal born today, locally', 'ACCEPTED', pg_temp.accepted(
+     $q$update public.pets set birth_date = (now() at time zone 'Asia/Manila')::date
+         where id = 'cccccccc-0000-4000-8000-000000000001'$q$)),
+  ('dates', 'an animal born tomorrow, locally', 'REJECTED', pg_temp.accepted(
+     $q$update public.pets set birth_date = (now() at time zone 'Asia/Manila')::date + 1
+         where id = 'cccccccc-0000-4000-8000-000000000001'$q$));
+
+-- ---------------------------------------------------------------------------
 -- The generated name, and the input that would break it
 -- ---------------------------------------------------------------------------
 -- `full_name` is generated and the schema calls it the one canonical target for

@@ -757,5 +757,19 @@
       }
     ],
     "spec": "tests/unit/completeness.test.ts"
+  },
+  {
+    "id": "date-rules-use-the-pilot-day",
+    "guard": "\"Not in the future\" is measured where the register is used, not in UTC",
+    "why": "Cagayan de Oro is UTC+8 and every server here is UTC, so from local midnight until eight in the morning the two disagree about the date -- and both the vaccination date rule and the birth date rule asked UTC. A dose given THIS MORNING was refused with 'must be a real date that is not in the future', for eight hours out of every twenty-four. Nothing caught it because the two answers agree for the other sixteen: a suite that asks the wall clock is green whenever it happens to run, and a run started before eight would have read as a flake. This mutation puts the comparison back on UTC's day; the tests stand at a chosen instant inside the window, so they see it.",
+    "file": "../../packages/domain/src/pilot-time.ts",
+    "edits": [
+      {
+        "find": "  return date > pilotToday(now);",
+        "replace": "  return date > new Date(now).toISOString().slice(0, 10); /* MUTANT: UTC's day */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/pilot-time.test.ts"
   }
 ]

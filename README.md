@@ -117,7 +117,7 @@ where it applies, the regression that motivated it.
 pnpm check:db
 ```
 
-The database gates: 49 Row Level Security probes, 29 schema invariants, 47 more probes covering
+The database gates: 49 Row Level Security probes, 35 schema invariants, 47 more probes covering
 offline sync, tags and Storage, and three parity checks — the capability matrix; the trigram
 similarity the duplicate warning ranks by, scored over 2,485 name pairs in both TypeScript and
 `pg_trgm` and compared; and the scan-resolution rule, run through all nine states a scan can find

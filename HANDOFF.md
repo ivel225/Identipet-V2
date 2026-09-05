@@ -33,7 +33,7 @@ that renders the form — a Server Action is a callable endpoint.
 3. Row Level Security refuses the _data_, regardless of how it was asked for.
 
 Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
-probes, 29 schema invariants and 47 sync/tags/storage probes against a real database — and the
+probes, 35 schema invariants and 47 sync/tags/storage probes against a real database — and the
 application now reads and writes through it.** The two have since met: a Next.js server runs with
 `IDENTIPET_DATA_SOURCE=supabase` set and 45 end-to-end tests drive it as four real signed-in
 accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
@@ -701,6 +701,27 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**For eight hours a day, a clinic could not record a dose it had just given.** Cagayan de Oro is
+UTC+8; PostgREST, the container and every test runner are UTC. `vaccination_records.date_administered`
+was constrained `<= current_date` and the matching Zod rule compared midnight UTC of the entered date
+against `Date.now()`, so from local midnight until eight in the morning — 16:00 to 23:59 UTC the day
+before — today had not happened yet as far as the server was concerned. A dose given this morning was
+refused with "Date administered must be a real date that is not in the future", which is not
+something a person can argue with or would think to report as a timezone bug. `pets.birth_date` had
+the same rule and the same eight-hour hole: an animal born this morning could not be registered
+until eight o'clock.
+
+Nothing could catch it, and the reason is worth carrying forward: the two answers agree for the
+other sixteen hours, so the suite is green whenever it happens to run and would go red only on a run
+started before eight — where it would have read as a flake. Migration 017 measures the day with
+`at time zone 'Asia/Manila'`, `packages/domain/src/pilot-time.ts` does the same in TypeScript with a
+fixed +08:00 (Hermes may carry no timezone data, and the Philippines has had no daylight saving
+since 1978), and both take an injectable clock so the tests can STAND inside the eight-hour window
+rather than ask what time it is. Six schema invariants cover it, one of them structural — the
+behavioural pair passes either way outside the window, so the probe that actually holds the fix in
+place is the one asserting the constraint names the zone, and it was confirmed failing with the
+constraint reverted to `current_date` in the running database.
+
 **A blank middle name made a household unfindable by its own name.** `full_name` is a generated
 column and the schema calls it the one canonical target for search and duplicate detection. Its
 expression reads a NULL middle name correctly and a BLANK one badly: `coalesce(btrim('') || ' ', '')`
@@ -716,7 +737,7 @@ direct insert, an import or a second write path would not have announced it. Mig
 unreachable with a CHECK rather than by rebuilding the generated column and its trigram index, which
 is the same outcome for every row the database will accept and is reversible. Six schema invariants
 cover it in both directions, including the two names it must produce, and they were confirmed
-failing with the constraint dropped from the running database. `check:db` is now 49/29/47.
+failing with the constraint dropped from the running database. `check:db` is now 49/35/47.
 
 **The register was capped at a thousand households and said nothing.** PostgREST caps every
 response at `max_rows`, which `supabase/config.toml` sets to 1000, and reports it only in a
@@ -1152,7 +1173,7 @@ this was the largest risk in the project. That is no longer true, and what
 happened when it finally ran is the reason the section is worth reading.**
 
 Docker's engine started once, and every migration in `supabase/migrations/`
-was applied against a real PostgreSQL. There are sixteen of them now — the
+was applied against a real PostgreSQL. There are seventeen of them now — the
 four that existed when this section was written, plus the pilot-area and
 vaccine seeds, the sync RPC, the bulk point functions, photo storage, the scan
 resolver, the definer execute grants, the location write entitlement fix, and
@@ -1638,7 +1659,7 @@ checked.**
 
 | Item                                        | Status                                                                                                                                                                                          |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All sixteen migrations                      | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
+| All seventeen migrations                    | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
 | RLS policy matrix                           | ✅ 49 of 49 probes pass against a live database — see §12.0                                                                                                                                     |
 | Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
 | Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
@@ -2041,10 +2062,10 @@ only showed up when a human signed in and scanned a tag.
 ### 12.1 Run it, before anything else
 
 1. [x] Start Docker and `npx supabase start`. Apply every migration; fix what breaks. — Done. All
-       sixteen applied clean on `db reset`.
+       seventeen applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
        database, not in the application. — 49 of 49 policy probes as of this write-up, up from 36 at
-       the start of this section's work, plus 29 schema invariants and 47 sync/tags/storage probes;
+       the start of this section's work, plus 35 schema invariants and 47 sync/tags/storage probes;
        see §12.0 for the probes added along with the fixes.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every

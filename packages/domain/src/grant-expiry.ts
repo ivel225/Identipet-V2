@@ -43,11 +43,13 @@
  * measuring — which is a product question, not a formatting one.
  */
 
-/** The pilot's timezone, named for the reader. */
-export const PILOT_TIME_ZONE = "Asia/Manila";
-
-/** Its offset from UTC, in minutes. Fixed — see the note above. */
-export const PILOT_UTC_OFFSET_MINUTES = 8 * 60;
+/*
+  The zone lives in `pilot-time.ts`, which is also where the vaccination and
+  birth-date rules read it from. It was declared here first, when a grant's
+  expiry was the only thing that needed to know what day it is locally; a
+  second copy would be the same mistake this file exists to have fixed.
+*/
+import { PILOT_UTC_OFFSET_MINUTES } from "./pilot-time";
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 

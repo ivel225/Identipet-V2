@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isAfterPilotToday } from "./pilot-time";
 
 import { MIN_PASSWORD_LENGTH } from "./temporary-password";
 
@@ -67,7 +68,17 @@ const birthDate = z
       if (Number.isNaN(parsed.getTime())) return false;
       // Guard against 2026-02-31 style inputs that Date silently rolls over.
       if (parsed.toISOString().slice(0, 10) !== v) return false;
-      return parsed.getTime() <= Date.now();
+      /*
+        "Not in the future" WHERE THE REGISTER IS USED, not in UTC.
+
+        Cagayan de Oro is UTC+8, so from midnight until eight in the morning
+        local time it is still yesterday in UTC — and this compared midnight
+        UTC of the entered date against `Date.now()`. For those eight hours an
+        animal born this morning could not be registered, because its birthday
+        had not happened yet as far as the server was concerned. See
+        `pilot-time.ts`.
+      */
+      return !isAfterPilotToday(v);
     },
     { message: "Enter a real date that is not in the future" },
   );
@@ -119,7 +130,10 @@ const calendarDate = (opts: { allowFuture: boolean; label: string }) =>
         if (Number.isNaN(parsed.getTime())) return false;
         // Catches 2026-02-31, which Date rolls over rather than rejecting.
         if (parsed.toISOString().slice(0, 10) !== v) return false;
-        if (!opts.allowFuture && parsed.getTime() > Date.now()) return false;
+        // In the pilot's timezone, not the server's. See `pilot-time.ts` — a
+        // dose given TODAY was refused as future for the first eight hours of
+        // every local day.
+        if (!opts.allowFuture && isAfterPilotToday(v)) return false;
         return true;
       },
       {
