@@ -157,6 +157,48 @@ function apply(mutation, source) {
 }
 
 /**
+ * Source with comment and string bodies blanked out.
+ *
+ * A mutation entry is a plain string match with no notion of code versus
+ * prose, so a `find` that also occurs in a doc comment rewrites the comment
+ * too. That has happened here: the Postgres version clause is both the guard
+ * and the sentence above it explaining the guard, and the entry hit both.
+ *
+ * That case announced itself, because the replacement carried a marker
+ * containing a comment terminator, which closed the enclosing block comment
+ * and stopped the file compiling — reported as BROKEN, loudly. The dangerous
+ * version is the quiet one: a find matched only in prose and replaced with
+ * something comment-safe. No code changes, the guard is never broken, the
+ * tests pass, and the verdict is SURVIVED — indistinguishable from coverage
+ * that is genuinely fake, and pointing the blame at the tests rather than at
+ * the entry. The plain manifest check cannot see it either, because the entry
+ * really does match.
+ *
+ * Bodies are blanked rather than deleted so newlines survive and a multi-line
+ * `find` cannot be joined across the gap.
+ *
+ * BLOCK comments only, and deliberately not line comments or string literals.
+ * Both of those were tried and both are worse than the problem:
+ *
+ *   * Blanking string literals breaks the find strings themselves. Almost
+ *     every guard in this manifest names a column or a key, so its find text
+ *     legitimately contains `"version"` or `"owners"`; blank those and seven
+ *     sound entries are reported as prose. That is not a stricter check, it is
+ *     a check nobody can leave switched on.
+ *   * Line comments cannot be found reliably without them: an `http://` inside
+ *     a string looks exactly like the start of one, and blanking from there
+ *     swallows the rest of a line of real code.
+ *
+ * Block comments are where this project keeps its reasoning, so they are where
+ * a guard's own wording gets repeated back — which is the case actually seen.
+ * A find string hiding in a trailing `//` note is left uncaught; the full
+ * check's SURVIVED verdict is the backstop for that, as it was before.
+ */
+function withoutProse(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, (text) => text.replace(/[^\n]/g, " "));
+}
+
+/**
  * Do the manifest's edits still find the code they name?
  *
  *   node scripts/mutation-check.mjs --manifest
@@ -189,8 +231,31 @@ function staleEntries(entries) {
       continue;
     }
 
-    const mutated = apply(mutation, original.replace(/\r\n/g, "\n"));
-    if (mutated.error) stale.push({ id: mutation.id, detail: mutated.error });
+    const normalised = original.replace(/\r\n/g, "\n");
+    const mutated = apply(mutation, normalised);
+    if (mutated.error) {
+      stale.push({ id: mutation.id, detail: mutated.error });
+      continue;
+    }
+
+    /*
+      The edits match — but do they match CODE? An entry aimed at prose breaks
+      no guard, so its eventual SURVIVED verdict would be a false statement
+      about the tests rather than a true one about the entry.
+    */
+    const code = withoutProse(normalised);
+    for (const edit of mutation.edits) {
+      const inCode = code.split(edit.find).length - 1;
+      if (inCode < edit.occurrences) {
+        stale.push({
+          id: mutation.id,
+          detail:
+            `matches ${edit.occurrences} time(s) in ${mutation.file} but only ${inCode} ` +
+            "in code — the rest are inside a comment or a string. Mutating prose breaks " +
+            "no guard. Anchor the find to surrounding code.",
+        });
+      }
+    }
   }
 
   return stale;
@@ -258,6 +323,41 @@ if (process.argv.includes("--manifest")) {
       process.exit(2);
     }
     console.log("[self-test] ok       an entry that names missing code is reported stale\n");
+
+    /*
+      And the harder one: an entry whose find string is present, but only in a
+      comment. It matches, so the plain check passes it, and the full run then
+      breaks nothing and reports SURVIVED — which reads as fake coverage when
+      the truth is a misaimed entry.
+
+      The fixture is this file's own explanation of what block comments are
+      for, which exists to be prose and nothing else. Kept as a live match
+      rather than a made-up string so the self-test would notice if the
+      blanking silently stopped working.
+    */
+    const proseOnly = [
+      {
+        id: "self-test-prose",
+        file: "scripts/mutation-check.mjs",
+        edits: [
+          {
+            find: "Block comments are where this project keeps its reasoning",
+            replace: "mutated",
+            occurrences: 1,
+          },
+        ],
+      },
+    ];
+
+    if (staleEntries(proseOnly).length === 0) {
+      console.error(
+        "[self-test] FAILED — an entry matching only inside a comment was reported " +
+          "as matching code. A mutation aimed at prose breaks no guard, and its " +
+          "SURVIVED verdict would be blamed on the tests.",
+      );
+      process.exit(2);
+    }
+    console.log("[self-test] ok       an entry that only matches prose is reported stale\n");
   }
 
   process.exit(checkManifest());

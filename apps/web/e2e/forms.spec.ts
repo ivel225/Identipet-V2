@@ -170,6 +170,55 @@ test.describe("optimistic concurrency", () => {
     // And the first writer's value survived.
     await second.reload();
     await expect(second.getByText("First writer wins")).toBeVisible();
+    // Stated as an absence too. "The first value is there" is also true of a
+    // record that somehow ended up holding both, which would mean the refusal
+    // was cosmetic and something was written anyway.
+    await expect(second.getByText("Second writer must not clobber")).toHaveCount(0);
     await second.close();
+  });
+
+  test("the refusal leaves a way forward", async ({ page, context }, testInfo) => {
+    /*
+      A refusal with no second half is its own failure. The panel says to
+      review the other version and save again, and offers a link to it — so
+      following that advice has to actually work, and has to end with BOTH
+      edits present rather than with the reapplied one winning the argument by
+      arriving last. Nothing exercised the recovery path; the existing test
+      stops at the warning, which is the moment the person's problem starts.
+    */
+    const last = unique("Redo", testInfo);
+
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Reapply");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
+    const url = page.url();
+
+    await page.goto(`${url}/edit`);
+    await page.getByLabel("Contact number").fill("+63 917 555 0011");
+
+    const second = await context.newPage();
+    await second.goto(`${url}/edit`);
+    await second.getByLabel("Street address").fill("Saved first");
+    await second.getByRole("button", { name: "Save changes" }).click();
+    await expect(second).toHaveURL(url);
+    await second.close();
+
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("This record changed while you were editing")).toBeVisible();
+
+    // The link the panel offers, then the same edit again.
+    await page.getByRole("link", { name: "Open the current version" }).click();
+    await expect(page).toHaveURL(url);
+    await page.getByRole("link", { name: "Edit" }).click();
+    await page.getByLabel("Contact number").fill("+63 917 555 0011");
+    await page.getByRole("button", { name: "Save changes" }).click();
+
+    await expect(page).toHaveURL(url);
+    await expect(page.getByText("+63 917 555 0011")).toBeVisible();
+    // The other person's edit is still there. Reapplying is not a second
+    // chance to overwrite them.
+    await expect(page.getByText("Saved first")).toBeVisible();
   });
 });

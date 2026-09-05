@@ -889,5 +889,36 @@
     ],
     "spec": "e2e/location.spec.ts",
     "grep": "not on a secure origin"
+  },
+  {
+    "id": "stale-write-refused-not-merged",
+    "guard": "A write from a stale base version is refused, never applied",
+    "why": "No silent last-write-wins is a stated acceptance criterion. The guard was covered by a test but not by this harness, so nothing said whether the coverage was real -- and this is the quietest failure in the system: both clerks are told their save succeeded, the earlier correction is simply gone, and nothing in the record says one was overwritten. A corrected contact number disappears and the only person who could notice is the one who typed it and walked away. This mutation applies the stale write.",
+    "file": "src/lib/data/store.ts",
+    "edits": [
+      {
+        "find": "  const current = collection[index]!;\n  if (current.version !== baseVersion) {\n    return { ok: false, reason: \"conflict\", currentVersion: current.version };\n  }",
+        "replace": "  const current = collection[index]!;\n  void baseVersion; /* MUTANT: last write wins */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/forms.spec.ts",
+    "grep": "stale save is refused"
+  },
+  {
+    "id": "stale-write-refused-by-postgres",
+    "guard": "The UPDATE matches on the caller's base version",
+    "why": "PostgreSQL keeps the same promise by a different mechanism from the fixtures: the base version is a WHERE clause, so a stale write matches no row, and a trigger bumps the version on every accepted write. The TypeScript test says nothing about whether the clause is still in the query or whether the trigger fires -- and if the clause goes, every save succeeds and lost updates become invisible. This mutation widens the clause to one that is always true, so every stale write lands.",
+    "file": "src/lib/data/writes.supabase.ts",
+    "edits": [
+      {
+        "find": "    .eq(\"id\", id)\n    .eq(\"version\", baseVersion)",
+        "replace": "    .eq(\"id\", id)\n    .gte(\"version\", Math.min(baseVersion, 0)) /* MUTANT: version no longer constrains the update */",
+        "occurrences": 2
+      }
+    ],
+    "spec": "e2e-db/concurrency.db.spec.ts",
+    "suite": "db",
+    "grep": "stale save is refused"
   }
 ]
