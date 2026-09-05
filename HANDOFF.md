@@ -1429,10 +1429,18 @@ mutates a store the others cannot see — and it is also the blind spot every de
 hiding in: an in-memory store has no policies, no CHECK constraints and no pattern matcher, so a
 whole class of failure is invisible to all 587 of them at once.
 
-### 10.4 Offline caching is runtime, not precache
+### 10.4 Offline caching is runtime, not precache — and deliberately staying that way
 
 A route works offline only after being visited online once. Acceptable for a pilot where staff sign
 in before going out; still a real constraint.
+
+**Considered and declined**, rather than left undone. This Next version's own guidance points at
+Serwist for precaching, which means a build-time dependency and replacing the hand-written service
+worker — whose deny-first rules are the thing standing between a household's address and a phone's
+cache, and whose Authorization rule is currently the only one a test can hold in place
+(`sw-authorization-never-cached`). Trading a mutation-proven guard for a cold-start convenience, in
+a pilot where staff sign in at the office before going out, is the wrong way round. If it is
+revisited, the deny-list coverage has to be rebuilt first, not afterwards.
 
 ### 10.5 Photographs: stored for real, and shrunk before upload
 
@@ -1817,9 +1825,20 @@ checked.**
 | Resetting / changing a password             | ✅ Verified live: old password dead, new one works, other sessions revoked (4 → 1), nothing logged — see §10.8                                                                                  |
 | Password recovery by the staff member       | ⛔ No email in this deployment, so recovery is an administrator reset handed over in person — see §10.8                                                                                         |
 
-**Still open, and the only item of substance left**: any operation that actually touches NFC
-hardware, and the small set of things a browser cannot stand in for (the real `expo-secure-store`
-path, camera, gallery, GPS permission prompts) — see §12.0's closing paragraph and §12.1 item 6.
+**Still open, and the only items of substance left:**
+
+1. **Anything that touches NFC hardware**, plus the small set of things a browser cannot stand in
+   for — the real `expo-secure-store` Keychain/Keystore path, and camera, gallery and GPS permission
+   prompts as an operating system actually presents them. All four need an Android device and a
+   custom dev build; Expo Go cannot reach NFC. See §12.0's closing paragraph and §12.1 item 6.
+2. **Barangay boundary geometry.** The import path, its validation and its self-test are built
+   (§10.11) and the polygons are not loaded, because they must come from an authoritative source
+   rather than be drawn from nothing — these lines decide whether a real household counts as inside
+   the pilot. Enabling the check once they exist is a separate product decision.
+
+Everything else that was listed here as missing has been built: pagination and the paged exports,
+the duplicate check in the database, device revocation end to end, and photographs shrunk before
+upload. Precaching the app shell was considered and deliberately declined — see §10.4.
 
 ---
 
