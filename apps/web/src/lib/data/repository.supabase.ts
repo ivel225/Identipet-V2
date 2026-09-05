@@ -1,6 +1,6 @@
 import "server-only";
 
-import { canonicalName, rankByNameSimilarity } from "@identipet/domain";
+import { canonicalName, pilotDayStartInstant, rankByNameSimilarity } from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
 import { assertComplete } from "./completeness";
 import type {
@@ -578,8 +578,16 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
     arrays because that is all it can do; doing the same here would fetch the
     entire register on every dashboard render.
   */
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
+  /*
+    The pilot city's day, not the server's.
+
+    This was `new Date(); setHours(0, 0, 0, 0)` — midnight wherever the process
+    happens to think it is. On a UTC container that is eight in the morning in
+    Cagayan de Oro, so "scans today" started at eight and missed the early
+    round; before eight it reached back past the whole of yesterday's working
+    day and counted that. It also made the figure depend on the host's `TZ`.
+  */
+  const startOfToday = pilotDayStartInstant();
 
   const [owners, pets, activeTags, pendingOwners, pendingPets, scansToday] = await Promise.all([
     supabase.from("owners").select("id", { count: "exact", head: true }).is("archived_at", null),
@@ -598,7 +606,7 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
     supabase
       .from("scan_events")
       .select("id", { count: "exact", head: true })
-      .gte("occurred_at", startOfToday.toISOString()),
+      .gte("occurred_at", startOfToday),
   ]);
 
   for (const [what, result] of [

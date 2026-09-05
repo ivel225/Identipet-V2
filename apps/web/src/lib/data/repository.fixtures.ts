@@ -1,4 +1,4 @@
-import { canonicalName, rankByNameSimilarity } from "@identipet/domain";
+import { canonicalName, pilotDateOf, pilotToday, rankByNameSimilarity } from "@identipet/domain";
 import { BARANGAYS } from "./fixtures";
 import { store } from "./store";
 import type {
@@ -202,8 +202,14 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
   const live = store().pets.filter((p) => !p.archivedAt);
   const liveOwners = store().owners.filter((o) => !o.archivedAt);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const today = store().scanEvents.filter((s) => s.occurredAt.startsWith(todayIso)).length;
+  /*
+    The pilot city's day, not UTC's — the same rule the Supabase backend uses,
+    so the two cannot report a different number for the same scans. Matching on
+    the string's leading characters compared UTC dates, which is eight hours out
+    in Cagayan de Oro.
+  */
+  const todayIso = pilotToday();
+  const today = store().scanEvents.filter((s) => pilotDateOf(s.occurredAt) === todayIso).length;
 
   return {
     owners: liveOwners.length,

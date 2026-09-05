@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { isAfterPilotToday, pilotToday, PILOT_UTC_OFFSET_MINUTES } from "@identipet/domain";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  isAfterPilotToday,
+  pilotDateOf,
+  pilotDayStartInstant,
+  pilotToday,
+  PILOT_UTC_OFFSET_MINUTES,
+} from "@identipet/domain";
 
 /**
  * The eight hours a day when UTC and Cagayan de Oro disagree about the date.
@@ -95,5 +101,64 @@ describe("a date that must not be in the future", () => {
 
     expect(isAfterPilotToday("2026-09-06", justBefore)).toBe(true);
     expect(isAfterPilotToday("2026-09-06", justAfter)).toBe(false);
+  });
+});
+
+/**
+ * "Scans today" is a question about the working day in Cagayan de Oro.
+ *
+ * The dashboard computed the boundary as `new Date(); setHours(0, 0, 0, 0)` —
+ * midnight wherever the process thought it was. On a UTC container that is
+ * eight in the morning locally, so the figure started at eight and missed the
+ * early round; before eight it reached back past the whole of yesterday's
+ * working day and counted that instead. It also made the number depend on the
+ * host's `TZ`, so a developer's machine and the container disagreed.
+ */
+describe("when the pilot's day starts", () => {
+  /*
+    Run with the process somewhere OTHER than the pilot's timezone.
+
+    This is not decoration. The machine this was written on is set to UTC+8 —
+    the same offset as Manila — so the broken implementation and the correct
+    one returned the identical instant here, and the first version of these
+    tests passed with the guard deliberately broken. The mutation checker said
+    SURVIVED, which is the only reason it was noticed.
+
+    That is also exactly how the defect would have shipped: invisible on a
+    developer's machine in the Philippines, wrong the moment it runs on a UTC
+    container. The property being asserted is therefore "independent of the
+    host's clock", and the only way to assert it is to move the host's clock.
+  */
+  const hostZone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "UTC";
+  });
+  afterAll(() => {
+    process.env.TZ = hostZone;
+  });
+
+  it("is local midnight, which is 16:00 UTC the day before", () => {
+    expect(pilotDayStartInstant(MIDDAY_LOCAL)).toBe("2026-09-04T16:00:00.000Z");
+  });
+
+  it("has already rolled over at seven in the morning, locally", () => {
+    // The old rule would still have been counting from 08:00 on the 5th.
+    expect(pilotDayStartInstant(EARLY_MORNING_LOCAL)).toBe("2026-09-05T16:00:00.000Z");
+  });
+
+  it("gives the same answer from a host on the other side of the world", () => {
+    process.env.TZ = "America/New_York";
+    expect(pilotDayStartInstant(MIDDAY_LOCAL)).toBe("2026-09-04T16:00:00.000Z");
+    process.env.TZ = "UTC";
+  });
+
+  it("places an early-morning scan on the day it happened locally", () => {
+    // 22:30 UTC on the 5th is 06:30 on the 6th in Cagayan de Oro.
+    expect(pilotDateOf("2026-09-05T22:30:00Z")).toBe("2026-09-06");
+    expect(new Date("2026-09-05T22:30:00Z").toISOString().slice(0, 10)).toBe("2026-09-05");
+  });
+
+  it("returns null for something that is not an instant", () => {
+    expect(pilotDateOf("not-a-time")).toBeNull();
   });
 });

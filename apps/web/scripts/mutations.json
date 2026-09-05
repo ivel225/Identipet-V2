@@ -771,5 +771,20 @@
       }
     ],
     "spec": "tests/unit/pilot-time.test.ts"
+  },
+  {
+    "id": "scans-today-uses-the-pilot-day",
+    "guard": "\"Scans today\" counts the working day in Cagayan de Oro, not the server's",
+    "why": "The dashboard computed the boundary as `new Date(); setHours(0, 0, 0, 0)` -- midnight wherever the process thought it was. On a UTC container that is eight in the morning locally, so the figure started at eight and missed the early round; before eight it reached back past the whole of yesterday's working day and counted that instead. It also made the number depend on the host's TZ, so a developer's machine and the container disagreed about it. Both backends now ask the same helper. This mutation puts the boundary back on the server's own midnight.",
+    "file": "../../packages/domain/src/pilot-time.ts",
+    "edits": [
+      {
+        "find": "  return new Date(`${pilotToday(now)}T00:00:00+08:00`).toISOString();",
+        "replace": "  const d = new Date(now);\n  d.setHours(0, 0, 0, 0);\n  return d.toISOString(); /* MUTANT: the server's midnight */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/pilot-time.test.ts",
+    "grep": "pilot's day starts"
   }
 ]

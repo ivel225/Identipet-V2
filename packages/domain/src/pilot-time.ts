@@ -58,6 +58,35 @@ export function pilotToday(now: number = Date.now()): string {
 }
 
 /**
+ * The instant the pilot's day began, as an ISO string.
+ *
+ * For "how many scans today", which is a question about the working day in
+ * Cagayan de Oro and not about UTC's.
+ *
+ * The dashboard computed this as `new Date(); setHours(0, 0, 0, 0)` — the
+ * SERVER's local midnight. On a UTC container that is eight in the morning
+ * locally, so the figure counted from 08:00 and missed everything scanned
+ * before it; before eight it reached back past yesterday's whole working day
+ * and counted that instead. It also meant the number depended on the host's
+ * `TZ`, so a developer's machine and the container disagreed about it.
+ */
+export function pilotDayStartInstant(now: number = Date.now()): string {
+  return new Date(`${pilotToday(now)}T00:00:00+08:00`).toISOString();
+}
+
+/**
+ * The calendar date an instant falls on, where the register is used.
+ *
+ * The inverse of the above, for a backend that filters a list in memory rather
+ * than asking the database for a range.
+ */
+export function pilotDateOf(instant: string): string | null {
+  const at = new Date(instant).getTime();
+  if (Number.isNaN(at)) return null;
+  return pilotToday(at);
+}
+
+/**
  * Whether a calendar date is after today, where the register is used.
  *
  * Compares DATES rather than instants, which is what a date field means: the

@@ -701,6 +701,26 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**This machine cannot see a timezone defect, and that is why two of them lasted.** The development
+machine this was written on is set to UTC+8 — the same offset as Cagayan de Oro. So every rule that
+asked "the server's local day" produced the right answer here and the wrong one on any UTC host,
+which is what a container is. Read that as a standing hazard rather than a footnote: a timezone
+defect in this project is invisible where it is written and appears where it runs.
+
+It was caught only because a mutation SURVIVED. `pilotDayStartInstant` was covered by tests that
+asserted a hardcoded instant, and the broken implementation returned that same instant on a UTC+8
+host — so the tests passed with the guard deliberately broken and the mutation checker was the only
+thing that said so. The tests now move `process.env.TZ` and assert the answer is the same from UTC
+and from New York, because the property that matters is independence from the host's clock and the
+only way to assert it is to change the host's clock.
+
+**"Scans today" counted the wrong day.** The dashboard computed its boundary as
+`new Date(); setHours(0, 0, 0, 0)` — midnight wherever the process thought it was. On a UTC
+container that is eight in the morning in Cagayan de Oro, so the figure started at eight and missed
+the early round; before eight it reached back past the whole of yesterday's working day and counted
+that instead. Both backends now ask `pilotDayStartInstant`, so the fixtures store and PostgreSQL
+cannot report different numbers for the same scans.
+
 **For eight hours a day, a clinic could not record a dose it had just given.** Cagayan de Oro is
 UTC+8; PostgREST, the container and every test runner are UTC. `vaccination_records.date_administered`
 was constrained `<= current_date` and the matching Zod rule compared midnight UTC of the entered date
