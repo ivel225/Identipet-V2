@@ -3,6 +3,7 @@ import "server-only";
 import { canonicalName, pilotDayStartInstant, rankByNameSimilarity } from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
 import { assertComplete } from "./completeness";
+import { fetchEveryPage } from "./paging";
 import type {
   Barangay,
   Capability,
@@ -73,6 +74,13 @@ function orThrow<T>(
  * unit-tested — this file is `server-only` and nothing in it can be reached
  * from Vitest. Read that file for why a truncated list is refused rather than
  * rendered, and for the reproduction.
+ *
+ * The last line of defence now that `fetchEveryPage` exists. Anything that
+ * still asks for a whole table in one request has to be right about the table
+ * being small — `listProfiles` and `listBarangays` are — and this is what says
+ * so out loud on the day one of them stops being. Neither should be WALKED:
+ * both fill a dropdown, and a dropdown that pages is a dropdown nobody can
+ * use, so refusing is the answer that leads somewhere.
  */
 function orThrowComplete<T>(
   what: string,
@@ -219,11 +227,20 @@ function toPet(row: PetRow): Pet {
 
 export async function listBarangays(): Promise<Barangay[]> {
   const supabase = await createClient();
-  const rows = orThrow(
+  /*
+    Guarded rather than walked, because this one should never need walking.
+
+    Cagayan de Oro has eighty-odd barangays and this pilot seeds four. If a
+    national list were ever imported — the Philippines has some forty thousand —
+    the cap would cut it silently, and a barangay missing from a dropdown is a
+    household that gets filed under the wrong one. Refusing says so; walking
+    would quietly make a select element with forty thousand options in it.
+  */
+  const rows = orThrowComplete(
     "listBarangays",
     await supabase
       .from("barangays")
-      .select("id, code, name, active")
+      .select("id, code, name, active", { count: "exact" })
       .eq("active", true)
       .order("name"),
   );
@@ -232,11 +249,13 @@ export async function listBarangays(): Promise<Barangay[]> {
 
 export async function listProfiles(): Promise<Profile[]> {
   const supabase = await createClient();
-  const rows = orThrow(
+  // The staff of one city veterinary office. If this ever needs paging,
+  // something has gone wrong that a longer list will not fix.
+  const rows = orThrowComplete(
     "listProfiles",
     await supabase
       .from("profiles")
-      .select("id, display_name, role, active, created_at")
+      .select("id, display_name, role, active, created_at", { count: "exact" })
       .order("display_name"),
   );
   return rows.map((r) => ({
@@ -291,42 +310,60 @@ function likePattern(search: string): string {
   return `%${term}%`;
 }
 
+/**
+ * Every household the filters match, in name order.
+ *
+ * Walks the result in pages: PostgREST caps a response at a thousand rows, and
+ * this used to stop there without saying so. `listOwnersPage` is what a SCREEN
+ * should call — this one is for the paths that genuinely need the whole set,
+ * which is the CSV exports and the map's join.
+ */
 export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   const supabase = await createClient();
 
-  let query = supabase
-    .from("owners")
-    .select(`${OWNER_COLUMNS}, barangays ( name )`, { count: "exact" })
-    .is("archived_at", null)
-    .order("full_name");
+  const rows = (await fetchEveryPage("listOwners", (from, to) => {
+    let query = supabase
+      .from("owners")
+      .select(`${OWNER_COLUMNS}, barangays ( name )`, { count: "exact" })
+      .is("archived_at", null)
+      /*
+        Ordered, and it is the paging that makes this load-bearing rather than
+        cosmetic. Without a stable order the server may return a row on two
+        pages and another on none, so a walked result would silently both
+        duplicate and lose households. `id` breaks ties, because two people
+        can share a full name.
+      */
+      .order("full_name")
+      .order("id");
 
-  if (filters.barangayId) query = query.eq("barangay_id", filters.barangayId);
-  if (filters.status) query = query.eq("registration_status", filters.status);
+    if (filters.barangayId) query = query.eq("barangay_id", filters.barangayId);
+    if (filters.status) query = query.eq("registration_status", filters.status);
 
-  const search = filters.search?.trim();
-  if (search) {
-    /*
-      Matches the fixture behaviour — a case-insensitive substring across the
-      same four fields — rather than reaching for full-text search. The two
-      backends have to agree about what a search RETURNS, and `to_tsquery`
-      would tokenise "0917" and "Corrales Ave" differently from `includes()`,
-      so the parity test would fail for a reason that is not a bug.
+    const search = filters.search?.trim();
+    if (search) {
+      /*
+        Matches the fixture behaviour — a case-insensitive substring across the
+        same fields — rather than reaching for full-text search. The two
+        backends have to agree about what a search RETURNS, and `to_tsquery`
+        would tokenise "0917" and "Corrales Ave" differently from `includes()`.
 
-      The term itself is escaped by `likePattern`, which is where the reasons
-      about wildcards and commas live — stated once so the two cannot drift.
-    */
-    const like = likePattern(search);
-    query = query.or(
-      [
-        `full_name.ilike.${like}`,
-        `contact_number.ilike.${like}`,
-        `address_line.ilike.${like}`,
-      ].join(","),
-    );
-  }
+        The term is escaped by `likePattern`, which is where the reasons about
+        wildcards and commas live — stated once so the two cannot drift.
+      */
+      const like = likePattern(search);
+      query = query.or(
+        [
+          `full_name.ilike.${like}`,
+          `contact_number.ilike.${like}`,
+          `address_line.ilike.${like}`,
+        ].join(","),
+      );
+    }
 
-  const rows = orThrowComplete("listOwners", await query);
-  return (rows as unknown as OwnerRow[]).map(toOwner);
+    return query.range(from, to);
+  })) as unknown as OwnerRow[];
+
+  return rows.map(toOwner);
 }
 
 /** One owner, INCLUDING archived. See the fixture implementation for why. */
@@ -372,31 +409,36 @@ export async function findPossibleDuplicateOwners(
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const supabase = await createClient();
 
-  let query = supabase
-    .from("pets")
-    .select(PET_COLUMNS, { count: "exact" })
-    .is("archived_at", null)
-    .order("name");
+  const rows = (await fetchEveryPage("listPets", (from, to) => {
+    let query = supabase
+      .from("pets")
+      .select(PET_COLUMNS, { count: "exact" })
+      .is("archived_at", null)
+      // Ordered for the paging, not for the display. See `listOwners`.
+      .order("name")
+      .order("id");
 
-  if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
-  if (filters.species) query = query.eq("species", filters.species);
-  if (filters.status) query = query.eq("registration_status", filters.status);
+    if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
+    if (filters.species) query = query.eq("species", filters.species);
+    if (filters.status) query = query.eq("registration_status", filters.status);
 
-  const search = filters.search?.trim();
-  if (search) {
-    const like = likePattern(search);
-    query = query.or(
-      [
-        `name.ilike.${like}`,
-        `breed.ilike.${like}`,
-        `color.ilike.${like}`,
-        `distinguishing_marks.ilike.${like}`,
-      ].join(","),
-    );
-  }
+    const search = filters.search?.trim();
+    if (search) {
+      const like = likePattern(search);
+      query = query.or(
+        [
+          `name.ilike.${like}`,
+          `breed.ilike.${like}`,
+          `color.ilike.${like}`,
+          `distinguishing_marks.ilike.${like}`,
+        ].join(","),
+      );
+    }
 
-  const rows = orThrowComplete("listPets", await query);
-  return (rows as unknown as PetRow[]).map(toPet);
+    return query.range(from, to);
+  })) as unknown as PetRow[];
+
+  return rows.map(toPet);
 }
 
 /** One pet, INCLUDING archived. */
@@ -443,6 +485,27 @@ export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
  */
 const TAG_COLUMNS =
   "id, pet_id, token_hash, status, issued_at, verified_at, revoked_at, revoked_reason, replaced_tag_id";
+
+/**
+ * The tag row, stated rather than inferred.
+ *
+ * `listTagsForPet` lets supabase-js infer this from the select string, which
+ * works because that string is a plain constant. `listActiveTags` walks pages
+ * through a helper that hands back `unknown[]`, so the shape has to be written
+ * down — and writing it down is the better half of the trade anyway, for the
+ * same reason the owner and pet rows are declared.
+ */
+interface TagRow {
+  id: string;
+  pet_id: string;
+  token_hash: string;
+  status: NfcTag["status"];
+  issued_at: string;
+  verified_at: string | null;
+  revoked_at: string | null;
+  revoked_reason: string | null;
+  replaced_tag_id: string | null;
+}
 
 export async function listTagsForPet(petId: string): Promise<NfcTag[]> {
   const supabase = await createClient();
@@ -791,10 +854,15 @@ export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
  */
 export async function listActiveTags(): Promise<NfcTag[]> {
   const supabase = await createClient();
-  const rows = orThrowComplete(
-    "listActiveTags",
-    await supabase.from("nfc_tags").select(TAG_COLUMNS, { count: "exact" }).eq("status", "active"),
-  );
+  const rows = (await fetchEveryPage("listActiveTags", (from, to) =>
+    supabase
+      .from("nfc_tags")
+      .select(TAG_COLUMNS, { count: "exact" })
+      .eq("status", "active")
+      // One live tag per animal, so `id` alone is a stable order.
+      .order("id")
+      .range(from, to),
+  )) as unknown as TagRow[];
 
   return rows.map((r) => ({
     id: r.id,

@@ -786,5 +786,19 @@
     ],
     "spec": "tests/unit/pilot-time.test.ts",
     "grep": "pilot's day starts"
+  },
+  {
+    "id": "paging-walks-every-page",
+    "guard": "A register larger than one response is read whole, not truncated at the cap",
+    "why": "PostgREST caps a response at 1000 rows. Before the walk existed the register-wide reads stopped there -- silently, and then loudly once the completeness guard was added. Neither is an answer for a register meant to grow. This mutation makes the loop stop after the first page, which is the old behaviour: the tests notice because they stand a fake server holding more than one page's worth of rows, rather than asking a seeded database of sixty.",
+    "file": "src/lib/data/paging.ts",
+    "edits": [
+      {
+        "find": "    if (result.data.length < MAX_ROWS_PER_RESPONSE) return rows;",
+        "replace": "    if (result.data.length <= MAX_ROWS_PER_RESPONSE) return rows; /* MUTANT: a full page counts as the end */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/paging.test.ts"
   }
 ]
