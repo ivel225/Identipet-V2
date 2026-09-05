@@ -701,6 +701,19 @@ Owner search is the one to watch: duplicate detection compares trigrams against 
 that path. Fine at pilot scale, and the obvious candidate to go quadratic later, which is why it
 has a number attached to it now rather than after someone notices.
 
+**And the trigram implementation it ranks by was wrong, in a way specific to this city.**
+`packages/domain/src/similarity.ts` says of itself that it "deliberately reproduces pg_trgm's
+algorithm rather than inventing a comparable one", because a merely similar mirror "would change
+which households get flagged on the day the query moves into SQL". Nothing had ever checked that.
+Its word split was `/[^a-z0-9]+/i`, which treats every letter outside ASCII as a word BOUNDARY,
+while pg_trgm asks the database's locale — so `ñ` is a letter to PostgreSQL and a separator here,
+and `peña` became the two words `pe` and `a`. Peña, Muñoz, Nuñez, Ibañez and Niño are ordinary
+surnames in Cagayan de Oro. Scoring 2,485 realistic name pairs in both implementations found 97
+disagreements, including `similarity('Nuñez', 'Nu ez')` at 1.0 here and 0.333 in PostgreSQL —
+opposite sides of `DUPLICATE_NAME_THRESHOLD`, so one flags a duplicate and the other does not. The
+split is now Unicode-aware and `pnpm check:trigram-parity` runs inside `check:db`, with a self-test
+that scores the corpus using the historical ASCII-only split and fails if that does NOT disagree.
+
 ### Keyboard operation
 
 axe cannot see any of this. It checks the markup an element has, not whether a person can reach it,
@@ -1802,7 +1815,19 @@ account" would confirm the address is real in the one response somebody can
 provoke deliberately. The first mutation aimed at that guard reported SURVIVED,
 correctly, and the test was rewritten rather than the verdict explained away.
 
-**Two tests in this suite passed once per `db reset` and could not have passed
+**`check:db` had the same fault, and it is the project's headline gate.** Two of its probes
+asserted absolute state: one issued a tag on a seeded animal "which carries no tag in the seed",
+and one counted the objects in the photo bucket and expected exactly 1. Both are true of a freshly
+reset database and false of one the end-to-end suite has run against — which is the ordinary state
+of a working session, since that suite leaves its records behind on purpose. The tag probe then
+reported the policy DENYING a write the policy allows, and a gate that goes red for that reason
+teaches whoever sees it to distrust the gate. The tag probe now registers its own animal inside the
+transaction that rolls back, and the photo probe names the object it just stored instead of
+counting the bucket — which is the better assertion anyway, since a bucket-wide count of one is
+equally satisfied by somebody else's photograph and a store that silently did nothing. The two
+gates have since been run in sequence, `test:e2e:db` then `check:db`, both green.
+
+**Two tests in the end-to-end suite passed once per `db reset` and could not have passed
 twice.** They issued a tag on a seeded animal "which has no live tag in the
 seed" — true on a fresh reset, and `409 This pet already has a live tag` on
 every run after it — and counted rows on an animal whose history the previous

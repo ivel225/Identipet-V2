@@ -425,10 +425,28 @@ where last_name = 'ByTrigger';
   not rewrite who verified it to whoever touched it last.
 */
 
+/*
+  An animal this probe registers, and not a seeded one.
+
+  It used to name Kitty, on the reasoning that she carries no tag in the seed.
+  True of a freshly reset database and false of one the end-to-end suite has
+  run against, because that suite deliberately leaves its records behind — so
+  `nfc_tags_one_active_per_pet` refused the insert and the probe reported the
+  policy denying a write the policy allows. A gate that fails for that reason
+  teaches whoever sees it to distrust the gate.
+
+  The whole file rolls back, so this animal exists for the length of the
+  transaction and no longer.
+*/
+insert into public.pets (id, owner_id, name, species, sex, registration_status)
+values ('d0000000-0000-4000-8000-00000000beef',
+        'c0000000-0000-4000-8000-000000000003',
+        'Probe', 'dog', 'unknown', 'draft');
+
 insert into results (persona, what, expected, actual) values
   ('veterinary_staff', 'issue a tag the ordinary way', 'ALLOWED', pg_temp.write_allowed(:vet,
      $q$insert into public.nfc_tags (pet_id, token_hash, status)
-        values ('d0000000-0000-4000-8000-000000000003', repeat('c', 64), 'issued')$q$)),
+        values ('d0000000-0000-4000-8000-00000000beef', repeat('c', 64), 'issued')$q$)),
   ('veterinary_staff', 'verify it', 'ALLOWED', pg_temp.write_allowed(:vet,
      $q$update public.nfc_tags set status = 'active', verified_at = now()
         where token_hash = repeat('c', 64)$q$));

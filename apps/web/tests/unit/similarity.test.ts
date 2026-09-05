@@ -38,6 +38,38 @@ describe("trigram extraction matches show_trgm", () => {
     expect(trigrams("   ").size).toBe(0);
     expect(trigrams("???").size).toBe(0);
   });
+
+  /**
+   * The word split follows the DATABASE's idea of a letter, not ASCII's.
+   *
+   * `ñ` is a letter in `en_US.UTF-8`, so pg_trgm keeps `peña` as ONE word.
+   * The split here was `/[^a-z0-9]+/i` for most of this project's life, which
+   * made it two words, `pe` and `a` — and Peña, Muñoz, Nuñez, Ibañez and
+   * Niño are ordinary surnames in Cagayan de Oro, so this was not an edge
+   * case. `pnpm check:trigram-parity` found 97 disagreeing pairs the first time
+   * it ran.
+   *
+   * Asserted by SHAPE rather than against `show_trgm`'s printed output,
+   * deliberately: pg_trgm prints a hash such as `0x853e48` for any trigram
+   * carrying a multibyte character, and reproducing the hash would be
+   * reproducing a storage detail that changes nothing about which names match.
+   * The parity gate compares the scores, which is the part that has to agree.
+   */
+  it("treats a letter outside ASCII as a letter, not as a word boundary", () => {
+    expect([...trigrams("peña")].sort()).toEqual(["  p", " pe", "eña", "peñ", "ña "]);
+
+    // The failure the old split produced: identical to a name with a space
+    // where the tilde belongs. PostgreSQL scores that pair 0.6, not 1.
+    expect(trigramSimilarity("Peña Blanca", "Pe a Blanca")).not.toBe(1);
+    expect(trigramSimilarity("Peña Blanca", "Pe a Blanca")).toBeCloseTo(0.6, 10);
+
+    // And below the duplicate threshold, where the old split put it at 1.
+    expect(trigramSimilarity("Nuñez", "Nu ez")).toBeLessThan(DUPLICATE_NAME_THRESHOLD);
+  });
+
+  it("still treats punctuation as a boundary in both implementations", () => {
+    expect([...trigrams("o'brien")].sort()).toEqual([...trigrams("o brien")].sort());
+  });
 });
 
 describe("similarity is Jaccard over those sets", () => {

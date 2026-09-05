@@ -24,7 +24,8 @@
     "check:field-lengths": "node apps/web/scripts/check-field-lengths.mjs --self-test && node apps/web/scripts/check-field-lengths.mjs",
     "check:root-credential": "node apps/web/scripts/check-root-credential.mjs --self-test && node apps/web/scripts/check-root-credential.mjs",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:columns && pnpm check:rpcs && pnpm check:root-credential && pnpm check:field-lengths && pnpm check:sync-payload && pnpm check:assertions && pnpm check:contrast && pnpm test && pnpm build && pnpm check:bundle",
-    "check:db": "node supabase/run-db-tests.mjs && node supabase/check-capability-parity.mjs"
+    "check:trigram-parity": "node supabase/check-trigram-parity.mjs --self-test",
+    "check:db": "node supabase/run-db-tests.mjs && node supabase/check-capability-parity.mjs && pnpm check:trigram-parity"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

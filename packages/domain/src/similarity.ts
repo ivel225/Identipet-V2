@@ -12,13 +12,21 @@
  * The algorithm, per pg_trgm:
  *
  *   1. Lowercase.
- *   2. Split into words on anything that is not alphanumeric.
+ *   2. Split into words on anything that is not alphanumeric — alphanumeric as
+ *      the DATABASE's locale defines it, not as ASCII does. See `trigrams`.
  *   3. Pad each word with two leading spaces and one trailing space.
  *   4. Take every three-character window.
  *   5. similarity(a, b) = |A ∩ B| / |A ∪ B| over the trigram SETS.
  *
  * So `show_trgm('cat')` is `{"  c", " ca", "cat", "at "}`, and
  * `similarity('reyes', 'reyez')` is 4/8 = 0.5. Both are asserted in the tests.
+ *
+ * **The claim above is now checked rather than asserted.** It went unchecked
+ * for most of this project's life and was false: `pnpm check:trigram-parity`
+ * scores hundreds of realistic name pairs in both implementations and compares
+ * them, and running it for the first time found step 2 disagreeing on every
+ * name containing `ñ`. It runs inside `check:db`, because it needs the
+ * database it is a mirror of.
  */
 
 /**
@@ -30,11 +38,43 @@
  * registration costs one glance.
  */
 
-/** The trigram set for a string, as `pg_trgm.show_trgm` would produce it. */
+/**
+ * The trigram set for a string, as `pg_trgm.show_trgm` would produce it.
+ *
+ * ## Why the word split is Unicode-aware, and why it was not
+ *
+ * It split on `/[^a-z0-9]+/i` for most of this project's life, which treats
+ * every letter outside ASCII as a word BOUNDARY. pg_trgm does not: it asks the
+ * database's locale (`en_US.UTF-8` here) whether a character is alphanumeric,
+ * so `ñ` is a letter and `peña` is one word.
+ *
+ * That is not a hypothetical difference in Cagayan de Oro. Peña, Muñoz, Nuñez,
+ * Ibañez and Niño are ordinary surnames, and under the old split `peña` became
+ * the two words `pe` and `a` — so its trigram set contained `"pe "`, `"  a"`
+ * and `" a "`, none of which pg_trgm produces. Comparing the mirror against the
+ * running database over 2,485 pairs of realistic names found 97 disagreements.
+ * The starkest: `similarity('Peña Blanca', 'Pe a Blanca')` was 1.0 here and 0.6
+ * in PostgreSQL, and `'Nuñez'` against `'Nu ez'` was 1.0 here and 0.333 there —
+ * on opposite sides of DUPLICATE_NAME_THRESHOLD, so one flags a duplicate the
+ * other does not.
+ *
+ * pg_trgm stores a hash rather than the characters for any trigram containing a
+ * multibyte character, which is why `show_trgm('Peña')` prints `0x853e48` where
+ * this returns `"peñ"`. That difference does not matter and is deliberately not
+ * reproduced: nothing ever compares a set from here against a set from
+ * PostgreSQL, only set-to-set within one implementation, and the hash is
+ * injective enough that the two produce the same EQUALITY relation — which is
+ * all similarity depends on. `check:trigram-parity` compares the scores, which
+ * is the thing that has to agree.
+ *
+ * The correctness of this therefore depends on the database's locale. A cluster
+ * initialised with `C` would make pg_trgm ASCII-only and this mirror would be
+ * wrong in the other direction; the parity gate is what would say so.
+ */
 export function trigrams(value: string): Set<string> {
   const result = new Set<string>();
 
-  for (const word of value.toLowerCase().split(/[^a-z0-9]+/i)) {
+  for (const word of value.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
     if (!word) continue;
     const padded = `  ${word} `;
     for (let i = 0; i + 3 <= padded.length; i += 1) {

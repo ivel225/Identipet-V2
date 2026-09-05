@@ -556,11 +556,22 @@ insert into results (persona, what, expected, actual) values
   ('deactivated', 'read a stored photograph', '0', pg_temp.rows_from(:gone,
      $q$select 1 from storage.objects where bucket_id = 'pet-photos'$q$));
 
--- A separate statement, for the snapshot reason given above: the object this
--- probe reads was created by the statement before this one.
+/*
+  A separate statement, for the snapshot reason given above: the object this
+  probe reads was created by the statement before this one.
+
+  Scoped to THAT object by name, not counted across the bucket. The count was
+  `'1'`, which meant this passed only against a bucket holding nothing else —
+  and the end-to-end suite stores a photograph and leaves it there, so the
+  probe began reporting 2 and reading as a policy failure. Naming the object
+  is also the better assertion: a bucket-wide count of one is equally satisfied
+  by somebody else's photograph and a store that silently did nothing.
+*/
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'read a stored photograph', '1', pg_temp.rows_from(:field,
-     $q$select 1 from storage.objects where bucket_id = 'pet-photos'$q$));
+  ('field_personnel', 'read the photograph just stored', '1', pg_temp.rows_from(:field,
+     $q$select 1 from storage.objects
+         where bucket_id = 'pet-photos'
+           and name = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg'$q$));
 
 /*
   Deletion is NOT probed by attempting one, and the reason is worth recording.
