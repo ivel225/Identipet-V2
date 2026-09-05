@@ -1,0 +1,421 @@
+/**
+ * Loading real barangay boundaries into `public.barangays.boundary`.
+ *
+ *   node supabase/import-barangay-boundaries.mjs --self-test
+ *   node supabase/import-barangay-boundaries.mjs path/to/barangays.geojson
+ *   node supabase/import-barangay-boundaries.mjs path/to/barangays.geojson --apply
+ *
+ * ## What was missing, and what this is not
+ *
+ * `is_within_pilot_area()` has existed since migration 002 and has never been
+ * able to answer anything: `boundary` is NULL on every row, and the function
+ * returns FALSE when no active barangay has geometry rather than silently
+ * accepting every point. So pilot-area validation has been off, visibly, by
+ * design — a check that passes everything being worse than one that is plainly
+ * not running.
+ *
+ * The missing half was never code. It is the geometry, and **this file does not
+ * and will not invent it.** Barangay boundaries decide whether a real
+ * household's registration is inside the pilot; a plausible-looking polygon
+ * drawn from nothing would refuse people who live on the wrong side of a line
+ * that exists in no gazetteer. Get the polygons from an authoritative source —
+ * the Philippine Statistics Authority's PSGC boundary files, the city
+ * government's own GIS office, or OpenStreetMap's administrative relations for
+ * Cagayan de Oro — and feed the file to this.
+ *
+ * ## What it does
+ *
+ * Reads a GeoJSON FeatureCollection, matches each feature to a seeded barangay
+ * by code or name, validates the geometry hard, and reports what WOULD be
+ * written. Nothing is written without `--apply`.
+ *
+ * ## Why a partial import is refused by default
+ *
+ * The moment one active barangay has geometry, `is_within_pilot_area()` stops
+ * failing closed and starts answering — and it answers FALSE for every point in
+ * the barangays that still have none. So a half-loaded table is worse than an
+ * empty one: it silently turns "validation is off" into "validation refuses
+ * three quarters of the pilot". `--allow-partial` exists for somebody who knows
+ * that and wants it anyway; it is not the default because the failure is quiet.
+ *
+ * ## Enabling the check is a separate decision
+ *
+ * Loading geometry does not switch validation on: nothing in the application
+ * calls `is_within_pilot_area()` yet, deliberately. Whether an out-of-area
+ * capture is refused, flagged for review, or merely recorded is a question for
+ * the office running the pilot — a household near a boundary, or one whose GPS
+ * fix is fifty metres out, must not be turned away by arithmetic. See
+ * HANDOFF §10.11.
+ */
+
+import { execFileSync, execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+/** Seeded pilot barangays, from migration 006. */
+const EXPECTED = ["CDO-CARMEN", "CDO-LAPASAN", "CDO-MACASANDIG", "CDO-KAUSWAGAN"];
+
+/**
+ * Cagayan de Oro's rough envelope, as a sanity bound.
+ *
+ * Not a boundary check — it is a "did somebody hand us the wrong country's
+ * file" check. A GeoJSON with latitude and longitude transposed, or a national
+ * dataset that was never filtered, lands far outside this and is worth
+ * refusing loudly rather than loading.
+ */
+const CITY_BOUNDS = { west: 124.4, east: 125.0, south: 8.2, north: 8.7 };
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+/** Every coordinate pair in a Polygon or MultiPolygon, flattened. */
+function coordinatesOf(geometry) {
+  if (geometry.type === "Polygon") return geometry.coordinates.flat();
+  if (geometry.type === "MultiPolygon") return geometry.coordinates.flat(2);
+  return null;
+}
+
+/**
+ * What is wrong with one feature, or nothing.
+ *
+ * Returns a list rather than throwing on the first problem, so somebody fixing
+ * an export sees everything wrong with it in one run instead of one item per
+ * attempt.
+ */
+export function problemsWithFeature(feature, index) {
+  const problems = [];
+  const where = `feature ${index}`;
+
+  const properties = feature?.properties ?? {};
+  const key = properties.code ?? properties.PSGC ?? properties.psgc ?? properties.name;
+  if (!key) {
+    problems.push(`${where}: has no \`code\`, \`PSGC\` or \`name\` to match a barangay by`);
+  }
+
+  const geometry = feature?.geometry;
+  if (!geometry) {
+    problems.push(`${where}: has no geometry`);
+    return problems;
+  }
+
+  /*
+    MultiPolygon or Polygon only. The column is `geography(MultiPolygon, 4326)`,
+    and a Point or LineString would be silently rejected by PostGIS later with a
+    message about a type mismatch rather than about the file.
+  */
+  if (geometry.type !== "Polygon" && geometry.type !== "MultiPolygon") {
+    problems.push(`${where}: geometry is ${geometry.type}; only Polygon and MultiPolygon fit`);
+    return problems;
+  }
+
+  const coordinates = coordinatesOf(geometry);
+  if (!coordinates || coordinates.length === 0) {
+    problems.push(`${where}: geometry has no coordinates`);
+    return problems;
+  }
+
+  for (const pair of coordinates) {
+    if (!Array.isArray(pair) || pair.length < 2) {
+      problems.push(`${where}: a coordinate is not a [longitude, latitude] pair`);
+      break;
+    }
+    const [longitude, latitude] = pair;
+    if (typeof longitude !== "number" || typeof latitude !== "number") {
+      problems.push(`${where}: a coordinate is not numeric`);
+      break;
+    }
+    /*
+      Longitude first. This is the mistake the schema has a whole function to
+      prevent for household points — `make_household_point`, longitude FIRST —
+      and a transposed boundary file would put Cagayan de Oro in the Pacific
+      without any individual number looking wrong.
+    */
+    if (
+      longitude < CITY_BOUNDS.west ||
+      longitude > CITY_BOUNDS.east ||
+      latitude < CITY_BOUNDS.south ||
+      latitude > CITY_BOUNDS.north
+    ) {
+      problems.push(
+        `${where}: coordinate [${longitude}, ${latitude}] is outside Cagayan de Oro's envelope ` +
+          `(${CITY_BOUNDS.west}–${CITY_BOUNDS.east}E, ${CITY_BOUNDS.south}–${CITY_BOUNDS.north}N). ` +
+          "Either this is not the right city's file, or longitude and latitude are transposed.",
+      );
+      break;
+    }
+  }
+
+  return problems;
+}
+
+/** Which seeded barangay a feature is for, by code then by name. */
+export function matchBarangay(feature, expected = EXPECTED) {
+  const properties = feature?.properties ?? {};
+  const code = String(properties.code ?? properties.PSGC ?? properties.psgc ?? "").toUpperCase();
+  if (expected.includes(code)) return code;
+
+  const name = String(properties.name ?? "")
+    .toUpperCase()
+    .replace(/^BARANGAY\s+/, "")
+    .trim();
+  const byName = expected.find((c) => c.replace(/^CDO-/, "") === name);
+  return byName ?? null;
+}
+
+/** Everything wrong with a whole file, plus what it would load. */
+export function inspect(collection, expected = EXPECTED) {
+  const problems = [];
+  const matched = new Map();
+
+  if (collection?.type !== "FeatureCollection" || !Array.isArray(collection.features)) {
+    return { problems: ["not a GeoJSON FeatureCollection"], matched };
+  }
+  if (collection.features.length === 0) {
+    return { problems: ["the FeatureCollection is empty"], matched };
+  }
+
+  collection.features.forEach((feature, index) => {
+    problems.push(...problemsWithFeature(feature, index));
+
+    const code = matchBarangay(feature, expected);
+    if (!code) {
+      /*
+        Not an error. A national or city-wide file will hold barangays outside
+        the pilot, and skipping them is the correct behaviour — but it is
+        reported, because "loaded 0 of 4" with no explanation is the shape of a
+        file whose property names do not match.
+      */
+      return;
+    }
+    if (matched.has(code)) {
+      problems.push(`${code}: appears more than once in the file`);
+      return;
+    }
+    matched.set(code, feature.geometry);
+  });
+
+  return { problems, matched };
+}
+
+function container() {
+  let name;
+  try {
+    name = execSync('docker ps --format "{{.Names}}"', { encoding: "utf8" })
+      .split("\n")
+      .find((n) => n.trim().startsWith("supabase_db_"))
+      ?.trim();
+  } catch {
+    name = undefined;
+  }
+  if (!name) {
+    console.error("No supabase_db_* container is running.\n  npx supabase start\n");
+    process.exit(2);
+  }
+  return name;
+}
+
+function apply(matched) {
+  const name = container();
+  const statements = ["begin;"];
+
+  for (const [code, geometry] of matched) {
+    const json = JSON.stringify(geometry).replace(/'/g, "''");
+    /*
+      Forced to MultiPolygon. The column is typed MultiPolygon and a source
+      file may legitimately carry a single Polygon for a barangay that is one
+      piece; `ST_Multi` makes that fit without the caller having to know.
+    */
+    statements.push(
+      `update public.barangays
+          set boundary = extensions.ST_Multi(
+                extensions.ST_GeomFromGeoJSON('${json}')
+              )::extensions.geography(MultiPolygon, 4326)
+        where code = '${code}';`,
+    );
+  }
+
+  statements.push(
+    "select code, name, boundary is not null as has_boundary from public.barangays order by code;",
+    "commit;",
+  );
+
+  const out = execFileSync(
+    "docker",
+    [
+      "exec",
+      "-i",
+      name,
+      "psql",
+      "-v",
+      "ON_ERROR_STOP=1",
+      "-U",
+      "postgres",
+      "-d",
+      "postgres",
+      "-tAf",
+      "-",
+    ],
+    { encoding: "utf8", input: statements.join("\n") },
+  );
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+
+if (process.argv.includes("--self-test")) {
+  /*
+    A loader that cannot refuse a bad file is a loader that will one day put a
+    Point, a duplicate, or another country's polygon into the column that
+    decides whether households are inside the pilot.
+  */
+  const square = (west, south, east, north) => ({
+    type: "Polygon",
+    coordinates: [
+      [
+        [west, south],
+        [east, south],
+        [east, north],
+        [west, north],
+        [west, south],
+      ],
+    ],
+  });
+
+  const good = {
+    type: "FeatureCollection",
+    features: [{ properties: { code: "CDO-CARMEN" }, geometry: square(124.6, 8.47, 124.62, 8.49) }],
+  };
+  const goodResult = inspect(good);
+  if (goodResult.problems.length !== 0 || goodResult.matched.size !== 1) {
+    fail(`[self-test] FAILED — a valid feature was rejected: ${goodResult.problems.join("; ")}`);
+  }
+
+  const cases = [
+    ["not a collection", { type: "Feature" }],
+    ["an empty collection", { type: "FeatureCollection", features: [] }],
+    [
+      "a Point where a polygon belongs",
+      {
+        type: "FeatureCollection",
+        features: [
+          {
+            properties: { code: "CDO-CARMEN" },
+            geometry: { type: "Point", coordinates: [124.6, 8.48] },
+          },
+        ],
+      },
+    ],
+    [
+      "transposed longitude and latitude",
+      {
+        type: "FeatureCollection",
+        features: [
+          { properties: { code: "CDO-CARMEN" }, geometry: square(8.47, 124.6, 8.49, 124.62) },
+        ],
+      },
+    ],
+    [
+      "another city's polygons",
+      {
+        type: "FeatureCollection",
+        features: [
+          { properties: { code: "CDO-CARMEN" }, geometry: square(120.9, 14.5, 121.0, 14.6) },
+        ],
+      },
+    ],
+    [
+      "a feature with nothing to match on",
+      {
+        type: "FeatureCollection",
+        features: [{ properties: {}, geometry: square(124.6, 8.47, 124.62, 8.49) }],
+      },
+    ],
+    [
+      "the same barangay twice",
+      {
+        type: "FeatureCollection",
+        features: [
+          { properties: { code: "CDO-CARMEN" }, geometry: square(124.6, 8.47, 124.62, 8.49) },
+          { properties: { code: "CDO-CARMEN" }, geometry: square(124.63, 8.47, 124.64, 8.49) },
+        ],
+      },
+    ],
+  ];
+
+  for (const [what, collection] of cases) {
+    if (inspect(collection).problems.length === 0) {
+      fail(`[self-test] FAILED — ${what} was accepted.`);
+    }
+  }
+
+  // And a name, rather than a code, still matches.
+  const byName = {
+    type: "FeatureCollection",
+    features: [
+      { properties: { name: "Barangay Lapasan" }, geometry: square(124.66, 8.48, 124.67, 8.49) },
+    ],
+  };
+  if (!inspect(byName).matched.has("CDO-LAPASAN")) {
+    fail("[self-test] FAILED — a feature named 'Barangay Lapasan' did not match CDO-LAPASAN.");
+  }
+
+  console.log(`[self-test] ok       ${cases.length} bad files refused, and both match paths work`);
+  if (process.argv.length === 3) process.exit(0);
+}
+
+const path = process.argv.slice(2).find((a) => !a.startsWith("--"));
+if (!path) {
+  console.log(
+    "Usage: node supabase/import-barangay-boundaries.mjs <barangays.geojson> [--apply] [--allow-partial]\n\n" +
+      "Reports what would be loaded. Writes nothing without --apply.\n" +
+      "The geometry must come from an authoritative source — see the header of this file.\n",
+  );
+  process.exit(0);
+}
+
+let collection;
+try {
+  collection = JSON.parse(readFileSync(path, "utf8"));
+} catch (error) {
+  fail(`Could not read ${path} as JSON: ${error.message}`);
+}
+
+const { problems, matched } = inspect(collection);
+
+console.log(`${path}\n`);
+for (const code of EXPECTED) {
+  console.log(`  ${matched.has(code) ? " ok " : "MISS"}  ${code}`);
+}
+console.log(`\n  ${matched.size} of ${EXPECTED.length} pilot barangays found.`);
+
+if (problems.length > 0) {
+  console.error(`\n${problems.length} problem(s):\n`);
+  for (const problem of problems) console.error(`  ${problem}`);
+  process.exit(1);
+}
+
+if (matched.size < EXPECTED.length && !process.argv.includes("--allow-partial")) {
+  console.error(
+    "\nRefusing to load a partial set.\n\n" +
+      "`is_within_pilot_area()` fails closed only while NO active barangay has geometry. Give one\n" +
+      "of them a boundary and it starts answering — and it answers FALSE for every point in the\n" +
+      "barangays that still have none, which turns 'validation is off' into 'validation refuses\n" +
+      "most of the pilot' with nothing announcing the change.\n\n" +
+      "Load all four, deactivate the ones you have no geometry for, or pass --allow-partial if you\n" +
+      "know that and want it anyway.",
+  );
+  process.exit(1);
+}
+
+if (!process.argv.includes("--apply")) {
+  console.log("\nNothing written. Re-run with --apply to load these boundaries.");
+  process.exit(0);
+}
+
+console.log(`\n${apply(matched)}`);
+console.log(
+  "Loaded. Note that this does NOT switch pilot-area validation on: nothing in the\n" +
+    "application calls is_within_pilot_area() yet, and whether an out-of-area capture is\n" +
+    "refused, flagged, or merely recorded is a decision for the office. See HANDOFF §10.11.",
+);

@@ -1711,7 +1711,33 @@ here, and `performance.spec.ts` already budgets the path.
 ### 10.11 Other
 
 - No address autocomplete — the geocoder adapter is stubbed and disabled by default, as specified.
-- Barangay boundary validation is written in SQL but unexecuted, so pilot-area checks are not enforced.
+- **Barangay boundary geometry is still not loaded, and the geometry is the missing half — not the
+  code.** `is_within_pilot_area()` has existed since migration 002 and has never been able to answer
+  anything: `boundary` is NULL on every row and the function returns FALSE when no active barangay
+  has geometry, rather than silently accepting every point. `node supabase/import-barangay-boundaries.mjs
+<file.geojson>` now reads a GeoJSON FeatureCollection, matches features to the four seeded pilot
+  barangays by code or name, validates hard, reports what would be written, and writes nothing
+  without `--apply`. Its `--self-test` runs in `pnpm verify` and refuses seven kinds of bad file,
+  including the one that would be invisible: a transposed longitude/latitude, which puts Cagayan de
+  Oro in the Pacific without any individual number looking wrong.
+
+  **The polygons themselves have to come from an authoritative source** — the PSA's PSGC boundary
+  files, the city's own GIS office, or OpenStreetMap's administrative relations. They were
+  deliberately not invented here: these lines decide whether a real household's registration counts
+  as inside the pilot, and a plausible-looking polygon drawn from nothing refuses people who live on
+  the wrong side of a boundary that exists in no gazetteer.
+
+  A PARTIAL import is refused by default, and this is the part worth reading before loading
+  anything. The function fails closed only while NO active barangay has geometry; give one of them a
+  boundary and it starts answering, and it answers FALSE for every point in the barangays that still
+  have none. A half-loaded table silently turns "validation is off" into "validation refuses most of
+  the pilot".
+
+  Loading geometry still does not switch validation ON: nothing in the application calls the
+  function, deliberately. Whether an out-of-area capture is refused, flagged for review, or merely
+  recorded is a decision for the office — a household near a boundary, or one whose GPS fix is fifty
+  metres out, must not be turned away by arithmetic.
+
 - `vite-tsconfig-paths` emits a deprecation warning on every Vitest run; kept because this Next
   version's own testing guide still prescribes it.
 
@@ -1733,7 +1759,7 @@ checked.**
 | Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                                                                                                                              |
 | Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions                                                                                                                |
 | Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                                                                                                                            |
-| Barangay boundary geometry                  | ⛔ Not loaded — pilot-area validation fails closed, so it is not running                                                                                                                        |
+| Barangay boundary geometry                  | ⛔ Not loaded — the import path and its validation are built and self-tested; the polygons need an authoritative source, see §10.11                                                             |
 | Mobile screens                              | ✅ Rendered and driven for real in `expo start --web` — sign-in, scan lookup, offline capture, sync — see §12.1 item 6                                                                          |
 | Mobile capture on a real device             | 🟡 The Capture screen ran and synced for real in a browser; camera, gallery and GPS permission prompts are still only exercised through the simulator's own stubs, not a phone's                |
 | Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 7                                                                                                                                               |
