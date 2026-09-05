@@ -1434,7 +1434,7 @@ whole class of failure is invisible to all 587 of them at once.
 A route works offline only after being visited online once. Acceptable for a pilot where staff sign
 in before going out; still a real constraint.
 
-### 10.5 Photographs: stored for real, still no thumbnails
+### 10.5 Photographs: stored for real, and shrunk before upload
 
 **This section said the bytes live in memory. That is now true of the fixtures build only** — the
 migration it described as future work has happened.
@@ -1446,7 +1446,28 @@ the fast suite, and `store.ts` is the seam. The bucket's own policies are probed
 that it is private, that storing needs the capability, that field personnel may look and not
 replace, and that direct SQL deletion is refused outright.
 
-One gap remains, not two. There are no thumbnails. One image per animal, capped at 8 MB, served to a signed-in staff member;
+**Photographs are now shrunk before they are uploaded, which is the part that mattered.** A phone
+camera produces several megabytes for a picture this application displays at a few hundred pixels,
+and on a barangay's mobile connection those bytes are the slow part. `lib/photos/downscale.ts`
+re-encodes in the browser with a canvas — longest edge to 1600px, JPEG at 0.82 — so the bytes never
+cross the network. No server image codec was added: `sharp` and its native binaries would be a
+large dependency for a localhost pilot to acquire for one feature, and a canvas is already in every
+browser this runs in.
+
+Two things about it are worth not misreading. It is **not** the metadata guard: re-encoding through
+a canvas drops EXIF as a side effect, and nothing relies on that, because a client can send whatever
+bytes it likes — `lib/photos/sanitise` still strips metadata on the server and still reports what it
+removed, and it remains the only thing between a household's coordinates and every staff member who
+can view a photograph. And it is **allowed to fail**: every failure path hands back the original and
+the upload proceeds, because refusing a photograph because it could not be made smaller would trade
+the feature for its optimisation. Eleven unit tests cover those paths — a browser with no
+`createImageBitmap`, a decoder that refuses the file, a canvas with no context, a `toBlob` that
+yields nothing, an image already small enough, and a re-encode that came out bigger, which is
+discarded (`downscale-never-grows-a-photo` in the manifest).
+
+There are still no separate THUMBNAILS: the list screens do not show pictures, so what was actually
+costing something was the upload, and that is what changed. A distinct thumbnail rendition would
+need a second stored object per animal and a reason to want one. One image per animal, capped at 8 MB, served to a signed-in staff member;
 resizing would need an image codec this project deliberately does not carry.
 
 **The part worth reading before touching any of it.** A photo taken at the household carries the

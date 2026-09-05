@@ -831,5 +831,20 @@
     ],
     "spec": "e2e-db/devices.db.spec.ts",
     "grep": "stops working when it is revoked"
+  },
+  {
+    "id": "downscale-never-grows-a-photo",
+    "guard": "A re-encode that came out bigger is discarded",
+    "why": "A small, heavily-compressed original can come out of a JPEG round trip LARGER than it went in. Uploading it anyway would make the whole optimisation a pessimisation -- more bytes over a barangay's mobile connection than the person chose to send -- and would also throw away the source format for nothing. The failure is silent: the upload succeeds either way and only the byte count differs. This mutation accepts the bigger file.",
+    "file": "src/lib/photos/downscale.ts",
+    "edits": [
+      {
+        "find": "    if (blob.size >= file.size) return { file, resized: false };",
+        "replace": "    if (blob.size >= Number.MAX_SAFE_INTEGER) return { file, resized: false }; /* MUTANT: a bigger re-encode is kept */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/downscale.test.ts",
+    "grep": "came out bigger"
   }
 ]

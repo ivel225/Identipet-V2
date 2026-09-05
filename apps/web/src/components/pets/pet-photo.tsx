@@ -5,6 +5,10 @@ import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/primitives";
 import { FormMessage } from "@/components/forms/fields";
 import { MAX_IMAGE_BYTES, type FormState, IDLE_FORM_STATE } from "@identipet/domain";
+import { downscaleForUpload } from "@/lib/photos/downscale";
+
+/** Sizes as a person reads them, for the message after an upload. */
+const kb = (bytes: number) => `${Math.round(bytes / 1024).toLocaleString()} kB`;
 
 /**
  * The identification photograph.
@@ -36,10 +40,29 @@ export function PetPhoto({
   const [state, setState] = useState<FormState>(IDLE_FORM_STATE);
   const [busy, setBusy] = useState(false);
 
-  async function upload(file: File) {
+  async function upload(chosen: File) {
     setBusy(true);
     setState(IDLE_FORM_STATE);
     try {
+      /*
+        Shrunk before it is sent, not after it arrives.
+
+        A phone camera produces several megabytes for a picture displayed at a
+        few hundred pixels, and on a barangay's mobile connection those bytes
+        are the slow part. Doing it here means they never cross the network.
+
+        It is allowed to fail: `downscaleForUpload` hands back the original on
+        any browser that cannot do it, and the upload proceeds. Refusing a
+        photograph because it could not be made smaller would trade the feature
+        for its optimisation.
+
+        It is NOT the metadata guard. Re-encoding through a canvas drops EXIF
+        as a side effect, and nothing is allowed to rely on that — the server
+        still strips it and still reports what it removed, because a client can
+        send whatever bytes it likes.
+      */
+      const { file, resized, from, to } = await downscaleForUpload(chosen);
+
       const response = await fetch(`/api/pets/${petId}/photo`, {
         method: "POST",
         headers: { "content-type": file.type || "application/octet-stream" },
@@ -68,12 +91,20 @@ export function PetPhoto({
         watched happen.
       */
       const stripped = body?.metadataSegmentsRemoved ?? 0;
+      /*
+        Said out loud, for the same reason the metadata sentence is: a
+        photograph stored smaller than the one somebody chose is a thing they
+        should be told rather than discover when they zoom in.
+      */
+      const shrunk =
+        resized && from && to ? ` Resized before upload: ${kb(from)} to ${kb(to)}.` : "";
+
       setState({
         status: "success",
         message:
-          stripped > 0
+          (stripped > 0
             ? `Photograph saved. ${stripped} metadata section${stripped === 1 ? "" : "s"} removed, including any location the camera recorded.`
-            : "Photograph saved. It carried no embedded metadata.",
+            : "Photograph saved. It carried no embedded metadata.") + shrunk,
       });
       router.refresh();
     } catch {
