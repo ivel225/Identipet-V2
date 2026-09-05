@@ -1,6 +1,7 @@
 import "server-only";
 
 import { bearerToken, createClient } from "@/lib/supabase/server";
+import { isGrantExpired } from "@identipet/domain";
 import type { Capability, Profile, UserRole } from "@identipet/domain";
 
 /**
@@ -50,15 +51,26 @@ interface GrantRow {
  * ever disagree the database wins, which is the correct direction — a button
  * that is offered and refused is a bug, a button that is hidden and would have
  * been allowed is a smaller one.
+ *
+ * That paragraph was true and the code under it was not. It appended
+ * `T23:59:59Z` to the stored value, which works on a bare date and is what the
+ * fixture store held — but PostgREST returns a full timestamp, so the
+ * expression became `"2026-09-04T00:00:00+00:00T23:59:59Z"`, an Invalid Date,
+ * and `NaN < now` is false. Every dated exception was therefore treated here as
+ * having no expiry at all, permanently, while the database went on enforcing
+ * one. The /users screen listed a permission against somebody's name for as
+ * long as the grant row existed, and every request that used it was refused.
+ *
+ * The rule now lives in `isGrantExpired`, asked by this and by the fixture
+ * session, so there is one answer rather than two implementations of a
+ * sentence.
  */
 function effectiveGrants(rows: GrantRow[]): Partial<Record<Capability, boolean>> {
   const now = Date.now();
   const result: Partial<Record<Capability, boolean>> = {};
 
   for (const row of rows) {
-    // End of the stated day, matching the fixture session's reading of an
-    // expiry as a date rather than an instant.
-    if (row.expires_at && new Date(`${row.expires_at}T23:59:59Z`).getTime() < now) continue;
+    if (isGrantExpired(row.expires_at, now)) continue;
     result[row.capability] = row.granted;
   }
 

@@ -2,7 +2,11 @@ import "server-only";
 
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
-import { generateTemporaryPassword, resolveScanOutcome } from "@identipet/domain";
+import {
+  generateTemporaryPassword,
+  grantExpiryInstant,
+  resolveScanOutcome,
+} from "@identipet/domain";
 import type {
   Capability,
   CapabilityGrant,
@@ -490,7 +494,10 @@ export async function upsertCapabilityGrant(grant: {
     grantedBy: "",
     grantedByName: "",
     createdAt: new Date().toISOString(),
-    expiresAt: grant.expiresAt,
+    // The same conversion the PostgreSQL backend makes. Storing a bare date
+    // here and an instant there is how the two started answering "has this
+    // lapsed" differently.
+    expiresAt: grantExpiryInstant(grant.expiresAt),
   };
 
   if (index === -1) grants.push(row);

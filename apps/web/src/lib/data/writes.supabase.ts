@@ -2,7 +2,7 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { generateTemporaryPassword } from "@identipet/domain";
+import { generateTemporaryPassword, grantExpiryInstant } from "@identipet/domain";
 import type {
   Capability,
   NfcTag,
@@ -815,7 +815,17 @@ export async function upsertCapabilityGrant(grant: {
       capability: grant.capability,
       granted: grant.granted,
       reason: grant.reason,
-      expires_at: grant.expiresAt,
+      /*
+        The INSTANT the grant lapses, not the date the administrator typed.
+
+        `expires_at` is a `timestamptz`, and PostgreSQL reads a bare
+        `'2026-09-10'` as midnight at the START of the 10th — so
+        `has_capability` refused all through the day the exception was meant to
+        cover. Converting here is what makes the column mean what its type
+        says, and lets every reader compare instants instead of reconstructing
+        the missing half of a date and disagreeing about it.
+      */
+      expires_at: grantExpiryInstant(grant.expiresAt),
     },
     { onConflict: "profile_id,capability" },
   );

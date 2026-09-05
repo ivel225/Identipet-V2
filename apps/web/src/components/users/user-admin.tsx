@@ -13,6 +13,7 @@ import { FormMessage } from "@/components/forms/fields";
 import { Badge, Card } from "@/components/ui/primitives";
 import {
   capabilitiesFor,
+  grantExpiryDate,
   IDLE_FORM_STATE,
   ROLE_LABELS,
   type Capability,
@@ -147,7 +148,16 @@ function UserCard({
                 <span className="text-text-subtle">
                   {" "}
                   · by {grant.grantedByName}
-                  {grant.expiresAt ? ` · expires ${grant.expiresAt}` : " · no expiry"}
+                  {/*
+                    Rendered back as the DATE the administrator typed. The
+                    column holds the instant that date ends in the pilot's
+                    timezone, so printing it raw would show a timestamp — and
+                    one that reads as the following day to anybody whose
+                    browser is west of Manila.
+                  */}
+                  {grant.expiresAt
+                    ? ` · expires ${grantExpiryDate(grant.expiresAt)}`
+                    : " · no expiry"}
                 </span>
                 <p className="text-text-muted text-xs">{grant.reason}</p>
                 <ClearExceptionForm profileId={profile.id} capability={grant.capability} />

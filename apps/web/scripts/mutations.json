@@ -680,5 +680,37 @@
     ],
     "spec": "e2e/device-api.spec.ts",
     "grep": "refuses field personnel"
+  },
+  {
+    "id": "grant-expiry-stored-as-instant",
+    "suite": "db",
+    "guard": "A dated exception is in force for the whole of the day it is dated",
+    "why": "`expires_at` is a timestamptz and the write used to put the administrator's YYYY-MM-DD straight into it. PostgreSQL reads a bare date as MIDNIGHT AT THE START of that day, so has_capability refused from the first second of the day the exception was meant to cover -- an exception granted 'until Thursday' was dead all Thursday, and the /users screen went on listing it. Only a test that grants and then USES the permission against a real policy can see this.",
+    "file": "src/lib/data/writes.supabase.ts",
+    "edits": [
+      {
+        "find": "      expires_at: grantExpiryInstant(grant.expiresAt),",
+        "replace": "      expires_at: grant.expiresAt, /* MUTANT: midnight at the START of the stated day */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/capability-expiry.db.spec.ts",
+    "grep": "is still in force, in the interface and in the database alike"
+  },
+  {
+    "id": "grant-expiry-actually-enforced",
+    "suite": "db",
+    "guard": "The interface stops offering a control when the exception behind it lapses",
+    "why": "The session used to rebuild an instant by appending T23:59:59Z to the stored value. That works on a bare date, which is what the fixture store holds -- but PostgREST returns a full timestamp, so the expression became an Invalid Date and NaN < now is false. Every dated exception was therefore treated by the interface as having NO expiry, permanently, while the database went on enforcing one. The failure is a permission listed against somebody's name forever and refused on every request that uses it.",
+    "file": "src/lib/session/supabase-session.ts",
+    "edits": [
+      {
+        "find": "    if (isGrantExpired(row.expires_at, now)) continue;",
+        "replace": "    if (row.expires_at && new Date(`${row.expires_at}T23:59:59Z`).getTime() < now) continue; /* MUTANT: Invalid Date, so nothing ever expires */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/capability-expiry.db.spec.ts",
+    "grep": "yesterday's is over, in the interface and in the database alike"
   }
 ]

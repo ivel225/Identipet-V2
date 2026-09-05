@@ -2,7 +2,7 @@ import { cookies } from "next/headers";
 import { store } from "@/lib/data/store";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
 import { getSupabaseViewer } from "./supabase-session";
-import { DEV_ROLE_HEADER } from "@identipet/domain";
+import { DEV_ROLE_HEADER, isGrantExpired } from "@identipet/domain";
 import type { Viewer } from "@identipet/domain";
 import type { Capability, Profile, UserRole } from "@identipet/domain";
 
@@ -74,7 +74,7 @@ function grantsFor(profileId: string): Partial<Record<Capability, boolean>> {
 
   for (const grant of store().capabilityGrants) {
     if (grant.profileId !== profileId) continue;
-    if (grant.expiresAt && new Date(`${grant.expiresAt}T23:59:59Z`).getTime() < now) continue;
+    if (isGrantExpired(grant.expiresAt, now)) continue;
     result[grant.capability] = grant.granted;
   }
 

@@ -35,7 +35,7 @@ that renders the form — a Server Action is a callable endpoint.
 Layer 3 is the one that actually protects anything. **Layer 3 executes and is verified — 49 policy
 probes, 23 schema invariants and 47 sync/tags/storage probes against a real database — and the
 application now reads and writes through it.** The two have since met: a Next.js server runs with
-`IDENTIPET_DATA_SOURCE=supabase` set and 43 end-to-end tests drive it as four real signed-in
+`IDENTIPET_DATA_SOURCE=supabase` set and 45 end-to-end tests drive it as four real signed-in
 accounts, which is how six of the defects recorded below were found. See §12.0 for exactly what stands in for that and what each
 substitute does not prove.
 See §10.
@@ -1674,7 +1674,7 @@ What stands in for the rest, and what each thing does and does not prove:
 | `pnpm check:field-lengths`   | No form limit is looser than its column's CHECK constraint                                             | That the column's limit is the right one                   |
 | `pnpm check:sync-payload`    | Every offline payload field is read by `apply_sync_operation`                                          | That it is then written to the right column                |
 | 587 E2E (fixtures)           | The application's behaviour                                                                            | Anything about PostgreSQL — this suite runs on fixtures    |
-| 43 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
+| 45 E2E (`test:e2e:db`)       | The paths whose answer DIFFERS on PostgreSQL, signed in as real accounts                               | The paths it does not yet cover — it is deliberately small |
 
 **A fifth defect, found by the new suite on its second day: permission
 exceptions had never worked against PostgreSQL at all.**
@@ -1788,7 +1788,7 @@ prove nothing about the path a phone actually uses.
 the thirty-odd tests asserting that a refusal comes from the DATABASE rather
 than from TypeScript mirroring it were the only ones in the repository exempt
 from the "break it and see" discipline — the worst possible place for the gap.
-Seven guards are checked that way now, all KILLED: that the sync path really
+Nine guards are checked that way now, all KILLED: that the sync path really
 reaches PostgreSQL rather than silently falling back to the in-memory ledger
 (most of the suite would still pass if it did); that a synced location is
 written to the trail and that its coordinates are not; that the audit trail
@@ -1797,8 +1797,10 @@ asserts against an array `record()` pushes to directly; that the seed and the
 application agree on what a tag digest is a digest of, which is the first
 defect this suite ever found and is invisible to fixtures by construction; that
 a scan resolved for field personnel carries no owner contact details, with a
-real `auth.uid()` and the real register behind it; and that the sign-in lockout
-does not name which half of the credential failed.
+real `auth.uid()` and the real register behind it; that the sign-in lockout
+does not name which half of the credential failed; that a dated permission exception is in force
+for the whole of the day it is dated; and that the interface stops offering a control when the
+exception behind it lapses.
 
 **The device-facing API is covered as well.** The Expo app never renders a page
 of this application — it signs in for a bearer token and talks to
@@ -1814,6 +1816,31 @@ half which can genuinely break is the LOCKOUT, where "too many attempts for this
 account" would confirm the address is real in the one response somebody can
 provoke deliberately. The first mutation aimed at that guard reported SURVIVED,
 correctly, and the test was rewritten rather than the verdict explained away.
+
+**A dated permission exception was broken at both ends, in opposite directions.** The interface and
+the database each evaluate the expiry, deliberately — the policy so a lapsed grant cannot be used,
+the session so the interface stops offering the control at the same moment — and
+`supabase-session.ts` says as much, adding that if the two disagree the database wins because "a
+button that is offered and refused is a bug". Nothing had ever checked whether they agree. The
+answer was no, twice over. `profile_capability_grants.expires_at` is a `timestamptz` and the write
+put the administrator's `YYYY-MM-DD` straight into it, so PostgreSQL read it as MIDNIGHT AT THE
+START of that day and `has_capability` refused from the first second of the day the exception was
+meant to cover — "until Thursday" was dead all Thursday. Meanwhile the session rebuilt an instant by
+appending `T23:59:59Z` to the stored value, which works on the bare date the FIXTURE store holds but
+not on the full timestamp PostgREST returns: the expression became
+`"2026-09-04T00:00:00+00:00T23:59:59Z"`, an Invalid Date, and `NaN < now` is false — so every dated
+exception was treated by the interface as having no expiry at all, permanently. Together they
+produced exactly the failure that comment forbids, in its worst form: the /users screen listing a
+permission against somebody's name forever while every request that used it was refused, and the
+person seeing an empty audit log rather than a message. The expiry is now an INSTANT, computed once
+in `packages/domain/src/grant-expiry.ts` as the end of the stated day in the pilot's timezone
+(UTC+8, fixed — the Philippines has no daylight saving), asked through one shared `isGrantExpired`
+by both session paths, and rendered back to a date for display. An unreadable value now counts as
+EXPIRED: the shipped defect was an unreadable value granting a permission forever, and a control
+somebody should have had is visible to an administrator in a way a household's privacy leaking is
+not. `e2e-db/capability-expiry.db.spec.ts` asserts both halves together, because either alone can be
+satisfied by the wrong fix — "the server allows it" passes if expiry stops being enforced, "the
+interface shows it" passes if the interface never checks.
 
 **`check:db` had the same fault, and it is the project's headline gate.** Two of its probes
 asserted absolute state: one issued a tag on a seeded animal "which carries no tag in the seed",
@@ -1857,7 +1884,7 @@ only showed up when a human signed in and scanned a tag.
        see §12.0 for the probes added along with the fixes.
 3. [x] Run `pnpm --filter @identipet/web test:e2e:db`. — The end-to-end suite against PostgreSQL,
        signed in as real seeded accounts through the real form rather than a role cookie, so every
-       policy evaluates against a real `auth.uid()`. Forty-three tests covering the paths whose answer
+       policy evaluates against a real `auth.uid()`. Forty-five tests covering the paths whose answer
        differs from the fixtures backend, and three of the four defects in §12.0 have a test here
        that was verified by putting the defect back: reverting the seed digest fails three of them,
        reverting the `issued` scan message fails one, and reverting the location fix's

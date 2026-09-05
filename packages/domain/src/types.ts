@@ -272,6 +272,14 @@ export interface CapabilityGrant {
   grantedBy: string;
   grantedByName: string;
   createdAt: string;
+  /**
+   * The INSTANT the grant lapses, not the date it was written against.
+   *
+   * A date left the missing half of the value to whoever read it, and the two
+   * readers invented different halves — see `grant-expiry.ts`. Convert with
+   * `grantExpiryInstant` on the way in and `grantExpiryDate` on the way out;
+   * ask `isGrantExpired` rather than comparing it by hand.
+   */
   expiresAt: string | null;
 }
 
