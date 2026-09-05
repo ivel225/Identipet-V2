@@ -187,6 +187,11 @@ export async function removeCapabilityGrant(
   return backend().removeCapabilityGrant(profileId, capability);
 }
 
+/** Cut a device off, with a reason, audited in the same transaction. */
+export async function revokeDevice(deviceId: string, reason: string): Promise<WriteOutcome<null>> {
+  return backend().revokeDevice(deviceId, reason);
+}
+
 /**
  * Resolve a tag digest and record the scan.
  *

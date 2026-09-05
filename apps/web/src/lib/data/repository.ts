@@ -9,6 +9,7 @@ import type {
   Pet,
   Profile,
   ScanEvent,
+  TrustedDevice,
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
@@ -205,6 +206,11 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
 /** Every per-person permission exception, in both directions. */
 export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
   return backend().listCapabilityGrants();
+}
+
+/** Devices a staff member has signed in on. Scope is decided by policy. */
+export async function listTrustedDevices(): Promise<TrustedDevice[]> {
+  return backend().listTrustedDevices();
 }
 
 /** Every active tag, for reports that would otherwise query once per pet. */

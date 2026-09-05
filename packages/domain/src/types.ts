@@ -241,7 +241,9 @@ export type AuditAction =
   | "owner.archived"
   | "owner.restored"
   | "pet.archived"
-  | "pet.restored";
+  | "pet.restored"
+  | "device.registered"
+  | "device.revoked";
 
 export interface ScanEvent {
   id: string;
@@ -263,6 +265,29 @@ export interface ScanEvent {
  * The reason is mandatory. A permission exception with no stated reason is
  * indistinguishable from a mistake six months later.
  */
+/**
+ * A browser or phone a staff member has signed in on.
+ *
+ * Exists so a lost, shared or handed-on device can be cut off without changing
+ * anybody's password. The service worker caches every page a person visits, so
+ * a field phone holds household names, contact numbers and barangays in Cache
+ * Storage — and sign-out is the only thing that purges them. A device nobody
+ * signed out of needs a lever somewhere else, and this is it.
+ */
+export interface TrustedDevice {
+  id: string;
+  profileId: string;
+  /** Derived from the user agent, for a human reading a list of four rows. */
+  label: string;
+  /** Stored verbatim as well, because a summary that guessed wrong is worse. */
+  userAgent: string | null;
+  registeredAt: string;
+  lastSeenAt: string | null;
+  /** Set once and never cleared: a revoked device is replaced, not restored. */
+  revokedAt: string | null;
+  revokedByName: string | null;
+}
+
 export interface CapabilityGrant {
   id: string;
   profileId: string;

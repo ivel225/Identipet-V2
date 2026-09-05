@@ -6,6 +6,7 @@ import {
   clearCapability,
   createAccount,
   resetPassword,
+  revokeTrustedDevice,
   setActive,
   setCapability,
 } from "@/app/actions/users";
@@ -18,6 +19,7 @@ import {
   ROLE_LABELS,
   type Capability,
   type CapabilityGrant,
+  type TrustedDevice,
   type FormState,
   type Profile,
   type UserRole,
@@ -54,10 +56,12 @@ const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel
 export function UserAdmin({
   profiles,
   grants,
+  devices,
   currentUserId,
 }: {
   profiles: Profile[];
   grants: CapabilityGrant[];
+  devices: TrustedDevice[];
   currentUserId: string;
 }) {
   return (
@@ -67,6 +71,7 @@ export function UserAdmin({
           <UserCard
             profile={profile}
             grants={grants.filter((g) => g.profileId === profile.id)}
+            devices={devices.filter((d) => d.profileId === profile.id)}
             isSelf={profile.id === currentUserId}
           />
         </li>
@@ -78,10 +83,12 @@ export function UserAdmin({
 function UserCard({
   profile,
   grants,
+  devices,
   isSelf,
 }: {
   profile: Profile;
   grants: CapabilityGrant[];
+  devices: TrustedDevice[];
   isSelf: boolean;
 }) {
   const [panel, setPanel] = useState<"none" | "role" | "activation" | "capability" | "password">(
@@ -167,6 +174,53 @@ function UserCard({
         </div>
       ) : null}
 
+      {/*
+        Devices, revoked ones included.
+
+        A list that hid revoked rows would make a phone that WAS cut off look
+        like one that was never registered, and "was that lost tablet dealt
+        with, and by whom" is the question those columns exist to answer.
+      */}
+      {devices.length > 0 ? (
+        <div className="border-border-base mt-3 border-t pt-3">
+          <p className="text-text-subtle text-xs font-medium tracking-wide uppercase">Devices</p>
+          <ul className="mt-1.5 space-y-1.5">
+            {devices.map((device) => (
+              <li
+                key={device.id}
+                className="text-sm"
+                data-testid="trusted-device"
+                /*
+                  The status as an attribute as well as words, matching
+                  `data-registration-status` and `data-tag-status` elsewhere.
+
+                  Not decoration: the row's own text contains the phrase "Why
+                  this device is being revoked" — the reason field's label — so
+                  a test filtering rows by the word "revoked" matches every
+                  live one too. That cost a round of confusing failures, and an
+                  attribute is the thing to assert on.
+                */
+                data-device-status={device.revokedAt ? "revoked" : "in-use"}
+              >
+                <span className="font-medium">{device.label}</span>
+                {device.revokedAt ? (
+                  <span className="text-danger"> · revoked</span>
+                ) : (
+                  <span className="text-success"> · in use</span>
+                )}
+                <span className="text-text-subtle">
+                  {" "}
+                  · registered {device.registeredAt.slice(0, 10)}
+                  {device.lastSeenAt ? ` · last seen ${device.lastSeenAt.slice(0, 10)}` : ""}
+                  {device.revokedByName ? ` · by ${device.revokedByName}` : ""}
+                </span>
+                {device.revokedAt ? null : <RevokeDeviceForm deviceId={device.id} />}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <div className="mt-3 flex flex-wrap gap-2">
         <PanelButton
           label="Change role"
@@ -204,6 +258,63 @@ function UserCard({
  * Driven through useActionState like its siblings rather than as a bare form
  * action, so a refusal is shown rather than silently doing nothing.
  */
+/**
+ * Cutting a device off, with a reason.
+ *
+ * The reason is required and it is the only field: which phone was revoked is
+ * answerable from the row, and why is only answerable if somebody was made to
+ * write it down.
+ *
+ * ## Success is the row changing, not a sentence
+ *
+ * This form only renders while the device is live, so a successful revocation
+ * unmounts it — which means it CANNOT show a confirmation, and the first
+ * version tried to. The row it sits in flips from "in use" to
+ * "revoked · by Ana Reyes" in the same render, which is better feedback than a
+ * message that disappears on the next navigation, and the standing explanation
+ * of what revocation does and does not reach lives on the page rather than in a
+ * toast.
+ *
+ * The error path is different and does keep its message: a refused revocation
+ * leaves the device live, so this stays mounted to say why.
+ */
+function RevokeDeviceForm({ deviceId }: { deviceId: string }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(
+    revokeTrustedDevice,
+    IDLE_FORM_STATE,
+  );
+
+  return (
+    <form action={action} className="mt-1 flex flex-wrap items-center gap-2">
+      <input type="hidden" name="deviceId" value={deviceId} />
+      <label htmlFor={`revoke-reason-${deviceId}`} className="sr-only">
+        Why this device is being revoked
+      </label>
+      <input
+        id={`revoke-reason-${deviceId}`}
+        name="reason"
+        type="text"
+        required
+        minLength={3}
+        placeholder="Reason — lost, reassigned, sold…"
+        className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-2 text-xs"
+      />
+      <button
+        type="submit"
+        disabled={pending}
+        className="text-danger min-h-11 text-xs hover:underline disabled:opacity-60"
+      >
+        {pending ? "Revoking…" : "Revoke device"}
+      </button>
+      {state.status === "error" && state.message ? (
+        <p role="alert" className="text-danger w-full text-xs">
+          {state.message}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
 function ClearExceptionForm({
   profileId,
   capability,

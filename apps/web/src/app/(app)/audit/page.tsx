@@ -53,6 +53,8 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "owner.restored": "Owner restored",
   "pet.archived": "Pet archived",
   "pet.restored": "Pet restored",
+  "device.registered": "Device registered",
+  "device.revoked": "Device revoked",
 };
 
 /** Corrections, revocations and exports are the entries an auditor looks for. */
@@ -73,6 +75,9 @@ const NOTABLE: ReadonlySet<AuditAction> = new Set<AuditAction>([
   "capability.revoked",
   "owner.archived",
   "pet.archived",
+  // Cutting a device off is how a lost or shared phone stops holding the
+  // register, so it is exactly what somebody reviewing an incident looks for.
+  "device.revoked",
 ]);
 
 function when(iso: string): string {

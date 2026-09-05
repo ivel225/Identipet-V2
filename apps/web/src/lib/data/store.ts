@@ -3,6 +3,7 @@ import { DATA_SOURCE } from "./source";
 import type {
   AuditEvent,
   CapabilityGrant,
+  TrustedDevice,
   HouseholdLocation,
   Profile,
   NfcTag,
@@ -76,6 +77,15 @@ interface MutableStore {
    * do X" stays answerable.
    */
   capabilityGrants: CapabilityGrant[];
+  /**
+   * Devices a staff member has signed in on.
+   *
+   * Empty in fixtures mode and stays that way: there is no sign-in there, so
+   * nothing ever registers one. It exists so the administration screen renders
+   * the same component against both backends rather than branching on which is
+   * running.
+   */
+  trustedDevices: TrustedDevice[];
 }
 
 const GLOBAL_KEY = Symbol.for("identipet.devstore");
@@ -104,6 +114,7 @@ function createStore(): MutableStore {
       ["a0000000-0000-4000-8000-000000000004", "lorna.vergara@cdo.local"],
     ]),
     capabilityGrants: [],
+    trustedDevices: [],
     householdLocations: new Map(
       OWNERS.filter((o) => o.hasHouseholdLocation).map((o, i) => [
         o.id,

@@ -815,5 +815,21 @@
       }
     ],
     "spec": "e2e-db/duplicates.db.spec.ts"
+  },
+  {
+    "id": "revoked-device-loses-its-session",
+    "suite": "db",
+    "guard": "A revoked device's next request is refused",
+    "why": "The service worker caches every page a person visits, so a field phone holds household names, contact numbers and barangays in Cache Storage. Sign-out purges them; a phone that is lost, handed on, or never signed out cannot be reached that way, and cutting off its session is the only remaining lever. The session cookie is untouched by a revocation -- what changes is a row the device has never seen -- so the check has to run on the REQUEST. This mutation removes it, leaving a revoked phone working exactly as before with the administration screen reporting it as revoked.",
+    "file": "src/lib/session/supabase-session.ts",
+    "edits": [
+      {
+        "find": "  if (!token && !(await deviceIsTrusted())) return null;",
+        "replace": "  /* MUTANT: a revoked device keeps its session */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e-db/devices.db.spec.ts",
+    "grep": "stops working when it is revoked"
   }
 ]

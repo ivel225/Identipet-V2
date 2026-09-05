@@ -50,3 +50,38 @@ export async function createPet(page: Page, name: string): Promise<string> {
 export function uniqueName(prefix: string): string {
   return `${prefix}${Date.now()}`;
 }
+
+/**
+ * A name no other run's name RESEMBLES, which is a stronger requirement.
+ *
+ * `uniqueName` appends a timestamp, and two timestamps taken minutes apart are
+ * nearly the same string: `Duplicado1788613556016` and
+ * `Duplicado1788613715852` share their prefix and most of their digits, so
+ * pg_trgm scores them well above the duplicate threshold. Since this suite
+ * never resets the database, the duplicate-warning tests began flagging their
+ * own residue from previous runs — five matches where the test expected one.
+ *
+ * Random letters have no such structure. Two runs produce names that are
+ * unique AND dissimilar, which is what a test about similarity needs.
+ */
+export function distinctName(prefix: string): string {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  let random = "";
+  for (let i = 0; i < 10; i += 1) {
+    random += letters[Math.floor(Math.random() * letters.length)];
+  }
+
+  /*
+    The random part goes FIRST, and the prefix is cut to three letters.
+
+    A shared prefix dominates a trigram score on its own: `SinsemejanzaAbc`
+    and `SinsemejanzaXyz` have twelve characters in common, which is well past
+    the duplicate threshold no matter what follows. Putting the label at the
+    END and keeping it short leaves the leading trigrams — the bulk of them —
+    random, so two runs' names are dissimilar as well as unequal. The label is
+    still there because a register full of `Qwertyuiop` tells whoever is
+    reading the residue nothing about which test made it.
+  */
+  const label = prefix.slice(0, 3);
+  return `${random.charAt(0).toUpperCase()}${random.slice(1)}${label}`;
+}

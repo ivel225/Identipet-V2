@@ -14,6 +14,7 @@ import type {
   Pet,
   Profile,
   ScanEvent,
+  TrustedDevice,
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
@@ -1007,6 +1008,58 @@ export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
     grantedByName: names.get(r.granted_by) ?? "Unknown",
     createdAt: r.created_at,
     expiresAt: r.expires_at,
+  }));
+}
+
+/**
+ * Every device that has carried a session, revoked ones included.
+ *
+ * Revoked rows are kept and shown: the answer to "was that lost phone ever cut
+ * off, and by whom" is the reason the columns exist, and a list that hid them
+ * would make a revocation look like a device that was never registered.
+ *
+ * `trusted_devices_own` decides the scope — a staff member sees their own, and
+ * an administrator holding `manage_users` sees everybody's — so this one query
+ * serves both the account screen and the administration screen without either
+ * of them filtering.
+ */
+export async function listTrustedDevices(): Promise<TrustedDevice[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("trusted_devices")
+    .select(
+      "id, profile_id, label, user_agent, registered_at, last_seen_at, revoked_at, revoked_by",
+    )
+    /*
+      Registration order, newest first — and NOT live-devices-first, which is
+      what this did at first and had to be changed.
+
+      Sorting by status moves a row the moment it is revoked. React reconciles
+      the list by device id, so the row unmounts from the top and remounts at
+      the bottom, which discards the `useActionState` holding the confirmation
+      the administrator just earned: the revocation succeeds and the screen
+      says nothing at all about it. Keeping the order stable means the row stays
+      where it was and simply changes from "in use" to "revoked", which is also
+      the clearer thing to watch happen.
+    */
+    .order("registered_at", { ascending: false });
+
+  if (error) throw new Error(`listTrustedDevices: ${error.message}`);
+  if (!data) return [];
+
+  const names = new Map((await listProfiles()).map((p) => [p.id, p.displayName]));
+
+  return data.map((r) => ({
+    id: r.id,
+    profileId: r.profile_id,
+    label: r.label,
+    userAgent: r.user_agent,
+    registeredAt: r.registered_at,
+    lastSeenAt: r.last_seen_at,
+    revokedAt: r.revoked_at,
+    // A revoker who has since been removed from the register still has to
+    // render as something. "Unknown" beats a blank where a name belongs.
+    revokedByName: r.revoked_by ? (names.get(r.revoked_by) ?? "Unknown") : null,
   }));
 }
 

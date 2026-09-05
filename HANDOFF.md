@@ -1202,7 +1202,7 @@ this was the largest risk in the project. That is no longer true, and what
 happened when it finally ran is the reason the section is worth reading.**
 
 Docker's engine started once, and every migration in `supabase/migrations/`
-was applied against a real PostgreSQL. There are seventeen of them now — the
+was applied against a real PostgreSQL. There are nineteen of them now — the
 four that existed when this section was written, plus the pilot-area and
 vaccine seeds, the sync RPC, the bulk point functions, photo storage, the scan
 resolver, the definer execute grants, the location write entitlement fix, and
@@ -1647,40 +1647,57 @@ pristine afterwards.
   reference profiles — but it means a mistyped account stays in the list,
   deactivated.
 
-### 10.9 Device revocation exists in the schema and nowhere else
+### 10.9 Device revocation — built
 
-`public.trusted_devices` is a complete table — profile, label, user agent,
-registered and last-seen timestamps, `revoked_at`, `revoked_by`, `expires_at` —
-with an index and an RLS policy. Nothing in either application reads or writes
-it. Its own comment says "Revoking a device is what forces its local protected
-cache to be purged", and the service worker has a purge handler built for
-exactly that message.
+**This section said the middle of the feature did not exist. It does now.**
 
-So the two ends of device revocation exist and the middle does not. That is
-worth knowing before a pilot on shared phones, because the schema reads as
-though the feature is there.
+`public.trusted_devices` had been a complete table since migration 003 with nothing reading or
+writing it, and the service worker had a purge handler built for a message nothing sent. What
+connects them:
 
-**One half of it was missing and is now fixed.** `purgeOfflineCaches` is
-documented as "call on sign-out and on device revocation" and had **no caller
-anywhere**. The worker caches every page a person navigates to, so
-`/owners/<id>` and `/pets/<id>` — household names, contact numbers, barangays —
-sat in Cache Storage, and signing out did not touch them: the cookie went, the
-server refused the next request, and offline the worker went on serving the
-copies it had. On a shared field phone that is the previous officer's register,
-readable by whoever picks it up. Sign-out now purges first, before the action
-redirects, and signs out anyway if storage refuses.
+- **Registration.** A successful browser sign-in records the device — a label derived from the user
+  agent, the agent string verbatim beside it — and sets an unsigned `identipet_device` cookie naming
+  the row. The cookie grants nothing: `device_is_trusted` checks the row belongs to `auth.uid()`, so
+  pasting somebody else's device id makes a request less trusted rather than more. Signing in twice
+  on one phone re-uses the row, because a list with a row per sign-in is a list nobody can act on.
+- **Enforcement, on the device's NEXT REQUEST.** `getSupabaseViewer` refuses a session whose device
+  has been revoked or expired, so a revoked phone is nobody rather than a signed-in person with
+  fewer permissions. The session cookie is untouched by a revocation — what changes is a row the
+  device has never seen — which is why the check runs per request and costs one query to do it.
+- **The purge.** A refused device lands on `/sign-in?revoked=1`, which empties its Cache Storage and
+  says why. That is the first moment anything can run on that phone again.
+- **An administrator screen**, on `/users`, listing each person's devices with their status and a
+  Revoke control that requires a reason. Revoked rows stay listed and name who cut them off; a list
+  that hid them would make a phone that WAS dealt with look like one that was never registered.
+- **Audit.** `revoke_device` writes the revocation and its entry in one transaction, so the two
+  cannot come apart. `revoked_by` is stamped from `auth.uid()` by a trigger rather than supplied,
+  because the policy lets a person write their own device rows and "who cut this phone off" is the
+  entire value of the column. Un-revocation is refused outright: a revoked device is replaced by
+  registering a new one, so the revocation stays on the record instead of being undone by a login.
 
-Covered by `tests/unit/sign-out-purges-caches.test.tsx` and mutation-proven as
-`signout-purges-offline-caches`. It is a unit test rather than an end-to-end
-one because the two halves cannot be in one running system today: the worker
-registers only in a production build, and the suite's production project runs
-on fixtures, where there is no session and `SignOutButton` is never rendered.
-So the wiring is asserted; a cache actually being emptied is not observed.
+**What it does NOT guarantee, and this belongs in whatever the office is told.** A revoked phone
+switched off in a drawer keeps its cached pages until somebody opens it. There is no push channel in
+a localhost pilot, and nothing runs on a device the server has stopped trusting. The guarantee is
+about the next request, not the next hour — the difference between "revoked" and "wiped".
 
-**Still missing**: the revocation half. It needs `trusted_devices` to be
-written to at sign-in and read by an administrator, plus a way to push the
-purge to a device that is not currently open. That is a feature, not a fix, and
-belongs to whoever scopes the pilot.
+Two design errors were made and fixed along the way, both worth knowing because they are the same
+mistake in opposite directions. The check first read the device cookie on EVERY request, so
+`/api/auth/token` verifying a freshly minted session for one person checked a device belonging to
+whoever the browser's cookies came from — and refused a correct password with the message it gives a
+wrong one. `createClient` already states the rule for the other direction: "a bearer request presents
+no cookie session, and must not inherit one." A device is a browser, so the check now runs for cookie
+sessions only. Separately, the revoke form tried to show its own success message — but it renders
+only while the device is live, so a successful revocation unmounts it. The row flipping from "in use"
+to "revoked · by Ana Reyes" is the confirmation instead, which survives a navigation.
+
+Four PostgreSQL end-to-end tests cover it, including the one that matters: a second browser signs in,
+an administrator revokes it, and its next request is refused with its caches cleared.
+`revoked-device-loses-its-session` is in the mutation manifest.
+
+**The half fixed earlier still stands**: `purgeOfflineCaches` was documented as "call on sign-out and
+on device revocation" and had no caller anywhere. Sign-out now purges before the action redirects,
+covered by `tests/unit/sign-out-purges-caches.test.tsx` and mutation-proven as
+`signout-purges-offline-caches`.
 
 ### 10.10 Pagination — built, and the duplicate check moved into the database
 
@@ -1762,7 +1779,7 @@ checked.**
 
 | Item                                        | Status                                                                                                                                                                                          |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All seventeen migrations                    | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
+| All nineteen migrations                     | ✅ Applied clean on `db reset`, exercised live — see §12.0                                                                                                                                      |
 | RLS policy matrix                           | ✅ 49 of 49 probes pass against a live database — see §12.0                                                                                                                                     |
 | Physical NTAG215 read/write                 | ⛔ No hardware test performed                                                                                                                                                                   |
 | Web NFC on a real Android device            | ⛔ Not verified                                                                                                                                                                                 |
@@ -2165,7 +2182,7 @@ only showed up when a human signed in and scanned a tag.
 ### 12.1 Run it, before anything else
 
 1. [x] Start Docker and `npx supabase start`. Apply every migration; fix what breaks. — Done. All
-       seventeen applied clean on `db reset`.
+       nineteen applied clean on `db reset`.
 2. [x] Run `pnpm check:db`. Target: 100%. Every unauthorised action in the brief blocked at the
        database, not in the application. — 49 of 49 policy probes as of this write-up, up from 36 at
        the start of this section's work, plus 35 schema invariants and 47 sync/tags/storage probes;

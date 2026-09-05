@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { statePath } from "./support/accounts";
-import { uniqueName } from "./support/records";
+import { distinctName } from "./support/records";
 
 /**
  * The duplicate warning, now that PostgreSQL is what ranks.
@@ -36,7 +36,7 @@ test.describe("registering a household that already exists", () => {
   }
 
   test("the second one is flagged, and names the first", async ({ page }) => {
-    const last = uniqueName("Duplicado");
+    const last = distinctName("Duplicado");
 
     const first = await register(page, "Rosalia", last);
     await register(page, "Rosalia", last);
@@ -49,8 +49,16 @@ test.describe("registering a household that already exists", () => {
     await expect(warning(page)).toBeVisible();
     await expect(warning(page)).toContainText(`Rosalia ${last}`);
 
-    // And it links to the record it is warning about, not just to its name.
-    await expect(warning(page).getByRole("link")).toHaveAttribute("href", `/owners/${first}`);
+    /*
+      And it links to the record it is warning about, not just to its name.
+      Addressed BY NAME rather than as "the only link in the warning": this
+      suite leaves its records behind, so a run's warning can legitimately list
+      more than one household.
+    */
+    await expect(warning(page).getByRole("link", { name: `Rosalia ${last}` })).toHaveAttribute(
+      "href",
+      `/owners/${first}`,
+    );
   });
 
   /**
@@ -61,7 +69,7 @@ test.describe("registering a household that already exists", () => {
    * duplicate comes from.
    */
   test("a one-letter difference is still flagged", async ({ page }) => {
-    const stem = uniqueName("Villanuev");
+    const stem = distinctName("Villanuev");
 
     await register(page, "Rodrigo", `${stem}a`);
     await register(page, "Rodrigo", `${stem}o`);
@@ -78,7 +86,7 @@ test.describe("registering a household that already exists", () => {
    * appears on every registration is a warning nobody reads by the second week.
    */
   test("an unrelated household is not flagged", async ({ page }) => {
-    await register(page, "Bienvenido", uniqueName("Sinsemejanza"));
+    await register(page, "Bienvenido", distinctName("Sinsemejanza"));
     await expect(warning(page)).toHaveCount(0);
   });
 
@@ -94,7 +102,7 @@ test.describe("registering a household that already exists", () => {
    * been the easy mistake.
    */
   test("a middle name does not hide a duplicate", async ({ page }) => {
-    const last = uniqueName("Interpuesto");
+    const last = distinctName("Interpuesto");
 
     const plain = await register(page, "Consuelo", last);
 
@@ -106,6 +114,9 @@ test.describe("registering a household that already exists", () => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
 
     await expect(warning(page)).toBeVisible();
-    await expect(warning(page).getByRole("link")).toHaveAttribute("href", `/owners/${plain}`);
+    await expect(warning(page).getByRole("link", { name: `Consuelo ${last}` })).toHaveAttribute(
+      "href",
+      `/owners/${plain}`,
+    );
   });
 });

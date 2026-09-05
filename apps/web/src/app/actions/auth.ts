@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { mayAttemptSignIn, recordFailedSignIn } from "@/lib/auth/attempts";
+import { registerDevice } from "@/lib/session/device";
 import type { FormState } from "@identipet/domain";
 
 /**
@@ -51,13 +52,27 @@ export async function signIn(_previous: FormState, formData: FormData): Promise<
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
   if (error) {
     // Spent on failure only, so signing in and out all day costs nothing.
     recordFailedSignIn(email);
     return { status: "error", message: REFUSED };
   }
+
+  /*
+    Record which device this is, so an administrator can cut it off later.
+
+    After the sign-in rather than before, because a device row for a failed
+    attempt is a device nobody is using — and it is the phone in somebody's
+    hand that needs revoking, not every browser that tried a password.
+
+    It cannot fail the sign-in: `registerDevice` swallows its own errors, and
+    the reason is in that file. The session is already valid here, and refusing
+    to let somebody in because a bookkeeping row would not write is a worse
+    outcome than an unlisted device for a person standing at a desk.
+  */
+  if (data.user) await registerDevice(data.user.id);
 
   /*
     Revalidate before redirecting. The layout renders the signed-in staff

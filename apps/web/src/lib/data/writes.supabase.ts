@@ -834,6 +834,31 @@ export async function upsertCapabilityGrant(grant: {
   return { ok: true, value: null };
 }
 
+/**
+ * Cut a device off.
+ *
+ * One RPC, because the revocation and its audit entry belong in one
+ * transaction — `revoke_device` writes both, for the same reason `record_audit`
+ * exists at all: a revocation that succeeds with nothing in the trail saying it
+ * happened is exactly the event an auditor came to look for.
+ *
+ * `false` means there was nothing to revoke: no such device, one belonging to
+ * somebody this caller cannot see, or one already revoked. The three are
+ * deliberately one answer — whether a device id exists is not something a
+ * caller who cannot see it is entitled to learn.
+ */
+export async function revokeDevice(deviceId: string, reason: string): Promise<WriteOutcome<null>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("revoke_device", {
+    p_device: deviceId,
+    p_reason: reason,
+  });
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (data !== true) return { ok: false, reason: "not_found" };
+  return { ok: true, value: null };
+}
+
 export async function removeCapabilityGrant(
   profileId: string,
   capability: Capability,

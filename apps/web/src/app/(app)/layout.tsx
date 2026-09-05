@@ -10,6 +10,7 @@ import { NAV_ITEMS } from "@/components/shell/navigation";
 import { TagMark } from "@/components/ui/icons";
 import { can, ROLE_LABELS } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
+import { currentDeviceId } from "@/lib/session/device";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
@@ -24,7 +25,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       see a shell full of empty lists — which reads as "the register is empty"
       instead of "you are not signed in", and is the more alarming of the two.
     */
-    redirect("/sign-in");
+    /*
+      A REVOKED device is told why, because being signed out with no
+      explanation reads as a bug — and somebody who thinks the application is
+      broken tries again rather than asking. The flag also gives the sign-in
+      page the one chance it has to empty that phone's cached pages: nothing
+      else runs on a device the server has stopped trusting.
+    */
+    const revoked = (await currentDeviceId()) !== null;
+    redirect(revoked ? "/sign-in?revoked=1" : "/sign-in");
   }
 
   // Visibility filter only — every route re-checks entitlement server-side and

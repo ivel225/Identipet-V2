@@ -10,6 +10,7 @@ import type {
   Pet,
   Profile,
   ScanEvent,
+  TrustedDevice,
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
@@ -290,6 +291,18 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
 /** Every per-person permission exception, in both directions. */
 export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
   return store().capabilityGrants;
+}
+
+/**
+ * Devices a staff member has signed in on.
+ *
+ * Always empty here. Fixtures mode has no sign-in — the role switcher sets an
+ * unsigned cookie and nothing registers a device — so the honest answer is
+ * that this browser has never been recorded as one, which is also what makes
+ * the administration screen show its empty state rather than invent rows.
+ */
+export async function listTrustedDevices(): Promise<TrustedDevice[]> {
+  return store().trustedDevices;
 }
 
 /** Every active tag, for reports that need one lookup per pet. */

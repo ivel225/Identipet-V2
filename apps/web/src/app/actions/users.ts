@@ -7,6 +7,7 @@ import {
   createStaffAccount,
   removeCapabilityGrant,
   resetStaffPassword,
+  revokeDevice,
   setProfileActive,
   setProfileRole,
   upsertCapabilityGrant,
@@ -276,6 +277,68 @@ export async function clearCapability(_prev: FormState, formData: FormData): Pro
 
   revalidatePath("/users");
   return { status: "success", message: "Exception removed. The role default applies again." };
+}
+
+/**
+ * Cut a device off.
+ *
+ * The middle of a feature whose two ends existed for months: the table has
+ * been there since migration 003, the service worker has a purge handler built
+ * for exactly this, and nothing connected them. HANDOFF §10.9 recorded that as
+ * worse than an obvious gap, because the schema read as though it worked.
+ *
+ * What revocation buys, precisely: the device's NEXT request is refused and
+ * its cached pages are purged. There is no push channel in a localhost pilot,
+ * so a revoked phone sitting switched off in a drawer keeps what it has until
+ * somebody opens it. That is the difference between "revoked" and "wiped", and
+ * it is worth saying out loud to whoever is told this feature exists.
+ *
+ * A reason is required. "Which phone was cut off" is answerable from the row;
+ * "why" is only answerable if somebody was made to write it down, and a
+ * revocation with no reason is the one an auditor will ask about.
+ */
+export async function revokeTrustedDevice(
+  _prev: FormState,
+  formData: FormData,
+): Promise<FormState> {
+  const allowed = await guard();
+  if (!allowed.ok) return allowed.state;
+
+  const deviceId = String(formData.get("deviceId") ?? "");
+  const reason = String(formData.get("reason") ?? "").trim();
+
+  if (reason.length < 3) {
+    return {
+      status: "error",
+      message: "Say why this device is being cut off.",
+      fieldErrors: { reason: ["Give a reason of at least three characters"] },
+    };
+  }
+
+  const outcome = await revokeDevice(deviceId, reason);
+  if (!outcome.ok) {
+    /*
+      One message for every failure, matching `revoke_device`'s own reasoning:
+      no such device, somebody else's, and already revoked are not told apart,
+      because whether a device id exists is not something a caller who cannot
+      see it is entitled to learn.
+    */
+    return { status: "error", message: "That device is not one this account can revoke." };
+  }
+
+  /*
+    No audit entry HERE. `revoke_device` writes it inside the same transaction
+    as the revocation, which is the point of the function — an entry written
+    from this side could succeed while the revocation rolled back, or the
+    reverse, and either leaves the trail disagreeing with the register.
+  */
+  revalidatePath("/users");
+  return {
+    status: "success",
+    message:
+      "Device revoked. Its next request is refused and its cached pages are purged; " +
+      "a device that stays switched off keeps what it has until it is opened.",
+  };
 }
 
 /**

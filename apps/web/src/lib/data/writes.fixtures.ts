@@ -506,6 +506,25 @@ export async function upsertCapabilityGrant(grant: {
   return { ok: true, value: null };
 }
 
+/**
+ * Cut a device off.
+ *
+ * Always "not found" here, and that is not a stub standing in for something
+ * unfinished. Fixtures mode has no sign-in, so nothing ever registers a device
+ * and there is never one to revoke — the administration screen shows its empty
+ * state, and this exists so both backends satisfy the same contract rather than
+ * the screen branching on which is running.
+ */
+export async function revokeDevice(deviceId: string, _reason: string): Promise<WriteOutcome<null>> {
+  const devices = store().trustedDevices;
+  const device = devices.find((d) => d.id === deviceId && d.revokedAt === null);
+  if (!device) return { ok: false, reason: "not_found" };
+
+  const index = devices.indexOf(device);
+  devices[index] = { ...device, revokedAt: new Date().toISOString() };
+  return { ok: true, value: null };
+}
+
 export async function removeCapabilityGrant(
   profileId: string,
   capability: Capability,

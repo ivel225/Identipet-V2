@@ -1,6 +1,7 @@
 import "server-only";
 
 import { bearerToken, createClient } from "@/lib/supabase/server";
+import { deviceIsTrusted } from "./device";
 import { isGrantExpired } from "@identipet/domain";
 import type { Capability, Profile, UserRole } from "@identipet/domain";
 
@@ -127,6 +128,27 @@ export async function getSupabaseViewer(explicitToken?: string): Promise<Supabas
     then have to guess. Nobody is the safe answer.
   */
   if (profileError || !profile) return null;
+
+  /*
+    And the DEVICE this browser is on has not been cut off.
+
+    Checked here rather than in the proxy so every reader of a session goes
+    through it — pages, Server Actions and API routes alike — for the reason
+    `getApiViewer` exists: a check that lives in one layer is a check the next
+    caller forgets. A request with no device cookie is allowed, which is what
+    keeps the field app's bearer-token callers working; see `device.ts`.
+
+    A revoked device is NOBODY, not a signed-in person with fewer permissions.
+    Anything softer would mean deciding, screen by screen, what a cut-off phone
+    may still see — and the answer is nothing.
+
+    Asked only for a COOKIE session. A device is a browser; a bearer-token
+    caller has no device row, and reading the cookie on a token request meant
+    judging one person's session against another person's phone — see
+    `device.ts`, where the first version of this got it wrong in exactly that
+    way.
+  */
+  if (!token && !(await deviceIsTrusted())) return null;
 
   const { data: grants } = await supabase
     .from("profile_capability_grants")
