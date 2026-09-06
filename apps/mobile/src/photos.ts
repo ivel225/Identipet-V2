@@ -168,6 +168,15 @@ export interface PhotoDrainResult {
  * adding a second, so a retry after a lost response settles on one picture.
  * That is why this does not need its own idempotency key.
  */
+/**
+ * The 4xx codes that mean "not now" rather than "not this file".
+ *
+ * Everything else in the 4xx range is about the photograph itself — too large,
+ * wrong type, an animal that no longer exists — and retrying it is spending
+ * somebody's data to be told the same thing again.
+ */
+const RETRYABLE = new Set([401, 403, 408, 425, 429]);
+
 export async function drainPhotos(options: {
   baseUrl: string;
   role: UserRole;
@@ -180,6 +189,18 @@ export async function drainPhotos(options: {
 
   for (const item of items) {
     if (item.status === "done") continue;
+    /*
+      `failed` is terminal, and this is what makes it so.
+
+      Without this line "stop retrying" stopped nothing: the branches below set
+      the status and left `nextAttemptAt` where it was, so a permanently
+      refused photograph came due again on the very next drain and was
+      re-uploaded on every one after that — spending a field worker's mobile
+      data on a file the office will refuse identically every time. The comment
+      claiming it stopped was right about the intention and wrong about the
+      code. The item is kept, so the queue screen can still show what happened.
+    */
+    if (item.status === "failed") continue;
     if (item.nextAttemptAt > now) continue;
 
     const petId = options.resolvePetId(item.petClientOperationId);
@@ -221,9 +242,27 @@ export async function drainPhotos(options: {
         // The bytes are on the server now. Keeping a second copy of someone's
         // household on the phone serves nothing.
         file.delete();
+      } else if (RETRYABLE.has(response.status)) {
+        /*
+          A 4xx that is not about the photograph.
+
+          401 and 403 mean the session lapsed or the role changed — the phone
+          is signed out, not holding a bad file — and this endpoint returns
+          both. Filing those as "the office refused this photograph" blames the
+          office for an expired token AND gives up on a picture that would
+          upload fine after signing in again, which on a day of field capture
+          is somebody's whole afternoon of animals with no photographs. 408 and
+          429 say "later" in as many words.
+        */
+        item.attempts += 1;
+        item.nextAttemptAt = now + Math.min(2 ** item.attempts * 1000, 5 * 60_000);
+        item.lastError =
+          response.status === 429
+            ? "The office is busy. This will try again shortly."
+            : "Signed out. Sign in again and this will send itself.";
       } else if (response.status >= 400 && response.status < 500) {
-        // The server refused this file, and will refuse it identically next
-        // time. Retrying forever would hide the reason.
+        // The server refused this FILE — too large, wrong type, or an animal
+        // that no longer exists — and will refuse it identically next time.
         item.status = "failed";
         item.lastError = `The office refused this photograph (${response.status}).`;
         result.failed += 1;

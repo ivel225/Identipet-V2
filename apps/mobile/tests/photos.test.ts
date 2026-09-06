@@ -169,6 +169,68 @@ describe("nothing is dropped on failure", () => {
     expect(await pendingPhotoCount()).toBe(1);
   });
 
+  it("really stops — a second drain does not send it again", async () => {
+    /*
+      The test above asserted the outcome of ONE drain and called that
+      "stops retrying". It did not stop: the refusal set the status and left
+      `nextAttemptAt` where it was, so the item came due again on the very next
+      drain and was re-uploaded on every one after that — spending a field
+      worker's mobile data to be told the same thing forever.
+
+      A count after a single pass cannot tell "stopped" from "about to do it
+      again". Only a second pass can.
+    */
+    await queueOne();
+    vi.stubGlobal("fetch", respond(400));
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+
+    const second = respond(400);
+    vi.stubGlobal("fetch", second);
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it("does not blame the office when the phone is simply signed out", async () => {
+    /*
+      401 and 403 mean the session lapsed or the role changed — this endpoint
+      returns both — and neither says anything about the photograph. Filing
+      them as a refusal gave up on a picture that would upload fine after
+      signing in again, which across a day of field capture is an afternoon of
+      animals with no photographs, each labelled as though the office had
+      rejected it.
+    */
+    for (const status of [401, 403, 429]) {
+      storage.clear();
+      files.clear();
+      await queueOne();
+      vi.stubGlobal("fetch", respond(status));
+
+      const result = await drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+
+      expect(result.failed).toBe(0);
+      expect(await pendingPhotoCount()).toBe(1);
+    }
+  });
+
+  it("sends it once the session is back", async () => {
+    // The half that matters to the person holding the phone: the picture is
+    // still there, and signing in again is all it needed.
+    await queueOne();
+    vi.stubGlobal("fetch", respond(401));
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+
+    // Past the backoff the refusal set.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10 * 60_000);
+    const afterSignIn = respond(201);
+    vi.stubGlobal("fetch", afterSignIn);
+
+    const result = await drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+
+    expect(afterSignIn).toHaveBeenCalled();
+    expect(result.uploaded).toBe(1);
+  });
+
   it("gives up on a file the device no longer has", async () => {
     await queueOne();
     files.delete(URI);
