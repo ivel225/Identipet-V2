@@ -77,31 +77,51 @@ export async function record(input: {
 
   if (error) {
     /*
-      A failed audit write is not a warning to swallow — but read the rest of
-      this before trusting what throwing achieves.
-    
-      Every caller here has ALREADY changed the record. `actions/owners.ts`
-      commits through `createOwnerRecord` and then calls this; the two are
-      separate round trips, not one transaction, because the `changes` array is
-      diffed in TypeScript from the returned row and putting that in SQL would
-      mean writing a diff per entity a second time.
-    
-      So this paragraph used to claim that throwing "puts the Server Action into
-      its error path and the person sees a refusal, which is recoverable". It
-      does not. The household exists. Nothing catches this, so it escapes to
-      Next's error boundary and the operator sees a generic failure for an
-      operation that succeeded — and the natural response to that is to do it
-      again, which is how one transient fault becomes a duplicate household in a
-      rabies register.
-    
-      Throwing is still the better of the two available answers: an unexplained
-      edit that somebody notices beats one nobody does. But the gap is real, it
-      is not closed by this line, and closing it properly means moving
-      `record_audit` inside each write RPC so the row and its audit entry commit
-      together. That is a decision with a cost, and it is written down as one in
-      the deployment checklist rather than settled quietly here.
+      The change has ALREADY landed. That decides this.
+
+      A Server Action commits through its write RPC and then calls this, in a
+      second round trip — not one transaction, because the `changes` array is
+      diffed in TypeScript from the returned row, and expressing that in SQL
+      would mean writing a diff per entity a second time. Closing the gap
+      properly means moving `record_audit` inside each write, and most writes
+      here are direct PostgREST table operations rather than functions, so that
+      is a rewrite of the whole write layer into stored procedures. Checklist
+      item 22 carries it.
+
+      This used to throw, with a comment claiming that left the person "a
+      refusal, which is recoverable". It did not. The household exists; nothing
+      catches the throw; it reaches Next's error boundary, and the operator sees
+      a generic failure for an operation that SUCCEEDED. The natural response is
+      to do it again — and that turns one transient fault into a duplicate
+      household in a rabies register.
+
+      So the trade is between two harms, and only one of them is caused by us.
+      The audit gap happens in EITHER branch: the row is written and the entry
+      is not, whatever we return. The duplicate happens only if the operator is
+      told the change failed when it did not. A duplicate household is data that
+      has to be found, archived and merged; the gap is a record-keeping hole
+      that is already open. So we stop misleading the operator, and make the
+      hole recoverable by hand instead.
+
+      Not retried, deliberately. `record_audit` has no idempotency key, so a
+      retry after a lost response writes a SECOND entry for one change — and an
+      audit trail that occasionally double-reports an edit is a worse thing to
+      hand somebody investigating one than a gap they can see in the log.
     */
-    throw new Error(`recordAudit(${input.action}): ${error.message}`);
+    console.error(
+      "AUDIT-GAP: the change below was applied and could NOT be recorded. " +
+        "Re-enter it by hand from this line.",
+      JSON.stringify({
+        action: input.action,
+        entityTable: input.entityTable,
+        entityId: input.entityId,
+        reason: input.reason ?? null,
+        before,
+        after,
+        failedAt: new Date().toISOString(),
+        cause: error.message,
+      }),
+    );
   }
 }
 

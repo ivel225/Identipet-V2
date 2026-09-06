@@ -1372,21 +1372,6 @@
     "grep": "refuses a second live tag"
   },
   {
-    "id": "a-failed-audit-write-refuses-the-change",
-    "guard": "A failed audit write throws rather than being swallowed",
-    "why": "Every caller has just changed a record or is about to. If the change lands and the audit entry does not, the register holds an unexplained edit -- precisely the state the trail exists to make impossible, and undetectable afterwards because the missing row leaves nothing behind. Throwing puts the action into its error path, so somebody sees a refusal they can retry; a silent gap is permanent. This mutation swallows the failure. It was unreachable from the suite until now: every end-to-end test runs against a database that works, so no test described the one condition it was written for.",
-    "file": "src/lib/audit/record.supabase.ts",
-    "edits": [
-      {
-        "find": "    throw new Error(`recordAudit(${input.action}): ${error.message}`);",
-        "replace": "    void error; /* MUTANT: a failed audit write is swallowed */",
-        "occurrences": 1
-      }
-    ],
-    "spec": "tests/unit/failing-closed.test.ts",
-    "grep": "failed audit write"
-  },
-  {
     "id": "a-revoked-device-is-not-trusted-on-error",
     "guard": "An error checking device trust means untrusted",
     "why": "Failing open here would mean a transient fault silently restores a revoked phone -- a security control that stops working exactly when the system is unhealthy, which is when it is most likely to be needed. Failing closed signs somebody out, which is visible, recoverable and something they report. This mutation fails open. Unreachable for the same reason, and covered the same way.",
@@ -1977,5 +1962,35 @@
     ],
     "spec": "tests/unit/pilot-time-call-sites.test.ts",
     "grep": "carries the day the office is actually having"
+  },
+  {
+    "id": "an-unrecorded-change-is-not-reported-as-failed",
+    "guard": "A change that landed is not reported as a failure because its audit entry did not",
+    "why": "This restores the behaviour as it shipped, and the comment that shipped with it: throwing here supposedly left the person 'a refusal, which is recoverable'. It did not. The write and the audit entry are separate round trips -- most writes are direct PostgREST table operations, not functions -- so by the time this runs the household exists. Nothing catches the throw, it reaches Next's error boundary, and the operator sees a generic failure for an operation that SUCCEEDED. The natural response is to do it again, which turns one transient fault into a duplicate household in a rabies register: data that then has to be found, archived and merged. The audit gap happens in either branch; the duplicate happens only if we mislead the operator.",
+    "file": "src/lib/audit/record.supabase.ts",
+    "edits": [
+      {
+        "find": "    console.error(\n      \"AUDIT-GAP: the change below was applied and could NOT be recorded. \" +\n        \"Re-enter it by hand from this line.\",\n      JSON.stringify({\n        action: input.action,\n        entityTable: input.entityTable,\n        entityId: input.entityId,\n        reason: input.reason ?? null,\n        before,\n        after,\n        failedAt: new Date().toISOString(),\n        cause: error.message,\n      }),\n    );",
+        "replace": "    throw new Error(`recordAudit(${input.action}): ${error.message}`); /* MUTANT: a landed change reported as failed */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/audit-gap.test.ts",
+    "grep": "does not report failure for a change that succeeded"
+  },
+  {
+    "id": "an-unrecorded-change-is-never-silent",
+    "guard": "A change that went unrecorded says so, with enough to re-enter it by hand",
+    "why": "The opposite failure, and the one that not-throwing invites. A register whose whole purpose is to be auditable must not absorb an unexplained edit in silence: a marker nobody can see leaves whoever investigates that edit six months later with nothing at all. The log line carries the entire intended entry -- action, row, before and after, and the reason the write failed -- so the gap is recoverable by hand rather than merely known about. This mutation swallows it quietly, which is what a careless reading of 'do not throw' produces.",
+    "file": "src/lib/audit/record.supabase.ts",
+    "edits": [
+      {
+        "find": "    console.error(\n      \"AUDIT-GAP: the change below was applied and could NOT be recorded. \" +\n        \"Re-enter it by hand from this line.\",",
+        "replace": "    void 0; /* MUTANT: swallowed in silence */\n    console.warn(\n      \"\" +\n        \"\",",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/audit-gap.test.ts",
+    "grep": "says loudly that a change went unrecorded"
   }
 ]

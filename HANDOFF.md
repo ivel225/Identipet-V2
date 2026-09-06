@@ -2691,21 +2691,23 @@ it is not the right thing to ship.
         adjudicate a household near a line. `is_within_pilot_area()` is still called by nothing.
 21. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
         scan-to-status budget is the one most likely to move.
-22. [ ] **Decide whether a write and its audit entry must commit together.** They do not today. A
-        Server Action commits the record through its write RPC and then calls `record_audit` in a
-        SECOND round trip, because the `changes` array is diffed in TypeScript from the returned row
-        and moving that into SQL would mean writing a diff per entity a second time — the "one rule,
-        two spellings" trap this project keeps finding. If the audit call fails the change has
-        already landed: `lib/audit/record.supabase.ts` throws, nothing catches it, the operator sees
-        a generic failure for an operation that SUCCEEDED, and the natural response is to do it
-        again, which turns one transient fault into a duplicate household. That file used to claim
-        throwing left the person with "a refusal, which is recoverable" — it does not, and the
-        comment now says so. Two ways to close it, both with a real cost: move `record_audit` inside
-        each write RPC so the row and its entry commit together, which is correct but needs the diff
-        expressed in SQL or passed in as a payload; or catch it in the actions and tell the operator
-        the change saved but was not recorded, which is cheap, avoids the duplicate, and leaves an
-        unexplained edit standing on purpose. It needs a transient failure of `record_audit`
-        specifically, so it is rare rather than routine — which is why it should be decided
-        deliberately rather than discovered.
+22. [ ] **Make a write and its audit entry commit together.** They still do not, but the harm this
+        caused has been halved and the remaining half is stated precisely. A Server Action commits
+        the record and then calls `record_audit` in a SECOND round trip, because the `changes` array
+        is diffed in TypeScript from the returned row; closing that means moving the audit inside
+        each write, and most writes here are direct PostgREST table operations rather than
+        functions, so it is a rewrite of the write layer into stored procedures. WHAT IS ALREADY
+        FIXED: this used to THROW, on a comment claiming that left the person "a refusal, which is
+        recoverable". It did not — the row exists by then, nothing catches it, and the operator saw
+        a generic failure for an operation that succeeded, whose natural response is to do it again
+        and register a duplicate household. The audit gap happens in either branch; the duplicate
+        happened only because we misled the operator. So `record.supabase.ts` now reports the
+        operation honestly and writes the entire intended entry to the log under `AUDIT-GAP` —
+        action, row, before and after, and the reason the write failed — so the hole is recoverable
+        by hand rather than merely known about. It is deliberately not retried: `record_audit` has
+        no idempotency key, and an audit trail that occasionally double-reports an edit is worse to
+        hand an investigator than a gap they can see. WHAT IS LEFT: the atomicity itself. Until it
+        lands, a transient failure of `record_audit` leaves an edit with no entry, and only that log
+        line says so.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
