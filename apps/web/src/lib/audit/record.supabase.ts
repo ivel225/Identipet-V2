@@ -77,13 +77,29 @@ export async function record(input: {
 
   if (error) {
     /*
-      A failed audit write is not a warning to swallow.
-
-      Every caller here has just changed a record, or is about to. If the
-      change lands and the audit entry does not, the register has an
-      unexplained edit — which is precisely the state the audit trail exists to
-      make impossible. Throwing puts the Server Action into its error path and
-      the person sees a refusal, which is recoverable; a silent gap is not.
+      A failed audit write is not a warning to swallow — but read the rest of
+      this before trusting what throwing achieves.
+    
+      Every caller here has ALREADY changed the record. `actions/owners.ts`
+      commits through `createOwnerRecord` and then calls this; the two are
+      separate round trips, not one transaction, because the `changes` array is
+      diffed in TypeScript from the returned row and putting that in SQL would
+      mean writing a diff per entity a second time.
+    
+      So this paragraph used to claim that throwing "puts the Server Action into
+      its error path and the person sees a refusal, which is recoverable". It
+      does not. The household exists. Nothing catches this, so it escapes to
+      Next's error boundary and the operator sees a generic failure for an
+      operation that succeeded — and the natural response to that is to do it
+      again, which is how one transient fault becomes a duplicate household in a
+      rabies register.
+    
+      Throwing is still the better of the two available answers: an unexplained
+      edit that somebody notices beats one nobody does. But the gap is real, it
+      is not closed by this line, and closing it properly means moving
+      `record_audit` inside each write RPC so the row and its audit entry commit
+      together. That is a decision with a cost, and it is written down as one in
+      the deployment checklist rather than settled quietly here.
     */
     throw new Error(`recordAudit(${input.action}): ${error.message}`);
   }

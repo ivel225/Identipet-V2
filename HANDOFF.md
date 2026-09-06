@@ -2691,5 +2691,21 @@ it is not the right thing to ship.
         adjudicate a household near a line. `is_within_pilot_area()` is still called by nothing.
 21. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
         scan-to-status budget is the one most likely to move.
+22. [ ] **Decide whether a write and its audit entry must commit together.** They do not today. A
+        Server Action commits the record through its write RPC and then calls `record_audit` in a
+        SECOND round trip, because the `changes` array is diffed in TypeScript from the returned row
+        and moving that into SQL would mean writing a diff per entity a second time — the "one rule,
+        two spellings" trap this project keeps finding. If the audit call fails the change has
+        already landed: `lib/audit/record.supabase.ts` throws, nothing catches it, the operator sees
+        a generic failure for an operation that SUCCEEDED, and the natural response is to do it
+        again, which turns one transient fault into a duplicate household. That file used to claim
+        throwing left the person with "a refusal, which is recoverable" — it does not, and the
+        comment now says so. Two ways to close it, both with a real cost: move `record_audit` inside
+        each write RPC so the row and its entry commit together, which is correct but needs the diff
+        expressed in SQL or passed in as a payload; or catch it in the actions and tell the operator
+        the change saved but was not recorded, which is cheap, avoids the duplicate, and leaves an
+        unexplained edit standing on purpose. It needs a transient failure of `record_audit`
+        specifically, so it is rare rather than routine — which is why it should be decided
+        deliberately rather than discovered.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
