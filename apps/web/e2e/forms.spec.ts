@@ -19,6 +19,24 @@ function unique(prefix: string, testInfo: { testId: string }) {
   return `${prefix}${testInfo.testId.replace(/[^a-zA-Z0-9]/g, "").slice(-6)}${run}`;
 }
 
+/**
+ * Picks the first option out of a combobox field.
+ *
+ * These tests only need "some owner", which `selectOption({ index: 1 })` used
+ * to say in one line. A combobox has no options until it is opened, so the
+ * equivalent is: focus it, and commit whatever comes first.
+ */
+async function chooseFromCombo(page: Page, label: string) {
+  // Not `exact`: the label carries a required marker or "(optional)", so the
+  // accessible name is never the bare word. It is unambiguous again now that
+  // the separate filter box is gone and the listbox carries no name of its own.
+  await page.getByLabel(label).click();
+  // Scoped to the listbox: every `<option>` of every `<select>` on the page
+  // carries role="option" too, including the development role switcher in the
+  // header, so an unscoped query picks the wrong control entirely.
+  await page.getByRole("listbox").getByRole("option").first().click();
+}
+
 test.describe("owner registration", () => {
   test("creates an owner and lands on its record", async ({ page }, testInfo) => {
     const last = unique("Testowner", testInfo);
@@ -81,7 +99,7 @@ test.describe("pet registration", () => {
     const name = unique("Testpet", testInfo);
 
     await page.goto("/pets/new");
-    await page.getByLabel("Owner").selectOption({ index: 1 });
+    await chooseFromCombo(page, "Owner");
     await page.getByLabel("Pet name").fill(name);
     await page.getByLabel("Species").selectOption("dog");
     await page.getByLabel("Breed").fill("Aspin");
@@ -93,7 +111,7 @@ test.describe("pet registration", () => {
 
   test("refuses a future birth date", async ({ page }) => {
     await page.goto("/pets/new");
-    await page.getByLabel("Owner").selectOption({ index: 1 });
+    await chooseFromCombo(page, "Owner");
     await page.getByLabel("Pet name").fill("Timelord");
     await page.getByLabel("Species").selectOption("cat");
     await page.getByLabel("Birth date").fill("2099-01-01");
@@ -104,7 +122,7 @@ test.describe("pet registration", () => {
 
   test("requires a species", async ({ page }) => {
     await page.goto("/pets/new");
-    await page.getByLabel("Owner").selectOption({ index: 1 });
+    await chooseFromCombo(page, "Owner");
     await page.getByLabel("Pet name").fill("Nameless");
     await page.getByRole("button", { name: "Create pet" }).click();
 
@@ -224,102 +242,126 @@ test.describe("optimistic concurrency", () => {
 });
 
 /**
- * Typing to find a name in a long list.
+ * Typing straight into the dropdown.
  *
- * Eighty barangays, and a register of owners as long as the pilot. Both
- * dropdowns defeat the browser's own type-ahead for the same reason: it matches
- * from the START of the label, and every barangay is named "Barangay
- * something", so typing "carmen" moves nothing.
+ * Eighty barangays, and an owner list as long as the register. Both defeat the
+ * browser's own type-ahead for the same reason: a `<select>` matches from the
+ * START of the label, and every barangay is named "Barangay something", so
+ * typing "carmen" moves nothing.
  *
- * The control stays a real `<select>`. That is deliberate rather than
- * conservative — it keeps the native picker on a phone, it keeps every
- * keyboard and screen-reader behaviour a select already has, and with no
- * JavaScript at all the field still works as the plain list it was.
+ * This began as a separate filter box above the select. It worked and it was
+ * the wrong shape — two controls and two tab stops for one decision, and the
+ * field you typed into was not the field holding the answer. It is one control
+ * now: a combobox you type into directly.
  */
-test.describe("finding an option by typing", () => {
+test.describe("typing into the dropdown", () => {
   test("narrows eighty barangays to the one somebody meant", async ({ page }) => {
     await page.goto("/owners/new");
 
-    const barangay = page.getByLabel("Barangay");
-    await expect(barangay.locator("option")).toHaveCount(81); // 80 + the placeholder
+    await page.getByLabel("Barangay").fill("carmen");
 
-    await page.getByLabel("Type part of the name").fill("carmen");
-
+    const list = page.getByRole("listbox");
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await expect(list.getByRole("option", { name: "Barangay Carmen" })).toBeVisible();
     await expect(page.getByText("1 of 80 match")).toBeVisible();
-    await expect(barangay.locator("option")).toHaveCount(2);
   });
 
   test("finds a hyphenated name typed without the hyphen", async ({ page }) => {
     // "Camaman-an" is the official spelling; nobody types the hyphen.
     await page.goto("/owners/new");
-    await page.getByLabel("Type part of the name").fill("camamanan");
+    await page.getByLabel("Barangay").fill("camamanan");
 
-    await expect(page.getByLabel("Barangay").locator("option")).toHaveCount(2);
-    await expect(page.getByRole("option", { name: "Barangay Camaman-an" })).toBeAttached();
+    await expect(
+      page.getByRole("listbox").getByRole("option", { name: "Barangay Camaman-an" }),
+    ).toBeVisible();
   });
 
-  test("says so when nothing matches, and how to get back", async ({ page }) => {
+  test("submits the id, never what was typed", async ({ page }) => {
     /*
-      An empty select with no explanation reads as "the register is empty".
-      The message has to say the list is still there.
+      The distinction the whole control rests on. Owner labels are not unique —
+      the fixtures hold two households called Carmela Aquino — so a name
+      resolved on the server would be a guess between real people.
     */
     await page.goto("/owners/new");
-    await page.getByLabel("Type part of the name").fill("zzzz");
+    await page.getByLabel("Barangay").fill("carmen");
+    await page.getByRole("listbox").getByRole("option", { name: "Barangay Carmen" }).click();
 
-    await expect(page.getByText("No matches. Clear the box to see the whole list.")).toBeVisible();
-
-    await page.getByLabel("Type part of the name").fill("");
-    await expect(page.getByLabel("Barangay").locator("option")).toHaveCount(81);
+    await expect(page.getByLabel("Barangay")).toHaveValue("Barangay Carmen");
+    const submitted = await page.locator('input[type="hidden"][name="barangayId"]').inputValue();
+    expect(submitted).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  test("never filters away the option already chosen", async ({ page }) => {
-    /*
-      The hazard of filtering a real form control rather than a listbox, and
-      the reason this is a test rather than a comment.
+  test("is operable from the keyboard alone", async ({ page }) => {
+    // Arrow to move, Enter to commit. A combobox that needs a mouse is a
+    // dropdown that got worse.
+    await page.goto("/owners/new");
 
-      A `<select>` whose selected `<option>` is removed does not go blank — it
-      falls to whichever option is now first. So somebody who picks Carmen,
-      then types "lapasan" to check a different barangay exists, would have
-      silently changed the household's barangay to Lapasan by looking. The form
-      would submit that, and nothing on screen would have said anything.
+    const barangay = page.getByLabel("Barangay");
+    await barangay.fill("lapasan");
+    await barangay.press("ArrowDown");
+    await barangay.press("Enter");
+
+    await expect(barangay).toHaveValue("Barangay Lapasan");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+  });
+
+  test("does not swallow Enter when there is nothing to commit", async ({ page }) => {
+    /*
+      A combobox that eats Enter unconditionally is a form nobody can submit
+      from the keyboard. With the list closed, Enter belongs to the form.
+    */
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Keyboard");
+    await page.getByLabel("Last name").fill("Submit");
+    await page.getByLabel("Last name").press("Enter");
+
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Keyboard");
+  });
+
+  test("puts the chosen name back when a half-typed one is abandoned", async ({ page }) => {
+    /*
+      Otherwise the box keeps "carm" sitting above a hidden input holding a
+      different household, and the form reads as though the fragment were the
+      answer. What is on screen and what will be submitted have to agree.
     */
     await page.goto("/owners/new");
 
     const barangay = page.getByLabel("Barangay");
-    await barangay.selectOption({ label: "Barangay Carmen" });
-    const chosen = await barangay.inputValue();
+    await barangay.fill("carmen");
+    await page.getByRole("listbox").getByRole("option", { name: "Barangay Carmen" }).click();
 
-    await page.getByLabel("Type part of the name").fill("lapasan");
+    await barangay.fill("lapas");
+    await page.getByLabel("First name").click();
 
-    // Carmen is still selected — captured BEFORE filtering, because comparing
-    // the value to itself afterwards is a tautology that passes either way.
-    expect(await barangay.inputValue()).toBe(chosen);
-    const selectedLabel = await barangay.evaluate(
-      (el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent,
-    );
-    expect(selectedLabel).toBe("Barangay Carmen");
+    await expect(barangay).toHaveValue("Barangay Carmen");
+  });
+
+  test("clearing the box clears the choice", async ({ page }) => {
+    // A field that looks empty and still submits a household is the same lie
+    // as a stale fragment.
+    await page.goto("/owners/new");
+
+    const barangay = page.getByLabel("Barangay");
+    await barangay.fill("carmen");
+    await page.getByRole("listbox").getByRole("option", { name: "Barangay Carmen" }).click();
+    await barangay.fill("");
+
+    await expect(page.locator('input[type="hidden"][name="barangayId"]')).toHaveValue("");
+  });
+
+  test("says so when nothing matches", async ({ page }) => {
+    await page.goto("/owners/new");
+    await page.getByLabel("Barangay").fill("zzzz");
+
+    await expect(page.getByText("No matches. Clear the box to see the whole list.")).toBeVisible();
   });
 
   test("is offered on the owner list too, which grows with the register", async ({ page }) => {
     await page.goto("/pets/new");
+    await page.getByLabel("Owner").fill("aquino");
 
-    const owners = page.getByLabel("Owner");
-    const before = await owners.locator("option").count();
-
-    await page.getByLabel("Type part of the name").fill("aquino");
-
-    await expect(owners.locator("option")).not.toHaveCount(before);
-    const labels = await owners.locator("option").allTextContents();
-    for (const label of labels.filter((l) => l !== "Select the owner")) {
-      expect(label.toLowerCase()).toContain("aquino");
-    }
-  });
-
-  test("does not submit the filter box as part of the form", async ({ page }) => {
-    // It narrows what is on screen and decides nothing. A stray field arriving
-    // at a Server Action is how a form grows a value nobody validates.
-    await page.goto("/owners/new");
-
-    await expect(page.getByLabel("Type part of the name")).not.toHaveAttribute("name", /.+/);
+    const labels = await page.getByRole("listbox").getByRole("option").allTextContents();
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) expect(label.toLowerCase()).toContain("aquino");
   });
 });

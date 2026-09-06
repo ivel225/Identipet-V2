@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useActionState } from "react";
 import { createOwner, updateOwner } from "@/app/actions/owners";
-import { FormMessage, SelectField, TextField } from "./fields";
+import { FormMessage, TextField } from "./fields";
+import { ComboField } from "./combo-field";
 import { IDLE_FORM_STATE, type FormState } from "@identipet/domain";
 import type { Barangay, Owner } from "@identipet/domain";
 
@@ -110,15 +111,14 @@ export function OwnerForm({
           autoComplete="off"
         />
 
-        <SelectField
+        <ComboField
           id="barangayId"
           name="barangayId"
           label="Barangay"
-          placeholder="Select a barangay"
+          placeholder="Type or choose a barangay"
           defaultValue={owner?.barangayId}
           options={barangays.map((b) => ({ value: b.id, label: b.name }))}
           errors={errors.barangayId}
-          filterLabel="Type part of the name"
         />
       </fieldset>
 

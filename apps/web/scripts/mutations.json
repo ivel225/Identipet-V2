@@ -1432,19 +1432,19 @@
     "grep": "search"
   },
   {
-    "id": "filtering-never-drops-the-chosen-option",
-    "guard": "Narrowing a dropdown cannot change what is already selected",
-    "why": "A select whose selected option is removed does not go blank -- it falls to whichever option is now first. So somebody who picks Carmen and then types 'lapasan' to check another barangay exists would have silently changed the household's barangay by LOOKING, and the form would submit that with nothing on screen having said anything. This is the whole hazard of filtering a real form control instead of a listbox. The first implementation compared against `defaultValue`, which is the value the field started with, so the protection did nothing the moment anybody chose something -- the test is the only reason that was caught. This mutation drops the chosen option again.",
-    "file": "src/components/forms/fields.tsx",
+    "id": "combobox-shows-what-it-will-submit",
+    "guard": "The box shows the name of whatever it is about to submit",
+    "why": "The text box is for finding and the hidden input decides -- so the two can disagree, and a half-typed fragment left in the box sits above an id for a different household entirely. The form then reads as though the fragment were the answer, and submits somebody else. Restoring the chosen name when the field is abandoned is what keeps the screen and the value describing the same household. This mutation leaves the fragment.",
+    "file": "src/components/forms/combo-field.tsx",
     "edits": [
       {
-        "find": "    ? options.filter((o) => o.value === chosen || optionMatches(o.label, query))",
-        "replace": "    ? options.filter((o) => optionMatches(o.label, query)) /* MUTANT: the chosen option can be filtered away */",
+        "find": "      if (box.current?.contains(event.target as Node)) return;\n      setOpen(false);\n      setText(chosenLabel);",
+        "replace": "      if (box.current?.contains(event.target as Node)) return;\n      setOpen(false);\n      /* MUTANT: a half-typed name is left above a different id */",
         "occurrences": 1
       }
     ],
     "spec": "e2e/forms.spec.ts",
-    "grep": "never filters away the option already chosen"
+    "grep": "puts the chosen name back"
   },
   {
     "id": "option-filter-folds-diacritics",
@@ -1460,5 +1460,20 @@
     ],
     "spec": "tests/unit/option-filter.test.ts",
     "grep": "diacritics"
+  },
+  {
+    "id": "combobox-clearing-clears-the-choice",
+    "guard": "Emptying the box empties the chosen id",
+    "why": "A field that looks blank and still submits a household is the same lie as a stale fragment, and worse for being invisible: somebody who deletes a name to change it, then saves without picking a new one, files the record against whoever was there before. This mutation keeps the old id after the text is gone.",
+    "file": "src/components/forms/combo-field.tsx",
+    "edits": [
+      {
+        "find": "            if (event.target.value.trim() === \"\") setChosen(\"\");",
+        "replace": "            /* MUTANT: the old id survives an emptied box */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/forms.spec.ts",
+    "grep": "clearing the box clears the choice"
   }
 ]

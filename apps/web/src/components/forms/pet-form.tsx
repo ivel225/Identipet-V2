@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 import { createPet, updatePet } from "@/app/actions/pets";
 import { FormMessage, SelectField, TextAreaField, TextField } from "./fields";
+import { ComboField } from "./combo-field";
 import { IDLE_FORM_STATE, type FormState } from "@identipet/domain";
 import type { Owner, Pet } from "@identipet/domain";
 
@@ -58,16 +59,15 @@ export function PetForm({
       <fieldset className="space-y-4" disabled={pending}>
         <legend className="sr-only">Pet details</legend>
 
-        <SelectField
+        <ComboField
           id="ownerId"
           name="ownerId"
           label="Owner"
           required
-          placeholder="Select the owner"
+          placeholder="Type or choose the owner"
           defaultValue={pet?.ownerId ?? defaultOwnerId}
           options={owners.map((o) => ({ value: o.id, label: o.fullName }))}
           errors={errors.ownerId}
-          filterLabel="Type part of the name"
         />
 
         <div className="grid gap-4 sm:grid-cols-2">

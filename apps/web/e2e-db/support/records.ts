@@ -31,7 +31,14 @@ import { expect, type Page } from "@playwright/test";
  */
 export async function createPet(page: Page, name: string): Promise<string> {
   await page.goto("/pets/new");
-  await page.getByLabel("Owner").selectOption({ index: 1 });
+  /*
+    The owner field is a combobox now, not a select, so "any owner" means open
+    it and commit the first option. Scoped to the listbox because every
+    `<option>` of every `<select>` on the page carries role="option" too —
+    including the development role switcher in the header.
+  */
+  await page.getByLabel("Owner").click();
+  await page.getByRole("listbox").getByRole("option").first().click();
   await page.getByLabel("Pet name").fill(name);
   await page.getByLabel("Species").selectOption("dog");
   await page.getByRole("button", { name: "Create pet" }).click();
