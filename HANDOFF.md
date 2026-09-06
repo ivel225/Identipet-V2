@@ -2544,11 +2544,28 @@ Supabase, so the cookie, the role switcher and the `x-identipet-dev-role` header
 together. That is the right mechanism for a build that must still run on fixtures for its tests, and
 it is not the right thing to ship.
 
-6. [ ] Confirm the gate holds: with `IDENTIPET_DATA_SOURCE=supabase`, a request carrying only
-       `x-identipet-dev-role: administrator` must be refused.
+6. [x] Confirm the gate holds: with `IDENTIPET_DATA_SOURCE=supabase`, a request carrying only
+       `x-identipet-dev-role: administrator` must be refused. — Done, and made permanent rather than
+       performed once. `e2e-db/dev-session-gate.db.spec.ts` sends the header alone, cookie jar
+       emptied, at the scan endpoint, pet search, tag issuance and a protected page, for every role
+       the switcher accepts, and asserts each is refused; it covers the `identipet_dev_role` cookie
+       as well as the header, since item 7 warns that leaving either is a way in. It also asserts
+       the counterfactual, which is what makes the rest mean anything: the SAME scan answers 200 to
+       a real bearer token in the same build, so the refusals are the header being ignored rather
+       than the register being down. A check performed by hand once, before the last change anybody
+       makes, is a check that expires — and what it guards against is a header that grants
+       administrator to whoever sends it. One measured detail so nobody hunts it later: the
+       protected page answers 307 to `/sign-in` and the server ALSO logs `Error: listOwnersPage` on
+       that request, because a layout and the page inside it render in parallel in the App Router,
+       so the page's read begins before the layout's redirect wins and RLS refuses it for having no
+       `auth.uid()`. The redirect is therefore not what stops that read — the policies are, which is
+       the right order and the reason that log line is noise rather than a leak.
 7. [ ] Then delete it outright — `viewerFromDevHeader`, the cookies in `src/proxy.ts`, the role
        switcher in the header, and the field app's role chips. All of them together; any one left is
-       a way in.
+       a way in. Item 6's spec is how you check the deletion landed: it must still pass afterwards.
+       Note that the FIXTURES E2E suite drives the whole application through that header and will
+       need rewriting against real sessions — that is the actual cost of this item, and the reason
+       it is not already done.
 
 ### 12.3 Decisions the pilot owner must make, not the code
 
