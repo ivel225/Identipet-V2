@@ -134,7 +134,7 @@ IdentiPet/
 │   │   │   ├── check-contrast.mjs         WCAG contrast, both themes (pnpm check:contrast)
 │   │   │   ├── check-negative-assertions.mjs  assertions that cannot fail (pnpm check:assertions)
 │   │   │   ├── mutation-check.mjs         breaks each guard, runs its tests
-│   │   │   ├── mutations.json             the 105 guards and what breaks them, web and mobile
+│   │   │   ├── mutations.json             the 113 guards and what breaks them, web and mobile
 │   │   │   └── copy-maplibre-worker.mjs
 │   │   ├── src/
 │   │   │   ├── app/
@@ -298,10 +298,18 @@ that is a defect in `scripts/mutations.json`, not a finding about the guard.
 It is deliberately **not** part of `pnpm verify`: it writes broken code to disk, so nothing else may
 touch the tree while it runs. Every mutation is restored in a `finally` block and the script refuses
 to exit quietly if the working tree is left dirty. Each guard costs a full production rebuild, so
-the whole sweep takes the better part of an hour across 95. Pass an id to run just one
+the whole sweep takes the better part of an hour across 113. Pass an id to run just one
 (`node apps\web\scripts\mutation-check.mjs scan-auth`), or `--from=<id>` to pick a sweep back up
 where it stopped — that flag exists because an interrupted run loses every verdict so far AND leaves
 whichever file it was mutating still mutated, which happened twice in one afternoon.
+
+An entry carrying `"package": "mobile"` runs its spec inside `apps/mobile`. Until that existed the
+field app was not partly covered by the sweep — it was structurally uncoverable, because `file` could
+point anywhere in the workspace but `spec` was resolved against `apps/web` alone, so an entry naming
+a mobile spec could not be written and the manifest said nothing about the gap. That is the worst
+shape a gap can have: the field app is where a household is captured with no signal and a photograph
+waits in a queue, which is where losing data is silent and permanent. Six real defects were found in
+`apps/mobile` by reading it; the seventh onwards should be found by this.
 
 Being outside `verify` is also how the manifest rots. A mutant whose `find` string no longer matches
 is a no-op that reports whatever the unmutated suite reports — green, with the guard uncovered.
