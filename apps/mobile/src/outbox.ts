@@ -110,10 +110,16 @@ export async function appliedEntityIds(): Promise<Map<string, string>> {
  * resolves the server id from this queue, so clearing that entry before the
  * photograph uploads would orphan the picture with no way to say which animal
  * it belongs to.
+ *
+ * The argument is REQUIRED, and that is the point. It defaulted to an empty
+ * set, which is precisely the value that orphans everything — so the one way
+ * to misuse this function was to call it the shortest way, and the safeguard
+ * was opt-in. Nothing in production got it wrong; `referencedPetOperations()`
+ * is passed at the only call site. Requiring it means the next caller cannot
+ * get it wrong by omission, which is the only way this was ever going to go
+ * wrong. Pass an explicit `new Set()` to mean "nothing is referenced".
  */
-export async function clearCompleted(
-  keepReferenced: ReadonlySet<string> = new Set(),
-): Promise<void> {
+export async function clearCompleted(keepReferenced: ReadonlySet<string>): Promise<void> {
   const items = await read();
   await write(
     items.filter((i) => i.status !== "done" || keepReferenced.has(i.operation.clientOperationId)),

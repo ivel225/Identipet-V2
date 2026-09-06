@@ -238,7 +238,7 @@ describe("tidying the queue", () => {
     );
     await drain(OPTIONS);
 
-    await clearCompleted();
+    await clearCompleted(new Set());
     expect((await snapshot()).items).toHaveLength(0);
   });
 
