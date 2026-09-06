@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { DeviceTagIssued, DeviceTaggablePet, UserRole } from "@identipet/domain";
+import { assignControl, type Stage } from "../tag-assign-stage";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./ui";
 import { issueTagForPet, searchPets } from "../api";
 import { writeTagPayload } from "../nfc";
@@ -32,13 +33,6 @@ import { useTheme } from "../use-theme";
 
 const PROMPT = "Hold the blank tag against the top of your phone.";
 
-type Stage =
-  | { kind: "searching" }
-  | { kind: "issuing" }
-  | { kind: "ready"; issued: DeviceTagIssued }
-  | { kind: "writing"; issued: DeviceTagIssued }
-  | { kind: "written"; issued: DeviceTagIssued; locked: boolean; lockFailed?: boolean };
-
 export function TagAssign({
   baseUrl,
   role,
@@ -58,6 +52,18 @@ export function TagAssign({
   const [note, setNote] = useState<string | null>(null);
   const [lock, setLock] = useState(false);
 
+  /*
+    A ref, not the `busy` state, because state is the thing that has not
+    updated yet.
+
+    `disabled` on a Pressable only takes effect on the next render, so two taps
+    inside one frame both fire and both mint a payload. That window is small
+    and the loss inside it is permanent, which is the combination a ref is for.
+    `search` is left on the state guard deliberately: a duplicate search costs
+    a round trip and nothing else.
+  */
+  const issuing = useRef(false);
+
   async function identity() {
     return { baseUrl, role, accessToken: await token(baseUrl) };
   }
@@ -76,13 +82,25 @@ export function TagAssign({
   }
 
   async function assign(pet: DeviceTaggablePet) {
+    if (issuing.current) return;
+    issuing.current = true;
+
     setBusy(true);
     setNote(null);
+    setStage({ kind: "issuing", petId: pet.id });
     try {
       const result = await issueTagForPet(pet.id, await identity());
-      if (result.kind === "issued") setStage({ kind: "ready", issued: result.issued });
-      else setNote(result.message);
+      if (result.kind === "issued") {
+        setStage({ kind: "ready", issued: result.issued });
+      } else {
+        // Back to the results, so the buttons come back and another pet can
+        // be tried. Staying in `issuing` would leave every row refused with
+        // nothing in flight.
+        setStage({ kind: "searching" });
+        setNote(result.message);
+      }
     } finally {
+      issuing.current = false;
       setBusy(false);
     }
   }
@@ -229,7 +247,12 @@ export function TagAssign({
         label="Search"
         onPress={() => void search()}
         busy={busy && stage.kind === "searching"}
-        disabled={query.trim().length < 2}
+        /*
+          Refused while a code is being issued, because `search` refuses itself
+          in that state anyway — and a control that looks pressable and does
+          nothing reads as the app having frozen.
+        */
+        disabled={query.trim().length < 2 || stage.kind === "issuing"}
       />
 
       {note ? (
@@ -272,7 +295,7 @@ export function TagAssign({
               label={`Assign to ${pet.name}`}
               variant="secondary"
               onPress={() => void assign(pet)}
-              busy={busy && stage.kind === "issuing"}
+              {...assignControl(stage.kind === "issuing" ? stage.petId : null, pet.id)}
             />
           )}
         </View>

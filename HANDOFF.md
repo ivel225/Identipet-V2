@@ -529,6 +529,8 @@ animal.
 - [ ] Writing with locking ON produces a tag that refuses a second write
 - [ ] A write that fails to land does NOT lock the tag
 - [ ] The issued code stays on screen after a failed write, so it can be retried
+- [ ] Pressing **Assign to <pet>** twice, and pressing it on two pets in quick
+      succession, issues ONE code — not one per press
 
 **The library is a pre-release.** `react-native-nfc-manager@4.0.0-beta.7` is used rather than the
 stable `3.17.2` because v3 supports only React Native's legacy architecture, and Expo SDK 57 (React

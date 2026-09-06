@@ -1724,5 +1724,37 @@
     ],
     "spec": "e2e/device-api.spec.ts",
     "grep": "uncacheable"
+  },
+  {
+    "id": "mobile-issuing-stage-is-actually-entered",
+    "guard": "Pressing Assign puts the screen into the issuing stage",
+    "why": "This is the defect exactly as it shipped. `Stage` declared `{ kind: \"issuing\" }` and nothing ever constructed it, so `busy={busy && stage.kind === \"issuing\"}` was permanently false -- and `Button` derives `disabled` from `busy`, so the row stayed pressable. The spinner meanwhile appeared on the SEARCH button, because `stage` was still `searching` while `busy` was true: no response on the control pressed, movement on one that was not, which is the combination that makes somebody press again. A second press mints a SECOND payload; each is shown once and stored only as a SHA-256, and the second setStage discards the first. The pet then holds a live tag that reached no collar and, since one live tag per pet is a partial unique index, can be issued no other until somebody diagnoses the orphan and deactivates it.",
+    "file": "../../apps/mobile/src/components/tag-assign.tsx",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "    setStage({ kind: \"issuing\", petId: pet.id });\n",
+        "replace": "    /* MUTANT: the issuing stage is declared and never entered */\n",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/tag-assign.test.ts",
+    "grep": "is a stage something puts the screen into"
+  },
+  {
+    "id": "mobile-issuing-refuses-every-row",
+    "guard": "While a code is being issued, every assign button is refused",
+    "why": "Refusing only the row that was pressed reads as correct and is not. The rows below it stay live, so the second payload is minted one row down instead of the same one -- and because `setStage` carries the whole issued tag, the second overwrites the first on screen. Same permanent loss, different pet, and now TWO animals hold tags nothing was written to. The disabling has to be global because the thing being protected is the single `stage` slot, not the button.",
+    "file": "../../apps/mobile/src/tag-assign-stage.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "  return { busy: issuingPetId === petId, disabled: issuingPetId !== null };",
+        "replace": "  return { busy: issuingPetId === petId, disabled: issuingPetId === petId }; /* MUTANT: only the pressed row is refused */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/tag-assign.test.ts",
+    "grep": "refuses EVERY row"
   }
 ]

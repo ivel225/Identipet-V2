@@ -1,0 +1,88 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { assignControl } from "../src/tag-assign-stage";
+
+/**
+ * Pressing "Assign" twice must not mint two codes.
+ *
+ * This is the most expensive double-tap in the app. Each call issues a
+ * DISTINCT payload — shown once, stored only as a SHA-256 — and the second
+ * one replaces the first on screen. The first payload is then unrecoverable
+ * while its tag row is live, so the animal holds a tag that reached no collar,
+ * and one-live-tag-per-pet is a partial unique index, so it cannot be issued
+ * another until somebody works out what happened and deactivates the orphan.
+ *
+ * It used to be possible, and the cause and the symptom were the same line.
+ * `Stage` declared `{ kind: "issuing" }` and nothing ever constructed it, so
+ * `busy={busy && stage.kind === "issuing"}` was permanently false. `Button`
+ * derives `disabled` from `busy`, so the row stayed pressable — while the
+ * spinner appeared on the SEARCH button instead, because `stage` was still
+ * `searching` and `busy` was true. The person saw no response on the control
+ * they had pressed, which is the thing that makes somebody press it again.
+ */
+
+/** Where the stages are DECLARED. */
+const STAGES = readFileSync(join(__dirname, "../src/tag-assign-stage.ts"), "utf8");
+/** Where the screen is actually put into them. */
+const SCREEN = readFileSync(join(__dirname, "../src/components/tag-assign.tsx"), "utf8");
+
+describe("the assign button, while a code is being issued", () => {
+  it("spins on the pet that was actually pressed", () => {
+    expect(assignControl("pet-a", "pet-a").busy).toBe(true);
+  });
+
+  it("does not spin on the others", () => {
+    // A spinner on every row is a different lie from no spinner at all: it
+    // says the register is issuing four codes.
+    expect(assignControl("pet-a", "pet-b").busy).toBe(false);
+  });
+
+  it("refuses EVERY row, including the ones not spinning", () => {
+    /*
+      The whole point. Refusing only the pressed row still allows a second
+      payload to be minted from the next row down, and the second `setStage`
+      discards the first — same permanent loss, one row over.
+    */
+    expect(assignControl("pet-a", "pet-a").disabled).toBe(true);
+    expect(assignControl("pet-a", "pet-b").disabled).toBe(true);
+  });
+
+  it("leaves every row pressable when nothing is in flight", () => {
+    // A guard that refused unconditionally would satisfy everything above and
+    // make the screen impossible to use.
+    expect(assignControl(null, "pet-a")).toEqual({ busy: false, disabled: false });
+  });
+});
+
+describe("the Stage union", () => {
+  /**
+   * Every declared stage is reachable.
+   *
+   * This is the class of bug rather than the instance. A member that nothing
+   * constructs does not fail to compile, does not fail review — it reads as
+   * handled — and every comparison against it silently answers false. Here
+   * that turned a busy flag into a permanent `false` on the one control whose
+   * second press costs a tag.
+   */
+  const declared = [
+    ...STAGES.slice(
+      STAGES.indexOf("export type Stage ="),
+      STAGES.indexOf("export function assignControl"),
+    ).matchAll(/kind: "(\w+)"/g),
+  ].map((m) => m[1]);
+
+  it("was actually found in the source", () => {
+    // A regex that matches nothing passes every assertion below it.
+    expect(declared).toContain("issuing");
+    expect(declared.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it.each(declared)("%s is a stage something puts the screen into", (kind) => {
+    const constructed =
+      SCREEN.includes(`setStage({ kind: "${kind}"`) ||
+      SCREEN.includes(`useState<Stage>({ kind: "${kind}"`);
+
+    expect(constructed, `nothing ever sets Stage to "${kind}"`).toBe(true);
+  });
+});
