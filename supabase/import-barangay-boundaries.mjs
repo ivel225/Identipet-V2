@@ -5,23 +5,30 @@
  *   node supabase/import-barangay-boundaries.mjs path/to/barangays.geojson
  *   node supabase/import-barangay-boundaries.mjs path/to/barangays.geojson --apply
  *
- * ## What was missing, and what this is not
+ * ## What this is for NOW
  *
- * `is_within_pilot_area()` has existed since migration 002 and has never been
- * able to answer anything: `boundary` is NULL on every row, and the function
- * returns FALSE when no active barangay has geometry rather than silently
- * accepting every point. So pilot-area validation has been off, visibly, by
- * design — a check that passes everything being worse than one that is plainly
- * not running.
+ * Geometry is loaded. Migration 022 carries the NAMRIA/PSA COD-AB admin-4
+ * outlines for all eighty barangays, generated from
+ * `supabase/reference/psgc-cdo-barangay-boundaries.geojson`, and the map draws
+ * them. So this script is no longer the path to a table with nothing in it; it
+ * is the path to REPLACING what is there, and the reason to run it is precise.
  *
- * The missing half was never code. It is the geometry, and **this file does not
- * and will not invent it.** Barangay boundaries decide whether a real
- * household's registration is inside the pilot; a plausible-looking polygon
- * drawn from nothing would refuse people who live on the wrong side of a line
- * that exists in no gazetteer. Get the polygons from an authoritative source —
- * the Philippine Statistics Authority's PSGC boundary files, the city
- * government's own GIS office, or OpenStreetMap's administrative relations for
- * Cagayan de Oro — and feed the file to this.
+ * The loaded outlines are simplified. Measured over their 1,858 edges: median
+ * 230 m, 95th percentile 1.17 km, longest a 7.83 km straight line, where a real
+ * boundary follows a river or a ridge. They tile the city with no gaps and no
+ * overlaps — that was checked in PostGIS, not assumed — which makes them fine
+ * for drawing districts and NOT fine for deciding whether a particular
+ * household is inside one. `is_within_pilot_area()` is therefore still called
+ * by nothing.
+ *
+ * Feed this survey-precision boundaries from the city government's own GIS
+ * office and that changes. Until then, **this file does not and will not
+ * invent geometry**, and neither should anybody feeding it: these lines decide
+ * whether a real household's registration counts as inside the pilot, and a
+ * plausible-looking polygon drawn from nothing would refuse people who live on
+ * the wrong side of a line that exists in no gazetteer. The 230 m figure above
+ * is exactly why the loaded set is described as indicative rather than
+ * authoritative.
  *
  * ## What it does
  *
