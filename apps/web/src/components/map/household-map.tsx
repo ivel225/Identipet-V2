@@ -47,7 +47,28 @@ type LoadState =
   | { kind: "ready"; count: number }
   | { kind: "error"; message: string };
 
-export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
+/**
+ * A household to open the map on.
+ *
+ * Resolved on the SERVER from an owner id and handed down as coordinates —
+ * never read from the URL. A `?lat=&lng=` link would put a household's
+ * doorstep in browser history, in any proxy log along the way, and in the
+ * `Referer` of the next request; the whole point of the exact-location gate is
+ * that those coordinates only ever travel to somebody entitled to them.
+ */
+export interface MapFocus {
+  longitude: number;
+  latitude: number;
+  label: string;
+}
+
+export function HouseholdMap({
+  barangays,
+  focus,
+}: {
+  barangays: Barangay[];
+  focus?: MapFocus | null;
+}) {
   const container = useRef<HTMLDivElement | null>(null);
   const map = useRef<MapLibreMap | null>(null);
   const [filters, setFilters] = useState<MapFilters>(EMPTY_FILTERS);
@@ -123,8 +144,16 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
     const m = new MapLibreMap({
       container: container.current,
       style: STYLE_URL,
-      center: PILOT_CENTER,
-      zoom: PILOT_ZOOM,
+      /*
+        Opened on one household when asked, on the city otherwise.
+
+        Zoom 17 rather than the city default: somebody who followed "Show on
+        the map" from a record wants to see which building it is, and being
+        dropped at city zoom to hunt for a pin among clusters is the same
+        answer they already had.
+      */
+      center: focus ? [focus.longitude, focus.latitude] : PILOT_CENTER,
+      zoom: focus ? 17 : PILOT_ZOOM,
       maxBounds: CITY_BOUNDS,
       attributionControl: { compact: true },
     });
@@ -389,6 +418,16 @@ export function HouseholdMap({ barangays }: { barangays: Barangay[] }) {
       m.remove();
       map.current = null;
     };
+    /*
+      `focus` is deliberately not a dependency.
+
+      It decides where the map OPENS, once. Rebuilding the map when it changes
+      would tear down and recreate the whole renderer — losing the viewport
+      somebody had panned to — for a value that arrives from the server with
+      the page and never changes while that page is open. A caller who wants
+      to move an existing map should ease it, not replace it.
+    */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh]);
 
   // Publish the current filters and re-query, without waiting for a pan.

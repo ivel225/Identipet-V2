@@ -1475,5 +1475,20 @@
     ],
     "spec": "e2e/forms.spec.ts",
     "grep": "clearing the box clears the choice"
+  },
+  {
+    "id": "show-on-map-needs-the-capability",
+    "guard": "The map button is offered only to somebody the map will admit",
+    "why": "The map page requires view_exact_location, and a person working from a recent scan can see this household's coordinates on the owner record without holding it. Offering them a button that opens a refusal is worse than not offering it -- and worse than that, dropping the check offers the button to anybody who can open a record at all, which advertises that this household HAS a recorded position. That existence is itself gated: the register deliberately makes 'no location on file' and 'not yours to see' indistinguishable. This mutation offers it to everybody.",
+    "file": "src/app/(app)/owners/[id]/page.tsx",
+    "edits": [
+      {
+        "find": "  const canShowOnMap = owner.hasHouseholdLocation && can(viewer, \"view_exact_location\");",
+        "replace": "  const canShowOnMap = owner.hasHouseholdLocation; /* MUTANT: offered to anybody who can open the record */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/show-on-map.spec.ts",
+    "grep": "not offered to somebody the map would refuse"
   }
 ]

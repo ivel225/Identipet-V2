@@ -51,11 +51,29 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
         title={pet.name}
         description={owner ? `Owned by ${owner.fullName}` : "Owner record unavailable"}
         actions={
-          pet.registrationStatus !== "verified" || can(viewer, "edit_verified_records") ? (
-            <ButtonLink href={`/pets/${pet.id}/edit`} variant="secondary">
-              Edit
-            </ButtonLink>
-          ) : null
+          <>
+            {/*
+              An animal has no address of its own — it lives where its
+              household does, which is why this points at the OWNER. A pet
+              record is usually what somebody opens first when a stray is
+              brought in, so the shortest route from "whose dog is this" to
+              "where do I return it" runs through here.
+
+              Same two conditions as on the owner record, for the same
+              reasons: there has to be a point, and the reader has to hold the
+              capability the map page requires.
+            */}
+            {owner && owner.hasHouseholdLocation && can(viewer, "view_exact_location") ? (
+              <ButtonLink href={`/map?owner=${owner.id}`} variant="secondary">
+                Show on the map
+              </ButtonLink>
+            ) : null}
+            {pet.registrationStatus !== "verified" || can(viewer, "edit_verified_records") ? (
+              <ButtonLink href={`/pets/${pet.id}/edit`} variant="secondary">
+                Edit
+              </ButtonLink>
+            ) : null}
+          </>
         }
       />
 
