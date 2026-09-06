@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -22,7 +24,7 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
-const { loadSession, isStale, sessionCan, refresh } = await import("../src/auth");
+const { loadSession, isStale, sessionCan, refresh, endsTheSession } = await import("../src/auth");
 
 const KEY = "identipet.session";
 
@@ -225,5 +227,92 @@ describe("a refresh the server refuses", () => {
 
     expect(outcome.kind).toBe("signed_in");
     expect(JSON.parse(store.get(KEY)!).accessToken).toBe("new-access");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The rule both layers act on
+// ---------------------------------------------------------------------------
+
+/**
+ * What ends a session, decided in one place.
+ *
+ * The tests above prove the STORE keeps the refresh token through a 429 or a
+ * 500. They were passing while the app signed the person out anyway:
+ * `SessionProvider` carried its own copy of this rule — `if (outcome.kind ===
+ * "refused")`, with no status check — so a rate limit cleared the in-memory
+ * session and put the sign-in screen in front of somebody standing at a gate.
+ * The stored session only returns on an app restart.
+ *
+ * That is the shape worth remembering. The guard was fixed at one layer, tested
+ * at that layer, and the second layer's copy went on being wrong — and a suite
+ * that asks the layer which is right reports green either way.
+ */
+describe("what ends a session", () => {
+  function refused(status: number) {
+    return { kind: "refused" as const, message: "no", status };
+  }
+
+  it.each([401, 403])("a rejected credential does (%i)", (status) => {
+    // These are the only two answers that say anything about the token itself.
+    expect(endsTheSession(refused(status))).toBe(true);
+  });
+
+  it.each([408, 429, 500, 501, 502, 503])("a bad moment does not (%i)", (status) => {
+    /*
+      429 matters most. The limiter goes out of its way not to punish correct
+      use, precisely so somebody signing in and out through a shift on a shared
+      field phone is not locked out at a doorstep. Treating it as a dead
+      session undoes that in the worst way: not delayed a minute, signed out.
+    */
+    expect(endsTheSession(refused(status))).toBe(false);
+  });
+
+  it("a 200 the app could not read does not", () => {
+    // The server answered successfully with a body this build does not
+    // understand. That is a version problem, not the credential's fault, and
+    // discarding a working session over it strands the device.
+    expect(endsTheSession(refused(200))).toBe(false);
+  });
+
+  it("being offline does not", () => {
+    // Already true before this existed, and the reason the rest follows: a
+    // request that never reached the server says nothing about the session.
+    expect(endsTheSession({ kind: "offline", message: "no network" })).toBe(false);
+  });
+
+  it("neither does signing in successfully", () => {
+    // A rule that ended the session on every outcome would satisfy nothing
+    // above except by accident; this pins the other end.
+    const session = {
+      accessToken: "a",
+      refreshToken: "r",
+      expiresAt: Date.now() + 60_000,
+      profileId: "p",
+      displayName: "Ana",
+      role: "administrator" as const,
+      capabilities: [],
+    };
+    expect(endsTheSession({ kind: "signed_in", session })).toBe(false);
+  });
+});
+
+describe("both layers ask the one rule", () => {
+  /**
+   * Read as source, because the failure is a layer DECIDING FOR ITSELF.
+   *
+   * A behavioural test of the provider would need a React renderer this project
+   * does not carry, and would in any case only cover the statuses somebody
+   * thought to try. What must not come back is a second copy of the rule — so
+   * that is what is checked.
+   */
+  const provider = readFileSync(join(__dirname, "../src/use-session.tsx"), "utf8");
+
+  it("the session provider does not re-decide it", () => {
+    expect(provider).toContain("endsTheSession(outcome)");
+    expect(
+      provider.includes('outcome.kind === "refused"') && !provider.includes("endsTheSession"),
+      "the provider is deciding for itself again",
+    ).toBe(false);
   });
 });

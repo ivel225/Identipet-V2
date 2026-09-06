@@ -1563,8 +1563,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "  if (outcome.kind === \"refused\" && credentialWasRejected(outcome.status)) await write(null);",
-        "replace": "  if (outcome.kind === \"refused\") await write(null); /* MUTANT: any refusal signs the device out */",
+        "find": "  if (endsTheSession(outcome)) await write(null);",
+        "replace": "  if (outcome.kind === \"refused\") await write(null); /* MUTANT: any refusal discards the refresh token */",
         "occurrences": 1
       }
     ],
@@ -1835,5 +1835,37 @@
     ],
     "spec": "tests/serial.test.ts",
     "grep": "does not let one change overwrite another"
+  },
+  {
+    "id": "mobile-the-provider-does-not-re-decide-sign-out",
+    "guard": "The session provider asks the one rule instead of deciding for itself",
+    "why": "This restores the defect exactly as it stood. `refresh` in auth.ts had already been corrected to clear the STORE only for a 401 or 403, and tests were written proving it keeps the refresh token through a 429 or a 500 -- while `SessionProvider` carried its own copy of the rule, `if (outcome.kind === \"refused\")`, with no status check at all. So a rate limit or a single 500 left the refresh token safely on disk and signed the person out of the app regardless: the stored session only returns on an app restart, and what they see meanwhile is a password prompt at somebody's gate, for a fault that would have cleared itself in a minute. The suite was green throughout, because it asked the layer that was right. Read as source rather than rendered, because the failure is a layer deciding for itself and a behavioural test would only cover the statuses somebody thought to try.",
+    "file": "../../apps/mobile/src/use-session.tsx",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "          if (endsTheSession(outcome)) apply(null);",
+        "replace": "          if (outcome.kind === \"refused\") apply(null); /* MUTANT: the provider decides for itself again */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/auth.test.ts",
+    "grep": "does not re-decide it"
+  },
+  {
+    "id": "mobile-a-bad-moment-does-not-end-the-session",
+    "guard": "Only a rejected credential ends the session; a 429 or a 5xx does not",
+    "why": "The rule itself, now that both layers ask it. 429 is the one that matters most: the limiter goes out of its way not to punish correct use, precisely so somebody signing in and out through a shift on a shared field phone is not locked out at a doorstep -- and treating it as a dead session undoes that in the worst way, not delayed a minute but signed out, with the way back a password they may not have. A refused carrying a 200 is deliberately included: that is the server answering with a body this build cannot read, which is a version problem and not the credential's fault.",
+    "file": "../../apps/mobile/src/auth.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "  return outcome.kind === \"refused\" && credentialWasRejected(outcome.status);",
+        "replace": "  return outcome.kind === \"refused\"; /* MUTANT: any refusal ends the session */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/auth.test.ts",
+    "grep": "a bad moment does not"
   }
 ]

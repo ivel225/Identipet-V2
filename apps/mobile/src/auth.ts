@@ -213,6 +213,30 @@ function credentialWasRejected(status: number): boolean {
 }
 
 /**
+ * Whether an outcome ENDS the session — for everyone who has to decide that.
+ *
+ * Exported because there are two places that act on it and they must not each
+ * carry their own copy of the rule. The store clears the refresh token here;
+ * `SessionProvider` clears the in-memory session and sends the person to the
+ * sign-in screen. Those are the same decision.
+ *
+ * They drifted, and the drift was invisible: `refresh` was fixed to clear
+ * storage only for a rejected credential, tests were written for it, and the
+ * provider went on discarding the session on ANY refusal. So a 429 or a single
+ * 500 left the refresh token safely on disk and signed the person out of the
+ * app regardless — the stored session only comes back on a restart, and what
+ * they see in the meantime is a password prompt at somebody's gate. The tests
+ * passed throughout, because they asked the layer that was right.
+ *
+ * A `refused` carrying a 200 is possible and is deliberately NOT the end of a
+ * session: that is the server answering with something this build cannot read,
+ * which says nothing about the credential.
+ */
+export function endsTheSession(outcome: SignInOutcome): boolean {
+  return outcome.kind === "refused" && credentialWasRejected(outcome.status);
+}
+
+/**
  * Trade a refresh token for a live one.
  *
  * A REJECTED credential clears the stored session, because a refresh token the
@@ -228,7 +252,7 @@ function credentialWasRejected(status: number): boolean {
  */
 export async function refresh(baseUrl: string, refreshToken: string): Promise<SignInOutcome> {
   const outcome = await post(baseUrl, { grant: "refresh", refreshToken });
-  if (outcome.kind === "refused" && credentialWasRejected(outcome.status)) await write(null);
+  if (endsTheSession(outcome)) await write(null);
   return outcome;
 }
 

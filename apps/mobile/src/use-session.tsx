@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  endsTheSession,
   isStale,
   loadSession,
   refresh as refreshSession,
@@ -100,15 +101,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           }
 
           /*
-            A REFUSED refresh signs the device out; an OFFLINE one does not.
+            A REJECTED CREDENTIAL signs the device out. Nothing else does.
 
-            The distinction matters in the field. A token the server rejected
-            is finished, and pretending otherwise means every request fails
-            with no explanation. A refresh that never reached the server says
-            nothing about the session — signing out there would log somebody
-            out for walking into a dead spot, losing whatever they were doing.
+            `endsTheSession` is asked rather than re-decided here, because this
+            used to sign out on ANY refusal while `auth.ts` had already been
+            corrected to clear storage only for a 401 or 403. The result was
+            the worst of both: the refresh token stayed safely on disk and the
+            person was sent to the sign-in screen anyway, by a rate limit or a
+            single 500 that would have cleared itself a minute later.
+
+            Being offline already kept the session, correctly. This is the same
+            argument for the answers a reachable server gives when it is not
+            talking about the token — and for the 200 that carries a body this
+            build cannot read, which is not the credential's fault either.
           */
-          if (outcome.kind === "refused") apply(null);
+          if (endsTheSession(outcome)) apply(null);
           return null;
         } finally {
           inFlight.current = null;

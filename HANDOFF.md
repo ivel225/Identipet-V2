@@ -655,6 +655,23 @@ a photograph waits for its animal rather than failing. Both "never dropped"
 guarantees were checked by breaking them — three tests fail in each file when
 the discard is reintroduced.
 
+**The refresh fix had been applied to one layer of two.** `refresh` in
+`auth.ts` was corrected to clear the stored session only for a 401 or 403, and
+tests were written proving it keeps the refresh token through a 429 or a 500.
+`SessionProvider` carried its own copy of the rule — `if (outcome.kind ===
+"refused")`, no status check — and went on discarding the in-memory session on
+any refusal.
+
+So the worst of both: the refresh token stayed safely on disk, and the person
+was sent to the sign-in screen anyway by a rate limit or a single 500 that would
+have cleared itself a minute later. The stored session only comes back on an app
+restart; what they see meanwhile is a password prompt at somebody's gate. The
+suite was green throughout, because it asked the layer that was right.
+
+Both now ask one exported `endsTheSession`. The provider is checked by reading
+its source, because the failure is a layer deciding for itself and a behavioural
+test would only cover the statuses somebody thought to try.
+
 **A capture made while the queue was syncing was silently erased**, and this was
 the one route none of those tests watched. They all drove the outbox one call at
 a time; the loss needed two calls overlapping.
