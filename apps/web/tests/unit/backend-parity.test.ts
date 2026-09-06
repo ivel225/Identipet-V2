@@ -7,9 +7,10 @@ import { describe, expect, it } from "vitest";
  *
  * This project runs on fixtures or on PostgreSQL, chosen by an environment
  * variable, and each seam has two implementations behind one dispatcher. The
- * entire test suite — 550 end-to-end checks and every unit test — runs against
- * the FIXTURES side, because determinism is what makes those tests mean
- * anything.
+ * bulk of the suite — every unit test and all 641 fixtures end-to-end checks —
+ * runs against the FIXTURES side, because determinism is what makes those tests
+ * mean anything. Sixty more run against a real PostgreSQL, which is what covers
+ * the other implementation.
  *
  * That leaves a hole with a specific shape: a dispatcher calling something only
  * the fixture backend implements is invisible until somebody sets

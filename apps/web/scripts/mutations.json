@@ -1400,5 +1400,35 @@
     ],
     "spec": "tests/unit/failing-closed.test.ts",
     "grep": "device trust when the check itself fails"
+  },
+  {
+    "id": "the-fixtures-gate-on-exact-coordinates",
+    "guard": "The default backend refuses exact coordinates to an unentitled caller",
+    "why": "In the Supabase backend the database is the gate; in the fixtures backend there are no policies, so this line IS the gate -- and the fixtures backend is the default and the one every end-to-end test runs against. The brief names this directly: exact household address and coordinates are sensitive and must never reach a caller who is not entitled to them. Removing it hands every household's doorstep to anybody who can open a record, in the configuration a developer runs all day. This mutation removes it.",
+    "file": "src/lib/location/access.ts",
+    "edits": [
+      {
+        "find": "  if (!(await canViewExactLocation(ownerId, viewer))) return null;",
+        "replace": "  void (await canViewExactLocation(ownerId, viewer)); /* MUTANT: the gate is consulted and ignored */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "NO coordinates in the HTML"
+  },
+  {
+    "id": "an-archived-household-leaves-the-register",
+    "guard": "An archived household is absent from the register, not merely marked",
+    "why": "The brief requires soft archive rather than hard delete, and that bargain only holds if archived means gone from the working register -- a household that keeps appearing in searches and lists has not been archived in any sense a clerk would recognise, and the record was archived for a reason somebody had. This is the filter in the default backend, where nothing else stands behind it. This mutation lets archived rows back into every list.",
+    "file": "src/lib/data/repository.fixtures.ts",
+    "edits": [
+      {
+        "find": "    if (o.archivedAt) return false;",
+        "replace": "    void o.archivedAt; /* MUTANT: archived households stay in the register */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/archive.spec.ts",
+    "grep": "search"
   }
 ]
