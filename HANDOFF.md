@@ -110,7 +110,7 @@ sweep is deliberately NOT part of it — it writes broken code to disk, so it mu
 concurrently with anything else touching the tree:
 
 ```powershell
-node appswebscriptsmutation-check.mjs
+node apps\web\scripts\mutation-check.mjs
 ```
 
 ---
@@ -121,7 +121,9 @@ node appswebscriptsmutation-check.mjs
 IdentiPet/
 ├── apps/
 │   ├── web/
-│   │   ├── e2e/                     12 Playwright specs
+│   │   ├── e2e/                     30 Playwright specs, against the fixtures backend
+│   │   ├── e2e-db/                  16 more, against a real PostgreSQL (pnpm test:e2e:db)
+│   │   ├── tests/unit/              37 unit specs, incl. the parity and fail-closed gates
 │   │   ├── public/
 │   │   │   ├── sw.js                service worker (deny-first cache policy)
 │   │   │   └── maplibre/            GENERATED — worker copied from node_modules
@@ -130,7 +132,7 @@ IdentiPet/
 │   │   │   ├── check-contrast.mjs         WCAG contrast, both themes (pnpm check:contrast)
 │   │   │   ├── check-negative-assertions.mjs  assertions that cannot fail (pnpm check:assertions)
 │   │   │   ├── mutation-check.mjs         breaks each guard, runs its tests
-│   │   │   ├── mutations.json             the 93 guards and what breaks them
+│   │   │   ├── mutations.json             the 95 guards and what breaks them
 │   │   │   └── copy-maplibre-worker.mjs
 │   │   ├── src/
 │   │   │   ├── app/
@@ -160,7 +162,9 @@ IdentiPet/
 │                                   types, schemas, capabilities, scan + sync contracts,
 │                                   tag tokens, vaccine catalog, similarity, EXIF stripping,
 │                                   rate limits, GPS accuracy thresholds
-├── supabase/migrations/             6 files — applied and verified (§10.1)
+├── supabase/migrations/             22 files — applied and verified (§10.1)
+├── supabase/reference/              NAMRIA/PSA sources: the PSGC barangay list and
+│                                    the boundary GeoJSON migration 022 is generated from
 ├── supabase/tests/                  RLS matrix + schema invariants (pnpm check:db)
 ├── supabase/run-db-tests.mjs        runs every suite in tests/ against the container
 ├── supabase/check-migrations.mjs    static invariant lint + self-test (pnpm check:sql)
@@ -292,8 +296,10 @@ that is a defect in `scripts/mutations.json`, not a finding about the guard.
 It is deliberately **not** part of `pnpm verify`: it writes broken code to disk, so nothing else may
 touch the tree while it runs. Every mutation is restored in a `finally` block and the script refuses
 to exit quietly if the working tree is left dirty. Each guard costs a full production rebuild, so
-the whole sweep takes several minutes; pass an id (`node apps\web\scripts\mutation-check.mjs
-scan-auth`) to run just one. Last full sweep: **30 of 30 KILLED**, plus three guards added since and killed individually — 33 in the manifest.
+the whole sweep takes the better part of an hour across 95. Pass an id to run just one
+(`node apps\web\scripts\mutation-check.mjs scan-auth`), or `--from=<id>` to pick a sweep back up
+where it stopped — that flag exists because an interrupted run loses every verdict so far AND leaves
+whichever file it was mutating still mutated, which happened twice in one afternoon.
 
 Being outside `verify` is also how the manifest rots. A mutant whose `find` string no longer matches
 is a no-op that reports whatever the unmutated suite reports — green, with the guard uncovered.
