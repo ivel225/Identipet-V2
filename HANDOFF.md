@@ -757,6 +757,15 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**A failed lock threw away a correctly written tag.** In the field app, `makeReadOnly` throwing fell
+through to the write path's catch, which reports "the tag could not be written" — about a payload that
+had just been written AND read back. The field worker retried, the tag now had data, and the next answer
+was "that tag already carries data, use a blank tag". So a correctly written collar was binned as another
+animal's, and the second tag they reached for was refused by the register, because this pet already has a
+live one — leaving somebody stuck at a doorstep. A lock failure now reports written-but-unlocked, and a
+tag already carrying THIS payload is recognised as done rather than occupied, which makes the whole write
+sequence safe to repeat. The write path had no test at all: the NFC mock stubbed the manager as `{}`.
+
 **Every capability check in a Server Action was tested only at the button.** Not one rule — four.
 Inverting the check inside `updateOwner`, `updatePet`, the vaccination guard and the tag guard, so each
 action admits exactly the people it exists to refuse, left EVERY mutant alive through the whole suite.

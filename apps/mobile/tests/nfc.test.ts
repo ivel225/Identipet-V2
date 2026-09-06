@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The parts of NFC reading that are this project's, not the library's.
@@ -16,6 +16,22 @@ import { describe, expect, it, vi } from "vitest";
 
 const TNF_WELL_KNOWN = 0x01 as const;
 
+/**
+ * A tag somebody is holding against a phone, as state a test can set.
+ *
+ * The mock's `default` used to be `{}`, which made the WRITE path unreachable
+ * from any test — and that is where both of the defects this file now covers
+ * were living. Held in `vi.hoisted` so the module mock, which is hoisted above
+ * everything, can close over it.
+ */
+const tag = vi.hoisted(() => ({
+  /** What the tag already carries when it is presented. */
+  holds: null as string | null,
+  lockThrows: false,
+  locks: 0,
+  writes: 0,
+}));
+
 vi.mock("react-native-nfc-manager", () => {
   const decodeText = (data: Uint8Array) => {
     /*
@@ -28,13 +44,43 @@ vi.mock("react-native-nfc-manager", () => {
     return new TextDecoder().decode(data.slice(1 + langLength));
   };
 
+  const message = (text: string | null) =>
+    text === null
+      ? undefined
+      : {
+          ndefMessage: [
+            {
+              tnf: TNF_WELL_KNOWN,
+              type: [0x54],
+              payload: [2, 101, 110, ...new TextEncoder().encode(text)],
+            },
+          ],
+        };
+
   return {
-    default: {},
+    default: {
+      requestTechnology: async () => undefined,
+      cancelTechnologyRequest: async () => undefined,
+      getTag: async () => message(tag.holds),
+      ndefHandler: {
+        writeNdefMessage: async (bytes: { text: string }[]) => {
+          tag.writes += 1;
+          tag.holds = bytes[0]!.text;
+        },
+        getNdefMessage: async () => message(tag.holds),
+        makeReadOnly: async () => {
+          tag.locks += 1;
+          if (tag.lockThrows) throw new Error("lock bits refused");
+        },
+      },
+    },
     NfcTech: { Ndef: "Ndef" },
     Ndef: {
       TNF_WELL_KNOWN,
       RTD_TEXT: "T",
       RTD_URI: "U",
+      textRecord: (text: string) => ({ text }),
+      encodeMessage: (records: { text: string }[]) => records,
       isType: (record: { tnf: number; type: number[] | string }, tnf: number, type: string) => {
         const recordType =
           typeof record.type === "string"
@@ -50,7 +96,7 @@ vi.mock("react-native-nfc-manager", () => {
   };
 });
 
-const { textFromNdef, isCancellation } = await import("../src/nfc");
+const { textFromNdef, isCancellation, writeTagPayload } = await import("../src/nfc");
 
 /*
   The records below are shaped by hand rather than built with the library's
@@ -166,5 +212,95 @@ describe("telling a cancellation from a failure", () => {
     expect(isCancellation(undefined)).toBe(false);
     expect(isCancellation(null)).toBe(false);
     expect(isCancellation("user canceled")).toBe(true);
+  });
+});
+
+describe("writing a tag", () => {
+  beforeEach(() => {
+    tag.holds = null;
+    tag.lockThrows = false;
+    tag.locks = 0;
+    tag.writes = 0;
+  });
+
+  it("writes a blank tag and reads it back", async () => {
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toEqual({ kind: "written", locked: false });
+    expect(tag.holds).toBe(PAYLOAD);
+  });
+
+  it("refuses a tag carrying somebody else's data", async () => {
+    // The office buys blank tags, so anything already there is another
+    // animal's or another system's. Overwriting orphans whatever pointed at
+    // it.
+    tag.holds = "identipet:v1:0000000000000000000000000000beef";
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toEqual({ kind: "occupied" });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("treats a tag already carrying THIS payload as done, not occupied", async () => {
+    /*
+      The payload was issued seconds ago and exists nowhere else, so nothing
+      but this write can have put it there. Calling it occupied made every
+      mid-sequence failure unrecoverable: the write lands, something later
+      fails, the retry sees data and says "use a blank tag", and a correctly
+      written collar goes in the bin.
+    */
+    tag.holds = PAYLOAD;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toEqual({ kind: "written", locked: false });
+    expect(tag.writes).toBe(0); // nothing rewritten — it was already right
+  });
+
+  it("locks when asked", async () => {
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: true });
+
+    expect(outcome).toEqual({ kind: "written", locked: true });
+    expect(tag.locks).toBe(1);
+  });
+
+  it("does not lock when not asked", async () => {
+    // NTAG215's lock bits are one-way in silicon, so this is the assertion
+    // that keeps an irreversible act behind an explicit request.
+    await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(tag.locks).toBe(0);
+  });
+
+  it("reports a failed lock as written-but-unlocked, not as a failed write", async () => {
+    /*
+      The defect this replaces. `makeReadOnly` throwing fell through to the
+      catch, which says "the tag could not be written" — about a payload that
+      had just been written AND read back. The field worker retried, the tag
+      now had data, and the next answer was "that tag already carries data,
+      use a blank tag". So a correctly written collar was binned as another
+      animal's, and the second tag they reached for was refused by the
+      register, because this pet already has a live one.
+    */
+    tag.lockThrows = true;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: true });
+
+    expect(outcome).toEqual({ kind: "written", locked: false, lockFailed: true });
+    // The payload is on the tag. That is the whole point.
+    expect(tag.holds).toBe(PAYLOAD);
+  });
+
+  it("is safe to repeat after a failed lock", async () => {
+    // The two fixes together: the retry recognises its own payload and can
+    // try the lock again instead of condemning the tag.
+    tag.lockThrows = true;
+    await writeTagPayload(PAYLOAD, "Hold the tag", { lock: true });
+
+    tag.lockThrows = false;
+    const second = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: true });
+
+    expect(second).toEqual({ kind: "written", locked: true });
   });
 });

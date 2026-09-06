@@ -201,7 +201,7 @@ export function isCancellation(error: unknown): boolean {
 }
 
 export type NfcWriteOutcome =
-  | { kind: "written"; locked: boolean }
+  | { kind: "written"; locked: boolean; lockFailed?: boolean }
   /** The tag already carried data and was left alone. */
   | { kind: "occupied" }
   | { kind: "cancelled" }
@@ -237,17 +237,33 @@ export async function writeTagPayload(
   try {
     await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
 
-    const existing = await NfcManager.getTag();
-    if (textFromNdef(existing?.ndefMessage)) {
+    const existing = textFromNdef((await NfcManager.getTag())?.ndefMessage);
+
+    /*
+      A tag already carrying THIS payload is not occupied — it is done.
+
+      The payload was issued seconds ago by the server and exists nowhere
+      else, so nothing but this write can have put it there. Treating it as
+      another animal's tag made every mid-sequence failure unrecoverable: the
+      write lands, something later fails, the retry sees data and says "use a
+      blank tag", and a correctly written collar goes in the bin. Recognising
+      our own payload makes the whole sequence safe to repeat, which is what a
+      field worker will do regardless of what we intended.
+    */
+    const alreadyOurs = existing === payload;
+
+    if (existing !== null && !alreadyOurs) {
       return { kind: "occupied" };
     }
 
-    const bytes = Ndef.encodeMessage([Ndef.textRecord(payload)]);
-    if (!bytes) {
-      return { kind: "error", message: "That code could not be encoded for a tag." };
-    }
+    if (!alreadyOurs) {
+      const bytes = Ndef.encodeMessage([Ndef.textRecord(payload)]);
+      if (!bytes) {
+        return { kind: "error", message: "That code could not be encoded for a tag." };
+      }
 
-    await NfcManager.ndefHandler.writeNdefMessage(bytes);
+      await NfcManager.ndefHandler.writeNdefMessage(bytes);
+    }
 
     /*
       Read it back before locking, and before reporting success.
@@ -266,7 +282,27 @@ export async function writeTagPayload(
     }
 
     if (options.lock) {
-      await NfcManager.ndefHandler.makeReadOnly();
+      /*
+        A lock failure is not a write failure, and reporting it as one threw
+        away good tags.
+
+        `makeReadOnly` throwing used to fall through to the catch below, which
+        says "the tag could not be written" — about a payload that had just
+        been written AND read back. The field worker then retried, the tag now
+        had data, and the next answer was "that tag already carries data, so it
+        was left alone. Use a blank tag." So a correctly written collar was
+        binned as another animal's, and the second tag they reached for was
+        refused by the register, because this pet already has a live one. All
+        of that from lock bits that did not take.
+
+        The payload is on the tag and verified. Say so, say the lock did not
+        take, and let somebody decide.
+      */
+      try {
+        await NfcManager.ndefHandler.makeReadOnly();
+      } catch {
+        return { kind: "written", locked: false, lockFailed: true };
+      }
     }
 
     return { kind: "written", locked: options.lock };

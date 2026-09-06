@@ -37,7 +37,7 @@ type Stage =
   | { kind: "issuing" }
   | { kind: "ready"; issued: DeviceTagIssued }
   | { kind: "writing"; issued: DeviceTagIssued }
-  | { kind: "written"; issued: DeviceTagIssued; locked: boolean };
+  | { kind: "written"; issued: DeviceTagIssued; locked: boolean; lockFailed?: boolean };
 
 export function TagAssign({
   baseUrl,
@@ -94,7 +94,7 @@ export function TagAssign({
     const result = await writeTagPayload(issued.payload, PROMPT, { lock });
 
     if (result.kind === "written") {
-      setStage({ kind: "written", issued, locked: result.locked });
+      setStage({ kind: "written", issued, locked: result.locked, lockFailed: result.lockFailed });
       return;
     }
 
@@ -120,10 +120,27 @@ export function TagAssign({
     return (
       <Card>
         <CardTitle>Written to the tag</CardTitle>
-        <Banner tone="ok" title={stage.locked ? "Written and locked" : "Written"}>
+        <Banner
+          tone={stage.lockFailed ? "warn" : "ok"}
+          title={
+            stage.lockFailed
+              ? "Written, but not locked"
+              : stage.locked
+                ? "Written and locked"
+                : "Written"
+          }
+        >
           <Text style={{ fontSize: 13, lineHeight: 19 }}>
             {stage.issued.petName}&apos;s collar now carries its code.
             {stage.locked ? " It is permanently read-only and cannot be rewritten." : ""}
+            {/*
+              Said plainly, because the tag IS usable and the old behaviour was
+              to report this as a write failure — after which a retry called
+              the tag another animal's and a good collar went in the bin.
+            */}
+            {stage.lockFailed
+              ? " The code is on the tag and was read back, but the lock did not take. The tag works; it can still be rewritten. Lock it later or use it as it is."
+              : ""}
           </Text>
         </Banner>
         <Hint>
