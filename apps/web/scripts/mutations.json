@@ -1679,5 +1679,35 @@
     ],
     "spec": "e2e/vaccinations.spec.ts",
     "grep": "corrections preserve history"
+  },
+  {
+    "id": "a-transient-sync-error-is-retryable",
+    "guard": "A database fault while syncing is failed, not rejected",
+    "why": "The handset treats these two answers very differently and has to: `failed` is backed off and sent again, `rejected` is terminal and stops being retried for ever. So this one word decides whether a household recorded at a doorstep survives a bad minute in the database or is dropped permanently -- and the household has gone back indoors, so nobody can reproduce it. The function is one transaction, so nothing was committed and a retry will actually run. Unreachable from the end-to-end suite, because every database test runs against a database that works.",
+    "file": "src/lib/sync/apply.supabase.ts",
+    "edits": [
+      {
+        "find": "    return {\n      clientOperationId,\n      status: \"failed\",\n      reason: \"The operation could not be applied. It will be retried.\",\n    };\n  }\n\n  const row = (Array.isArray(data) ? data[0] : data) as ApplyRow | undefined;",
+        "replace": "    return {\n      clientOperationId,\n      status: \"rejected\", /* MUTANT: a transient fault permanently drops the capture */\n      reason: \"The operation could not be applied. It will be retried.\",\n    };\n  }\n\n  const row = (Array.isArray(data) ? data[0] : data) as ApplyRow | undefined;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/sync-transient-vs-terminal.test.ts",
+    "grep": "reported as failed"
+  },
+  {
+    "id": "a-real-refusal-stays-terminal",
+    "guard": "A refusal from the register is terminal, with its reason kept",
+    "why": "The other half, and a guard that called everything transient would loop for ever on a payload that can never succeed -- draining a queue that never empties, on a phone, over a municipal connection. The reason has to survive too: unlike a deadlock, 'no valid scan of this household' is meant for a person to act on.",
+    "file": "src/lib/sync/apply.supabase.ts",
+    "edits": [
+      {
+        "find": "      status: \"rejected\",\n      reason: row.reason ?? \"The operation was refused.\",",
+        "replace": "      status: \"failed\", /* MUTANT: a permanent refusal is retried for ever */\n      reason: row.reason ?? \"The operation was refused.\",",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/sync-transient-vs-terminal.test.ts",
+    "grep": "is terminal, and keeps the reason"
   }
 ]
