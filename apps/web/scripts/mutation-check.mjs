@@ -11,9 +11,10 @@
  * and restores the file. A guard whose tests still pass while it is broken is
  * not covered, whatever the green tick says.
  *
- *   node scripts/mutation-check.mjs            # all mutations
- *   node scripts/mutation-check.mjs scan-auth  # one, by id
- *   node scripts/mutation-check.mjs --manifest # do the entries still match? (fast)
+ *   node scripts/mutation-check.mjs                  # all mutations
+ *   node scripts/mutation-check.mjs scan-auth        # one, by id
+ *   node scripts/mutation-check.mjs --from=scan-auth # that one onward, to resume
+ *   node scripts/mutation-check.mjs --manifest       # do the entries still match? (fast)
  *
  * An entry's `spec` decides how it runs: a `.test.ts` under `tests/` goes to
  * Vitest, anything else to Playwright. An entry carrying `"suite": "db"` uses
@@ -59,7 +60,37 @@ function treeState() {
 const baseline = treeState();
 
 const only = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : undefined;
-const selected = only ? manifest.filter((m) => m.id === only) : manifest;
+
+/**
+ * Resume a full sweep from one entry onward.
+ *
+ *   node scripts/mutation-check.mjs --from=self-lockout
+ *
+ * The full sweep is a build and a test run per entry, so it takes the better
+ * part of an hour and there is no partial credit: a machine that sleeps, a
+ * session that ends, or a Ctrl-C at entry sixty throws away sixty verdicts and
+ * leaves whichever file was mutated at that moment still mutated. That has now
+ * happened, and the cost is not just the time — it is that "run the whole
+ * thing" quietly becomes something nobody does, which is how a manifest rots.
+ *
+ * Splitting the sweep is the difference between a check that gets run and one
+ * that gets meant to be run.
+ */
+const fromArg = process.argv.find((arg) => arg.startsWith("--from="));
+const from = fromArg?.slice("--from=".length);
+
+let selected = only ? manifest.filter((m) => m.id === only) : manifest;
+
+if (from) {
+  const at = selected.findIndex((m) => m.id === from);
+  if (at === -1) {
+    console.error(
+      `No mutation matches --from=${from}. Known ids: ${manifest.map((m) => m.id).join(", ")}`,
+    );
+    process.exit(2);
+  }
+  selected = selected.slice(at);
+}
 
 if (selected.length === 0) {
   console.error(
