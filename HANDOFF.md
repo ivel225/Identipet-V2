@@ -303,6 +303,12 @@ the whole sweep takes the better part of an hour across 113. Pass an id to run j
 where it stopped — that flag exists because an interrupted run loses every verdict so far AND leaves
 whichever file it was mutating still mutated, which happened twice in one afternoon.
 
+**Last full sweep: all 113 KILLED, in one uninterrupted run, tree clean afterwards.** Worth stating as
+one run rather than as a total, because it had failed to finish three times before `--from` existed —
+each failure discarding every verdict so far and leaving a file mutated. A manifest whose entries
+have only ever been verified one at a time is a weaker claim: it says each guard was covered at the
+moment it was written, not that they are all covered now.
+
 An entry carrying `"package": "mobile"` runs its spec inside `apps/mobile`. Until that existed the
 field app was not partly covered by the sweep — it was structurally uncoverable, because `file` could
 point anywhere in the workspace but `spec` was resolved against `apps/web` alone, so an entry naming
