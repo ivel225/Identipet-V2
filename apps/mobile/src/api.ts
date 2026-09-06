@@ -112,9 +112,27 @@ export async function resolveTag(
       return { kind: "signed_out", message: SIGNED_OUT };
     }
 
-    // 403 carries a real resolution body ("unauthorized"), so it is parsed
-    // rather than treated as a transport failure.
-    if (!response.ok && response.status !== 403) {
+    /*
+      Two non-2xx statuses carry a real resolution body and must be parsed
+      rather than treated as a transport failure.
+
+        * 403 — `{ result: "unauthorized" }`.
+        * 429 — `{ result: "rate_limited", retryAfterSeconds }`.
+
+      The 429 case was reaching the scan screen as "Server error — The server
+      responded with 429." while `ScanScreen` carried a purpose-built
+      `case "rate_limited"` rendering "Wait N seconds and try again" that
+      nothing could ever reach. So the one outcome the sliding-window limiter
+      was added to make producible was, on this device, unreachable — and it
+      told somebody at a doorstep the register was down, for a self-inflicted
+      condition that resolves itself and arrives with a `Retry-After` saying
+      exactly when.
+
+      HANDOFF records `rate_limited` having been "modelled in five places and
+      producible by nothing". This was the mirror image: produced by the
+      server and unreachable in the client.
+    */
+    if (!response.ok && response.status !== 403 && response.status !== 429) {
       let message = `The server responded with ${response.status}.`;
       try {
         const body = (await response.json()) as { message?: string };

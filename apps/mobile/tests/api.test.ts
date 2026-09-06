@@ -78,6 +78,29 @@ describe("resolving a tag", () => {
     expect(outcome).toEqual({ kind: "resolved", resolution: { result: "unauthorized" } });
   });
 
+  it("parses a 429 as the rate-limited resolution the screen can render", async () => {
+    /*
+      `ScanScreen` carries a purpose-built `case "rate_limited"` rendering
+      "Wait N seconds and try again". Nothing could reach it: the 429 fell into
+      the server-error branch and arrived as "Server error — The server
+      responded with 429", which tells somebody at a doorstep the register is
+      down. It is self-inflicted, it resolves itself, and it comes with a
+      `Retry-After` saying exactly when.
+
+      HANDOFF records `rate_limited` having been "modelled in five places and
+      producible by nothing". This was the mirror image — produced by the
+      server, unreachable in the client.
+    */
+    respondWith(429, { result: "rate_limited", retryAfterSeconds: 37 });
+
+    const outcome = await resolveTag(VALID, { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome).toEqual({
+      kind: "resolved",
+      resolution: { result: "rate_limited", retryAfterSeconds: 37 },
+    });
+  });
+
   it("reports other failing statuses as a server error, with the status kept", async () => {
     respondWith(500, { message: "Something broke." });
 

@@ -758,6 +758,15 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**The field app could not display the one outcome the rate limiter was added to produce.** The scan
+endpoint answers a rate limit with HTTP 429 and a real body — `{ result: "rate_limited",
+retryAfterSeconds }` — and `ScanScreen` carries a purpose-built case rendering "Wait N seconds and try
+again". Nothing could reach it: `api.ts` put the 429 in the server-error branch, so it arrived as "Server
+error — The server responded with 429", telling somebody at a doorstep the register was down for a
+self-inflicted condition that resolves itself and arrives with a `Retry-After` saying exactly when. This
+file already records `rate_limited` having been "modelled in five places and producible by nothing"; this
+was the mirror image — produced by the server and unreachable in the client.
+
 **A rate limit signed the field worker out for good.** `refresh()` in the field app cleared the stored
 session on ANY non-2xx — so a 429, a 501, or a single 500 deleted the session and the refresh token with
 it, for a reason that had nothing to do with the credential and would have fixed itself. 429 is the

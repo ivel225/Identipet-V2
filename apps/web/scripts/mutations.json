@@ -1586,5 +1586,21 @@
     ],
     "spec": "tests/auth.test.ts",
     "grep": "clears the session when the credential is rejected"
+  },
+  {
+    "id": "mobile-rate-limited-reaches-the-screen",
+    "guard": "A 429 arrives as the rate-limited resolution, not as a server error",
+    "why": "The scan endpoint answers a rate limit with HTTP 429 and a real body -- { result: 'rate_limited', retryAfterSeconds } -- and ScanScreen carries a purpose-built case rendering 'Wait N seconds and try again'. Nothing could reach it: the 429 fell into the server-error branch and arrived as 'Server error -- The server responded with 429', which tells somebody at a doorstep the register is down. It is self-inflicted, it resolves itself, and it comes with a Retry-After saying exactly when. HANDOFF records rate_limited having been modelled in five places and producible by nothing; this was the mirror image -- produced by the server and unreachable in the client. This mutation sends it back to the server-error branch.",
+    "file": "../../apps/mobile/src/api.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "    if (!response.ok && response.status !== 403 && response.status !== 429) {",
+        "replace": "    if (!response.ok && response.status !== 403) { /* MUTANT: a rate limit reads as a server fault */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/api.test.ts",
+    "grep": "parses a 429"
   }
 ]
