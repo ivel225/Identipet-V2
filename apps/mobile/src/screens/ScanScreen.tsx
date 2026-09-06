@@ -331,5 +331,38 @@ function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
           <Text style={styles.bodyText}>Wait {r.retryAfterSeconds} seconds and try again.</Text>
         </Banner>
       );
+
+    default: {
+      /*
+        A scan outcome this build does not know about.
+
+        Two halves, and both are needed.
+
+        COMPILE TIME: assigning the narrowed value to `never` means adding a
+        result to `ScanResult` without a case here is a type error. It was not
+        one — checked by adding a seventh outcome and running `tsc`, which
+        passed cleanly on this app while failing in two places on the web one,
+        where `Record<ScanResult, string>` maps force the same thing. So the
+        field app would have shipped a new outcome as an officer scanning a
+        collar at a gate and seeing nothing at all: no banner, no error, an
+        empty result.
+
+        RUN TIME: it still renders something rather than throwing. A field app
+        that crashes at a doorstep is worse than one that admits it is behind,
+        and this branch is only reachable when a server is ahead of the
+        handset — which is exactly the moment somebody is standing outside
+        with an animal.
+      */
+      const unhandled: never = r;
+      void unhandled;
+
+      return (
+        <Banner tone="bad" title="Unrecognised result">
+          <Text style={styles.bodyText}>
+            The office sent a result this app does not know how to show. It needs updating.
+          </Text>
+        </Banner>
+      );
+    }
   }
 }

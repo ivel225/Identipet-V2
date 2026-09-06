@@ -758,6 +758,16 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**A new scan outcome would have shipped to the field app as a blank screen.** `ScanScreen`'s switch had no
+exhaustiveness anchor, so adding a variant to `ScanResolution` compiled cleanly on the handset while
+failing in two places on the web app, where `Record<ScanResult, string>` maps force it. An officer
+scanning a collar at a gate would have seen nothing at all — no banner, no error, an empty result.
+Measured in both directions: with the guard, `tsc` fails at the `never` assignment; without it, a seventh
+variant compiles silently. It renders a plain "this app needs updating" banner at run time rather than
+throwing, because a field app crashing at a doorstep is worse than one admitting it is behind — and that
+branch is only reachable when the server is ahead of the handset, which is exactly when somebody is
+standing outside with an animal.
+
 **The field app could not display the one outcome the rate limiter was added to produce.** The scan
 endpoint answers a rate limit with HTTP 429 and a real body — `{ result: "rate_limited",
 retryAfterSeconds }` — and `ScanScreen` carries a purpose-built case rendering "Wait N seconds and try

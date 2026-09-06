@@ -1602,5 +1602,37 @@
     ],
     "spec": "tests/api.test.ts",
     "grep": "parses a 429"
+  },
+  {
+    "id": "mobile-a-server-refusal-drops-nothing",
+    "guard": "A refused batch is backed off, never discarded",
+    "why": "This is the queue holding a day of field capture -- households and animals recorded at doorsteps with no signal. A non-2xx from the sync endpoint is transient by construction: the outbox treats any of them as retryable precisely so a rate limit, a deploy, or a bad minute cannot destroy work nobody can reproduce, because the household has gone back indoors. Dropping the due items instead of backing them off loses that silently: the queue empties, the app looks like it synced, and the records simply are not there. This mutation discards them.",
+    "file": "../../apps/mobile/src/outbox.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "    item.attempts += 1;\n    item.status = \"failed\";\n    item.lastError = reason;\n    item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);",
+        "replace": "    /* MUTANT: a refused batch is thrown away instead of retried */\n    all.splice(all.indexOf(item), 1);",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/outbox.test.ts",
+    "grep": "keeps the item when the server errors"
+  },
+  {
+    "id": "mobile-a-rejection-is-kept-not-hidden",
+    "guard": "A rejected operation stays in the queue, marked",
+    "why": "A payload the server will never accept has to stop being retried AND stay visible. Dropping it means a household captured at a doorstep vanishes with no record that it was ever queued and no reason anybody can act on -- the field worker believes it synced. Stopping without keeping it is the same data loss as never sending it. This mutation removes it.",
+    "file": "../../apps/mobile/src/outbox.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "        item.status = \"rejected\";\n        item.lastError = outcome.reason;\n        result.rejected += 1;",
+        "replace": "        items.splice(items.indexOf(item), 1); /* MUTANT: a rejection disappears */\n        result.rejected += 1;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/outbox.test.ts",
+    "grep": "stops retrying something the server will never accept"
   }
 ]
