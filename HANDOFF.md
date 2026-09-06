@@ -758,6 +758,13 @@ thing that said so. The tests now move `process.env.TZ` and assert the answer is
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
 
+**A correction that did not say it was one.** `correctedFromId` links a replacement vaccination back to the
+record it superseded, and drives the "Correction" badge. Dropping it left the whole suite green: the two
+rows become unrelated — a new entry beside a record that was mysteriously archived — and nothing shows a
+correction happened rather than a record having been quietly retired. That difference is the whole of
+"audited correction rather than deletion". The existing test asserted the superseded row thoroughly and
+never looked at the replacement.
+
 **A new scan outcome would have shipped to the field app as a blank screen.** `ScanScreen`'s switch had no
 exhaustiveness anchor, so adding a variant to `ScanResolution` compiled cleanly on the handset while
 failing in two places on the web app, where `Record<ScanResult, string>` maps force it. An officer

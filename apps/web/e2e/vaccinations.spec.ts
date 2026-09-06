@@ -162,6 +162,19 @@ test.describe("corrections preserve history", () => {
     const supersededRow = record(page, original);
     await expect(supersededRow.getByText("Corrected")).toBeVisible();
     await expect(supersededRow.getByText(reason)).toBeVisible();
+
+    /*
+      And the replacement says it IS one.
+
+      This half was missing, and the mutation harness said so: dropping
+      `correctedFromId` from the replacement left every assertion above green.
+      Without that link the two rows are unrelated — a new entry beside a
+      record that was mysteriously archived — and nothing shows that a
+      correction happened rather than a record having been quietly retired.
+      That difference is the whole of "audited correction rather than
+      deletion", which is what the brief asks for.
+    */
+    await expect(record(page, corrected).getByText("Correction")).toBeVisible();
   });
 
   test("a correction requires a substantive reason", async ({ page }, testInfo) => {

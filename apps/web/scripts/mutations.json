@@ -1634,5 +1634,50 @@
     ],
     "spec": "tests/outbox.test.ts",
     "grep": "stops retrying something the server will never accept"
+  },
+  {
+    "id": "a-correction-supersedes-the-original",
+    "guard": "Correcting a vaccination archives the original",
+    "why": "The brief requires audited corrections rather than editing or deleting, and this is the line that makes a correction one. Leaving the original live gives the animal TWO competing vaccination records -- and vaccinationStanding filters on archivedAt, so the superseded dose keeps deciding whether the pet reads as up to date. A correction entered because the first date was wrong would then be outvoted by the date it was entered to fix. Nothing on screen says two records exist.",
+    "file": "src/lib/data/writes.fixtures.ts",
+    "edits": [
+      {
+        "find": "  original.archivedAt = now;\n  original.archiveReason = reason;",
+        "replace": "  original.archiveReason = reason; /* MUTANT: the superseded record stays live */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/vaccinations.spec.ts",
+    "grep": "superseded records are excluded"
+  },
+  {
+    "id": "a-correction-records-what-it-corrected",
+    "guard": "A replacement carries correctedFromId",
+    "why": "The link is what makes the history reconstructable -- without it the archived original and its replacement are two unrelated rows, one of them mysteriously archived, and nobody can show that a correction happened rather than a record having been quietly retired. That is the difference between an audited correction and a deletion with extra steps, which is the thing the brief forbids.",
+    "file": "src/lib/data/writes.fixtures.ts",
+    "edits": [
+      {
+        "find": "    correctedFromId: original.id,",
+        "replace": "    correctedFromId: null, /* MUTANT: the replacement forgets what it replaced */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/vaccinations.spec.ts",
+    "grep": "the original survives, marked"
+  },
+  {
+    "id": "a-superseded-record-cannot-be-corrected",
+    "guard": "An already-corrected record refuses a second correction",
+    "why": "Correcting a superseded record forks the history into two competing chains from the same parent, and there is then no answer to 'which of these is current' -- both claim to be. The caller points the user at the live record instead. This mutation allows the fork.",
+    "file": "src/lib/data/writes.fixtures.ts",
+    "edits": [
+      {
+        "find": "  if (original.archivedAt) {",
+        "replace": "  if (original.archivedAt === null) { /* MUTANT: the check is inverted, so only LIVE records are refused */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/vaccinations.spec.ts",
+    "grep": "corrections preserve history"
   }
 ]
