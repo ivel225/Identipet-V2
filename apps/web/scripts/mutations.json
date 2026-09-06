@@ -1765,8 +1765,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "async function mutate<T>",
-        "replace": "async function staleApply(change: (l: QueueItem[]) => void, items: QueueItem[]): Promise<void> { change(items); await write(items); }\nasync function mutate<T>",
+        "find": "export async function drain(options: {",
+        "replace": "async function staleApply(change: (l: QueueItem[]) => void, items: QueueItem[]): Promise<void> { change(items); await write(items); }\nexport async function drain(options: {",
         "occurrences": 1
       },
       {
@@ -1791,8 +1791,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "async function backOffAll(",
-        "replace": "async function staleBackOff(stale: QueueItem[], change: (l: QueueItem[]) => void): Promise<void> { change(stale); await write(stale); }\nasync function backOffAll(",
+        "find": "export async function drain(options: {",
+        "replace": "async function staleBackOff(stale: QueueItem[], change: (l: QueueItem[]) => void): Promise<void> { change(stale); await write(stale); }\nexport async function drain(options: {",
         "occurrences": 1
       },
       {
@@ -1803,5 +1803,37 @@
     ],
     "spec": "tests/outbox.test.ts",
     "grep": "survives a sync that FAILS"
+  },
+  {
+    "id": "mobile-a-photograph-taken-mid-upload-survives",
+    "guard": "A photograph taken while the queue is uploading is not erased by the upload",
+    "why": "The same defect as the outbox's, through a WIDER window and with a worse consequence. That drain makes one JSON request; this one uploads files, a round trip per photograph, so a backlog draining over a municipal connection holds its pre-upload snapshot for as long as that takes -- and `enqueuePhoto` is called from the capture screen the moment the next animal is photographed, squarely inside it. A lost sync operation can in principle be re-captured from the paperwork. A lost photograph cannot be recovered at all, because the animal has gone.",
+    "file": "../../apps/mobile/src/photos.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "  await mutate((current) => {\n    const merged = current",
+        "replace": "  await write(items.filter((i) => i.status !== \"done\")); /* MUTANT: the pre-upload snapshot is written back */\n  await mutate((current) => {\n    const merged = current",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/photos.test.ts",
+    "grep": "is still queued when the upload finishes"
+  },
+  {
+    "id": "mobile-serialised-mutations-do-not-overwrite",
+    "guard": "Two concurrent queue mutations both land",
+    "why": "The primitive both field queues now stand on. Dropping the wait on the tail makes every mutation read the store at the same moment, so the last write is a snapshot taken before the others' changes and those changes are gone -- with no error to either caller. Tested here as well as through the two queues because neither of those would notice this starting to apply changes out of order or wedging after a failure, and a shared lock that stops working stops both queues at once, on a phone, in the field.",
+    "file": "../../apps/mobile/src/serial.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "    const run = tail.then(async () => {",
+        "replace": "    const run = Promise.resolve().then(async () => { /* MUTANT: nothing waits for the previous mutation */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/serial.test.ts",
+    "grep": "does not let one change overwrite another"
   }
 ]

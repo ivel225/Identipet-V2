@@ -9,6 +9,7 @@ import {
   type UserRole,
 } from "@identipet/domain";
 import { identityHeaders } from "./api";
+import { serialise } from "./serial";
 
 /**
  * The offline outbox.
@@ -74,62 +75,14 @@ async function write(items: QueueItem[]): Promise<void> {
 }
 
 /**
- * The tail of every queued mutation. See `mutate`.
+ * Every read-modify-write on this queue, serialised. See `serialise`.
  *
- * Module scope, because the queue is one thing in one AsyncStorage key and
- * there is exactly one of it per app.
+ * The drain deliberately does NOT hold this across its POST: it reads,
+ * releases, sends, and comes back through here to apply the outcomes to the
+ * queue as it is by then. A capture at a doorstep must never wait on a server
+ * that may not answer for fifteen seconds.
  */
-let tail: Promise<unknown> = Promise.resolve();
-
-/**
- * Read the queue, change it, write it back — with nothing else in between.
- *
- * Every mutation here is read-modify-write across an `await`, and AsyncStorage
- * has no compare-and-swap: the last writer wins with whatever list it happened
- * to be holding. Two of these interleaving means one of them writes a snapshot
- * taken before the other's change, and that change is gone. No error, no
- * retry, nothing in the queue to show it was ever there.
- *
- * That is not hypothetical here. `useOutbox` drains on reconnect, on return to
- * foreground, and **every fifteen seconds** for as long as the app is open and
- * online, while the person holding the phone carries on capturing. The drain
- * used to hold its list across the POST and write it back afterwards, so any
- * household or animal recorded during that request — up to a fifteen-second
- * timeout on a municipal connection — was erased by the drain that finished
- * after it. A capture that reached durable storage and then vanished is the
- * one failure this whole module exists to prevent.
- *
- * Serialised rather than merged because a merge needs a rule for every field,
- * and the rule would have to be re-derived each time somebody adds one. A
- * queue of short critical sections needs no such rule.
- *
- * The lock is NEVER held across the network. `drain` reads, releases, POSTs,
- * and comes back through here to apply the answers — so a capture at a
- * doorstep never waits on a request to a server that may not answer for
- * fifteen seconds. That ordering is the whole design: durable first, network
- * second.
- */
-async function mutate<T>(change: (items: QueueItem[]) => T): Promise<T> {
-  const run = tail.then(async () => {
-    const items = await read();
-    const result = change(items);
-    await write(items);
-    return result;
-  });
-
-  /*
-    The tail must never carry a rejection, or one failed mutation refuses every
-    later one for the life of the process — a queue that stops accepting
-    captures because a write failed once. Callers still see their own error;
-    this only stops it becoming everybody's.
-  */
-  tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-
-  return run;
-}
+const mutate = serialise(read, write);
 
 export async function snapshot(): Promise<OutboxSnapshot> {
   const items = await read();

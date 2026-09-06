@@ -258,3 +258,86 @@ describe("what the sync queue must not tidy away", () => {
     expect([...(await referencedPetOperations())]).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Photographs taken while the queue is uploading
+// ---------------------------------------------------------------------------
+
+describe("a photograph taken while the queue is uploading", () => {
+  /*
+    The same defect as the outbox's, through a wider window.
+
+    That drain makes one JSON request; this one uploads FILES — a round trip
+    per photograph — so a backlog draining over a municipal connection holds
+    its snapshot for as long as that takes. `enqueuePhoto` is called from the
+    capture screen the moment the next animal is photographed, squarely inside
+    it, and the drain then wrote back the list it had read before any of the
+    uploads began.
+
+    Worse than the outbox's in consequence, too. A lost sync operation can in
+    principle be re-captured from the paperwork; a lost photograph cannot be
+    recovered at all, because the animal has gone.
+  */
+  it("is still queued when the upload finishes", async () => {
+    await queueOne("pet-op-1");
+
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let started = false;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        started = true;
+        await held;
+        return { ok: true, status: 201, json: async () => ({}) };
+      }) as unknown as typeof fetch,
+    );
+
+    const inFlight = drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+    for (let i = 0; i < 50 && !started; i += 1) await Promise.resolve();
+
+    // The next animal is photographed while the first is still uploading.
+    await queueOne("pet-op-2");
+
+    release();
+    await inFlight;
+
+    // The uploaded one is dropped, as it always was. The new one must remain.
+    expect(await pendingPhotoCount()).toBe(1);
+    expect([...(await referencedPetOperations())]).toEqual(["pet-op-2"]);
+  });
+
+  it("is not made to wait for that upload before it is saved", async () => {
+    /*
+      The counterfactual for the fix rather than the bug. Serialising the whole
+      drain, uploads included, would pass the test above and be worse: taking a
+      photograph would block until a backlog finished sending. Durable first,
+      network second.
+    */
+    await queueOne("pet-op-1");
+
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let started = false;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        started = true;
+        await held;
+        return { ok: true, status: 201, json: async () => ({}) };
+      }) as unknown as typeof fetch,
+    );
+
+    const inFlight = drainPhotos({ ...OPTIONS, resolvePetId: () => "server-1" });
+    for (let i = 0; i < 50 && !started; i += 1) await Promise.resolve();
+
+    await queueOne("pet-op-2");
+    // Durable while the upload is STILL outstanding.
+    expect(await pendingPhotoCount()).toBe(2);
+
+    release();
+    await inFlight;
+  });
+});

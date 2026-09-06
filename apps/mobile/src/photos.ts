@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
+import { serialise } from "./serial";
 import { File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { sanitiseImage, type UserRole } from "@identipet/domain";
@@ -54,6 +55,18 @@ async function read(): Promise<QueuedPhoto[]> {
 async function write(items: QueuedPhoto[]): Promise<void> {
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
 }
+
+/**
+ * Every read-modify-write on the photo queue, serialised. See `serialise`.
+ *
+ * The exposure here is WIDER than the outbox's, not narrower. That drain makes
+ * one JSON request; this one uploads files, one round trip per photograph, so a
+ * backlog draining over a municipal connection holds its snapshot for as long
+ * as that takes. `enqueuePhoto` is called from the capture screen the moment
+ * the next animal is photographed — squarely inside the window — and a lost
+ * photograph cannot be recovered, because the animal has gone.
+ */
+const mutate = serialise(read, write);
 
 function directory() {
   return new File(Paths.cache, PHOTO_DIR);
@@ -137,17 +150,17 @@ export async function enqueuePhoto(input: {
   fileUri: string;
   byteLength: number;
 }): Promise<void> {
-  const items = await read();
-  items.push({
-    id: randomUUID(),
-    petClientOperationId: input.petClientOperationId,
-    fileUri: input.fileUri,
-    byteLength: input.byteLength,
-    status: "pending",
-    attempts: 0,
-    nextAttemptAt: 0,
+  await mutate((items) => {
+    items.push({
+      id: randomUUID(),
+      petClientOperationId: input.petClientOperationId,
+      fileUri: input.fileUri,
+      byteLength: input.byteLength,
+      status: "pending",
+      attempts: 0,
+      nextAttemptAt: 0,
+    });
   });
-  await write(items);
 }
 
 export interface PhotoDrainResult {
@@ -280,7 +293,31 @@ export async function drainPhotos(options: {
     }
   }
 
-  await write(items.filter((i) => i.status !== "done"));
+  /*
+    Merged into the queue AS IT IS NOW, not written back as the snapshot this
+    drain started from.
+
+    `settled` holds only the photographs this pass actually touched. Anything
+    queued while the uploads were running is absent from it, so it survives
+    untouched — which is the whole point. Matched by `id` rather than by
+    position, because the list may have grown or been trimmed meanwhile.
+
+    Uploaded photographs are dropped in the same pass, as before: the bytes are
+    with the office and the local file is cache.
+  */
+  const settled = new Map(items.map((i) => [i.id, i]));
+
+  await mutate((current) => {
+    const merged = current
+      .map((item) => settled.get(item.id) ?? item)
+      .filter((i) => i.status !== "done");
+
+    // Emptied in place: `mutate` writes the array it handed out, so rebinding
+    // would write the untouched list.
+    current.length = 0;
+    current.push(...merged);
+  });
+
   return result;
 }
 

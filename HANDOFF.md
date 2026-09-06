@@ -685,6 +685,23 @@ Four tests, and all three failure shapes were reintroduced to check they fail:
 the stale write on success, the stale write on back-off, and the whole-drain
 lock, which hangs the suite.
 
+**The photograph queue had the same defect through a wider window.**
+`drainPhotos` read its list, uploaded every due photograph — one round trip
+each, not one request for the batch — and wrote that pre-upload snapshot back
+at the end. A backlog draining over a municipal connection holds it for as long
+as the uploads take, and `enqueuePhoto` is called from the capture screen the
+moment the next animal is photographed, squarely inside it.
+
+Worse in consequence, too. A lost sync operation can in principle be
+re-captured from the paperwork; a lost photograph cannot be recovered at all,
+because the animal has gone.
+
+The serialiser is now one shared primitive, `src/serial.ts`, rather than a copy
+in each queue — it is a concurrency primitive, and two hand-written copies
+drift. It has its own tests, because neither queue would notice it starting to
+apply changes out of order or wedging itself after a failed write, and a shared
+lock that stops working stops both queues at once, on a phone, in the field.
+
 The screens are still uncovered. Nothing in this repository can drive React
 Native, and a shallow render asserting that a button exists would be worse than
 this stated gap.
