@@ -395,6 +395,29 @@ if (process.argv.includes("--manifest")) {
 }
 
 /**
+ * Which workspace package an entry's SPEC belongs to.
+ *
+ * `file` has always been able to point outside `apps/web` — several entries
+ * mutate `../../packages/domain/src/...` — but `spec` could not, because the
+ * runner's working directory was hardcoded to this package. So `apps/mobile`
+ * was not partly covered; it was structurally uncoverable, and the manifest
+ * said nothing about it because an entry naming a mobile spec simply could not
+ * be written.
+ *
+ * That is the worst shape a gap can have. The field app is where a household is
+ * captured with no signal and a photograph waits in a queue, so it is where
+ * losing data is silent, permanent, and somebody's whole day of work — and
+ * every mobile module read by hand has had a real defect in it. Reading does
+ * not repeat and does not stop a regression.
+ *
+ * `"package": "mobile"` moves the spec run into `apps/mobile`. Anything else,
+ * including omitting it, keeps today's behaviour.
+ */
+function specRoot(mutation) {
+  return mutation.package === "mobile" ? join(root, "..", "mobile") : root;
+}
+
+/**
  * Run a mutation against a Vitest spec.
  *
  * Same three verdicts as the Playwright path and the same scepticism: the run
@@ -411,7 +434,7 @@ function runUnitSpec(mutation) {
   let threw = false;
   try {
     output = execFileSync("npx", args, {
-      cwd: root,
+      cwd: specRoot(mutation),
       stdio: "pipe",
       shell: true,
       encoding: "utf8",
@@ -482,6 +505,24 @@ function run(mutation) {
     */
     if (/\.test\.tsx?$/.test(mutation.spec)) {
       return runUnitSpec(mutation);
+    }
+
+    /*
+      A package with no end-to-end suite must say so rather than fall through.
+
+      `apps/mobile` has Vitest and nothing else. An entry there naming a
+      `.spec.ts` would otherwise be handed to this package's Playwright config,
+      which would look for the file, not find it, and report VACUOUS — a
+      verdict that reads as "the entry is stale" when the truth is "that suite
+      does not exist". Those are different problems and only one of them is
+      the author's.
+    */
+    if (mutation.package) {
+      return {
+        ...mutation,
+        verdict: "BROKEN",
+        detail: `package "${mutation.package}" has no end-to-end suite; name a .test.ts spec.`,
+      };
     }
 
     /*

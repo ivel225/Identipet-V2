@@ -34,8 +34,14 @@ const REFRESH_MARGIN_MS = 60_000;
 
 export type SignInOutcome =
   | { kind: "signed_in"; session: DeviceSession }
-  /** The server answered and refused. The message is safe to show. */
-  | { kind: "refused"; message: string }
+  /**
+   * The server answered and refused. The message is safe to show.
+   *
+   * `status` is carried because not every refusal means the same thing to the
+   * stored session. A rejected credential is permanent; a rate limit or a
+   * server fault is a bad moment. See `credentialWasRejected`.
+   */
+  | { kind: "refused"; message: string; status: number }
   /** The server could not be reached at all — distinct from a refusal. */
   | { kind: "offline"; message: string };
 
@@ -133,7 +139,7 @@ async function post(baseUrl: string, body: unknown, timeoutMs = 12_000): Promise
       } catch {
         // Non-JSON error body; the generic message stands.
       }
-      return { kind: "refused", message };
+      return { kind: "refused", message, status: response.status };
     }
 
     const session: unknown = await response.json();
@@ -150,6 +156,13 @@ async function post(baseUrl: string, body: unknown, timeoutMs = 12_000): Promise
       return {
         kind: "refused",
         message: "The server sent a session this app could not read. It may need updating.",
+        /*
+          The server said 200 and sent something this build cannot use, so this
+          is not the credential's fault and must not discard it. Reported as
+          the status that actually arrived rather than as 401, so the one thing
+          `credentialWasRejected` is asked never has to guess.
+        */
+        status: response.status,
       };
     }
 
@@ -177,16 +190,45 @@ export async function signIn(
 }
 
 /**
+ * Whether a refusal means the CREDENTIAL is dead, as opposed to a bad moment.
+ *
+ * Only 401 and 403 say anything about the token. Everything else the token
+ * endpoint can answer with is about the server or the traffic:
+ *
+ *   * 429 — the rate limit. It exists to slow credential guessing, and
+ *     `SlidingWindowRateLimiter` goes out of its way not to punish correct
+ *     use, precisely so that "somebody signing in and out through a shift on a
+ *     shared field phone" is not locked out at a doorstep. Treating it as a
+ *     dead token undoes that in the worst way: not locked out for a minute,
+ *     signed out for good.
+ *   * 501 — this build has no accounts configured. A deployment problem.
+ *   * 5xx — the server had a bad moment.
+ *
+ * A refresh token is not recoverable once discarded. The person is at
+ * somebody's gate with a queue of captures, and the way back is a password
+ * they may not have.
+ */
+function credentialWasRejected(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
+/**
  * Trade a refresh token for a live one.
  *
- * A failure here CLEARS the stored session rather than keeping it. A refresh
- * token the server will not honour is not going to start working, and leaving
- * it in place means every subsequent request fails while the app still claims
- * somebody is signed in.
+ * A REJECTED credential clears the stored session, because a refresh token the
+ * server will not honour is not going to start working and leaving it in place
+ * means every request fails while the app still claims somebody is signed in.
+ *
+ * Anything else keeps it. This used to clear on any non-2xx, which meant a
+ * rate limit or a single 500 deleted a field worker's session and their
+ * refresh token with it — for a reason that had nothing to do with their
+ * credential and would have fixed itself. Being offline already kept the
+ * session, correctly; this is the same argument for the answers a reachable
+ * server gives when it is not talking about the token.
  */
 export async function refresh(baseUrl: string, refreshToken: string): Promise<SignInOutcome> {
   const outcome = await post(baseUrl, { grant: "refresh", refreshToken });
-  if (outcome.kind === "refused") await write(null);
+  if (outcome.kind === "refused" && credentialWasRejected(outcome.status)) await write(null);
   return outcome;
 }
 

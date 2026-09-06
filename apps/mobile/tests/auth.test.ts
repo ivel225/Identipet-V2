@@ -22,7 +22,7 @@ vi.mock("expo-secure-store", () => ({
   },
 }));
 
-const { loadSession, isStale, sessionCan } = await import("../src/auth");
+const { loadSession, isStale, sessionCan, refresh } = await import("../src/auth");
 
 const KEY = "identipet.session";
 
@@ -124,5 +124,106 @@ describe("what the app offers", () => {
   it("honours a capability the role does not normally carry", () => {
     const granted = session({ role: "field_personnel", capabilities: ["manage_tags"] });
     expect(sessionCan(granted as never, "manage_tags")).toBe(true);
+  });
+});
+
+/**
+ * What a failed refresh does to the stored session.
+ *
+ * Untested until now, and that is where the defect was: the session was
+ * cleared on ANY non-2xx. So a rate limit or a single 500 deleted a field
+ * worker's session and their refresh token with it, for a reason that had
+ * nothing to do with their credential and would have fixed itself a minute
+ * later.
+ *
+ * A refresh token is not recoverable once discarded, and the way back is a
+ * password the person at somebody's gate may not have. Being offline already
+ * kept the session, correctly; these are the same argument for the answers a
+ * reachable server gives when it is not talking about the token.
+ */
+describe("a refresh the server refuses", () => {
+  function answers(status: number, body: unknown = { message: "no" }) {
+    return vi.fn(async () => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    })) as unknown as typeof fetch;
+  }
+
+  beforeEach(() => {
+    store.clear();
+    store.set(KEY, JSON.stringify(session()));
+    vi.restoreAllMocks();
+  });
+
+  it.each([401, 403])("clears the session when the credential is rejected (%i)", async (status) => {
+    // A refresh token the server will not honour is not going to start
+    // working, and leaving it in place means every request fails while the app
+    // still claims somebody is signed in.
+    vi.stubGlobal("fetch", answers(status));
+
+    const outcome = await refresh("http://localhost:3000", "refresh");
+
+    expect(outcome.kind).toBe("refused");
+    expect(store.has(KEY)).toBe(false);
+  });
+
+  it.each([429, 500, 502, 503, 501])(
+    "keeps the session on %i, which is not about the token",
+    async (status) => {
+      /*
+      429 is the one that matters most. The rate limit exists to slow
+      credential guessing, and the limiter goes out of its way not to punish
+      correct use — precisely so somebody signing in and out through a shift
+      on a shared field phone is not locked out at a doorstep. Treating it as
+      a dead token undid that in the worst way: not locked out for a minute,
+      signed out for good.
+    */
+      vi.stubGlobal("fetch", answers(status));
+
+      const outcome = await refresh("http://localhost:3000", "refresh");
+
+      expect(outcome.kind).toBe("refused");
+      expect(store.has(KEY)).toBe(true);
+    },
+  );
+
+  it("keeps the session when the server cannot be reached", async () => {
+    // Already true, and pinned: a field worker with no signal must keep
+    // whatever they are signed in as.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network down");
+      }) as unknown as typeof fetch,
+    );
+
+    const outcome = await refresh("http://localhost:3000", "refresh");
+
+    expect(outcome.kind).toBe("offline");
+    expect(store.has(KEY)).toBe(true);
+  });
+
+  it("keeps the session when a 200 carries something unreadable", async () => {
+    // The server said yes and sent a shape this build cannot use. That is a
+    // version problem, not a credential problem.
+    vi.stubGlobal("fetch", answers(200, { unexpected: true }));
+
+    const outcome = await refresh("http://localhost:3000", "refresh");
+
+    expect(outcome.kind).toBe("refused");
+    expect(store.has(KEY)).toBe(true);
+  });
+
+  it("replaces the session when the refresh succeeds", async () => {
+    // The other half: a guard that never cleared and never replaced would
+    // pass every test above and leave the app on a dead token for ever.
+    const fresh = session({ accessToken: "new-access" });
+    vi.stubGlobal("fetch", answers(200, fresh));
+
+    const outcome = await refresh("http://localhost:3000", "refresh");
+
+    expect(outcome.kind).toBe("signed_in");
+    expect(JSON.parse(store.get(KEY)!).accessToken).toBe("new-access");
   });
 });

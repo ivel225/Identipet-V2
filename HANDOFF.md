@@ -134,7 +134,7 @@ IdentiPet/
 │   │   │   ├── check-contrast.mjs         WCAG contrast, both themes (pnpm check:contrast)
 │   │   │   ├── check-negative-assertions.mjs  assertions that cannot fail (pnpm check:assertions)
 │   │   │   ├── mutation-check.mjs         breaks each guard, runs its tests
-│   │   │   ├── mutations.json             the 95 guards and what breaks them
+│   │   │   ├── mutations.json             the 105 guards and what breaks them, web and mobile
 │   │   │   └── copy-maplibre-worker.mjs
 │   │   ├── src/
 │   │   │   ├── app/
@@ -757,6 +757,14 @@ host — so the tests passed with the guard deliberately broken and the mutation
 thing that said so. The tests now move `process.env.TZ` and assert the answer is the same from UTC
 and from New York, because the property that matters is independence from the host's clock and the
 only way to assert it is to change the host's clock.
+
+**A rate limit signed the field worker out for good.** `refresh()` in the field app cleared the stored
+session on ANY non-2xx — so a 429, a 501, or a single 500 deleted the session and the refresh token with
+it, for a reason that had nothing to do with the credential and would have fixed itself. 429 is the
+sharpest: the rate limiter goes out of its way not to punish correct use, precisely so somebody signing in
+and out through a shift on a shared field phone is not locked out at a doorstep — and this turned that
+into signed out permanently, with the way back a password they may not have. Only 401 and 403 clear it
+now. `refresh()` had no test at all.
 
 **A failed lock threw away a correctly written tag.** In the field app, `makeReadOnly` throwing fell
 through to the write path's catch, which reports "the tag could not be written" — about a payload that

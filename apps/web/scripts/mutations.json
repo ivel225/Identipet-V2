@@ -1490,5 +1490,101 @@
     ],
     "spec": "e2e/show-on-map.spec.ts",
     "grep": "not offered to somebody the map would refuse"
+  },
+  {
+    "id": "mobile-refused-photo-really-stops",
+    "guard": "A permanently refused photograph stops being retried",
+    "why": "The 4xx branch set the status and left nextAttemptAt where it was, and the drain loop only skipped `done` -- so a refused photograph came due again on the very next drain and every one after, re-uploading the same bytes to be told the same thing. On a field phone that is the worker's mobile data. The test that was meant to catch it asserted the outcome of ONE drain and called that stopping; a count after a single pass cannot tell 'stopped' from 'about to do it again'. This mutation makes `failed` due again.",
+    "file": "../../apps/mobile/src/photos.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "    if (item.status === \"failed\") continue;",
+        "replace": "    /* MUTANT: a refused photograph is retried on every drain */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/photos.test.ts",
+    "grep": "really stops"
+  },
+  {
+    "id": "mobile-signed-out-is-not-a-refusal",
+    "guard": "401 and 403 are retried, not filed as a refusal",
+    "why": "This endpoint returns both, and neither says anything about the photograph -- the phone is signed out or the role changed. Filing them as 'the office refused this photograph' blames the office for an expired token and abandons a picture that would upload fine after signing in again; across a day of field capture that is an afternoon of animals with no photographs. It is also coupled to the guard above: making `failed` terminal without this turns wasted data into permanent loss. This mutation removes the retryable class.",
+    "file": "../../apps/mobile/src/photos.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "const RETRYABLE = new Set([401, 403, 408, 425, 429]);",
+        "replace": "const RETRYABLE = new Set<number>(); /* MUTANT: every 4xx is a refusal */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/photos.test.ts",
+    "grep": "does not blame the office"
+  },
+  {
+    "id": "mobile-failed-lock-is-not-a-failed-write",
+    "guard": "A failed lock reports written-but-unlocked",
+    "why": "makeReadOnly throwing fell through to the write path's catch, which says 'the tag could not be written' about a payload that had just been written AND read back. The field worker retried, the tag now had data, and the next answer was 'that tag already carries data, use a blank tag' -- so a correctly written collar was binned as another animal's, and the second tag they reached for was refused because this pet already has a live one. This mutation lets the lock failure escape again.",
+    "file": "../../apps/mobile/src/nfc.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "      try {\n        await NfcManager.ndefHandler.makeReadOnly();\n      } catch {\n        return { kind: \"written\", locked: false, lockFailed: true };\n      }",
+        "replace": "      await NfcManager.ndefHandler.makeReadOnly(); /* MUTANT: a lock failure is a write failure */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/nfc.test.ts",
+    "grep": "reports a failed lock"
+  },
+  {
+    "id": "mobile-our-own-payload-is-not-occupied",
+    "guard": "A tag already carrying this payload is done, not occupied",
+    "why": "The payload was issued seconds ago and exists nowhere else, so nothing but this write can have put it there. Treating it as another animal's tag made every mid-sequence failure unrecoverable: the write lands, something later fails, the retry sees data and says 'use a blank tag', and a correctly written collar goes in the bin. This mutation stops recognising our own payload.",
+    "file": "../../apps/mobile/src/nfc.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "    const alreadyOurs = existing === payload;",
+        "replace": "    const alreadyOurs = false; /* MUTANT: our own payload reads as another animal's */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/nfc.test.ts",
+    "grep": "already carrying THIS payload"
+  },
+  {
+    "id": "mobile-a-rate-limit-does-not-sign-you-out",
+    "guard": "Only a rejected credential clears the stored session",
+    "why": "refresh() cleared the session on ANY non-2xx, so a 429 or a single 500 deleted a field worker's session and their refresh token with it -- for a reason that had nothing to do with their credential and would have fixed itself a minute later. 429 is the sharpest: the rate limit exists to slow credential guessing, and the limiter goes out of its way not to punish correct use precisely so somebody signing in and out through a shift on a shared field phone is not locked out at a doorstep. Treating it as a dead token undid that in the worst way -- not locked out for a minute, signed out for good, with the way back a password they may not have. Being offline already kept the session, correctly. This mutation clears on every refusal again.",
+    "file": "../../apps/mobile/src/auth.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "  if (outcome.kind === \"refused\" && credentialWasRejected(outcome.status)) await write(null);",
+        "replace": "  if (outcome.kind === \"refused\") await write(null); /* MUTANT: any refusal signs the device out */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/auth.test.ts",
+    "grep": "which is not about the token"
+  },
+  {
+    "id": "mobile-a-dead-token-is-discarded",
+    "guard": "A rejected credential IS cleared",
+    "why": "The other half, and a guard that only ever kept the session would pass every keep-it test and leave the app on a dead token for ever -- claiming somebody is signed in while every request fails, with no way back short of reinstalling. This mutation never clears.",
+    "file": "../../apps/mobile/src/auth.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "function credentialWasRejected(status: number): boolean {\n  return status === 401 || status === 403;\n}",
+        "replace": "function credentialWasRejected(status: number): boolean {\n  return false; /* MUTANT: a dead refresh token is kept for ever */\n  return status === 401 || status === 403;\n}",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/auth.test.ts",
+    "grep": "clears the session when the credential is rejected"
   }
 ]

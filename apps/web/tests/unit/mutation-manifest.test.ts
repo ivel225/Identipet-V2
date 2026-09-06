@@ -27,6 +27,18 @@ import { describe, expect, it } from "vitest";
  */
 
 const WEB = join(import.meta.dirname, "../..");
+
+/**
+ * Where an entry's SPEC lives.
+ *
+ * Mirrors `specRoot` in `scripts/mutation-check.mjs`. An entry carrying
+ * `"package": "mobile"` names a spec inside `apps/mobile`; everything else is
+ * relative to this package, as it always was.
+ */
+function specRoot(mutant: MutationEntry): string {
+  return mutant.package === "mobile" ? join(WEB, "..", "mobile") : WEB;
+}
+
 const manifest = JSON.parse(
   readFileSync(join(WEB, "scripts/mutations.json"), "utf8"),
 ) as MutationEntry[];
@@ -38,6 +50,10 @@ interface MutationEntry {
   file: string;
   spec: string;
   grep?: string;
+  /** Which workspace package `spec` is relative to. Absent means this one. */
+  package?: string;
+  /** `"db"` runs the spec against PostgreSQL instead of the fixtures build. */
+  suite?: string;
   edits: { find: string; replace: string; occurrences?: number }[];
 }
 
@@ -93,7 +109,16 @@ describe.each(manifest.map((m) => [m.id, m] as const))("%s still applies", (_id,
   it("names a test that still exists", () => {
     if (!mutant.grep) return;
 
-    const spec = readFileSync(join(WEB, mutant.spec), "utf8");
+    /*
+      Resolved against the entry's own package, not always this one.
+
+      `spec` used to be assumed relative to `apps/web`, which is the same
+      assumption that made `apps/mobile` structurally uncoverable by the
+      harness — and this gate inherited it. So the first six mobile entries
+      ever written all failed here for pointing at files that do exist, in the
+      package they belong to.
+    */
+    const spec = readFileSync(join(specRoot(mutant), mutant.spec), "utf8");
     expect(spec, `${mutant.id}: no test in ${mutant.spec} matches "${mutant.grep}"`).toContain(
       mutant.grep,
     );
