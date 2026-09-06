@@ -1947,5 +1947,35 @@
     ],
     "spec": "tests/unit/fixtures-cannot-reach-postgres.test.ts",
     "grep": "reached only after a DATA_SOURCE check"
+  },
+  {
+    "id": "the-dashboard-shows-manila-time",
+    "guard": "Recent scans are timestamped on the pilot's clock, not UTC",
+    "why": "The dashboard rendered `new Date(occurredAt).toISOString()`, so a scan taken at half past nine in the morning read 01:30 -- and anything scanned before eight was dated YESTERDAY. The 'scans today' figure directly above it is computed from pilotDayStartInstant, so the page contradicted itself for the first eight hours of every working day: a count saying three, over a list dated yesterday. A reader checking whether a household was visited today got the wrong answer from the one screen built to tell them. This is the fifth instance of the same UTC-versus-Manila defect in this project and it survived the earlier sweep because it renders a date-TIME, so a search for date formatting did not match it.",
+    "file": "src/app/(app)/page.tsx",
+    "edits": [
+      {
+        "find": "{pilotTimestampOf(scan.occurredAt) ?? scan.occurredAt}",
+        "replace": "{new Date(scan.occurredAt).toISOString().slice(0, 16).replace(\"T\", \" \")} /* MUTANT: UTC */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/pilot-time-call-sites.test.ts",
+    "grep": "formats the scan time on the pilot's clock"
+  },
+  {
+    "id": "an-export-is-named-for-the-day-it-was-made",
+    "guard": "The CSV filename stamp is on the pilot's clock",
+    "why": "`date.toISOString()` meant an export made at 07:14 on the seventh was called ...2026-09-06T2314.csv. For the first eight hours of every working day the filename carried the previous date, so an office that files exports by day files one under the wrong day -- and the only thing that contradicts the name is inside the file, which is the last place anybody looks when they are searching a folder for yesterday's numbers.",
+    "file": "src/lib/reports/csv.ts",
+    "edits": [
+      {
+        "find": "  const local = pilotTimestampOf(date.getTime());\n  if (local === null) return \"unknown\";\n  return local.replace(\" \", \"T\").replace(\":\", \"\");",
+        "replace": "  return date.toISOString().slice(0, 16).replace(\":\", \"\"); /* MUTANT: UTC */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/pilot-time-call-sites.test.ts",
+    "grep": "carries the day the office is actually having"
   }
 ]

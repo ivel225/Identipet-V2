@@ -1,5 +1,7 @@
 import "server-only";
 
+import { pilotTimestampOf } from "@identipet/domain";
+
 /**
  * CSV generation.
  *
@@ -46,7 +48,17 @@ export function toCsv(headers: readonly string[], rows: readonly unknown[][]): s
   return `﻿${lines.join("\r\n")}\r\n`;
 }
 
-/** Filename-safe timestamp, e.g. 2026-09-01T0714. */
+/**
+ * Filename-safe timestamp, e.g. 2026-09-01T0714 — on the pilot's clock.
+ *
+ * This was `date.toISOString()`, so an export made at 07:14 on the seventh was
+ * called `...2026-09-06T2314.csv`. Cagayan de Oro is UTC+8, so for the first
+ * eight hours of every working day the filename carried the previous date; an
+ * office that files exports by day files one under the wrong day, and the only
+ * thing that says otherwise is inside the file.
+ */
 export function stampFor(date: Date): string {
-  return date.toISOString().slice(0, 16).replace(":", "");
+  const local = pilotTimestampOf(date.getTime());
+  if (local === null) return "unknown";
+  return local.replace(" ", "T").replace(":", "");
 }

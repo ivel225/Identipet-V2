@@ -5,6 +5,7 @@ import {
   pilotDateOf,
   pilotDateWithin,
   pilotDayStartInstant,
+  pilotTimestampOf,
   pilotToday,
 } from "@identipet/domain";
 
@@ -209,5 +210,65 @@ describe("pilotDateWithin", () => {
     // claims to be a specific span of days.
     expect(pilotDateWithin("not a timestamp", "2026-09-01", "2026-12-31")).toBe(false);
     expect(pilotDateWithin("not a timestamp")).toBe(false);
+  });
+});
+
+describe("an instant shown as a time of day", () => {
+  /**
+   * `pilotDateOf` answers "which day", which is enough for a record carrying a
+   * date. Two places showed a TIME, and both showed UTC.
+   *
+   * The dashboard's "Recent scans" list rendered
+   * `new Date(occurredAt).toISOString()`, and the "scans today" figure directly
+   * above it is computed from `pilotDayStartInstant`. So the page contradicted
+   * itself for the first eight hours of every working day: a count that said
+   * three, over a list dated yesterday.
+   */
+  it("reads as the wall clock does in Cagayan de Oro", () => {
+    // 23:00 UTC on the 5th is 07:00 on the 6th locally. Both halves move.
+    expect(pilotTimestampOf("2026-09-05T23:00:00Z")).toBe("2026-09-06 07:00");
+  });
+
+  it("puts an early scan on TODAY, not yesterday", () => {
+    /*
+      The half that matters most. A scan at half past midnight local is still
+      the previous day in UTC, so the dashboard dated this morning's work
+      yesterday — and a reader checking whether a household was visited today
+      got the wrong answer from the one screen built to tell them.
+    */
+    expect(pilotTimestampOf("2026-09-05T16:30:00Z")).toBe("2026-09-06 00:30");
+  });
+
+  it("agrees with pilotDateOf on which day it is", () => {
+    // Two functions, one rule. If they could disagree, the dashboard's count
+    // and its list would be back to contradicting each other.
+    for (const instant of [
+      "2026-09-05T23:00:00Z",
+      "2026-09-05T16:00:00Z",
+      "2026-09-05T15:59:59Z",
+      "2026-09-05T04:00:00Z",
+    ]) {
+      expect(pilotTimestampOf(instant)?.slice(0, 10), instant).toBe(pilotDateOf(instant));
+    }
+  });
+
+  it("accepts epoch milliseconds, which is what the CSV stamp holds", () => {
+    // The report route already has a Date. Converting it back to ISO only to
+    // parse it again would be a second place for the format to drift.
+    expect(pilotTimestampOf(Date.parse("2026-09-05T23:00:00Z"))).toBe("2026-09-06 07:00");
+  });
+
+  it("returns null for something that is not an instant", () => {
+    // The callers fall back to showing the raw value. A thrown error would
+    // take out the whole dashboard over one unreadable row.
+    expect(pilotTimestampOf("not a date")).toBe(null);
+    expect(pilotTimestampOf("")).toBe(null);
+  });
+
+  it("does not simply pass the instant through", () => {
+    // A formatter that returned the UTC string would satisfy nothing above
+    // except by accident; this pins that the offset is actually applied.
+    expect(pilotTimestampOf("2026-09-05T23:00:00Z")).not.toContain("2026-09-05");
+    expect(PILOT_UTC_OFFSET_MINUTES).toBe(480);
   });
 });

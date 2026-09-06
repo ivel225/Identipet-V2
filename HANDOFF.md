@@ -672,6 +672,20 @@ Both now ask one exported `endsTheSession`. The provider is checked by reading
 its source, because the failure is a layer deciding for itself and a behavioural
 test would only cover the statuses somebody thought to try.
 
+**A fifth UTC-versus-Manila defect, on the dashboard.** The "Recent scans" list
+rendered `new Date(occurredAt).toISOString()`, so a scan taken at half past nine
+in the morning read 01:30, and anything scanned before eight was dated
+yesterday. The "scans today" figure directly above it is computed from
+`pilotDayStartInstant`, so for the first eight hours of every working day the
+page contradicted itself: a count saying three, over a list dated yesterday. The
+CSV export filename had the same fault, naming a report made at 07:14 on the
+seventh `...2026-09-06T2314.csv`.
+
+Both survived the earlier sweep because they render a date-TIME rather than a
+date, so a search for date formatting did not match them. `pilotTimestampOf` now
+exists beside `pilotDateOf` and both call sites use it; a test asserts they are
+reached, which is the half a formatter test can say nothing about.
+
 **A capture made while the queue was syncing was silently erased**, and this was
 the one route none of those tests watched. They all drove the outbox one call at
 a time; the loss needed two calls overlapping.

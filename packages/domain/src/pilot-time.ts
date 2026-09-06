@@ -87,6 +87,42 @@ export function pilotDateOf(instant: string): string | null {
 }
 
 /**
+ * An instant as the wall clock reads it where the register is used, to the
+ * minute: `YYYY-MM-DD HH:MM`.
+ *
+ * `pilotDateOf` answers "which day", which is enough for a record that carries
+ * a date. This is for the places that show a TIME, and there were two, both
+ * showing UTC:
+ *
+ *   * the dashboard's "Recent scans" list rendered
+ *     `new Date(occurredAt).toISOString()`, so a scan taken at half past nine
+ *     in the morning read 01:30 — and for anything scanned before eight, the
+ *     DATE was yesterday's. The "scans today" figure directly above it is
+ *     computed from `pilotDayStartInstant`, so the page contradicted itself:
+ *     a count that says three, over a list dated yesterday.
+ *   * the CSV filename stamp, so a report exported at 07:14 on the seventh was
+ *     called `...2026-09-06T2314.csv`. An office that files exports by day gets
+ *     one filed under the wrong day, and the only clue is inside the file.
+ *
+ * Neither could be caught by a test that runs at whatever time it runs: for
+ * sixteen hours out of twenty-four the date halves agree, and the eight hours
+ * where they do not are the early shift.
+ *
+ * Accepts epoch milliseconds as well as a string, because the CSV stamp already
+ * holds a `Date` and converting it back to ISO only to parse it again would be
+ * a second place for the format to drift.
+ */
+export function pilotTimestampOf(instant: string | number): string | null {
+  const at = typeof instant === "number" ? instant : new Date(instant).getTime();
+  if (Number.isNaN(at)) return null;
+
+  return new Date(at + PILOT_UTC_OFFSET_MINUTES * 60_000)
+    .toISOString()
+    .slice(0, 16)
+    .replace("T", " ");
+}
+
+/**
  * Whether a calendar date is after today, where the register is used.
  *
  * Compares DATES rather than instants, which is what a date field means: the

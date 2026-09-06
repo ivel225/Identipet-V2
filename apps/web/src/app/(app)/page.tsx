@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Badge, ButtonLink, Card, PageHeader, SectionLabel } from "@/components/ui/primitives";
 import { ChevronRightMark } from "@/components/ui/icons";
 import { getDashboardCounts, listRecentScans } from "@/lib/data/repository";
-import { can, ROLE_LABELS } from "@identipet/domain";
+import { can, ROLE_LABELS, pilotTimestampOf } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import type { ScanResult } from "@identipet/domain";
 
@@ -221,7 +221,7 @@ export default async function DashboardPage() {
                     dateTime={scan.occurredAt}
                     className="text-text-subtle ml-auto text-xs tabular-nums"
                   >
-                    {new Date(scan.occurredAt).toISOString().slice(0, 16).replace("T", " ")}
+                    {pilotTimestampOf(scan.occurredAt) ?? scan.occurredAt}
                   </time>
                   {scan.source === "offline_queued" ? (
                     <Badge tone="info">Queued offline</Badge>

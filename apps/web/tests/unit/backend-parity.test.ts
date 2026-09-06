@@ -19,10 +19,35 @@ import { describe, expect, it } from "vitest";
  * adding a read means touching three files and the fixture one is the one you
  * write first.
  *
- * The compiler does not catch it. `backend()` returns a union of two module
- * namespaces, and TypeScript resolves a call on that union structurally — so
- * as long as the shapes are compatible where they overlap, a member missing
- * from one side surfaces as `any` through the import rather than as an error.
+ * ## The compiler DOES catch it, which this file used to deny
+ *
+ * This paragraph claimed the opposite: that `backend()` returns a union of two
+ * module namespaces, that TypeScript resolves a call on it structurally, and
+ * that a member missing from one side "surfaces as `any` rather than as an
+ * error". Measured on the TypeScript this repository now builds with, all three
+ * shapes are compile errors:
+ *
+ *   * a member present in ONLY the fixtures backend — TS2339, reported against
+ *     `repository.supabase`;
+ *   * a misspelled member — TS2551, with a "did you mean" against whichever
+ *     side it resolved first;
+ *   * the same name with a DIVERGENT signature, the supabase side gaining a
+ *     required parameter the dispatcher never passes — TS2554.
+ *
+ * The third is worth knowing about, because it is the one this file does NOT
+ * catch: these assertions compare exported NAMES, so two implementations that
+ * agree on every name and disagree on an argument pass here and fail at
+ * runtime. The compiler is the stronger check of the two, not the weaker one.
+ *
+ * ## Why it is kept anyway
+ *
+ * Cheap, and it fires under the one condition that blinds the compiler: a
+ * dispatcher whose `backend()` stops being typed. That is not hypothetical in
+ * kind — it is one `as any` away, and the annotation is inferred rather than
+ * written, so nothing in review would draw the eye to it. Kept as the second
+ * line, with the claim corrected rather than the file deleted; a guard that
+ * argues for itself with a reason that is no longer true is how a suite fills
+ * up with tests nobody dares remove.
  *
  * Read as source rather than imported, because `.supabase.ts` modules pull in
  * `server-only` and `next/headers`, neither of which loads outside a request.
