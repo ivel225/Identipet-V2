@@ -655,6 +655,36 @@ a photograph waits for its animal rather than failing. Both "never dropped"
 guarantees were checked by breaking them — three tests fail in each file when
 the discard is reintroduced.
 
+**A capture made while the queue was syncing was silently erased**, and this was
+the one route none of those tests watched. They all drove the outbox one call at
+a time; the loss needed two calls overlapping.
+
+`drain()` read the queue, POSTed it, and wrote that list back when the answer
+came. AsyncStorage has no compare-and-swap, so the write replaced whatever had
+been captured in between. The item reached durable storage, reported saved, and
+then was not in the queue — no error, no retry, nothing to show it had ever
+existed. Nobody finds out until somebody returns to the household.
+
+The window is not rare. `useOutbox` drains on reconnect, on return to
+foreground, and **every fifteen seconds** for as long as the app is open and
+online, and the request itself may run to a fifteen-second timeout on a
+municipal connection. So a drain is in flight for a large share of any shift,
+while the person holding the phone carries on capturing. The back-off path wrote
+the same stale list, which is worse in placement: an area with no signal is
+where the failures happen and where the captures happen.
+
+Every read-modify-write on the queue now goes through one serialising `mutate`,
+and the drain applies its outcomes to the queue AS IT IS WHEN THE ANSWER
+ARRIVES, matching by `clientOperationId` — so anything captured mid-request has
+no outcome and is passed over untouched. The lock is deliberately **not** held
+across the network: a capture at a doorstep must never wait on a server that may
+not answer. That constraint is itself asserted, because wrapping the whole drain
+in the lock would satisfy every loss test and make the app worse.
+
+Four tests, and all three failure shapes were reintroduced to check they fail:
+the stale write on success, the stale write on back-off, and the whole-drain
+lock, which hangs the suite.
+
 The screens are still uncovered. Nothing in this repository can drive React
 Native, and a shallow render asserting that a button exists would be worse than
 this stated gap.

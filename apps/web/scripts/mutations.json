@@ -1611,8 +1611,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "    item.attempts += 1;\n    item.status = \"failed\";\n    item.lastError = reason;\n    item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);",
-        "replace": "    /* MUTANT: a refused batch is thrown away instead of retried */\n    all.splice(all.indexOf(item), 1);",
+        "find": "      item.attempts += 1;\n      item.status = \"failed\";\n      item.lastError = reason;\n      item.nextAttemptAt =\n        Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);",
+        "replace": "      /* MUTANT: a refused batch is thrown away instead of retried */\n      current.splice(current.indexOf(item), 1);",
         "occurrences": 1
       }
     ],
@@ -1627,8 +1627,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "        item.status = \"rejected\";\n        item.lastError = outcome.reason;\n        result.rejected += 1;",
-        "replace": "        items.splice(items.indexOf(item), 1); /* MUTANT: a rejection disappears */\n        result.rejected += 1;",
+        "find": "          item.status = \"rejected\";\n          item.lastError = outcome.reason;\n          result.rejected += 1;",
+        "replace": "          current.splice(current.indexOf(item), 1); /* MUTANT: a rejection disappears */\n          result.rejected += 1;",
         "occurrences": 1
       }
     ],
@@ -1756,5 +1756,52 @@
     ],
     "spec": "tests/tag-assign.test.ts",
     "grep": "refuses EVERY row"
+  },
+  {
+    "id": "mobile-a-capture-during-a-sync-survives",
+    "guard": "A household captured while the queue is syncing is not erased by the sync",
+    "why": "This restores the defect exactly as it shipped: the drain read the queue, POSTed, and wrote its PRE-REQUEST list back when the answer came. AsyncStorage has no compare-and-swap, so that write replaced anything captured in between -- silently. The item reached durable storage, reported saved, and then was not in the queue: no error, no retry, nothing to show it had existed, and nobody finds out until somebody returns to the household. The window is the round trip, up to a fifteen-second timeout on a municipal connection, and `useOutbox` opens it on reconnect, on return to foreground, and EVERY FIFTEEN SECONDS while online -- so a drain is in flight for much of a shift while the person holding the phone carries on capturing. Losing a capture is the one failure this module exists to prevent, and it arrived by the one route nothing was watching.",
+    "file": "../../apps/mobile/src/outbox.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "async function mutate<T>",
+        "replace": "async function staleApply(change: (l: QueueItem[]) => void, items: QueueItem[]): Promise<void> { change(items); await write(items); }\nasync function mutate<T>",
+        "occurrences": 1
+      },
+      {
+        "find": "  await mutate((current) => {\n    for (const item of current) {\n      const outcome = byId.get(",
+        "replace": "  await staleApply((current) => {\n    for (const item of current) {\n      const outcome = byId.get(",
+        "occurrences": 1
+      },
+      {
+        "find": "      }\n    }\n  });\n\n  return result;",
+        "replace": "      }\n    }\n  }, items);\n\n  return result;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/outbox.test.ts",
+    "grep": "is still in the queue when the sync finishes"
+  },
+  {
+    "id": "mobile-a-capture-survives-a-failed-sync",
+    "guard": "A capture made during a sync that FAILS survives it too",
+    "why": "The back-off path wrote the same stale snapshot as the success path, so fixing only the success path would leave the loss exactly where the work is. A patrol area with no signal is where the failures happen AND where the captures happen -- the drain that cannot reach the server is the one most likely to be running while somebody is recording a household at a doorstep. This mutation backs the batch off against the pre-request list, which takes anything captured during the attempt with it.",
+    "file": "../../apps/mobile/src/outbox.ts",
+    "package": "mobile",
+    "edits": [
+      {
+        "find": "async function backOffAll(",
+        "replace": "async function staleBackOff(stale: QueueItem[], change: (l: QueueItem[]) => void): Promise<void> { change(stale); await write(stale); }\nasync function backOffAll(",
+        "occurrences": 1
+      },
+      {
+        "find": "  await mutate((current) => {\n    for (const item of current) {\n      if (!dueIds.has(item.operation.clientOperationId)) continue;",
+        "replace": "  await staleBackOff(due, (current) => {\n    for (const item of current) {\n      if (!dueIds.has(item.operation.clientOperationId)) continue;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/outbox.test.ts",
+    "grep": "survives a sync that FAILS"
   }
 ]

@@ -73,6 +73,64 @@ async function write(items: QueueItem[]): Promise<void> {
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
 }
 
+/**
+ * The tail of every queued mutation. See `mutate`.
+ *
+ * Module scope, because the queue is one thing in one AsyncStorage key and
+ * there is exactly one of it per app.
+ */
+let tail: Promise<unknown> = Promise.resolve();
+
+/**
+ * Read the queue, change it, write it back — with nothing else in between.
+ *
+ * Every mutation here is read-modify-write across an `await`, and AsyncStorage
+ * has no compare-and-swap: the last writer wins with whatever list it happened
+ * to be holding. Two of these interleaving means one of them writes a snapshot
+ * taken before the other's change, and that change is gone. No error, no
+ * retry, nothing in the queue to show it was ever there.
+ *
+ * That is not hypothetical here. `useOutbox` drains on reconnect, on return to
+ * foreground, and **every fifteen seconds** for as long as the app is open and
+ * online, while the person holding the phone carries on capturing. The drain
+ * used to hold its list across the POST and write it back afterwards, so any
+ * household or animal recorded during that request — up to a fifteen-second
+ * timeout on a municipal connection — was erased by the drain that finished
+ * after it. A capture that reached durable storage and then vanished is the
+ * one failure this whole module exists to prevent.
+ *
+ * Serialised rather than merged because a merge needs a rule for every field,
+ * and the rule would have to be re-derived each time somebody adds one. A
+ * queue of short critical sections needs no such rule.
+ *
+ * The lock is NEVER held across the network. `drain` reads, releases, POSTs,
+ * and comes back through here to apply the answers — so a capture at a
+ * doorstep never waits on a request to a server that may not answer for
+ * fifteen seconds. That ordering is the whole design: durable first, network
+ * second.
+ */
+async function mutate<T>(change: (items: QueueItem[]) => T): Promise<T> {
+  const run = tail.then(async () => {
+    const items = await read();
+    const result = change(items);
+    await write(items);
+    return result;
+  });
+
+  /*
+    The tail must never carry a rejection, or one failed mutation refuses every
+    later one for the life of the process — a queue that stops accepting
+    captures because a write failed once. Callers still see their own error;
+    this only stops it becoming everybody's.
+  */
+  tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  return run;
+}
+
 export async function snapshot(): Promise<OutboxSnapshot> {
   const items = await read();
   return {
@@ -120,10 +178,15 @@ export async function appliedEntityIds(): Promise<Map<string, string>> {
  * wrong. Pass an explicit `new Set()` to mean "nothing is referenced".
  */
 export async function clearCompleted(keepReferenced: ReadonlySet<string>): Promise<void> {
-  const items = await read();
-  await write(
-    items.filter((i) => i.status !== "done" || keepReferenced.has(i.operation.clientOperationId)),
-  );
+  await mutate((items) => {
+    const keep = items.filter(
+      (i) => i.status !== "done" || keepReferenced.has(i.operation.clientOperationId),
+    );
+    // Emptied in place: `mutate` writes the array it handed out, so replacing
+    // the binding would write the original list and drop nothing.
+    items.length = 0;
+    items.push(...keep);
+  });
 }
 
 /** Removes everything. Used on sign-out and device revocation. */
@@ -171,9 +234,9 @@ export async function enqueue(capture: CapturePayload): Promise<string> {
     ...capture,
   } as SyncOperation;
 
-  const items = await read();
-  items.push({ operation, status: "pending", attempts: 0, nextAttemptAt: 0 });
-  await write(items);
+  await mutate((items) => {
+    items.push({ operation, status: "pending", attempts: 0, nextAttemptAt: 0 });
+  });
 
   return clientOperationId;
 }
@@ -241,13 +304,13 @@ export async function drain(options: {
     if (!response.ok) {
       // The server answered but refused the batch — treat as transient for the
       // whole batch and back off. Nothing is dropped.
-      await backOffAll(items, due, `Server responded ${response.status}.`);
+      await backOffAll(due, `Server responded ${response.status}.`);
       return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length };
     }
 
     outcomes = ((await response.json()) as { outcomes: SyncOperationOutcome[] }).outcomes;
   } catch {
-    await backOffAll(items, due, "Could not reach the server.");
+    await backOffAll(due, "Could not reach the server.");
     return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length, offline: true };
   } finally {
     clearTimeout(timeout);
@@ -256,49 +319,70 @@ export async function drain(options: {
   const result: DrainResult = { ...EMPTY_DRAIN, attempted: due.length };
   const byId = new Map(outcomes.map((o) => [o.clientOperationId, o]));
 
-  for (const item of items) {
-    const outcome = byId.get(item.operation.clientOperationId);
-    if (!outcome) continue;
+  /*
+    Applied to the queue AS IT IS NOW, not to the list read before the POST.
 
-    item.attempts += 1;
+    Anything captured while that request was in flight is in this list and has
+    no outcome, so it is passed over untouched — which is the entire fix. The
+    old code wrote back its pre-request snapshot and took the new capture with
+    it.
 
-    if (isTerminal(outcome)) {
-      if (outcome.status === "rejected") {
-        // Permanent for this payload. Stop retrying and surface it, rather
-        // than looping forever on something that can never succeed.
-        item.status = "rejected";
-        item.lastError = outcome.reason;
-        result.rejected += 1;
+    Matching by clientOperationId rather than by position is what makes that
+    safe: the list may have grown, shrunk, or been reordered since.
+  */
+  await mutate((current) => {
+    for (const item of current) {
+      const outcome = byId.get(item.operation.clientOperationId);
+      if (!outcome) continue;
+
+      item.attempts += 1;
+
+      if (isTerminal(outcome)) {
+        if (outcome.status === "rejected") {
+          // Permanent for this payload. Stop retrying and surface it, rather
+          // than looping forever on something that can never succeed.
+          item.status = "rejected";
+          item.lastError = outcome.reason;
+          result.rejected += 1;
+        } else {
+          // applied or duplicate — both mean the server holds the record.
+          item.status = "done";
+          item.entityId = outcome.entityId;
+          delete item.lastError;
+          if (outcome.status === "applied") result.applied += 1;
+          else result.duplicate += 1;
+        }
       } else {
-        // applied or duplicate — both mean the server holds the record.
-        item.status = "done";
-        item.entityId = outcome.entityId;
-        delete item.lastError;
-        if (outcome.status === "applied") result.applied += 1;
-        else result.duplicate += 1;
+        item.status = "failed";
+        item.lastError = outcome.reason;
+        item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, outcome.clientOperationId);
+        result.failed += 1;
       }
-    } else {
-      item.status = "failed";
-      item.lastError = outcome.reason;
-      item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, outcome.clientOperationId);
-      result.failed += 1;
     }
-  }
+  });
 
-  await write(items);
   return result;
 }
 
-async function backOffAll(all: QueueItem[], due: QueueItem[], reason: string): Promise<void> {
+/**
+ * Back the whole attempted batch off, without touching anything else.
+ *
+ * Takes the DUE items only, and re-reads the queue through `mutate`, for the
+ * same reason the success path does: the failing request was in flight for as
+ * long as fifteen seconds, and whatever was captured during it must survive a
+ * failure exactly as it survives a success.
+ */
+async function backOffAll(due: QueueItem[], reason: string): Promise<void> {
   const dueIds = new Set(due.map((i) => i.operation.clientOperationId));
 
-  for (const item of all) {
-    if (!dueIds.has(item.operation.clientOperationId)) continue;
-    item.attempts += 1;
-    item.status = "failed";
-    item.lastError = reason;
-    item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);
-  }
-
-  await write(all);
+  await mutate((current) => {
+    for (const item of current) {
+      if (!dueIds.has(item.operation.clientOperationId)) continue;
+      item.attempts += 1;
+      item.status = "failed";
+      item.lastError = reason;
+      item.nextAttemptAt =
+        Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);
+    }
+  });
 }

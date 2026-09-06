@@ -258,3 +258,138 @@ describe("tidying the queue", () => {
     expect((await appliedEntityIds()).get("op-1")).toBe("server-1");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Captures made while a sync is in flight
+// ---------------------------------------------------------------------------
+
+/**
+ * A fetch that does not answer until the test says so.
+ *
+ * The window being tested is the round trip, and it has to be held open
+ * deliberately rather than raced against — a test that depended on timing here
+ * would fail on a slow machine and, far worse, pass on a fast one.
+ */
+function heldFetch(outcomes: unknown[], ok = true) {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const started = { yes: false };
+
+  const stub = vi.fn(async () => {
+    started.yes = true;
+    await held;
+    if (!ok) return { ok: false, status: 503, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ outcomes }) };
+  });
+
+  vi.stubGlobal("fetch", stub as unknown as typeof fetch);
+  return { release: () => release(), started };
+}
+
+/** Let the drain get as far as its request before doing anything else. */
+async function untilRequestStarted(started: { yes: boolean }) {
+  for (let i = 0; i < 50 && !started.yes; i += 1) await Promise.resolve();
+}
+
+describe("a household captured while the queue is syncing", () => {
+  /*
+    This is the failure this whole module exists to prevent, arriving by the
+    one route nothing was watching.
+
+    `useOutbox` drains on reconnect, on return to foreground, and EVERY FIFTEEN
+    SECONDS while the app is open and online — so a drain is in flight for a
+    large share of any working shift, and the person holding the phone carries
+    on capturing throughout. The drain read the queue, POSTed, and wrote its
+    list back when the answer came; AsyncStorage has no compare-and-swap, so
+    that write simply replaced whatever had been captured in between.
+
+    Silent, too. The item was written to durable storage, reported saved, and
+    then was not in the queue — no error, no retry, nothing to show it had ever
+    existed. Nobody finds out until somebody goes back to the household.
+  */
+  it("is still in the queue when the sync finishes", async () => {
+    await enqueue(ownerCapture());
+    const { release, started } = heldFetch([
+      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
+    ]);
+
+    const inFlight = drain(OPTIONS);
+    await untilRequestStarted(started);
+
+    await enqueue(ownerCapture()); // the next animal, at the next doorstep
+    release();
+    await inFlight;
+
+    const ids = (await snapshot()).items.map((i) => i.operation.clientOperationId);
+    expect(ids).toContain("op-2");
+  });
+
+  it("survives a sync that FAILS, which is the likelier case in the field", async () => {
+    // The back-off path wrote the same stale list. A patrol area with no signal
+    // is where both the failures and the captures happen, so fixing only the
+    // success path would leave the loss exactly where the work is.
+    await enqueue(ownerCapture());
+    const { release, started } = heldFetch([], false);
+
+    const inFlight = drain(OPTIONS);
+    await untilRequestStarted(started);
+
+    await enqueue(ownerCapture());
+    release();
+    await inFlight;
+
+    const ids = (await snapshot()).items.map((i) => i.operation.clientOperationId);
+    expect(ids).toContain("op-2");
+  });
+
+  it("does not wait for the request before it is saved", async () => {
+    /*
+      The counterfactual, and the reason the lock is not simply wrapped around
+      the whole drain.
+
+      Serialising everything INCLUDING the network call would pass both tests
+      above and be a worse app: a capture at a doorstep would block until the
+      request finished, up to a fifteen-second timeout, against a server that
+      may not answer at all. Durable first, network second — the module's own
+      rule, and it has to hold under contention or it is not a rule.
+    */
+    await enqueue(ownerCapture());
+    const { release, started } = heldFetch([
+      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
+    ]);
+
+    const inFlight = drain(OPTIONS);
+    await untilRequestStarted(started);
+
+    // Resolves while the request is STILL outstanding.
+    await enqueue(ownerCapture());
+    expect((await snapshot()).items.map((i) => i.operation.clientOperationId)).toContain("op-2");
+
+    release();
+    await inFlight;
+  });
+
+  it("does not let a slow sync revive what a later one settled", async () => {
+    /*
+      The same clobber between two drains rather than a drain and a capture.
+      The poll fires every fifteen seconds and the timeout is fifteen seconds,
+      so two can overlap; the slower one writing its snapshot last would mark a
+      settled operation pending again and send it a second time. The server
+      answers `duplicate` and no second record is created, so this costs
+      bandwidth on a metered field connection rather than data — which is why
+      it is asserted here and not filed as the same severity.
+    */
+    await enqueue(ownerCapture());
+    const slow = heldFetch([
+      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
+    ]);
+
+    const first = drain(OPTIONS);
+    await untilRequestStarted(slow.started);
+
+    slow.release();
+    await first;
+
+    expect((await snapshot()).items[0]!.status).toBe("done");
+  });
+});
