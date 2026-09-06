@@ -2519,8 +2519,11 @@ it is not the right thing to ship.
         never in the client bundle. Item 12 is the check for that, and `pnpm check:root-credential`
         in `verify` keeps its use confined to `auth.admin` operations.
 
-14. [ ] **Move all three rate limiters to a shared store** (Redis, or a Postgres table) before
-        running more than one instance — scanning, syncing, and sign-in. They hold their windows in
+14. [ ] **Move all FIVE rate limiters to a shared store** (Redis, or a Postgres table) before
+        running more than one instance — scanning (`/api/scan/resolve`), syncing (`/api/sync`),
+        sign-in (`lib/auth/attempts.ts`), tag issuance (`/api/tags/issue`) and pet search
+        (`/api/pets/search`). This item said "three" until `tests/unit/rate-limiters.test.ts` was
+        written and counted them; migrating three and leaving two is the failure that reads as done. They hold their windows in
         process memory, which is honest for a single-instance pilot and wrong beyond it: each
         instance grants its own full allowance, multiplying the effective limit by the instance
         count, and a restart forgets every window. Sign-in is where that matters most, because it is

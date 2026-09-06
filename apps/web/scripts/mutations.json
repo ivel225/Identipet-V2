@@ -1709,5 +1709,20 @@
     ],
     "spec": "tests/unit/sync-transient-vs-terminal.test.ts",
     "grep": "is terminal, and keeps the reason"
+  },
+  {
+    "id": "the-one-plaintext-payload-is-never-stored",
+    "guard": "The tag-issue response is no-store",
+    "why": "This is the only response in the system carrying a tag's plaintext payload -- everywhere else the register holds a SHA-256 and nothing more, which is what makes a full database leak useless for forging a collar. Without no-store that one response is cacheable: a proxy on a municipal network, a shared browser on a clinic desk, or a phone's own HTTP cache can retain the secret that IS the animal's identity, and it stays there long after the person who issued it walked away. The tag cannot be reissued to undo it either; the collar is already written.",
+    "file": "src/app/api/tags/issue/route.ts",
+    "edits": [
+      {
+        "find": "    headers: { \"Cache-Control\": \"no-store\" },",
+        "replace": "    headers: {}, /* MUTANT: the one plaintext payload becomes cacheable */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/device-api.spec.ts",
+    "grep": "uncacheable"
   }
 ]
