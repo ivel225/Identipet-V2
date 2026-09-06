@@ -2588,7 +2588,13 @@ it is not the right thing to ship.
         deployment environment**, with the real variables set — its strongest rule matches the
         VALUES of the secrets actually present, so on a machine with an empty environment it
         silently proves less. It says so in its own output.
-13. [ ] **Set `SUPABASE_SERVICE_ROLE_KEY` server-side, and prove it by creating a staff account.**
+13. [ ] **Set `SUPABASE_SERVICE_ROLE_KEY` server-side.** The PROVING half is already done and
+        stays done: `e2e-db/staff-accounts.db.spec.ts` creates an account through the real screen
+        against the real auth server — which is what reaches `createAdminClient()` — and then signs
+        in as that person with the one-time password the screen showed. It runs in `test:e2e:db`,
+        so the code path cannot rot unnoticed. What is left here is setting the variable in
+        whatever environment the pilot actually runs in, which is a deployment action and not
+        something this repository can do or check for you.
         This became a real runtime dependency only recently: until staff-account administration
         existed, `createAdminClient()` had no callers at all, so a deployment could omit the key
         entirely with nothing to show for it. Creating an account and resetting a password both need
