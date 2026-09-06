@@ -27,8 +27,8 @@ beforeEach(() => {
 });
 
 describe("what the budget counts", () => {
-  it("allows an attempt when nothing has failed", () => {
-    expect(mayAttemptSignIn(address(), NOW).allowed).toBe(true);
+  it("allows an attempt when nothing has failed", async () => {
+    expect((await mayAttemptSignIn(address(), NOW)).allowed).toBe(true);
   });
 
   /*
@@ -36,25 +36,26 @@ describe("what the budget counts", () => {
     shift, and charging every attempt would exhaust the allowance through
     correct use — refusing somebody at a doorstep for no reason.
   */
-  it("is untouched by consulting it, however often", () => {
+  it("is untouched by consulting it, however often", async () => {
     const email = address();
-    for (let i = 0; i < 100; i += 1) expect(mayAttemptSignIn(email, NOW).allowed).toBe(true);
+    for (let i = 0; i < 100; i += 1)
+      expect((await mayAttemptSignIn(email, NOW)).allowed).toBe(true);
   });
 
-  it("closes after ten failures and reports when to retry", () => {
+  it("closes after ten failures and reports when to retry", async () => {
     const email = address();
-    for (let i = 0; i < 10; i += 1) recordFailedSignIn(email, NOW);
+    for (let i = 0; i < 10; i += 1) await recordFailedSignIn(email, NOW);
 
-    const decision = mayAttemptSignIn(email, NOW);
+    const decision = await mayAttemptSignIn(email, NOW);
     expect(decision.allowed).toBe(false);
     expect(decision.retryAfterSeconds).toBeGreaterThan(0);
   });
 
-  it("reopens once the window has passed", () => {
+  it("reopens once the window has passed", async () => {
     const email = address();
-    for (let i = 0; i < 10; i += 1) recordFailedSignIn(email, NOW);
+    for (let i = 0; i < 10; i += 1) await recordFailedSignIn(email, NOW);
 
-    expect(mayAttemptSignIn(email, NOW + 5 * 60_000 + 1).allowed).toBe(true);
+    expect((await mayAttemptSignIn(email, NOW + 5 * 60_000 + 1)).allowed).toBe(true);
   });
 });
 
@@ -64,16 +65,16 @@ describe("the property that makes it a limit rather than a preference", () => {
     functions, so this is the module-level fact that guarantees it: there is
     one budget, not one per caller.
   */
-  it("spends one budget however the failures arrive", () => {
+  it("spends one budget however the failures arrive", async () => {
     const email = address();
 
     // Five "from the web form", five "from the field app" — same functions,
     // because both doors call exactly these.
-    for (let i = 0; i < 5; i += 1) recordFailedSignIn(email, NOW);
-    expect(mayAttemptSignIn(email, NOW).allowed).toBe(true);
+    for (let i = 0; i < 5; i += 1) await recordFailedSignIn(email, NOW);
+    expect((await mayAttemptSignIn(email, NOW)).allowed).toBe(true);
 
-    for (let i = 0; i < 5; i += 1) recordFailedSignIn(email, NOW);
-    expect(mayAttemptSignIn(email, NOW).allowed).toBe(false);
+    for (let i = 0; i < 5; i += 1) await recordFailedSignIn(email, NOW);
+    expect((await mayAttemptSignIn(email, NOW)).allowed).toBe(false);
   });
 
   /*
@@ -81,21 +82,21 @@ describe("the property that makes it a limit rather than a preference", () => {
     `Ana@…` and `ana@…` are separate budgets for one account and the limit
     multiplies by however many casings somebody tries.
   */
-  it("treats casing and surrounding space as the same account", () => {
+  it("treats casing and surrounding space as the same account", async () => {
     const email = address();
-    for (let i = 0; i < 10; i += 1) recordFailedSignIn(email.toUpperCase(), NOW);
+    for (let i = 0; i < 10; i += 1) await recordFailedSignIn(email.toUpperCase(), NOW);
 
-    expect(mayAttemptSignIn(email, NOW).allowed).toBe(false);
-    expect(mayAttemptSignIn(`  ${email}  `, NOW).allowed).toBe(false);
+    expect((await mayAttemptSignIn(email, NOW)).allowed).toBe(false);
+    expect((await mayAttemptSignIn(`  ${email}  `, NOW)).allowed).toBe(false);
   });
 
-  it("does not close one account because another was attacked", () => {
+  it("does not close one account because another was attacked", async () => {
     const victim = address();
     const other = address();
 
-    for (let i = 0; i < 10; i += 1) recordFailedSignIn(victim, NOW);
+    for (let i = 0; i < 10; i += 1) await recordFailedSignIn(victim, NOW);
 
-    expect(mayAttemptSignIn(victim, NOW).allowed).toBe(false);
-    expect(mayAttemptSignIn(other, NOW).allowed).toBe(true);
+    expect((await mayAttemptSignIn(victim, NOW)).allowed).toBe(false);
+    expect((await mayAttemptSignIn(other, NOW)).allowed).toBe(true);
   });
 });

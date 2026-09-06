@@ -47,7 +47,7 @@ export async function signIn(_previous: FormState, formData: FormData): Promise<
     for this account" would confirm the account exists, which is the one thing
     the single message below is for.
   */
-  if (!mayAttemptSignIn(email).allowed) {
+  if (!(await mayAttemptSignIn(email)).allowed) {
     return { status: "error", message: REFUSED };
   }
 
@@ -56,7 +56,7 @@ export async function signIn(_previous: FormState, formData: FormData): Promise<
 
   if (error) {
     // Spent on failure only, so signing in and out all day costs nothing.
-    recordFailedSignIn(email);
+    await recordFailedSignIn(email);
     return { status: "error", message: REFUSED };
   }
 

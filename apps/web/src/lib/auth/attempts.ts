@@ -1,6 +1,6 @@
 import "server-only";
 
-import { AUTH_RATE_LIMIT, SlidingWindowRateLimiter } from "@identipet/domain";
+import { peekRateLimit, spendRateLimit } from "@/lib/rate-limit/limiter";
 
 /**
  * One sign-in budget, shared by every door into the application.
@@ -29,24 +29,29 @@ import { AUTH_RATE_LIMIT, SlidingWindowRateLimiter } from "@identipet/domain";
  * through entirely correct use — refusing somebody at a doorstep for no
  * reason.
  *
- * ## What this is not
+ * ## Where the window lives
  *
- * Process memory. Two instances grant two budgets, and a restart forgets every
- * window. Honest for a single-instance pilot and wrong beyond it; the
- * deployment checklist carries it as a blocking item alongside the other two
- * limiters.
+ * `lib/rate-limit/limiter.ts` decides that, not this file. Against fixtures it
+ * is process memory; against PostgreSQL it is `rate_limit_windows`, shared by
+ * every instance. This one mattered most of the five, which is why the
+ * deployment checklist singled it out: two instances grant two budgets, so a
+ * guessable address gets twice the guesses per window, and a deploy resets
+ * them all.
+ *
+ * The address is HASHED before it reaches the database. `rate_limit_windows`
+ * would otherwise become a list of every address anybody has tried to sign in
+ * as, which in an office of four people with predictable addresses is a
+ * disclosure in its own right.
  */
 
-const attempts = new SlidingWindowRateLimiter(AUTH_RATE_LIMIT);
-
 /** Whether another attempt may be made for this address. Records nothing. */
-export function mayAttemptSignIn(email: string, now = Date.now()) {
-  return attempts.peek(normalise(email), now);
+export async function mayAttemptSignIn(email: string, now = Date.now()) {
+  return peekRateLimit("signin", normalise(email), 1, now);
 }
 
 /** Charge one failed attempt. Only failures are charged. */
-export function recordFailedSignIn(email: string, now = Date.now()): void {
-  attempts.check(normalise(email), now, 1);
+export async function recordFailedSignIn(email: string, now = Date.now()): Promise<void> {
+  await spendRateLimit("signin", normalise(email), 1, now);
 }
 
 /*

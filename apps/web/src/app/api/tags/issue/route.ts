@@ -1,13 +1,8 @@
 import { getApiViewer } from "@/lib/session/viewer";
 import { actorFrom } from "@/lib/audit/record";
 import { issueTagForActor } from "@/lib/tags/issue";
-import {
-  SlidingWindowRateLimiter,
-  TAG_ISSUE_RATE_LIMIT,
-  can,
-  tagIssueRequestSchema,
-  type DeviceTagIssued,
-} from "@identipet/domain";
+import { spendRateLimit } from "@/lib/rate-limit/limiter";
+import { can, tagIssueRequestSchema, type DeviceTagIssued } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -32,8 +27,6 @@ import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const limiter = new SlidingWindowRateLimiter(TAG_ISSUE_RATE_LIMIT);
-
 export async function POST(request: NextRequest) {
   const viewer = await getApiViewer(request);
 
@@ -48,7 +41,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const budget = limiter.check(viewer.profile.id, Date.now(), 1);
+  const budget = await spendRateLimit("tag_issue", viewer.profile.id, 1);
   if (!budget.allowed) {
     return Response.json(
       { error: "rate_limited", message: "Too many tags issued. Wait a moment." },

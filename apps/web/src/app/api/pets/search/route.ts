@@ -1,12 +1,7 @@
 import { getActiveTagForPet, getOwner, listPets } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
-import {
-  PET_SEARCH_RATE_LIMIT,
-  SlidingWindowRateLimiter,
-  can,
-  petSearchQuerySchema,
-  type DeviceTaggablePet,
-} from "@identipet/domain";
+import { spendRateLimit } from "@/lib/rate-limit/limiter";
+import { can, petSearchQuerySchema, type DeviceTaggablePet } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -32,8 +27,6 @@ import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const limiter = new SlidingWindowRateLimiter(PET_SEARCH_RATE_LIMIT);
-
 const MAX_RESULTS = 8;
 
 export async function GET(request: NextRequest) {
@@ -55,7 +48,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const budget = limiter.check(viewer.profile.id, Date.now(), 1);
+  const budget = await spendRateLimit("pet_search", viewer.profile.id, 1);
   if (!budget.allowed) {
     return Response.json(
       { error: "rate_limited", message: "Too many searches. Wait a moment." },

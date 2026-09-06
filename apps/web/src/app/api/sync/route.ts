@@ -1,7 +1,8 @@
 import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
 import { applyBatch } from "@/lib/sync/apply";
 import { getApiViewer } from "@/lib/session/viewer";
-import { SYNC_RATE_LIMIT, SlidingWindowRateLimiter, syncRequestSchema } from "@identipet/domain";
+import { spendRateLimit } from "@/lib/rate-limit/limiter";
+import { syncRequestSchema } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -27,8 +28,6 @@ import type { NextRequest } from "next/server";
   deployment would give each instance its own allowance. The deployment
   checklist carries the move to a shared store.
 */
-const syncLimiter = new SlidingWindowRateLimiter(SYNC_RATE_LIMIT);
-
 export async function POST(request: NextRequest) {
   let raw: unknown;
   try {
@@ -71,7 +70,7 @@ export async function POST(request: NextRequest) {
     this limit retries rather than losing a household somebody walked to.
   */
   const cost = parsed.data.operations.length;
-  const budget = syncLimiter.check(viewer.id, Date.now(), cost);
+  const budget = await spendRateLimit("sync", viewer.id, cost);
   if (!budget.allowed) {
     return Response.json(
       {

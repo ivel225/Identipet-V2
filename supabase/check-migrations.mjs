@@ -43,8 +43,17 @@ function stripComments(sql) {
     .join("\n");
 }
 
-/** Tables meant to deny everything. Empty; adding to it requires a reason. */
-const DELIBERATELY_DENY_ALL = new Set();
+/**
+ * Tables meant to deny everything. Adding to it requires a reason.
+ *
+ * `rate_limit_windows` holds sliding-window state and is reachable only through
+ * the SECURITY DEFINER functions beside it. It has no policy because there is
+ * no caller who should read it: the sign-in namespace would otherwise say which
+ * addresses somebody has tried to sign in as, which in an office of four people
+ * with predictable addresses is a disclosure in itself. RLS with no policy plus
+ * a revoke is the closed door; the functions are the only way in.
+ */
+const DELIBERATELY_DENY_ALL = new Set(["public.rate_limit_windows"]);
 
 const RULES = [
   {
@@ -131,7 +140,21 @@ const RULES = [
     id: "definer-search-path",
     describe: "every SECURITY DEFINER function pins search_path",
     run(code, fail) {
-      const total = (code.match(/security\s+definer/gi) ?? []).length;
+      /*
+        String literals are blanked first.
+
+        `stripComments` removes `--` lines, and nothing removed the inside of a
+        quoted string -- so a `comment on function ... is '... SECURITY DEFINER
+        ...'` counted as a function that failed to pin its search_path, and the
+        rule reported a violation against code that had none. That is the
+        failure this rule's own note warns about one paragraph down: a rule that
+        cries wolf on correct work is a rule people learn to override. Blanked
+        locally rather than in `stripComments`, because the policy rules read
+        capability names out of quoted `using (...)` clauses and would go blind
+        if strings disappeared for everybody.
+      */
+      const prose = code.replace(/'(?:[^']|'')*'/g, "''");
+      const total = (prose.match(/security\s+definer/gi) ?? []).length;
       /*
         Any dollar-quote TAG, not just the bare `$$`.
 
@@ -145,7 +168,7 @@ const RULES = [
         itself contains `$$` cannot be written with `$$` delimiters at all.
       */
       const pinned = [
-        ...code.matchAll(/security\s+definer([\s\S]{0,200}?)as\s+\$[A-Za-z_]*\$/gi),
+        ...prose.matchAll(/security\s+definer([\s\S]{0,200}?)as\s+\$[A-Za-z_]*\$/gi),
       ].filter((m) => /set\s+search_path\s*=/i.test(m[1])).length;
       if (pinned !== total) {
         fail(`${total} SECURITY DEFINER function(s), only ${pinned} pin search_path`);
@@ -346,6 +369,16 @@ if (process.argv.includes("--self-test")) {
     "set search_path = public, pg_temp as $$ select extensions.ST_X(null) is null $$;",
     "revoke all on function public.f() from public, anon;",
     "grant execute on function public.f() to authenticated;",
+    /*
+      A doc string that TALKS about security definer, which is not one.
+
+      This belongs in the clean baseline rather than in a failing case: the
+      bug it guards against is the rule firing on CORRECT code. It stays here
+      so that a future tightening of `definer-search-path` has to keep quoted
+      prose out of its count, instead of quietly making documentation
+      unwritable.
+    */
+    "comment on function public.f() is 'A SECURITY DEFINER helper. See notes.';",
   ].join("\n");
 
   const cases = [

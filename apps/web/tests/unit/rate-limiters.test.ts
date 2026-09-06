@@ -3,47 +3,51 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /**
- * Every in-memory rate limiter, counted.
+ * Every rate limiter, counted — and now, counted in one place.
  *
- * This exists because the deployment checklist said "move all THREE rate
- * limiters to a shared store" and there are five. That is not a typo with no
- * consequence: the item is a pre-deployment instruction somebody will work
- * through once, and migrating three of five leaves two silently per-process —
- * each instance granting its own full allowance, the effective limit
- * multiplied by the instance count, and every window forgotten on restart.
- * A checklist that undercounts the thing it is asking you to migrate reads as
- * done when it is not.
+ * This began because the deployment checklist said "move all THREE rate
+ * limiters to a shared store" and there were five. That item has since been
+ * done: the windows live in `rate_limit_windows` when the backend is
+ * PostgreSQL, and `lib/rate-limit/limiter.ts` is the only module that decides
+ * which backend answers.
  *
- * The two that had been forgotten are tag issuance — which MINTS tag payloads,
- * so an unbounded caller burns through the physical stock the office bought —
- * and pet search, which returns owner names and is the register's front door.
+ * The failure being guarded has moved with it, and it is worth naming the new
+ * one rather than deleting the file. It used to be "somebody migrates three of
+ * five". It is now "a route quietly stops asking" — the limiter is no longer
+ * constructed beside the endpoint it protects, so its absence there is
+ * invisible in review of that file. A route that never calls the limiter looks
+ * exactly like one that does, minus one line.
  *
  * ## Why the source is read rather than the modules imported
  *
  * These live in Route Handlers that pull in `server-only` and `next/headers`,
  * neither of which loads outside a request. The same reason
- * `api-routes-fail-closed.test.ts` reads source: the failure being prevented
- * is a route being WRITTEN a certain way, and a behavioural test only exists
- * for the routes somebody remembered to write one for.
+ * `api-routes-fail-closed.test.ts` reads source: the failure being prevented is
+ * a route being WRITTEN a certain way, and a behavioural test only exists for
+ * the routes somebody remembered to write one for.
  */
 
 const SRC = join(import.meta.dirname, "../../src");
 
+/** The single module allowed to construct a limiter. */
+const THE_ONE_PLACE = "lib/rate-limit/limiter.ts";
+
 /**
- * The limiters this project knows it has.
+ * Every endpoint that must spend a budget, and the bucket it must spend.
  *
- * Paths relative to `src`, and this list is the checklist's list. Adding a
- * sixth limiter fails here until it is added to both — which is the whole
- * point, because the cost of forgetting is only paid on the day somebody runs
- * a second instance.
+ * The bucket is checked, not merely the call. A route that asks for the wrong
+ * bucket is limited at somebody else's number and shares somebody else's
+ * window — the sync route charging against `scan` would let a device drain its
+ * outbox until scanning stopped working, which is the opposite of the
+ * separation the buckets exist to give.
  */
-const DECLARED = [
-  "app/api/pets/search/route.ts",
-  "app/api/scan/resolve/route.ts",
-  "app/api/sync/route.ts",
-  "app/api/tags/issue/route.ts",
-  "lib/auth/attempts.ts",
-].sort();
+const CALLERS: [file: string, bucket: string][] = [
+  ["app/api/pets/search/route.ts", "pet_search"],
+  ["app/api/scan/resolve/route.ts", "scan"],
+  ["app/api/sync/route.ts", "sync"],
+  ["app/api/tags/issue/route.ts", "tag_issue"],
+  ["lib/auth/attempts.ts", "signin"],
+];
 
 function filesUnder(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -54,50 +58,90 @@ function filesUnder(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-function limiterFiles(): string[] {
+function relative(file: string): string {
+  return file.slice(SRC.length + 1).replace(/\\/g, "/");
+}
+
+function constructionSites(): string[] {
   return filesUnder(SRC)
     .filter((file) => readFileSync(file, "utf8").includes("new SlidingWindowRateLimiter("))
-    .map((file) => file.slice(SRC.length + 1).replace(/\\/g, "/"))
+    .map(relative)
     .sort();
 }
 
-describe("the rate limiters this build holds in memory", () => {
-  it("are exactly the ones the deployment checklist names", () => {
+describe("where a rate limiter may be built", () => {
+  it("is exactly one module", () => {
     /*
-      Both directions. A limiter that exists and is not declared is one the
-      migration will miss; a declaration with no limiter behind it is an
-      instruction to migrate something that is not there, which wastes the time
-      of whoever is working the checklist and teaches them to skim it.
+      Five construction sites became one so that the storage could be swapped
+      once rather than five times. A sixth appearing anywhere else is a limiter
+      that stays in process memory after the others moved — the failure the
+      original "three of five" reading of the checklist would have produced,
+      arriving by a different route.
     */
-    expect(limiterFiles()).toEqual(DECLARED);
+    expect(constructionSites()).toEqual([THE_ONE_PLACE]);
   });
 
-  it("is a list the checklist actually carries", () => {
-    // The assertion above is only worth anything if the document agrees. Read
-    // rather than assumed, because these two drifting apart is exactly what
-    // produced "three".
-    const handoff = readFileSync(join(SRC, "../../../HANDOFF.md"), "utf8");
+  it("and that module offers both spending and peeking", () => {
+    // `peek` is not a convenience. Sign-in consults its budget and spends it
+    // only on failure, so that signing in and out through a shift on a shared
+    // field phone cannot exhaust somebody's own allowance.
+    const source = readFileSync(join(SRC, THE_ONE_PLACE), "utf8");
 
-    expect(handoff).toContain("Move all FIVE rate limiters");
-    for (const file of DECLARED) {
-      const endpoint = file.startsWith("app/api/")
-        ? `/${file.slice("app/".length).replace(/\/route\.ts$/, "")}`
-        : file.replace("lib/", "lib/");
-      expect(handoff, `the checklist does not name ${endpoint}`).toContain(endpoint);
-    }
+    expect(source).toContain("export async function spendRateLimit");
+    expect(source).toContain("export async function peekRateLimit");
   });
 });
 
-describe("each limiter is consulted, not merely constructed", () => {
-  it.each(DECLARED)("%s asks its budget before doing the work", (file) => {
-    /*
-      Constructing a limiter and never calling it is a guard that looks present
-      in review and does nothing — the shape this whole harness exists to find.
-      `check` spends the budget; `peek` reads it without spending, which is what
-      sign-in deliberately does so that correct use through a shift cannot
-      exhaust somebody's own allowance.
-    */
+describe("every endpoint that had a budget still asks for one", () => {
+  it.each(CALLERS)("%s spends the %s bucket", (file, bucket) => {
     const source = readFileSync(join(SRC, file), "utf8");
-    expect(source, `${file} constructs a limiter it never asks`).toMatch(/\.(check|peek)\(/);
+
+    expect(source, `${file} no longer consults any rate limiter`).toMatch(
+      /(spend|peek)RateLimit\(/,
+    );
+    expect(source, `${file} does not name the ${bucket} bucket`).toContain(`"${bucket}"`);
+  });
+
+  it("covers every bucket the limiter defines", () => {
+    /*
+      Both directions. A bucket with no caller is a limit nothing enforces; a
+      caller with no bucket cannot compile. This is the half that would
+      otherwise rot silently — and the checklist undercounting the limiters is
+      exactly what happened the last time nothing checked the total.
+    */
+    const source = readFileSync(join(SRC, THE_ONE_PLACE), "utf8");
+    const declared = [
+      ...source
+        .slice(source.indexOf("export type RateLimitBucket"), source.indexOf("const OPTIONS"))
+        .matchAll(/"(\w+)"/g),
+    ].map((m) => m[1]);
+
+    expect(declared.length).toBe(CALLERS.length);
+    expect(declared.sort()).toEqual(CALLERS.map(([, b]) => b).sort());
+  });
+});
+
+describe("the deployment checklist", () => {
+  const handoff = readFileSync(join(SRC, "../../../HANDOFF.md"), "utf8");
+
+  it("names every endpoint that carries a budget", () => {
+    // Read rather than assumed, because these two drifting apart is what
+    // produced "three" in the first place.
+    for (const [file] of CALLERS) {
+      const endpoint = file.startsWith("app/api/")
+        ? `/${file.slice("app/".length).replace(/\/route\.ts$/, "")}`
+        : file;
+      expect(handoff, `the checklist does not name ${endpoint}`).toContain(endpoint);
+    }
+  });
+
+  it("no longer asks for a migration that has been done", () => {
+    /*
+      The item said "Move all FIVE rate limiters to a shared store". It has
+      been moved. A checklist that still demands finished work is read as
+      wrong, and a checklist read as wrong stops being worked through — which
+      is how the remaining items get skipped.
+    */
+    expect(handoff).not.toContain("Move all FIVE rate limiters");
   });
 });

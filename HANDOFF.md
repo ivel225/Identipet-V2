@@ -2608,17 +2608,33 @@ it is not the right thing to ship.
         never in the client bundle. Item 12 is the check for that, and `pnpm check:root-credential`
         in `verify` keeps its use confined to `auth.admin` operations.
 
-14. [ ] **Move all FIVE rate limiters to a shared store** (Redis, or a Postgres table) before
-        running more than one instance — scanning (`/api/scan/resolve`), syncing (`/api/sync`),
-        sign-in (`lib/auth/attempts.ts`), tag issuance (`/api/tags/issue`) and pet search
-        (`/api/pets/search`). This item said "three" until `tests/unit/rate-limiters.test.ts` was
-        written and counted them; migrating three and leaving two is the failure that reads as done. They hold their windows in
-        process memory, which is honest for a single-instance pilot and wrong beyond it: each
-        instance grants its own full allowance, multiplying the effective limit by the instance
-        count, and a restart forgets every window. Sign-in is where that matters most, because it is
-        the only thing standing between a guessable address and unlimited password attempts — two
-        instances double the guesses per window, and a deploy resets them. Only the storage changes,
-        not the decision logic.
+14. [x] **All five rate limiters share one store.** — Done. Scanning
+        (`/api/scan/resolve`), syncing (`/api/sync`), sign-in (`lib/auth/attempts.ts`), tag issuance
+        (`/api/tags/issue`) and pet search (`/api/pets/search`) held their windows in process
+        memory, which was honest for a single-instance pilot and wrong beyond it: each instance
+        granted its own full allowance, multiplying the effective limit by the instance count, and a
+        restart forgot every window. Sign-in mattered most, being the only thing between a guessable
+        address and unlimited password attempts. This item said "three" until
+        `tests/unit/rate-limiters.test.ts` was written and counted them, and migrating three while
+        leaving two is the failure that reads as done. Against PostgreSQL the windows now live in
+        `rate_limit_windows`, behind `rate_limit_consume` and `rate_limit_signin`;
+        `lib/rate-limit/limiter.ts` is the ONLY module that may construct a limiter, and that test
+        now fails if a second construction site appears or an endpoint stops asking. Only the
+        storage changed: `supabase/tests/rate-limit.sql` runs the same window semantics the unit
+        tests run, and `pnpm check:rate-limit-parity` compares the budgets in the database against
+        the constants in `@identipet/domain`, because a rule written once in TypeScript and once in
+        SQL is a rule that drifts. Neither of those says the APPLICATION is wired to any of it, so
+        `e2e-db/rate-limit.db.spec.ts` scans past the budget against the real server and asserts the
+        429 and its `Retry-After` — until it existed, every database test passed just as happily
+        against a build whose limiter had been deleted, because none of them ever asked an endpoint
+        to say no. Three decisions are worth knowing before changing any of it: the
+        budgets live in SQL rather than being passed in, because a limit the caller chooses is not a
+        limit; the KEY is derived from `auth.uid()` rather than supplied, or any signed-in member of
+        staff could exhaust a colleague's budget by naming their profile id; and the sign-in bucket
+        is keyed by a SHA-256 of the address, so the table never becomes a list of who has tried to
+        sign in. A missing migration fails CLOSED and loudly, while a transient database fault fails
+        OPEN — every endpoint behind these limiters needs the same database, so refusing first would
+        only change the error message.
 
 15. [ ] Serve over HTTPS. Web NFC, geolocation, the camera and service workers all require a secure
         context, so four separate features fail quietly without it.

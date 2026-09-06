@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { ACCOUNTS, PASSWORD, SEEDED_TAG } from "./support/accounts";
+import { forgetSignInBudget } from "./support/sql";
 
 /**
  * The device-facing API, against PostgreSQL, with no browser in it.
@@ -80,13 +81,22 @@ test.describe("signing a device in", () => {
    * Ana's or Jonas's would lock out whichever later test needed it, five
    * minutes later, in a way that reads as an authorisation bug.
    *
-   * It does not leak into the NEXT run either, and not by luck: the limiter is
-   * in-process and this config starts a fresh server every time rather than
-   * reusing one, so the budget is empty again on the first request.
+   * It no longer stops leaking into the NEXT run by itself, and the reason is
+   * worth stating. This paragraph used to read "the limiter is in-process and
+   * this config starts a fresh server every time, so the budget is empty again
+   * on the first request" — true until checklist item 14 moved the windows into
+   * `rate_limit_windows`, precisely because a limit a restart forgets is not
+   * much of a limit when the thing being limited is password guessing. The
+   * property that makes it right in the pilot makes it sticky here, so the two
+   * budgets this test spends are now emptied deliberately rather than assumed
+   * empty.
    */
   test("a wrong password and an unknown address are indistinguishable", async ({ request }) => {
     const REAL = "lorna.vergara@cdo.local";
     const UNKNOWN = "nobody.here@cdo.local";
+
+    forgetSignInBudget(REAL);
+    forgetSignInBudget(UNKNOWN);
 
     const attempt = (email: string) =>
       request.post("/api/auth/token", {

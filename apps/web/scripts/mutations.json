@@ -326,8 +326,8 @@
     "spec": "e2e/rate-limit.spec.ts",
     "edits": [
       {
-        "find": "scanLimiter.check(viewer.id, Date.now())",
-        "replace": "scanLimiter.check(\"everyone\", Date.now())",
+        "find": "await spendRateLimit(\"scan\", viewer.id)",
+        "replace": "await spendRateLimit(\"scan\", \"everyone\")",
         "occurrences": 1
       }
     ]
@@ -355,8 +355,8 @@
     "grep": "charges per operation and refuses past the budget",
     "edits": [
       {
-        "find": "const budget = syncLimiter.check(viewer.id, Date.now(), cost);",
-        "replace": "const budget = syncLimiter.check(viewer.id, Date.now()); /* MUTANT: per request */",
+        "find": "  const budget = await spendRateLimit(\"sync\", viewer.id, cost);",
+        "replace": "  const budget = await spendRateLimit(\"sync\", viewer.id); /* MUTANT: per request, not per operation */",
         "occurrences": 1
       }
     ]
@@ -473,7 +473,7 @@
     "file": "src/lib/auth/attempts.ts",
     "edits": [
       {
-        "find": "  return attempts.peek(normalise(email), now);",
+        "find": "  return peekRateLimit(\"signin\", normalise(email), 1, now);",
         "replace": "  return { allowed: true, retryAfterSeconds: 0 }; /* MUTANT: never refuses */",
         "occurrences": 1
       }
@@ -1867,5 +1867,55 @@
     ],
     "spec": "tests/auth.test.ts",
     "grep": "a bad moment does not"
+  },
+  {
+    "id": "a-missing-limiter-fails-closed",
+    "guard": "A rate limiter that is not installed refuses, rather than allowing everything",
+    "why": "Moving the windows out of process memory replaced a Map that could not fail with an RPC that can, so a question that did not exist before has to be answered on every request. A MISSING function means a deployment that never ran the migration -- and failing open there leaves every limiter silently switched off while the rest of the application works perfectly. That is the quiet failure this whole checklist item exists to prevent: no error, no symptom, sign-in unlimited, and nobody finds out until it is being abused. This mutation makes the absent case indistinguishable from a transient one, which is exactly how it would be got wrong.",
+    "file": "src/lib/rate-limit/limiter.ts",
+    "edits": [
+      {
+        "find": "    error.code === \"PGRST202\" ||\n    error.code === \"42883\" ||\n    /could not find the function|does not exist/i.test(error.message ?? \"\")",
+        "replace": "    false /* MUTANT: nothing is recognised as a missing limiter */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/rate-limit-failure-direction.test.ts",
+    "grep": "refuses rather than quietly allowing everything"
+  },
+  {
+    "id": "a-database-blip-does-not-refuse-the-field",
+    "guard": "A transient database fault allows, rather than refusing every request",
+    "why": "The other direction, and it is not symmetrical. Every endpoint behind these limiters reads the same PostgreSQL and GoTrue is backed by it too, so a database that cannot answer this RPC cannot serve the request either -- refusing first only changes the error message. What it does change is the field: a blip that refuses every scan stops staff working at a doorstep for a reason that has nothing to do with them, on the one path a device carried into the field reaches continuously. This mutation treats every fault as a missing migration, which throws.",
+    "file": "src/lib/rate-limit/limiter.ts",
+    "edits": [
+      {
+        "find": "    error.code === \"PGRST202\" ||\n    error.code === \"42883\" ||\n    /could not find the function|does not exist/i.test(error.message ?? \"\")",
+        "replace": "    true /* MUTANT: every fault reads as a missing migration */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/rate-limit-failure-direction.test.ts",
+    "grep": "allows, because the request behind it would fail anyway"
+  },
+  {
+    "id": "limiters-are-built-in-exactly-one-place",
+    "guard": "Only lib/rate-limit/limiter.ts may construct a rate limiter",
+    "why": "Five construction sites became one so the storage could be swapped once rather than five times. A sixth appearing anywhere else is a limiter that stays in process memory after the others moved -- each instance granting its own full allowance, every window forgotten on restart -- and it is invisible in review, because the file looks self-contained and correct. This is the 'three of five' failure the checklist item warned about, arriving after the migration rather than during it.",
+    "file": "src/app/api/scan/resolve/route.ts",
+    "edits": [
+      {
+        "find": "const bodySchema = z.object({",
+        "replace": "/* MUTANT: a second construction site */\nconst stray = new SlidingWindowRateLimiter({ limit: 60, windowMs: 60_000 });\nvoid stray;\n\nconst bodySchema = z.object({",
+        "occurrences": 1
+      },
+      {
+        "find": "import { spendRateLimit } from \"@/lib/rate-limit/limiter\";",
+        "replace": "import { spendRateLimit } from \"@/lib/rate-limit/limiter\";\nimport { SlidingWindowRateLimiter } from \"@identipet/domain\";",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/rate-limiters.test.ts",
+    "grep": "is exactly one module"
   }
 ]

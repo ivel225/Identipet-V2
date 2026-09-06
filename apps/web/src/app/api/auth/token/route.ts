@@ -119,7 +119,7 @@ export async function POST(request: NextRequest) {
   const email = parsed.data.email.toLowerCase();
 
   // Consulted, not spent. See `lib/auth/attempts.ts`.
-  const budget = mayAttemptSignIn(email);
+  const budget = await mayAttemptSignIn(email);
   if (!budget.allowed) {
     /*
       A refusal, and deliberately the SAME message as a wrong password.
@@ -147,7 +147,7 @@ export async function POST(request: NextRequest) {
 
   if (error || !data.session || !data.user) {
     // The failure is what the budget is for.
-    recordFailedSignIn(email);
+    await recordFailedSignIn(email);
     return refuse(401, REFUSED);
   }
 

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { SCAN_RATE_LIMIT, SlidingWindowRateLimiter } from "@identipet/domain";
 import {
   recordRateLimitedScan,
   resolveScan,
@@ -8,6 +7,7 @@ import {
 } from "@/lib/scan/resolve";
 import type { ScanResolution } from "@identipet/domain";
 import { getApiViewer } from "@/lib/session/viewer";
+import { spendRateLimit } from "@/lib/rate-limit/limiter";
 import type { NextRequest } from "next/server";
 
 /**
@@ -47,8 +47,6 @@ import type { NextRequest } from "next/server";
   for a single-instance pilot and neither is acceptable beyond it, so the
   deployment checklist carries the move to a shared store.
 */
-const scanLimiter = new SlidingWindowRateLimiter(SCAN_RATE_LIMIT);
-
 const bodySchema = z.object({
   // Generous bound: real payloads are 45 characters. This only stops someone
   // posting a megabyte of text at the parser.
@@ -98,7 +96,7 @@ export async function POST(request: NextRequest) {
     row. Writing one would let the flood being limited fill the audit trail
     anyway, which is most of what the limit is for.
   */
-  const budget = scanLimiter.check(viewer.id, Date.now());
+  const budget = await spendRateLimit("scan", viewer.id);
   if (!budget.allowed) {
     /*
       One audit row per staff member per window, not one per refused request.
