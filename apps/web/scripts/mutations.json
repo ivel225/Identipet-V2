@@ -1992,5 +1992,40 @@
     ],
     "spec": "tests/unit/audit-gap.test.ts",
     "grep": "says loudly that a change went unrecorded"
+  },
+  {
+    "id": "an-upload-is-bounded-by-its-bytes-not-its-header",
+    "guard": "The photo upload limit is enforced against the bytes that arrive",
+    "why": "The route refused an oversized upload by reading `Content-Length` and then called `request.arrayBuffer()`. That header is supplied by the caller and a chunked upload carries none at all, so the declared size was 0, the early exit passed, and the entire body was buffered into memory before `sanitiseImage` got as far as saying it was too big -- the real limit was enforced only against callers who announced their size honestly. This is the largest body in the system, held whole in memory, on the only staff-facing write with NO rate limit in front of it. The threat model is the one the limiters were written for: a lost or compromised phone carrying a valid session, since an anonymous caller is refused long before this runs.",
+    "file": "src/lib/http/bounded-body.ts",
+    "edits": [
+      {
+        "find": "      if (total > limit) {",
+        "replace": "      if (total > Number.MAX_SAFE_INTEGER) { /* MUTANT: the bound never fires */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/bounded-body.test.ts",
+    "grep": "refuses a body that passes the limit"
+  },
+  {
+    "id": "an-oversized-upload-stops-being-read",
+    "guard": "A refused upload stops being read rather than drained",
+    "why": "Reading the rest of the body to be polite is exactly the work being refused, and it is the caller who chose to send it. A reader that consumed the whole stream before answering 413 would hand the caller precisely the memory the limit exists to protect, and would look correct in review because the refusal is still there. The cancel is the part that does the protecting; the return value is only the part that reports it.",
+    "file": "src/lib/http/bounded-body.ts",
+    "edits": [
+      {
+        "find": "        await reader.cancel();\n        return null;",
+        "replace": "        chunks.push(value); /* MUTANT: drains the whole body first */\n        continue;",
+        "occurrences": 1
+      },
+      {
+        "find": "  const out = new Uint8Array(total);",
+        "replace": "  if (total > limit) return null;\n  const out = new Uint8Array(total);",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/bounded-body.test.ts",
+    "grep": "stops reading rather than draining the rest"
   }
 ]

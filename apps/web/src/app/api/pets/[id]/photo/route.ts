@@ -3,6 +3,7 @@ import { setPetPhotoPath } from "@/lib/data/writes";
 import { actorFrom, record } from "@/lib/audit/record";
 import { deletePhoto, putPhoto } from "@/lib/photos/store";
 import { getApiViewer } from "@/lib/session/viewer";
+import { readBounded } from "@/lib/http/bounded-body";
 import { can, MAX_IMAGE_BYTES, sanitiseImage } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -66,13 +67,20 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     );
   }
 
-  let bytes: Uint8Array;
+  let bytes: Uint8Array | null;
   try {
-    bytes = new Uint8Array(await request.arrayBuffer());
+    bytes = await readBounded(request.body, MAX_IMAGE_BYTES * 2);
   } catch {
     return Response.json(
       { error: "unreadable", message: "The upload could not be read." },
       { status: 400 },
+    );
+  }
+
+  if (bytes === null) {
+    return Response.json(
+      { error: "too_large", message: "That file is too large." },
+      { status: 413 },
     );
   }
 
