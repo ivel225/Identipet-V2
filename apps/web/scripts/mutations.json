@@ -1917,5 +1917,35 @@
     ],
     "spec": "tests/unit/rate-limiters.test.ts",
     "grep": "is exactly one module"
+  },
+  {
+    "id": "a-route-cannot-reach-postgres-directly",
+    "guard": "A PostgreSQL backend is imported only by the dispatcher that gates it",
+    "why": "This is the property the whole development-session argument rests on, and it had never been checked. `DEV_SESSION_ENABLED` is `DATA_SOURCE === \"fixtures\"`, and lib/data/source.ts justifies keeping the role switcher on that basis: the danger of a fake session is not that a production build exists, it is a fake session standing in front of REAL RECORDS -- which cannot happen, because fixtures mode reads memory. Fixtures is also the DEFAULT, so a deployment that forgets IDENTIPET_DATA_SOURCE boots with the switcher live; today that reaches seeded fakes and is an embarrassment. One route importing a `.supabase` module directly turns the same forged header into live household data, and nothing would catch it: the fixtures suite never sets the variable so the call is never taken, and the database suite always sets it so the gate is never exercised.",
+    "file": "src/app/api/scan/resolve/route.ts",
+    "edits": [
+      {
+        "find": "import { z } from \"zod\";",
+        "replace": "import { z } from \"zod\";\nimport * as direct from \"@/lib/data/repository.supabase\"; /* MUTANT: straight past the seam */\nvoid direct;",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/fixtures-cannot-reach-postgres.test.ts",
+    "grep": "imported only by the backend that dispatches it"
+  },
+  {
+    "id": "every-postgres-backend-is-actually-gated",
+    "guard": "A dispatcher that imports a PostgreSQL backend asks DATA_SOURCE before using it",
+    "why": "The same failure one file further along, and it reads as correct because the seam is visibly there. A dispatcher that imports the PostgreSQL module and calls it unconditionally puts every fixtures build on the live database -- including one whose fake session is still switched on because IDENTIPET_DATA_SOURCE was never set. `backend-parity.test.ts` would not notice: it works from a hand-written list of four seams, and `location/access` and `audit/record` are not on it, because they gate inline rather than through a `backend()` helper.",
+    "file": "src/lib/location/access.ts",
+    "edits": [
+      {
+        "find": "DATA_SOURCE === \"supabase\"",
+        "replace": "DATA_SOURCE !== \"supabase\" /* MUTANT: fixtures goes to PostgreSQL */",
+        "occurrences": 5
+      }
+    ],
+    "spec": "tests/unit/fixtures-cannot-reach-postgres.test.ts",
+    "grep": "reached only after a DATA_SOURCE check"
   }
 ]

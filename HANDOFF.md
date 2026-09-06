@@ -2562,10 +2562,32 @@ it is not the right thing to ship.
        the right order and the reason that log line is noise rather than a leak.
 7. [ ] Then delete it outright — `viewerFromDevHeader`, the cookies in `src/proxy.ts`, the role
        switcher in the header, and the field app's role chips. All of them together; any one left is
-       a way in. Item 6's spec is how you check the deletion landed: it must still pass afterwards.
-       Note that the FIXTURES E2E suite drives the whole application through that header and will
-       need rewriting against real sessions — that is the actual cost of this item, and the reason
-       it is not already done.
+       a way in. Read this whole item before planning it, because the cost and the risk are both
+       different from what that line implies. WHAT IT WOULD COST: fixtures mode has no
+       authentication of any kind — there is no auth service to ask, `/api/auth/token` answers 501,
+       and the dev session IS how a viewer is identified — so deleting it does not leave fixtures
+       mode with weaker sign-in, it leaves it with none, and the 675-test fixtures E2E suite cannot
+       run at all. Doing it properly means either retiring fixtures mode outright or moving those
+       675 tests onto PostgreSQL, trading a deterministic suite for one that needs Docker on every
+       run. That is a decision about how this project is tested, not a tidy-up before deployment.
+       WHAT THE RISK IS: smaller than "a way in" suggests, and now measured rather than argued.
+       `DEV_SESSION_ENABLED` is `DATA_SOURCE === "fixtures"` and fixtures mode reads memory, so a
+       forged `x-identipet-dev-role` header reaches seeded fakes and nothing else. Fixtures is the
+       DEFAULT, so the misconfiguration worth worrying about is a deployment that forgets
+       `IDENTIPET_DATA_SOURCE` entirely: it boots, it serves, the switcher works, and everybody is
+       an administrator over invented data — embarrassing, and not a disclosure. It would stop being
+       merely embarrassing the moment one `.supabase` module were imported somewhere that does not
+       check `DATA_SOURCE`, because the same forged header would then read live households, and
+       nothing would have caught it: the fixtures suite never sets the variable so the call is never
+       taken, and the database suite always sets it so the gate is never exercised.
+       `tests/unit/fixtures-cannot-reach-postgres.test.ts` now enforces it — it DISCOVERS the six
+       PostgreSQL-backed modules rather than being handed a list, and fails if any is imported by
+       anything but its own dispatcher or if a dispatcher stops asking `DATA_SOURCE`.
+       `backend-parity.test.ts` does not cover this: it works from a hand-written list of four
+       seams, and `audit/record` and `location/access` are not on it. So the honest ordering is that
+       this item is no longer the most urgent thing on the list, and the property that makes it safe
+       to defer is now enforced instead of asserted. Delete the switcher when fixtures mode is
+       retired, and use item 6's spec to confirm the deletion landed.
 
 ### 12.3 Decisions the pilot owner must make, not the code
 
