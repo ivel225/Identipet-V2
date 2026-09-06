@@ -222,3 +222,104 @@ test.describe("optimistic concurrency", () => {
     await expect(page.getByText("Saved first")).toBeVisible();
   });
 });
+
+/**
+ * Typing to find a name in a long list.
+ *
+ * Eighty barangays, and a register of owners as long as the pilot. Both
+ * dropdowns defeat the browser's own type-ahead for the same reason: it matches
+ * from the START of the label, and every barangay is named "Barangay
+ * something", so typing "carmen" moves nothing.
+ *
+ * The control stays a real `<select>`. That is deliberate rather than
+ * conservative — it keeps the native picker on a phone, it keeps every
+ * keyboard and screen-reader behaviour a select already has, and with no
+ * JavaScript at all the field still works as the plain list it was.
+ */
+test.describe("finding an option by typing", () => {
+  test("narrows eighty barangays to the one somebody meant", async ({ page }) => {
+    await page.goto("/owners/new");
+
+    const barangay = page.getByLabel("Barangay");
+    await expect(barangay.locator("option")).toHaveCount(81); // 80 + the placeholder
+
+    await page.getByLabel("Type part of the name").fill("carmen");
+
+    await expect(page.getByText("1 of 80 match")).toBeVisible();
+    await expect(barangay.locator("option")).toHaveCount(2);
+  });
+
+  test("finds a hyphenated name typed without the hyphen", async ({ page }) => {
+    // "Camaman-an" is the official spelling; nobody types the hyphen.
+    await page.goto("/owners/new");
+    await page.getByLabel("Type part of the name").fill("camamanan");
+
+    await expect(page.getByLabel("Barangay").locator("option")).toHaveCount(2);
+    await expect(page.getByRole("option", { name: "Barangay Camaman-an" })).toBeAttached();
+  });
+
+  test("says so when nothing matches, and how to get back", async ({ page }) => {
+    /*
+      An empty select with no explanation reads as "the register is empty".
+      The message has to say the list is still there.
+    */
+    await page.goto("/owners/new");
+    await page.getByLabel("Type part of the name").fill("zzzz");
+
+    await expect(page.getByText("No matches. Clear the box to see the whole list.")).toBeVisible();
+
+    await page.getByLabel("Type part of the name").fill("");
+    await expect(page.getByLabel("Barangay").locator("option")).toHaveCount(81);
+  });
+
+  test("never filters away the option already chosen", async ({ page }) => {
+    /*
+      The hazard of filtering a real form control rather than a listbox, and
+      the reason this is a test rather than a comment.
+
+      A `<select>` whose selected `<option>` is removed does not go blank — it
+      falls to whichever option is now first. So somebody who picks Carmen,
+      then types "lapasan" to check a different barangay exists, would have
+      silently changed the household's barangay to Lapasan by looking. The form
+      would submit that, and nothing on screen would have said anything.
+    */
+    await page.goto("/owners/new");
+
+    const barangay = page.getByLabel("Barangay");
+    await barangay.selectOption({ label: "Barangay Carmen" });
+    const chosen = await barangay.inputValue();
+
+    await page.getByLabel("Type part of the name").fill("lapasan");
+
+    // Carmen is still selected — captured BEFORE filtering, because comparing
+    // the value to itself afterwards is a tautology that passes either way.
+    expect(await barangay.inputValue()).toBe(chosen);
+    const selectedLabel = await barangay.evaluate(
+      (el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent,
+    );
+    expect(selectedLabel).toBe("Barangay Carmen");
+  });
+
+  test("is offered on the owner list too, which grows with the register", async ({ page }) => {
+    await page.goto("/pets/new");
+
+    const owners = page.getByLabel("Owner");
+    const before = await owners.locator("option").count();
+
+    await page.getByLabel("Type part of the name").fill("aquino");
+
+    await expect(owners.locator("option")).not.toHaveCount(before);
+    const labels = await owners.locator("option").allTextContents();
+    for (const label of labels.filter((l) => l !== "Select the owner")) {
+      expect(label.toLowerCase()).toContain("aquino");
+    }
+  });
+
+  test("does not submit the filter box as part of the form", async ({ page }) => {
+    // It narrows what is on screen and decides nothing. A stray field arriving
+    // at a Server Action is how a form grows a value nobody validates.
+    await page.goto("/owners/new");
+
+    await expect(page.getByLabel("Type part of the name")).not.toHaveAttribute("name", /.+/);
+  });
+});

@@ -118,6 +118,7 @@ export function OwnerForm({
           defaultValue={owner?.barangayId}
           options={barangays.map((b) => ({ value: b.id, label: b.name }))}
           errors={errors.barangayId}
+          filterLabel="Type part of the name"
         />
       </fieldset>
 

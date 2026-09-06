@@ -67,6 +67,7 @@ export function PetForm({
           defaultValue={pet?.ownerId ?? defaultOwnerId}
           options={owners.map((o) => ({ value: o.id, label: o.fullName }))}
           errors={errors.ownerId}
+          filterLabel="Type part of the name"
         />
 
         <div className="grid gap-4 sm:grid-cols-2">

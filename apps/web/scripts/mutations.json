@@ -1430,5 +1430,35 @@
     ],
     "spec": "e2e/archive.spec.ts",
     "grep": "search"
+  },
+  {
+    "id": "filtering-never-drops-the-chosen-option",
+    "guard": "Narrowing a dropdown cannot change what is already selected",
+    "why": "A select whose selected option is removed does not go blank -- it falls to whichever option is now first. So somebody who picks Carmen and then types 'lapasan' to check another barangay exists would have silently changed the household's barangay by LOOKING, and the form would submit that with nothing on screen having said anything. This is the whole hazard of filtering a real form control instead of a listbox. The first implementation compared against `defaultValue`, which is the value the field started with, so the protection did nothing the moment anybody chose something -- the test is the only reason that was caught. This mutation drops the chosen option again.",
+    "file": "src/components/forms/fields.tsx",
+    "edits": [
+      {
+        "find": "    ? options.filter((o) => o.value === chosen || optionMatches(o.label, query))",
+        "replace": "    ? options.filter((o) => optionMatches(o.label, query)) /* MUTANT: the chosen option can be filtered away */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/forms.spec.ts",
+    "grep": "never filters away the option already chosen"
+  },
+  {
+    "id": "option-filter-folds-diacritics",
+    "guard": "Typing a name without its tilde still finds it",
+    "why": "Pena, Munoz, Nunez, Ibanez and Nino are ordinary surnames in Cagayan de Oro, and a clerk is typing on whatever keyboard the office has. If 'pena' does not find the household spelled with the tilde, the search works for every household except those -- which nobody reports as a bug, they conclude the search is unreliable. This project has already been caught by this exact character: the TypeScript mirror of the trigram index split words on [^a-z0-9] and disagreed with PostgreSQL on 97 of 2,485 name pairs, every one an n-tilde. This mutation stops folding.",
+    "file": "../../packages/domain/src/option-filter.ts",
+    "edits": [
+      {
+        "find": "    .normalize(\"NFD\")\n    .replace(/\\p{Diacritic}/gu, \"\")\n",
+        "replace": "    /* MUTANT: diacritics are no longer folded */\n",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/option-filter.test.ts",
+    "grep": "diacritics"
   }
 ]

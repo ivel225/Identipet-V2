@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { optionMatches } from "@identipet/domain";
 
 /**
  * Accessible form primitives.
@@ -165,6 +166,7 @@ export function SelectField({
   hint,
   errors,
   placeholder,
+  filterLabel,
 }: {
   id: string;
   name: string;
@@ -175,13 +177,96 @@ export function SelectField({
   hint?: string;
   errors?: string[];
   placeholder?: string;
+  /**
+   * Turns on a box for narrowing a long list, labelled with this text.
+   *
+   * Opt-in per field rather than automatic on length: a filter above a
+   * four-option list is clutter that costs a tab stop.
+   *
+   * The label deliberately does NOT repeat the field's own name. "Find a
+   * barangay" beside a field labelled "Barangay" gives two controls whose
+   * accessible names share a word, and `getByLabel("Owner")` then matches both
+   * the select and its filter — which broke three existing tests the moment
+   * this was added. Making those selectors exact is not the fix either, since
+   * the label text carries "(optional)" or a required marker. So the filter is
+   * named for what you do to it, and the field above it says what it is.
+   */
+  filterLabel?: string;
 }) {
+  const [query, setQuery] = useState("");
+
+  /*
+    What is currently chosen, tracked rather than assumed.
+
+    This filtered against `defaultValue` at first, which is the value the field
+    STARTED with — so the protection below did nothing the moment somebody
+    picked something. Choose Carmen, type "lapasan" to check another barangay
+    exists, and Carmen was filtered out from under the selection. The test for
+    it failed, which is the only reason this is right now.
+
+    Tracked in state rather than by making the select controlled, so
+    `defaultValue` keeps meaning what it means everywhere else in this file and
+    an uncontrolled form stays uncontrolled.
+  */
+  const [chosen, setChosen] = useState(defaultValue ?? "");
+
+  /*
+    The list the select actually shows.
+
+    The CHOSEN option is always kept, whatever has been typed. A `<select>`
+    whose selected `<option>` is removed does not go blank — it falls to
+    whichever option is now first. So narrowing the list to look something up
+    would silently change the answer already recorded in the form, and the
+    person doing the looking would have no reason to check. That is the whole
+    hazard of filtering a real form control instead of a listbox.
+  */
+  const shown = filterLabel
+    ? options.filter((o) => o.value === chosen || optionMatches(o.label, query))
+    : options;
+
   return (
     <Wrapper id={id} label={label} required={required} hint={hint} errors={errors}>
+      {filterLabel ? (
+        <div className="mb-2">
+          <label htmlFor={`${id}-filter`} className="text-text-subtle mb-1 block text-xs">
+            {filterLabel}
+          </label>
+          <input
+            id={`${id}-filter`}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            /*
+              Not `name`d, so it is never submitted. This narrows what is on
+              screen and decides nothing; the select below is still the field.
+            */
+            autoComplete="off"
+            placeholder="Type any part of the name"
+            className={`${CONTROL} py-2`}
+          />
+          {/*
+            The count, announced politely.
+
+            Typing into a box and having a list change underneath is invisible
+            to anybody not watching the list — including a screen-reader user,
+            for whom the options are simply gone. "No matches" also stops the
+            reading that the register is empty.
+          */}
+          <p role="status" className="text-text-subtle mt-1 text-xs">
+            {query.trim() === ""
+              ? `${options.length} to choose from`
+              : shown.length === 0
+                ? "No matches. Clear the box to see the whole list."
+                : `${shown.length} of ${options.length} match`}
+          </p>
+        </div>
+      ) : null}
+
       <select
         id={id}
         name={name}
         defaultValue={defaultValue ?? ""}
+        onChange={filterLabel ? (e) => setChosen(e.target.value) : undefined}
         required={required}
         aria-required={required || undefined}
         aria-invalid={errors?.length ? true : undefined}
@@ -189,7 +274,7 @@ export function SelectField({
         className={CONTROL}
       >
         {placeholder ? <option value="">{placeholder}</option> : null}
-        {options.map((o) => (
+        {shown.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
