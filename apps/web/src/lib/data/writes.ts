@@ -1,6 +1,8 @@
 import "server-only";
 
 import { DATA_SOURCE } from "./source";
+import type { AuditActor } from "@/lib/audit/record";
+import type { AuditAction, AuditChange } from "@identipet/domain";
 import * as fixtures from "./writes.fixtures";
 import * as supabase from "./writes.supabase";
 import type {
@@ -156,35 +158,78 @@ export async function changeOwnPassword(newPassword: string): Promise<WriteOutco
   return backend().changeOwnPassword(newPassword);
 }
 
+/**
+ * What to record alongside a write, for the writes that carry their audit.
+ *
+ * Checklist item 22. A permission change and its audit entry used to be two
+ * round trips, so a transient failure of the second left an unexplained change
+ * -- and, before that was corrected, reported the whole operation as failed
+ * even though the change had landed.
+ *
+ * The ENTITY is deliberately absent. The write knows which table and row it
+ * touched, so filing the entry is its job; letting the caller name them is how
+ * a role change gets filed against the wrong table by a copy-paste.
+ *
+ * `actor` is used by the FIXTURES backend, which has no session to ask.
+ * PostgreSQL takes the actor from `auth.uid()` inside `record_audit` and
+ * ignores this, so a caller cannot attribute a change to somebody else.
+ */
+export interface AuditSpec {
+  actor: AuditActor | null;
+  action: AuditAction;
+  reason?: string | null;
+  changes?: AuditChange[];
+}
+
 export async function setProfileRole(
   profileId: string,
   role: UserRole,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Profile>> {
-  return backend().setProfileRole(profileId, role);
+  return backend().setProfileRole(profileId, role, audit);
 }
 
 export async function setProfileActive(
   profileId: string,
   active: boolean,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Profile>> {
-  return backend().setProfileActive(profileId, active);
+  return backend().setProfileActive(profileId, active, audit);
 }
 
-export async function upsertCapabilityGrant(grant: {
-  profileId: string;
-  capability: Capability;
-  granted: boolean;
-  reason: string;
-  expiresAt: string | null;
-}): Promise<WriteOutcome<null>> {
-  return backend().upsertCapabilityGrant(grant);
+export async function upsertCapabilityGrant(
+  grant: {
+    profileId: string;
+    capability: Capability;
+    granted: boolean;
+    reason: string;
+    expiresAt: string | null;
+  },
+  audit: AuditSpec,
+): Promise<WriteOutcome<null>> {
+  return backend().upsertCapabilityGrant(grant, audit);
+}
+
+/**
+ * Remove one capability exception.
+ *
+ * Takes BOTH action names because the right one depends on what was removed --
+ * taking away a grant is a revocation, taking away a withholding is a
+ * restoration -- and that is only known while deleting the row. Reading it
+ * first would leave a gap in which the flag can change, and the entry would
+ * then name the wrong direction.
+ */
+export interface RemovalAuditSpec extends Omit<AuditSpec, "action"> {
+  actionIfGranted: AuditAction;
+  actionIfWithheld: AuditAction;
 }
 
 export async function removeCapabilityGrant(
   profileId: string,
   capability: Capability,
+  audit: RemovalAuditSpec,
 ): Promise<WriteOutcome<{ granted: boolean }>> {
-  return backend().removeCapabilityGrant(profileId, capability);
+  return backend().removeCapabilityGrant(profileId, capability, audit);
 }
 
 /** Cut a device off, with a reason, audited in the same transaction. */

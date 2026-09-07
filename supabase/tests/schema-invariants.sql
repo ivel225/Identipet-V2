@@ -501,6 +501,77 @@ insert into results (area, what, expected, actual) values
                       'bbbbbbbb-0000-4000-8000-00000000dc02')));
 
 -- ---------------------------------------------------------------------------
+-- A permission change and its audit entry commit together
+-- ---------------------------------------------------------------------------
+
+/*
+  Checklist item 22, for the four writes where a missing entry costs most.
+
+  A permission change and its audit entry used to be two round trips. A
+  transient failure of the second left somebody holding an ability with nothing
+  anywhere saying who gave it to them -- the worst case an audit trail exists
+  to catch -- and, before that was corrected, reported the whole operation as
+  failed even though the change had landed, which invited the retry.
+
+  What is proved here is the property the function exists for, in both
+  directions: the two land together, and neither lands alone. The second is the
+  one no application-level test can reach, because it needs the audit half to
+  fail while the write has already happened.
+*/
+create or replace function pg_temp.role_of(p_profile uuid)
+returns text language sql as $$
+  select role::text from public.profiles where id = p_profile;
+$$;
+
+-- The pair land together: one audit row appears, and the role moves.
+select public.set_profile_role_audited(
+  '11111111-1111-4111-8111-111111111111', 'veterinary_staff',
+  'user.role_changed', 'invariant probe',
+  '{"role":"administrator"}'::jsonb, '{"role":"veterinary_staff"}'::jsonb);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'the change lands', 'veterinary_staff',
+     pg_temp.role_of('11111111-1111-4111-8111-111111111111')),
+  ('atomicity', 'and its audit entry lands with it', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'user.role_changed' and reason = 'invariant probe'));
+
+/*
+  Now the half no request can reach: the audit write failing after the row has
+  already changed. A cast that raises inside the same statement stands in for
+  any fault `record_audit` could hit, and the whole function must come apart --
+  otherwise the register holds a permission change that nothing recorded.
+*/
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'a failed audit entry takes the change with it', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.set_profile_role_audited(
+            '11111111-1111-4111-8111-111111111111', 'field_personnel',
+            'user.role_changed', 'invariant probe',
+            null, ('{"role":"' || (1 / 0)::text || '"}')::jsonb)$q$)),
+  ('atomicity', 'so the role is unchanged by the attempt', 'veterinary_staff',
+     pg_temp.role_of('11111111-1111-4111-8111-111111111111'));
+
+/*
+  And a row that does not change writes NO entry. An audit trail claiming a
+  change that never happened is worse than a gap: a gap is a question, and a
+  false entry is an answer.
+*/
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'a profile that does not exist records nothing', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'user.role_changed' and reason = 'invariant probe'));
+
+select public.set_profile_role_audited(
+  '00000000-0000-4000-8000-0000000000ff', 'administrator',
+  'user.role_changed', 'invariant probe', null, null);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'and still records nothing afterwards', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'user.role_changed' and reason = 'invariant probe'));
+
+-- ---------------------------------------------------------------------------
 -- Report
 -- ---------------------------------------------------------------------------
 

@@ -2,6 +2,8 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { AuditChange } from "@identipet/domain";
+import type { AuditSpec, RemovalAuditSpec } from "./writes";
 import { generateTemporaryPassword, grantExpiryInstant } from "@identipet/domain";
 import type {
   Capability,
@@ -730,66 +732,107 @@ export async function resetStaffPassword(profileId: string): Promise<WriteOutcom
   return { ok: true, value: temporaryPassword };
 }
 
+/** The columns both profile writes read back, named once. */
+interface ProfileRow {
+  id: string;
+  display_name: string;
+  role: UserRole;
+  active: boolean;
+  created_at: string;
+}
+
+function toProfile(row: ProfileRow): Profile {
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    role: row.role,
+    active: row.active,
+    createdAt: row.created_at,
+  };
+}
+
+/**
+ * The two snapshots an audit entry carries, from the caller's `changes`.
+ *
+ * The same conversion `record.supabase.ts` makes, and it lives in both places
+ * rather than being imported because that module is the AUDIT dispatcher and
+ * importing it here would make every write depend on it. What must not differ
+ * is the SHAPE, and `audit-snapshot-parity.test.ts` compares the two.
+ */
+function snapshots(changes: AuditChange[] | undefined): {
+  before: Record<string, string | null> | null;
+  after: Record<string, string | null> | null;
+} {
+  if (!changes || changes.length === 0) return { before: null, after: null };
+
+  const before: Record<string, string | null> = {};
+  const after: Record<string, string | null> = {};
+  for (const change of changes) {
+    before[change.field] = change.before;
+    after[change.field] = change.after;
+  }
+  return { before, after };
+}
+
 export async function setProfileRole(
   profileId: string,
   role: UserRole,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Profile>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("profiles")
-    .update({ role })
-    .eq("id", profileId)
-    .select("id, display_name, role, active, created_at")
-    .maybeSingle();
+  /*
+    One transaction, so a change and the record of it cannot come apart.
+    Checklist item 22 -- see the migration for why a trigger cannot do this and
+    why the snapshots are passed in rather than rebuilt in SQL.
+  */
+  const { data, error } = await supabase.rpc("set_profile_role_audited", {
+    p_profile: profileId,
+    p_role: role,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) return { ok: false, reason: "not_found" };
 
-  return {
-    ok: true,
-    value: {
-      id: data.id,
-      displayName: data.display_name,
-      role: data.role,
-      active: data.active,
-      createdAt: data.created_at,
-    },
-  };
+  const row = (data as ProfileRow[] | null)?.[0];
+  if (!row) return { ok: false, reason: "not_found" };
+
+  return { ok: true, value: toProfile(row) };
 }
 
 export async function setProfileActive(
   profileId: string,
   active: boolean,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Profile>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
   /*
-    `deactivated_at` moves with `active`, because `profiles_deactivation_coherent`
-    refuses any other combination — an inactive account with no record of when,
-    or an active one still carrying a deactivation date. The schema-invariant
-    suite proves both are rejected.
+    `deactivated_at` moves with `active` inside the function, because
+    `profiles_deactivation_coherent` refuses any other combination -- an
+    inactive account with no record of when, or an active one still carrying a
+    deactivation date.
   */
-  const { data, error } = await supabase
-    .from("profiles")
-    .update({ active, deactivated_at: active ? null : new Date().toISOString() })
-    .eq("id", profileId)
-    .select("id, display_name, role, active, created_at")
-    .maybeSingle();
+  const { data, error } = await supabase.rpc("set_profile_active_audited", {
+    p_profile: profileId,
+    p_active: active,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) return { ok: false, reason: "not_found" };
 
-  return {
-    ok: true,
-    value: {
-      id: data.id,
-      displayName: data.display_name,
-      role: data.role,
-      active: data.active,
-      createdAt: data.created_at,
-    },
-  };
+  const row = (data as ProfileRow[] | null)?.[0];
+  if (!row) return { ok: false, reason: "not_found" };
+
+  return { ok: true, value: toProfile(row) };
 }
 
 /**
@@ -800,38 +843,75 @@ export async function setProfileActive(
  * same pair would make "why can this person not do X" unanswerable, which is
  * the question the grant record exists to answer.
  */
-export async function upsertCapabilityGrant(grant: {
-  profileId: string;
-  capability: Capability;
-  granted: boolean;
-  reason: string;
-  expiresAt: string | null;
-}): Promise<WriteOutcome<null>> {
+export async function upsertCapabilityGrant(
+  grant: {
+    profileId: string;
+    capability: Capability;
+    granted: boolean;
+    reason: string;
+    expiresAt: string | null;
+  },
+  audit: AuditSpec,
+): Promise<WriteOutcome<null>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { error } = await supabase.from("profile_capability_grants").upsert(
-    {
-      profile_id: grant.profileId,
-      capability: grant.capability,
-      granted: grant.granted,
-      reason: grant.reason,
-      /*
-        The INSTANT the grant lapses, not the date the administrator typed.
+  const { error } = await supabase.rpc("upsert_capability_grant_audited", {
+    p_profile: grant.profileId,
+    p_capability: grant.capability,
+    p_granted: grant.granted,
+    /*
+      The INSTANT the grant lapses, not the date the administrator typed.
 
-        `expires_at` is a `timestamptz`, and PostgreSQL reads a bare
-        `'2026-09-10'` as midnight at the START of the 10th — so
-        `has_capability` refused all through the day the exception was meant to
-        cover. Converting here is what makes the column mean what its type
-        says, and lets every reader compare instants instead of reconstructing
-        the missing half of a date and disagreeing about it.
-      */
-      expires_at: grantExpiryInstant(grant.expiresAt),
-    },
-    { onConflict: "profile_id,capability" },
-  );
+      `expires_at` is a `timestamptz`, and PostgreSQL reads a bare
+      `'2026-09-10'` as midnight at the START of the 10th — so `has_capability`
+      refused all through the day the exception was meant to cover. Converting
+      here is what makes the column mean what its type says, and lets every
+      reader compare instants instead of reconstructing the missing half of a
+      date and disagreeing about it.
+    */
+    p_expires_at: grantExpiryInstant(grant.expiresAt),
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
   return { ok: true, value: null };
+}
+
+export async function removeCapabilityGrant(
+  profileId: string,
+  capability: Capability,
+  audit: RemovalAuditSpec,
+): Promise<WriteOutcome<{ granted: boolean }>> {
+  const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
+
+  /*
+    BOTH action names go in, and the function picks. The right one depends on
+    what was removed — taking away a grant is a revocation, taking away a
+    withholding is a restoration — and that is only known while deleting the
+    row. Reading it first would leave a gap in which the flag can change, and
+    the entry would then name the wrong direction.
+  */
+  const { data, error } = await supabase.rpc("remove_capability_grant_audited", {
+    p_profile: profileId,
+    p_capability: capability,
+    p_action_if_granted: audit.actionIfGranted,
+    p_action_if_withheld: audit.actionIfWithheld,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
+
+  if (error) return { ok: false, reason: "refused", message: error.message };
+  // NULL means there was nothing to remove, which is not the same answer as
+  // success and must not be reported as one.
+  if (data === null) return { ok: false, reason: "not_found" };
+
+  return { ok: true, value: { granted: data as boolean } };
 }
 
 /**
@@ -857,25 +937,6 @@ export async function revokeDevice(deviceId: string, reason: string): Promise<Wr
   if (error) return { ok: false, reason: "refused", message: error.message };
   if (data !== true) return { ok: false, reason: "not_found" };
   return { ok: true, value: null };
-}
-
-export async function removeCapabilityGrant(
-  profileId: string,
-  capability: Capability,
-): Promise<WriteOutcome<{ granted: boolean }>> {
-  const supabase = await createClient();
-
-  const { data, error } = await supabase
-    .from("profile_capability_grants")
-    .delete()
-    .eq("profile_id", profileId)
-    .eq("capability", capability)
-    .select("granted")
-    .maybeSingle();
-
-  if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) return { ok: false, reason: "not_found" };
-  return { ok: true, value: { granted: data.granted } };
 }
 
 /**

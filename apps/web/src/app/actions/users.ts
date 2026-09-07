@@ -111,19 +111,22 @@ export async function changeRole(_prev: FormState, formData: FormData): Promise<
     return { status: "error", message: `${profile.displayName} already holds that role.` };
   }
 
-  const changed = await setProfileRole(profileId, role);
-  if (!changed.ok) {
-    return { status: "error", message: "That staff record could not be found." };
-  }
-
-  await record({
+  /*
+    The audit entry goes IN with the change, not after it. Checklist item 22:
+    two round trips meant a transient failure of the second left an unexplained
+    permission change -- the worst case an audit trail exists to catch. The
+    write also decides the entity table and row, so a role change cannot be
+    filed against the wrong one.
+  */
+  const changed = await setProfileRole(profileId, role, {
     actor: actorFrom(allowed.viewer),
     action: "user.role_changed",
-    entityTable: "profiles",
-    entityId: profileId,
     reason,
     changes: [{ field: "role", before: previous, after: role }],
   });
+  if (!changed.ok) {
+    return { status: "error", message: "That staff record could not be found." };
+  }
 
   revalidatePath("/users");
   return { status: "success", message: `${profile.displayName} is now ${role.replace("_", " ")}.` };
@@ -162,19 +165,15 @@ export async function setActive(_prev: FormState, formData: FormData): Promise<F
     return { status: "error", message: "That account is already in that state." };
   }
 
-  const changed = await setProfileActive(profileId, active);
-  if (!changed.ok) {
-    return { status: "error", message: "That staff record could not be found." };
-  }
-
-  await record({
+  const changed = await setProfileActive(profileId, active, {
     actor: actorFrom(allowed.viewer),
     action: active ? "user.activated" : "user.deactivated",
-    entityTable: "profiles",
-    entityId: profileId,
     reason,
     changes: [{ field: "active", before: String(!active), after: String(active) }],
   });
+  if (!changed.ok) {
+    return { status: "error", message: "That staff record could not be found." };
+  }
 
   revalidatePath("/users");
   return {
@@ -220,30 +219,23 @@ export async function setCapability(_prev: FormState, formData: FormData): Promi
 
   // One exception per person per capability, matching the UNIQUE constraint in
   // migration 001. A second grant replaces the first rather than stacking.
-  const written = await upsertCapabilityGrant({
-    profileId,
-    capability,
-    granted,
-    reason,
-    expiresAt,
-  });
+  const written = await upsertCapabilityGrant(
+    { profileId, capability, granted, reason, expiresAt },
+    {
+      actor: actorFrom(allowed.viewer),
+      action: granted ? "capability.granted" : "capability.revoked",
+      reason,
+      changes: [
+        { field: "capability", before: null, after: capability },
+        { field: "granted", before: null, after: String(granted) },
+        { field: "expiresAt", before: null, after: expiresAt ?? "no expiry" },
+      ],
+    },
+  );
 
   if (!written.ok) {
     return { status: "error", message: "That exception could not be recorded." };
   }
-
-  await record({
-    actor: actorFrom(allowed.viewer),
-    action: granted ? "capability.granted" : "capability.revoked",
-    entityTable: "profile_capability_grants",
-    entityId: profileId,
-    reason,
-    changes: [
-      { field: "capability", before: null, after: capability },
-      { field: "granted", before: null, after: String(granted) },
-      { field: "expiresAt", before: null, after: expiresAt ?? "no expiry" },
-    ],
-  });
 
   revalidatePath("/users");
   return {
@@ -261,19 +253,22 @@ export async function clearCapability(_prev: FormState, formData: FormData): Pro
   const profileId = String(formData.get("profileId") ?? "");
   const capability = String(formData.get("capability") ?? "");
 
-  const removal = await removeCapabilityGrant(profileId, capability as Capability);
-  if (!removal.ok) return { status: "error", message: "That exception no longer exists." };
-
-  const removed = removal.value;
-
-  await record({
+  /*
+    BOTH action names go in and the WRITE picks. Removing a grant reads as a
+    revocation and removing a withholding as a restoration, and which one it is
+    is only known while deleting the row -- reading it first leaves a gap in
+    which the flag can change, and the entry would then name the wrong
+    direction. A rare wrong answer in an audit trail is worse than a common
+    one, because nobody is looking for it.
+  */
+  const removal = await removeCapabilityGrant(profileId, capability as Capability, {
     actor: actorFrom(allowed.viewer),
-    action: removed!.granted ? "capability.revoked" : "capability.granted",
-    entityTable: "profile_capability_grants",
-    entityId: profileId,
+    actionIfGranted: "capability.revoked",
+    actionIfWithheld: "capability.granted",
     reason: "Exception removed; the role default applies again.",
     changes: [{ field: "capability", before: capability, after: "role default" }],
   });
+  if (!removal.ok) return { status: "error", message: "That exception no longer exists." };
 
   revalidatePath("/users");
   return { status: "success", message: "Exception removed. The role default applies again." };

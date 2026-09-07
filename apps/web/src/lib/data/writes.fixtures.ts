@@ -2,6 +2,8 @@ import "server-only";
 
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
+import { record } from "@/lib/audit/record";
+import type { AuditSpec, RemovalAuditSpec } from "./writes";
 import {
   generateTemporaryPassword,
   grantExpiryInstant,
@@ -437,25 +439,52 @@ export async function resetStaffPassword(profileId: string): Promise<WriteOutcom
   return { ok: true, value: generateTemporaryPassword() };
 }
 
+/**
+ * The audit entry is written HERE, beside the change, in both backends.
+ *
+ * Checklist item 22. PostgreSQL does it inside one transaction; this store is
+ * in memory, so "the same transaction" is simply the same function. What
+ * matters for parity is that the entry is written by the same layer in both,
+ * so the two trails cannot come to differ in shape or in whether they exist.
+ */
+async function audited(
+  entityTable: string,
+  entityId: string | null,
+  audit: AuditSpec,
+): Promise<void> {
+  await record({
+    actor: audit.actor,
+    action: audit.action,
+    entityTable,
+    entityId,
+    reason: audit.reason,
+    changes: audit.changes,
+  });
+}
+
 export async function setProfileRole(
   profileId: string,
   role: UserRole,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Profile>> {
   const profile = store().profiles.find((p) => p.id === profileId);
   if (!profile) return { ok: false, reason: "not_found" };
 
   profile.role = role;
+  await audited("profiles", profileId, audit);
   return { ok: true, value: profile };
 }
 
 export async function setProfileActive(
   profileId: string,
   active: boolean,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Profile>> {
   const profile = store().profiles.find((p) => p.id === profileId);
   if (!profile) return { ok: false, reason: "not_found" };
 
   profile.active = active;
+  await audited("profiles", profileId, audit);
   return { ok: true, value: profile };
 }
 
@@ -467,13 +496,16 @@ export async function setProfileActive(
  * this person not do X" unanswerable, which is the question the whole grant
  * record exists to answer.
  */
-export async function upsertCapabilityGrant(grant: {
-  profileId: string;
-  capability: Capability;
-  granted: boolean;
-  reason: string;
-  expiresAt: string | null;
-}): Promise<WriteOutcome<null>> {
+export async function upsertCapabilityGrant(
+  grant: {
+    profileId: string;
+    capability: Capability;
+    granted: boolean;
+    reason: string;
+    expiresAt: string | null;
+  },
+  audit: AuditSpec,
+): Promise<WriteOutcome<null>> {
   const grants = store().capabilityGrants;
   const index = grants.findIndex(
     (g) => g.profileId === grant.profileId && g.capability === grant.capability,
@@ -503,6 +535,7 @@ export async function upsertCapabilityGrant(grant: {
   if (index === -1) grants.push(row);
   else grants[index] = row;
 
+  await audited("profile_capability_grants", grant.profileId, audit);
   return { ok: true, value: null };
 }
 
@@ -528,15 +561,28 @@ export async function revokeDevice(deviceId: string, _reason: string): Promise<W
 export async function removeCapabilityGrant(
   profileId: string,
   capability: Capability,
+  audit: RemovalAuditSpec,
 ): Promise<WriteOutcome<{ granted: boolean }>> {
   const grants = store().capabilityGrants;
   const index = grants.findIndex((g) => g.profileId === profileId && g.capability === capability);
   if (index === -1) return { ok: false, reason: "not_found" };
 
   const [removed] = grants.splice(index, 1);
-  // Only `granted` is returned, because that is all the caller needs: it
-  // decides whether removing the exception reads as a grant or a revocation
-  // in the audit trail.
+
+  /*
+    The action is chosen from what was REMOVED -- taking away a grant is a
+    revocation, taking away a withholding is a restoration -- and it is chosen
+    here rather than by the caller for the same reason PostgreSQL chooses it
+    inside the delete: reading the row first leaves a gap in which the flag can
+    change, and the entry would then name the wrong direction.
+  */
+  await audited("profile_capability_grants", profileId, {
+    actor: audit.actor,
+    action: removed!.granted ? audit.actionIfGranted : audit.actionIfWithheld,
+    reason: audit.reason,
+    changes: audit.changes,
+  });
+
   return { ok: true, value: { granted: removed!.granted } };
 }
 
