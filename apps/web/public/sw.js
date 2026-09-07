@@ -79,9 +79,42 @@ self.addEventListener("activate", (event) => {
 /**
  * The allow-list. Read this as the complete answer to "what may be stored".
  */
-function isCacheableAsset(url) {
+/**
+ * Assets whose URL changes when their contents change.
+ *
+ * Only `/_next/static/`. Every name under it carries a content hash, so a
+ * changed asset is a different URL and a cached copy is simply never requested
+ * again. That is the entire justification for serving these cache-first, and it
+ * is worth stating narrowly, because it used to be stated for six patterns and
+ * held for one.
+ */
+function isImmutableAsset(url) {
+  return url.pathname.startsWith("/_next/static/");
+}
+
+/**
+ * Same-origin assets with STABLE names, which must not be served cache-first.
+ *
+ * These were in the same list as the hashed bundles, under a comment explaining
+ * that cache-first was safe because the names carry content hashes. Four of
+ * them are fixed strings and `/maplibre/` ships `maplibre-gl-worker.mjs` and
+ * `maplibre-gl-shared.mjs` — no hash anywhere. So cache-first pinned the first
+ * copy a browser ever saw, and the only thing that could dislodge it was
+ * someone remembering to hand-edit `VERSION`, which is a literal `"v1"` that no
+ * build step touches.
+ *
+ * For the icons and the manifest that is stale decoration. For the MapLibre
+ * worker it is a correctness fault: upgrade the dependency and a returning
+ * browser runs the OLD worker against the NEW main bundle, which fails inside
+ * the worker rather than visibly — and only for browsers that already had it,
+ * so it does not reproduce for whoever checks the deployment.
+ *
+ * Network-first, cache as the fallback. Offline still works, because the
+ * fallback is the copy that was already there; what changes is that being
+ * online now heals it.
+ */
+function isRevalidatingAsset(url) {
   return (
-    url.pathname.startsWith("/_next/static/") ||
     url.pathname.startsWith("/maplibre/") ||
     url.pathname === "/manifest.webmanifest" ||
     url.pathname === "/icon.svg" ||
@@ -132,6 +165,33 @@ function worthKeeping(response) {
   return response.ok && !response.redirected;
 }
 
+/**
+ * Write a response to a cache, if it is worth keeping.
+ *
+ * `event.waitUntil`, so the write survives the worker being shut down between
+ * returning the response and finishing the copy — without it a thing can appear
+ * to have been cached and simply not be there. The navigation path said exactly
+ * that and did it; the asset path did neither, and called `cache.put` bare: no
+ * `waitUntil`, no `worthKeeping`, and no `catch`, so a redirected asset was
+ * cacheable and a quota failure was an unhandled rejection.
+ *
+ * One writer, so the three things that must be true of every cache write cannot
+ * drift apart again.
+ */
+function keep(event, cacheName, request, response) {
+  if (!worthKeeping(response)) return;
+
+  const copy = response.clone();
+  event.waitUntil(
+    caches
+      .open(cacheName)
+      .then((cache) => cache.put(request, copy))
+      .catch(() => {
+        /* Something that failed to cache is something that loads online. */
+      }),
+  );
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
@@ -151,22 +211,7 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         try {
           const response = await fetch(request);
-          if (worthKeeping(response)) {
-            const copy = response.clone();
-            /*
-              `waitUntil`, so the write survives the worker being shut down
-              between returning the response and finishing the copy. Without it
-              a page can appear to have been cached and simply not be there.
-            */
-            event.waitUntil(
-              caches
-                .open(SHELL_CACHE)
-                .then((cache) => cache.put(request, copy))
-                .catch(() => {
-                  /* A page that failed to cache is a page that loads online. */
-                }),
-            );
-          }
+          keep(event, SHELL_CACHE, request, response);
           return response;
         } catch {
           const cached = await caches.match(request);
@@ -180,7 +225,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (isCacheableAsset(url)) {
+  if (isImmutableAsset(url)) {
     /*
       Cache-first, which is safe here and ONLY here.
 
@@ -202,11 +247,34 @@ self.addEventListener("fetch", (event) => {
         if (cached) return cached;
 
         const response = await fetch(request);
-        if (response.ok) {
-          const cache = await caches.open(ASSET_CACHE);
-          cache.put(request, response.clone());
-        }
+        keep(event, ASSET_CACHE, request, response);
         return response;
+      })(),
+    );
+    return;
+  }
+
+  if (isRevalidatingAsset(url)) {
+    /*
+      Network-first for everything whose name does not change with its
+      contents. See `isRevalidatingAsset` — the MapLibre worker is the one
+      where being a version behind is a fault rather than a blemish.
+
+      The cache is the OFFLINE path, not the fast path. A field phone with no
+      signal still gets the copy it had; a phone with signal gets the current
+      one and updates what it kept.
+    */
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(request);
+          keep(event, ASSET_CACHE, request, response);
+          return response;
+        } catch {
+          const cached = await caches.match(request);
+          if (cached) return cached;
+          throw new Error(`Offline and never cached: ${url.pathname}`);
+        }
       })(),
     );
   }

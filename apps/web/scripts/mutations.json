@@ -2027,5 +2027,55 @@
     ],
     "spec": "tests/unit/bounded-body.test.ts",
     "grep": "stops reading rather than draining the rest"
+  },
+  {
+    "id": "a-stable-named-asset-is-not-pinned-forever",
+    "guard": "Only content-hashed assets are served cache-first",
+    "why": "Cache-first was applied to six URL patterns under a comment explaining it was safe because 'every name under /_next/static/ carries a content hash'. That is true of one of the six. /maplibre/ ships maplibre-gl-worker.mjs and maplibre-gl-shared.mjs, and the manifest and three icons are fixed strings -- so cache-first pinned the first copy a browser ever saw, and the only thing that could dislodge it was somebody remembering to hand-edit VERSION, a literal \"v1\" that no build step touches. For the icons that is stale decoration. For the MapLibre worker it is a correctness fault: upgrade the dependency and a returning browser runs the OLD worker against the NEW main bundle. It fails inside a worker rather than visibly, and only for browsers that already hold the old copy -- so it does not reproduce for whoever checks the deployment.",
+    "file": "public/sw.js",
+    "edits": [
+      {
+        "find": "function isImmutableAsset(url) {\n  return url.pathname.startsWith(\"/_next/static/\");",
+        "replace": "function isImmutableAsset(url) {\n  return url.pathname.startsWith(\"/_next/static/\") || isRevalidatingAsset(url); /* MUTANT: stable names pinned again */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/service-worker.test.ts",
+    "grep": "is fetched from the network even when a copy is cached"
+  },
+  {
+    "id": "a-cache-write-survives-the-worker-being-killed",
+    "guard": "Every cache write is handed to waitUntil",
+    "why": "The navigation path wrapped its write in event.waitUntil and said why: without it the write does not survive the worker being shut down between returning the response and finishing the copy, so a thing can appear to have been cached and simply not be there. The asset path called cache.put bare -- no waitUntil, no worthKeeping, no catch. Assets are what make a cached page work offline at all, so losing those writes loses the offline mode while appearing to have one, which is the worst version for a field app whose whole premise is working without signal.",
+    "file": "public/sw.js",
+    "edits": [
+      {
+        "find": "function keep(event, cacheName, request, response) {",
+        "replace": "function noWait(promise) {\n  return promise;\n}\n\nfunction keep(event, cacheName, request, response) {\n  void event; /* MUTANT: the write races the worker being killed */",
+        "occurrences": 1
+      },
+      {
+        "find": "  event.waitUntil(\n    caches",
+        "replace": "  noWait(\n    caches",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/service-worker.test.ts",
+    "grep": "is handed to waitUntil"
+  },
+  {
+    "id": "a-redirected-asset-is-never-cached",
+    "guard": "A followed redirect is not written to any cache",
+    "why": "A redirect to the sign-in page, cached under the URL of a bundle, is then served to every later request for that bundle -- and the hashed-asset branch is cache-first, so nothing ever asks the network again. The navigation path filtered these through worthKeeping; the asset path checked only response.ok, and a followed redirect IS ok, which is the whole trap. Probed live earlier in this project rather than assumed: Chrome ACCEPTED such a put, so the defect was worse than the guess.",
+    "file": "public/sw.js",
+    "edits": [
+      {
+        "find": "  if (!worthKeeping(response)) return;",
+        "replace": "  if (!response.ok) return; /* MUTANT: a redirect is ok, and gets cached */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/service-worker.test.ts",
+    "grep": "refuses a redirected response"
   }
 ]
