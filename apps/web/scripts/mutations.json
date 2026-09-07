@@ -2107,5 +2107,20 @@
     ],
     "spec": "tests/unit/derive.test.ts",
     "grep": "still refuses a malformed date"
+  },
+  {
+    "id": "an-exact-duplicate-is-listed-first",
+    "guard": "An identically-named household leads the duplicate list, ahead of a near miss",
+    "why": "Jaccard reaches 1 for two DIFFERENT strings whenever they share a trigram set, which repetition makes easy -- and the case is not contrived: trigramSimilarity('dela cruz', 'dela cruz cruz') is exactly 1, and dela Cruz is one of the commonest surnames in the country. The comparator sorted on score alone while its comment claimed 'an exact match always scores 1 and sorts first'. It did not: on a tie the earlier item won, so the household with the IDENTICAL name could be listed below a near miss. That list is what staff read, most-similar first, to decide whether they are about to register a household twice, so burying the one row that answers the question is the whole cost.",
+    "file": "../../packages/domain/src/similarity.ts",
+    "edits": [
+      {
+        "find": "  return matches.sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score);",
+        "replace": "  return matches.sort((a, b) => b.score - a.score); /* MUTANT: a tie hides the exact match */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/similarity.test.ts",
+    "grep": "puts the identical name first"
   }
 ]

@@ -124,7 +124,21 @@ as $$
       public.owner_match_name(o.first_name, o.last_name) = n.value
       or similarity(public.owner_match_name(o.first_name, o.last_name), n.value) >= p_threshold
     )
-  order by score desc, o.id;
+  /*
+    EXACT leads the ordering, not the score.
+
+    Sorting on score alone did not put an identical name first, because
+    `similarity` reaches 1 whenever two different strings share a trigram set —
+    `similarity('dela cruz', 'dela cruz cruz')` is 1, and dela Cruz is one of
+    the commonest surnames in the country. The tie then fell to `o.id`, which
+    is arbitrary, so the household with the identical name could be listed
+    below a near-miss in the list staff read to decide whether they are
+    registering someone twice.
+
+    `o.id` stays as the final tiebreak, so the order is still total and the
+    parity check against the TypeScript has something stable to compare.
+  */
+  order by exact desc, score desc, o.id;
 $$;
 
 comment on function public.find_similar_owners is

@@ -141,11 +141,27 @@ export interface SimilarityMatch<T> {
 }
 
 /**
- * Candidates ranked most-similar first.
+ * Candidates ranked most-similar first, with exact matches ahead of the rest.
  *
- * An exact match always scores 1 and sorts first, independently of the
- * trigram score — two records with byte-identical names are the strongest
- * possible signal, and no threshold should be able to hide one.
+ * An exact match scores 1 independently of the trigram score, because two
+ * records with byte-identical names are the strongest possible signal and no
+ * threshold should be able to hide one.
+ *
+ * Sorting on the score alone did not deliver that, and the comment here used to
+ * claim it did. Jaccard reaches 1 whenever two DIFFERENT strings have the same
+ * trigram set, which repetition makes easy — and the example is not contrived:
+ * `similarity("dela cruz", "dela cruz cruz")` is exactly 1, and dela Cruz is
+ * one of the commonest surnames in the country. So a merely-similar household
+ * could tie with the identically-named one and, being earlier in the input,
+ * sort above it.
+ *
+ * That matters because this list is what staff are shown, most-similar first,
+ * to decide whether they are about to register a household twice. Putting the
+ * near-miss above the true match buries the one row that answers the question.
+ *
+ * `exact` therefore leads the comparator, and the score only breaks ties within
+ * each group. `similar_owners` orders the same way; `check:duplicate-parity`
+ * compares the ORDER as well as the scores, so the two cannot drift.
  */
 export function rankByNameSimilarity<T>(
   candidateName: string,
@@ -168,5 +184,5 @@ export function rankByNameSimilarity<T>(
     if (exact || score >= threshold) matches.push({ item, score, exact });
   }
 
-  return matches.sort((a, b) => b.score - a.score);
+  return matches.sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score);
 }

@@ -686,6 +686,32 @@ date, so a search for date formatting did not match them. `pilotTimestampOf` now
 exists beside `pilotDateOf` and both call sites use it; a test asserts they are
 reached, which is the half a formatter test can say nothing about.
 
+**The duplicate list could bury the household it was warning about.**
+`similarity` reaches 1 for two DIFFERENT strings whenever they share a trigram
+set, and the case is not contrived: `similarity('dela cruz', 'dela cruz cruz')`
+is exactly 1, and dela Cruz is one of the commonest surnames in the country.
+
+Both implementations ordered on the score alone — `matches.sort(b.score -
+a.score)` and `order by score desc, o.id` — while both comments claimed an exact
+match "sorts first". On that tie the winner was whichever row came first, or
+whichever id sorted lower: arbitrary. So the household with the IDENTICAL name
+could be listed below a near miss, in the list staff read most-similar first to
+decide whether they are about to register a household twice.
+
+`exact` now leads both orderings, with score breaking ties inside each group.
+
+Worth knowing for anyone trusting that gate: `check-duplicate-parity.mjs` did
+not and still cannot see ordering. Against the seeded register every candidate
+matches at most one household, so there is nothing to order — measured, not
+assumed, by reversing the function's `ORDER BY` and watching it compare clean.
+That blind spot is how one defect lived in two implementations that agree with
+each other and with nothing else. The gate now says so in its own header, and
+ordering is asserted where it can be exercised: `tests/unit/similarity.test.ts`
+for the TypeScript, and `duplicates` probes in `schema-invariants.sql` that
+insert the pair the tie needs — with the NEAR MISS deliberately holding the
+lower id, because the first version of that fixture let the old rule pass by
+luck.
+
 **The rule keeping households whole was a convention, not a constraint.**
 `archiveOwner` refuses to archive a household that still has registered
 animals, and `restorePet` refuses to restore an animal into an archived

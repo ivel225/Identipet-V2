@@ -438,6 +438,69 @@ insert into results (area, what, expected, actual) values
            where id = 'cccccccc-0000-4000-8000-000000000001'$q$));
 
 -- ---------------------------------------------------------------------------
+-- The duplicate list puts an identical name first
+-- ---------------------------------------------------------------------------
+
+/*
+  `similarity` reaches 1 for two DIFFERENT strings whenever they share a
+  trigram set, which repetition makes easy -- and the case is not contrived:
+  `similarity('dela cruz', 'dela cruz cruz')` is exactly 1, and dela Cruz is one
+  of the commonest surnames in the country.
+
+  `find_similar_owners` ordered `score desc, o.id`, so on that tie the winner
+  was whichever id sorted first: arbitrary. The household with the IDENTICAL
+  name could therefore be listed below a near miss, in the list staff read --
+  most-similar first -- to decide whether they are about to register a household
+  twice.
+
+  This lives here rather than in `check-duplicate-parity.mjs` because that gate
+  cannot see ordering at all: against the seeded register every candidate
+  matches at most one household, so there is nothing to order. It says so now.
+  These two households are inserted for the tie and rolled back with the rest.
+*/
+insert into public.owners (id, first_name, last_name, contact_number, address_line,
+                           barangay_id, registration_status)
+/*
+  The NEAR MISS deliberately takes the lower id.
+
+  The ordering this replaced was `score desc, o.id`, so on a tie the smaller id
+  won. With the exact match holding the smaller id the old rule would have put
+  it first by luck and this probe would pass against the defect it exists to
+  catch -- which is exactly what happened on the first attempt at this fixture.
+  Giving the near miss the lower id makes the tiebreak choose wrongly, so the
+  probe fails unless `exact` leads the ordering.
+*/
+values ('bbbbbbbb-0000-4000-8000-00000000dc01', 'Dela', 'Cruz Cruz', '+63 917 555 0201',
+        '1 Divisoria', 'b1000000-0000-4000-8000-000000000001', 'verified'),
+       ('bbbbbbbb-0000-4000-8000-00000000dc02', 'Dela', 'Cruz', '+63 917 555 0202',
+        '2 Divisoria', 'b1000000-0000-4000-8000-000000000001', 'verified');
+
+insert into results (area, what, expected, actual) values
+  /*
+    Stated on its own: if this stops being 1 the probe below is no longer
+    exercising a tie, and would pass for the wrong reason.
+  */
+  ('duplicates', 'the near miss ties at 1, which is what makes this possible', '1.0000',
+     (select round(similarity('dela cruz', 'dela cruz cruz')::numeric, 4)::text)),
+  ('duplicates', 'the identical name is returned first', 'dela cruz',
+     (select public.owner_match_name(o.first_name, o.last_name)
+        from public.find_similar_owners('Dela Cruz', null, 0.45) f
+        join public.owners o on o.id = f.owner_id
+       limit 1)),
+  ('duplicates', 'and it is the one flagged exact', 'true',
+     (select f.exact::text
+        from public.find_similar_owners('Dela Cruz', null, 0.45) f
+       limit 1)),
+  -- Ordering, not filtering: the near miss is exactly what staff should see
+  -- second, so a rule that dropped it would be a different fault.
+  ('duplicates', 'the near miss is still listed', '2',
+     (select count(*)::text
+        from public.find_similar_owners('Dela Cruz', null, 0.45) f
+        join public.owners o on o.id = f.owner_id
+       where o.id in ('bbbbbbbb-0000-4000-8000-00000000dc01',
+                      'bbbbbbbb-0000-4000-8000-00000000dc02')));
+
+-- ---------------------------------------------------------------------------
 -- Report
 -- ---------------------------------------------------------------------------
 

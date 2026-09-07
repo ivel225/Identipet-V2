@@ -43,6 +43,9 @@
  */
 
 import { execFileSync, execSync } from "node:child_process";
+
+/** Written this way because psql output is split on it and escaping in generated code is a trap. */
+const NEWLINE = String.fromCharCode(10);
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -148,21 +151,52 @@ function registerRows(name) {
 
 /** What the database says, per candidate. */
 function databaseRanking(name, threshold) {
-  const queries = CANDIDATES.map(
-    ([first, last], k) =>
-      `select ${k} as k, owner_id::text, score, exact
-         from public.find_similar_owners(${quote(canonicalName(first, last))}, null, ${threshold})`,
-  ).join(" union all ");
+  /*
+    One query per candidate, in the shape the application actually uses.
 
-  const out = psql(name, `${queries} order by k, score desc, owner_id;`);
+    This used to compose all sixteen with `union all` and end
+    `order by k, score desc, owner_id`, which threw away
+    `find_similar_owners`'s own ORDER BY and re-sorted by this file's idea of
+    the right order. `supabase.rpc(...)` issues a plain
+    `select * from find_similar_owners(...)`, so that is what is asked here.
 
+    ## What this gate can and cannot see, stated because it was overstated
+
+    It compares WHICH households are flagged and with what scores, and it does
+    that well. It does NOT currently prove anything about ORDERING, and the
+    headline line below should not be read as though it does: against the
+    seeded register every candidate matches at most one household, so there is
+    nothing to order. Measured, not assumed -- reversing the function's ORDER BY
+    to `score asc` still compares clean.
+
+    That blind spot is how `order by score desc, o.id` survived in both
+    implementations: an exact match tying at 1 with a near-miss fell to an
+    arbitrary id, and the two agreed with each other and with nothing else.
+    Ordering is asserted where it can be exercised instead --
+    `tests/unit/similarity.test.ts` for the TypeScript and the `duplicates`
+    probes in `supabase/tests/schema-invariants.sql` for the function, both of
+    which build the pair of households the tie needs.
+
+    Making this gate cover it too would mean inserting fixtures and rolling
+    back, which is worth doing the day a second household is seeded.
+  */
   const byCandidate = new Map(CANDIDATES.map((_, k) => [k, []]));
-  for (const line of out.trim().split("\n")) {
-    const parts = line.trim().split("|");
-    if (parts.length !== 4) continue;
-    const [k, ownerId, score, exact] = parts;
-    byCandidate.get(Number(k)).push({ ownerId, score: Number(score), exact: exact === "t" });
-  }
+
+  CANDIDATES.forEach(([first, last], k) => {
+    const out = psql(
+      name,
+      `select owner_id::text, score, exact
+         from public.find_similar_owners(${quote(canonicalName(first, last))}, null, ${threshold});`,
+    );
+
+    for (const line of out.trim().split(NEWLINE)) {
+      const parts = line.trim().split("|");
+      if (parts.length !== 3) continue;
+      const [ownerId, score, exact] = parts;
+      byCandidate.get(k).push({ ownerId, score: Number(score), exact: exact === "t" });
+    }
+  });
+
   return byCandidate;
 }
 

@@ -183,3 +183,64 @@ describe("ranking duplicate candidates", () => {
     expect(DUPLICATE_NAME_THRESHOLD).toBeGreaterThan(0.3);
   });
 });
+
+describe("an exact match against a near miss that ties at 1", () => {
+  /**
+   * Jaccard reaches 1 for two DIFFERENT strings whenever they share a trigram
+   * set, which repetition makes easy — and the example is not contrived:
+   * `trigramSimilarity("dela cruz", "dela cruz cruz")` is exactly 1, and dela
+   * Cruz is one of the commonest surnames in the country.
+   *
+   * `rankByNameSimilarity` sorted on the score alone and its comment claimed
+   * that "an exact match always scores 1 and sorts first". It did not. On a
+   * tie the earlier item won, so the household with the identical name could
+   * be listed BELOW a near miss.
+   *
+   * That is the list staff read, most-similar first, to decide whether they are
+   * about to register a household twice — so burying the one row that answers
+   * the question is the whole cost.
+   */
+  const HOUSEHOLDS = [
+    { id: "near", name: "Dela Cruz Cruz" },
+    { id: "same", name: "Dela Cruz" },
+  ];
+
+  it("scores the near miss at 1 as well, which is what makes this possible", () => {
+    // Stated as its own assertion: if this ever stops being 1, the test below
+    // is no longer exercising a tie and would pass for the wrong reason.
+    expect(trigramSimilarity("dela cruz", "dela cruz cruz")).toBe(1);
+  });
+
+  it("puts the identical name first, even though it is second in the input", () => {
+    const ranked = rankByNameSimilarity("Dela Cruz", HOUSEHOLDS, (h) => h.name);
+
+    expect(ranked[0]!.item.id).toBe("same");
+    expect(ranked[0]!.exact).toBe(true);
+  });
+
+  it("still lists the near miss, rather than hiding it", () => {
+    // Ordering, not filtering. A near miss at this score is exactly what staff
+    // should see second.
+    const ranked = rankByNameSimilarity("Dela Cruz", HOUSEHOLDS, (h) => h.name);
+
+    expect(ranked.map((r) => r.item.id)).toEqual(["same", "near"]);
+  });
+
+  it("orders by score within the non-exact group", () => {
+    /*
+      The other half of the comparator. Leading on `exact` must not flatten the
+      ranking of everything below it, or the list stops being most-similar
+      first the moment no exact match exists.
+    */
+    const ranked = rankByNameSimilarity(
+      "Dela Cruz",
+      [
+        { id: "weaker", name: "Dela Cruzado" },
+        { id: "stronger", name: "Dela Cruz Cruz" },
+      ],
+      (h) => h.name,
+    );
+
+    expect(ranked.map((r) => r.item.id)).toEqual(["stronger", "weaker"]);
+  });
+});
