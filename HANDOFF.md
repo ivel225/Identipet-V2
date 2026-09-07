@@ -686,6 +686,27 @@ date, so a search for date formatting did not match them. `pilotTimestampOf` now
 exists beside `pilotDateOf` and both call sites use it; a test asserts they are
 reached, which is the half a formatter test can say nothing about.
 
+**A fifth UTC-versus-Manila defect, in the one shape the earlier four fixes
+could not reach.** `pets.birth_date` validation, vaccination standing, the map's
+date filters and three date displays were all corrected to measure the pilot's
+day. `ageInMonths` was a DERIVATION rather than a validation or a display, so
+nothing pointed at it, and it went on computing entirely in UTC.
+
+Both consequences were measured before being fixed. An animal born TODAY read
+"Unknown" until eight in the morning — registering it had already been fixed
+once, so the record saved and then its age refused to resolve. And an animal
+turning three months TODAY read as 2 months: three months is the usual threshold
+for a first rabies dose, so the screen that answers "is this animal old enough"
+answered no on the morning it became yes, and yes after eight, which reads as
+somebody mistyping rather than as a defect.
+
+It now compares CALENDAR DATES in the pilot's timezone on both sides, which is
+the same correction `isAfterPilotToday` documents. A shape check had to come
+with it: the comparison is string-wise, so `2026-9-7` would otherwise sort as a
+date and produce a confident wrong number instead of Unknown — and a wrong age
+on a rabies record is worse than an absent one, because Unknown prompts somebody
+to ask.
+
 **A capture made while the queue was syncing was silently erased**, and this was
 the one route none of those tests watched. They all drove the outbox one call at
 a time; the loss needed two calls overlapping.

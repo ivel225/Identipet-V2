@@ -31,6 +31,73 @@ describe("ageInMonths", () => {
   });
 });
 
+describe("age across the eight hours UTC and Cagayan de Oro disagree", () => {
+  /**
+   * The fifth appearance of one defect, in the one shape the earlier four
+   * fixes could not reach.
+   *
+   * `pets.birth_date` validation, vaccination standing, the map's date filters
+   * and three date displays were all corrected to measure the pilot's day.
+   * `ageInMonths` was a DERIVATION rather than a validation or a display, so
+   * nothing pointed at it, and it went on computing entirely in UTC: `born` at
+   * UTC midnight against `now.getUTCFullYear/Month/Date()`.
+   *
+   * The city is UTC+8, so for the first eight hours of every local day the UTC
+   * date is still yesterday's. Both consequences below were measured before
+   * being fixed, not reasoned about.
+   */
+
+  /** 23:00 UTC on the 6th — 07:00 on the 7th in Cagayan de Oro. */
+  const EARLY_MORNING = new Date("2026-09-06T23:00:00Z");
+  /** 04:00 UTC on the 7th — midday on the 7th locally. The two agree here. */
+  const MIDDAY = new Date("2026-09-07T04:00:00Z");
+
+  it("an animal born today is nought months old, not unknown", () => {
+    /*
+      It read "Unknown", because the birth date was strictly after a `now` that
+      had not yet reached midnight UTC. Registering such an animal was fixed
+      once already -- `pets.birth_date` carried this hole in its own rule -- so
+      the record saved and then its age refused to resolve.
+    */
+    expect(ageInMonths("2026-09-07", EARLY_MORNING)).toBe(0);
+    expect(formatAge("2026-09-07", EARLY_MORNING)).toBe("0 months");
+  });
+
+  it("an animal turning three months today reads three, not two", () => {
+    /*
+      The consequential one. Three months is the usual threshold for a first
+      rabies dose, so the screen that answers "is this animal old enough"
+      answered no on the morning it became yes -- and answered yes after eight,
+      which makes it look like somebody mistyped rather than like a defect.
+    */
+    expect(ageInMonths("2026-06-07", EARLY_MORNING)).toBe(3);
+  });
+
+  it("gives the same answer at seven in the morning and at midday", () => {
+    // The property underneath both: age changes when the local date changes,
+    // and at no other time.
+    for (const born of ["2026-09-07", "2026-06-07", "2024-09-07", "2026-08-08"]) {
+      expect(ageInMonths(born, EARLY_MORNING), born).toBe(ageInMonths(born, MIDDAY));
+    }
+  });
+
+  it("still refuses a date that is genuinely in the future here", () => {
+    // The other end. A rule that simply stopped refusing future dates would
+    // satisfy the first test and report ages for animals not yet born.
+    expect(ageInMonths("2026-09-08", EARLY_MORNING)).toBeNull();
+    expect(formatAge("2026-12-25", MIDDAY)).toBe("Unknown");
+  });
+
+  it("still refuses a malformed date rather than reading part of it", () => {
+    // `pilotToday` returns a string and the comparison is string-wise, so a
+    // shape check has to come first or "2026-9-7" would compare as though it
+    // were a date and produce a confident wrong number.
+    for (const bad of ["not-a-date", "2026-9-7", "2026-09", "", "20260907"]) {
+      expect(ageInMonths(bad, MIDDAY), bad).toBeNull();
+    }
+  });
+});
+
 describe("formatAge", () => {
   it.each([
     ["2024-08-31", "2 years"],

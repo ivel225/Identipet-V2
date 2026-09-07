@@ -13,16 +13,45 @@ const DAY = 86_400_000;
  * to zero.
  */
 export function ageInMonths(birthDate: string | null, now: Date = new Date()): number | null {
-  if (!birthDate) return null;
+  if (!birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate)) return null;
 
-  const born = new Date(`${birthDate}T00:00:00Z`);
-  if (Number.isNaN(born.getTime())) return null;
-  if (born.getTime() > now.getTime()) return null;
+  /*
+    Both sides are CALENDAR DATES in the pilot's timezone, and neither is an
+    instant. This was computed entirely in UTC — `born` at UTC midnight against
+    `now.getUTCFullYear/Month/Date()` — which is the same eight-hour hole
+    `pilot-time.ts` exists for, arriving in a derivation rather than in a
+    validation or a display, which is why the earlier fixes went past it.
 
-  let months =
-    (now.getUTCFullYear() - born.getUTCFullYear()) * 12 + (now.getUTCMonth() - born.getUTCMonth());
+    Cagayan de Oro is UTC+8, so for the first eight hours of every local day
+    the UTC date is still yesterday's. Two things followed, both measured:
 
-  if (now.getUTCDate() < born.getUTCDate()) months -= 1;
+      * a puppy born TODAY read "Unknown" until eight in the morning, because
+        its birth date was strictly after a `now` that had not reached midnight
+        UTC. Registering it was fixed once already — `pets.birth_date` had this
+        hole in its own rule — so the record saved and the age refused to
+        resolve;
+      * an animal turning three months TODAY read as 2 months until eight,
+        because `getUTCDate()` was still the previous day. Three months is the
+        usual threshold for a first rabies dose, so the one screen that answers
+        "is this animal old enough" answered no on the morning it became yes.
+
+    Comparing dates rather than instants is the same correction
+    `isAfterPilotToday` documents: the question is "how many whole months have
+    passed here", and turning both sides into timestamps to answer it is how
+    the hole got in.
+  */
+  const today = pilotToday(now.getTime());
+  if (birthDate > today) return null;
+
+  const [bornYear, bornMonth, bornDay] = birthDate.split("-").map(Number) as [
+    number,
+    number,
+    number,
+  ];
+  const [nowYear, nowMonth, nowDay] = today.split("-").map(Number) as [number, number, number];
+
+  let months = (nowYear - bornYear) * 12 + (nowMonth - bornMonth);
+  if (nowDay < bornDay) months -= 1;
 
   return Math.max(0, months);
 }

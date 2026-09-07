@@ -2077,5 +2077,35 @@
     ],
     "spec": "tests/unit/service-worker.test.ts",
     "grep": "refuses a redirected response"
+  },
+  {
+    "id": "age-is-measured-on-the-pilots-calendar",
+    "guard": "An animal's age is counted in the pilot's days, not the server's",
+    "why": "The fifth appearance of one defect, in the shape the earlier four fixes could not reach. pets.birth_date validation, vaccination standing, the map's date filters and three date displays were all corrected to measure the pilot's day; ageInMonths was a DERIVATION rather than a validation or a display, so nothing pointed at it, and it went on computing entirely in UTC. Cagayan de Oro is UTC+8, so for the first eight hours of every local day the UTC date is still yesterday's. Measured, not reasoned about: an animal born TODAY read \"Unknown\" until eight in the morning, and an animal turning three months TODAY read as 2 months. Three months is the usual threshold for a first rabies dose, so the screen that answers 'is this animal old enough' answered no on the morning it became yes -- and yes after eight, which reads as somebody mistyping rather than as a defect.",
+    "file": "../../packages/domain/src/derive.ts",
+    "edits": [
+      {
+        "find": "  const today = pilotToday(now.getTime());",
+        "replace": "  const today = now.toISOString().slice(0, 10); /* MUTANT: back to the server's day */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/derive.test.ts",
+    "grep": "an animal turning three months today reads three, not two"
+  },
+  {
+    "id": "a-malformed-birth-date-is-refused-not-parsed",
+    "guard": "A birth date that is not a date reads Unknown, not a confident number",
+    "why": "The age comparison is now string-wise against `pilotToday`, which is the correct way to compare calendar dates and also the reason the shape check has to come first. Without it \"2026-9-7\" compares as though it were a date -- it sorts before \"2026-09-07\" -- and the split-and-subtract then produces a confident wrong age rather than Unknown. A wrong age on a rabies record is worse than an absent one: Unknown prompts somebody to ask, and a number does not.",
+    "file": "../../packages/domain/src/derive.ts",
+    "edits": [
+      {
+        "find": "  if (!birthDate || !/^\\d{4}-\\d{2}-\\d{2}$/.test(birthDate)) return null;",
+        "replace": "  if (!birthDate) return null; /* MUTANT: any string is treated as a date */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/derive.test.ts",
+    "grep": "still refuses a malformed date"
   }
 ]
