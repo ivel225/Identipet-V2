@@ -69,6 +69,21 @@ insert into public.pets (id, owner_id, name, species, sex, registration_status)
 values ('cccccccc-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000001',
         'Bantay', 'dog', 'male', 'verified');
 
+/*
+  A second household with NO animals.
+
+  The archive-coherence probes below only care whether a reason is required,
+  and they used the household above -- which has a live animal, and is
+  therefore refused outright now that `archive_keeps_households_whole` exists.
+  Giving them a childless household keeps them testing the constraint they were
+  written for, and leaves the household above live for the ordering-sensitive
+  probes at the end of this file.
+*/
+insert into public.owners (id, first_name, last_name, contact_number, address_line,
+                           barangay_id, registration_status)
+values ('bbbbbbbb-0000-4000-8000-000000000002', 'Teodoro', 'Baluyot', '+63 917 555 0102',
+        '48 Velez Street', 'b1000000-0000-4000-8000-000000000001', 'verified');
+
 -- A 64-character lowercase hex string, the shape a SHA-256 digest has.
 \set hash1 '''' 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90' ''''
 \set hash2 '''' 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff' ''''
@@ -334,18 +349,93 @@ select 'names', 'the name a real middle produces', 'Ana B. Reyes',
 -- is how an archive becomes unauditable.
 
 insert into results (area, what, expected, actual) values
+  -- The CHILDLESS household, so this is measuring coherence and not the
+  -- live-animal rule the probes at the end of this file cover.
   ('archive', 'archiving without a reason', 'REJECTED', pg_temp.accepted(
      $q$update public.owners set archived_at = now()
-         where id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$)),
+         where id = 'bbbbbbbb-0000-4000-8000-000000000002'$q$)),
   ('archive', 'archiving with a reason', 'ACCEPTED', pg_temp.accepted(
      $q$update public.owners set archived_at = now(), archive_reason = 'Household moved away'
-         where id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$)),
+         where id = 'bbbbbbbb-0000-4000-8000-000000000002'$q$)),
   ('archive', 'a deactivated account with no deactivation time', 'REJECTED', pg_temp.accepted(
      $q$update public.profiles set active = false
          where id = '11111111-1111-4111-8111-111111111111'$q$)),
   ('archive', 'an active account carrying a deactivation time', 'REJECTED', pg_temp.accepted(
      $q$update public.profiles set deactivated_at = now()
          where id = '11111111-1111-4111-8111-111111111111'$q$));
+
+-- ---------------------------------------------------------------------------
+-- An archived household must not hold live animals
+-- ---------------------------------------------------------------------------
+
+/*
+  `archiveOwner` refuses to archive a household with registered animals, and
+  `restorePet` refuses to restore an animal into an archived household. Both
+  were the ONLY thing enforcing it, and the comment justifying the first said
+  it mirrored `on delete restrict` on `pets.owner_id` -- a constraint that
+  governs DELETE, while archiving is an UPDATE of `archived_at`, so it never
+  fired.
+
+  The state costs what that comment says it costs: an archived household with
+  live animals leaves those animals attached to a household that appears
+  nowhere, findable by SCAN and with no reachable owner record. For a rabies
+  programme that is the one lookup that must not fail -- somebody has been
+  bitten, the collar resolves to the animal, and there is no household to
+  contact.
+
+  Checked here because of this file's own standard: a constraint must hold for
+  the superuser, for a migration, and for a maintenance script run at 2am by
+  somebody in a hurry. There is one archive path today; the failure guarded
+  against is a SECOND one, written by somebody who never reads `archive.ts`
+  because they are not touching it.
+
+  These four run in ORDER and each depends on the one before it: the household
+  starts live with a live animal, and the sequence walks it down and back. They
+  sit last in the file for that reason.
+*/
+insert into results (area, what, expected, actual) values
+  ('archive', 'archiving a household that still has a live animal', 'REJECTED',
+     pg_temp.accepted(
+       $q$update public.owners set archived_at = now(), archive_reason = 'probe'
+           where id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$)),
+  ('archive', 'archiving the animal itself', 'ACCEPTED',
+     pg_temp.accepted(
+       $q$update public.pets set archived_at = now(), archive_reason = 'probe'
+           where id = 'cccccccc-0000-4000-8000-000000000001'$q$)),
+  -- Now that nothing live hangs off it, the household may go.
+  ('archive', 'archiving the household once its animals are archived', 'ACCEPTED',
+     pg_temp.accepted(
+       $q$update public.owners set archived_at = now(), archive_reason = 'probe'
+           where id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$)),
+  /*
+    The same orphan reached from the other side. Guarding only the archive
+    direction is how the application would have been wrong if `restorePet` had
+    been written a week later.
+  */
+  ('archive', 'restoring an animal into an archived household', 'REJECTED',
+     pg_temp.accepted(
+       $q$update public.pets set archived_at = null, archive_reason = null
+           where id = 'cccccccc-0000-4000-8000-000000000001'$q$)),
+  -- And the correct order works, which is what stops this being a rule that
+  -- simply refuses everything.
+  ('archive', 'restoring the household, then the animal', 'ACCEPTED',
+     pg_temp.accepted(
+       $q$update public.owners set archived_at = null, archive_reason = null
+           where id = 'bbbbbbbb-0000-4000-8000-000000000001';
+          update public.pets set archived_at = null, archive_reason = null
+           where id = 'cccccccc-0000-4000-8000-000000000001'$q$));
+
+/*
+  A live household with ARCHIVED animals is deliberately allowed. Every animal
+  it had has been archived and the household stays reachable, which is an
+  ordinary end state rather than an orphan -- so a guard that refused it would
+  make archiving an animal impossible.
+*/
+insert into results (area, what, expected, actual) values
+  ('archive', 'a live household keeps its archived animals', 'ACCEPTED',
+     pg_temp.accepted(
+       $q$update public.pets set archived_at = now(), archive_reason = 'probe'
+           where id = 'cccccccc-0000-4000-8000-000000000001'$q$));
 
 -- ---------------------------------------------------------------------------
 -- Report

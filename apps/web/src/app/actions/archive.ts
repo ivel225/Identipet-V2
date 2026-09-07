@@ -75,10 +75,24 @@ export async function archiveOwner(
     };
   }
 
-  // Referential integrity, mirroring `on delete restrict` on pets.owner_id.
-  // An archived owner with live pets leaves those animals attached to a
-  // household that no longer appears anywhere — findable by scan, but with no
-  // reachable owner record.
+  /*
+    An archived owner with live pets leaves those animals attached to a
+    household that no longer appears anywhere — findable by scan, but with no
+    reachable owner record. For a rabies programme that is the one lookup that
+    must not fail: somebody has been bitten, the collar resolves to the animal,
+    and there is no household to contact.
+
+    This said it was "mirroring `on delete restrict` on pets.owner_id". It was
+    not: that constraint governs DELETE, and archiving is an UPDATE of
+    `archived_at`, so it never fired and nothing in the schema stood behind
+    this check. `archive_keeps_households_whole` is the trigger that now does —
+    both directions, since restoring an animal into an archived household
+    reaches the same state from the other side.
+
+    This check stays, because it is what turns a constraint violation into a
+    sentence naming how many animals are in the way. The trigger is what makes
+    it true for a maintenance script that never reads this file.
+  */
   const livePets = await listPetsForOwner(ownerId);
   if (livePets.length > 0) {
     return {

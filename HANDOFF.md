@@ -686,6 +686,33 @@ date, so a search for date formatting did not match them. `pilotTimestampOf` now
 exists beside `pilotDateOf` and both call sites use it; a test asserts they are
 reached, which is the half a formatter test can say nothing about.
 
+**The rule keeping households whole was a convention, not a constraint.**
+`archiveOwner` refuses to archive a household that still has registered
+animals, and `restorePet` refuses to restore an animal into an archived
+household. Both are correct, both were the only thing enforcing it, and the
+comment justifying the first said it mirrored `on delete restrict` on
+`pets.owner_id` — a constraint that governs DELETE, while archiving is an UPDATE
+of `archived_at`, so it never fired.
+
+The state costs what that comment says it costs: an animal findable by SCAN with
+no reachable owner record. For a rabies programme that is the one lookup that
+must not fail — somebody has been bitten, the collar resolves to the animal, and
+there is no household to contact.
+
+`archive_keeps_households_whole` now enforces both directions in the database,
+which is this project's own standard for a constraint: it must hold for the
+superuser, for a migration, and for a maintenance script run at 2am by somebody
+in a hurry. The application checks stay, because they are what turn a
+constraint violation into a sentence naming how many animals are in the way.
+
+Two existing suites had to change, and neither was weakened to fit. The
+archive-coherence probes in `schema-invariants.sql` were measuring whether a
+reason is required and happened to use the household with a live animal; they
+now use a childless one. The policy probe in `rls-matrix.sql` archives the
+animal before the household and restores in the reverse order — the same
+sequence the application enforces — because what it tests is the POLICY, and
+the constraint is owned next door.
+
 **A fifth UTC-versus-Manila defect, in the one shape the earlier four fixes
 could not reach.** `pets.birth_date` validation, vaccination standing, the map's
 date filters and three date displays were all corrected to measure the pilot's

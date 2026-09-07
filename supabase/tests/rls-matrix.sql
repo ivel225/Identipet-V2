@@ -461,7 +461,26 @@ select 'veterinary_staff', 'the tag records who verified it', :vet,
        coalesce(verified_by::text, 'nobody recorded')
 from public.nfc_tags where token_hash = repeat('c', 64);
 
+/*
+  The household's animal goes first, and that ordering is not incidental.
+
+  `archive_keeps_households_whole` refuses to archive a household that still
+  has a live animal, because the resulting state is an animal findable by scan
+  with no reachable owner record. Every seeded household has one animal, so
+  this probe archives it first -- which is the same order the application
+  enforces, and is itself an administrator write worth confirming.
+
+  What is under test here is still the POLICY: whether an administrator may
+  archive at all, and whether `archived_by` is stamped from the session. The
+  constraint is covered by `schema-invariants.sql`, which owns it.
+*/
 insert into results (persona, what, expected, actual) values
+  ('administrator', 'archive its animal first', 'ALLOWED', pg_temp.write_allowed(
+     :admin,
+     $q$update public.pets
+          set archived_at = now(), archive_reason = 'Household moved out of the city.'
+        where owner_id = 'c0000000-0000-4000-8000-000000000003'
+          and archived_at is null$q$)),
   ('administrator', 'archive a household', 'ALLOWED', pg_temp.write_allowed(:admin,
      $q$update public.owners
           set archived_at = now(), archive_reason = 'Household moved out of the city.'
@@ -475,7 +494,16 @@ from public.owners where id = 'c0000000-0000-4000-8000-000000000003';
 insert into results (persona, what, expected, actual) values
   ('administrator', 'restore it again', 'ALLOWED', pg_temp.write_allowed(:admin,
      $q$update public.owners set archived_at = null, archive_reason = null
-        where id = 'c0000000-0000-4000-8000-000000000003'$q$));
+        where id = 'c0000000-0000-4000-8000-000000000003'$q$)),
+  /*
+    And the animal after it, which leaves the fixture as it was found. The
+    reverse order is refused -- an animal cannot be restored into an archived
+    household -- so doing it here in the wrong order would fail for a reason
+    that has nothing to do with policy.
+  */
+  ('administrator', 'restore its animal after it', 'ALLOWED', pg_temp.write_allowed(:admin,
+     $q$update public.pets set archived_at = null, archive_reason = null
+        where owner_id = 'c0000000-0000-4000-8000-000000000003'$q$));
 
 /*
   Cleared on restore. A live record still carrying "archived by Ana" reads as
