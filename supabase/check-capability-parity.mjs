@@ -127,6 +127,80 @@ function databaseMatrix() {
   return matrix;
 }
 
+/**
+ * Whether either side was read so badly that comparing them proves nothing.
+ *
+ * Counted in TOTAL rather than per role, deliberately: field personnel hold
+ * nothing by default, so a per-role emptiness check would refuse every honest
+ * run.
+ */
+function tooEmptyToCompare(tsMatrix, dbMatrix, roles = ROLES) {
+  const count = (m) => roles.reduce((n, r) => n + (m[r] ?? []).length, 0);
+  return count(tsMatrix) === 0 || count(dbMatrix) === 0;
+}
+
+if (process.argv.includes("--self-test")) {
+  let failures = 0;
+  const say = (ok, what) => {
+    console.log(`[self-test] ${ok ? "ok      " : "FAILED  "} ${what}`);
+    if (!ok) failures += 1;
+  };
+
+  const TRUTH = {
+    administrator: ["manage_users", "view_audit_log"],
+    veterinary_staff: ["manage_tags"],
+    field_personnel: [],
+  };
+  const copy = (m) => JSON.parse(JSON.stringify(m));
+
+  say(compareMatrices(TRUTH, copy(TRUTH)).length === 0, "identical matrices compare clean");
+
+  const uiOnly = copy(TRUTH);
+  uiOnly.field_personnel = ["manage_users"];
+  say(
+    compareMatrices(uiOnly, TRUTH).some((problem) => problem.includes("the server refuses")),
+    "a capability only the interface grants is reported",
+  );
+
+  const dbOnly = copy(TRUTH);
+  dbOnly.field_personnel = ["manage_users"];
+  say(
+    compareMatrices(TRUTH, dbOnly).some((problem) => problem.includes("never offers")),
+    "a capability only the database grants is reported",
+  );
+
+  say(!tooEmptyToCompare(TRUTH, TRUTH), "a role that legitimately holds nothing is still compared");
+  say(
+    tooEmptyToCompare({ administrator: [], veterinary_staff: [], field_personnel: [] }, TRUTH),
+    "a matrix read as entirely empty is refused rather than compared",
+  );
+
+  /*
+    The parse itself, on the real file. `ROLE_DEFAULTS` is read with string
+    indexing and a regex, so the failure worth catching is it quietly finding
+    nothing -- which would make every future run agree with anything.
+  */
+  const parsed = typescriptMatrix();
+  const total = ROLES.reduce((n, r) => n + parsed[r].length, 0);
+  say(total > 0, `ROLE_DEFAULTS parses out of source (${total} assignments)`);
+  say(
+    parsed.administrator.length > parsed.field_personnel.length,
+    "and the parse is not returning the same list for every role",
+  );
+
+  // The other half of the same model, and its own separate parse.
+  const window = typescriptScanWindowMs();
+  say(window > 0, `LOCATION_SCAN_WINDOW_MS parses out of source (${window} ms)`);
+
+  console.log("");
+  console.log(
+    failures === 0
+      ? "Every comparison fires when it should. The check is real."
+      : `${failures} self-test failure(s).`,
+  );
+  process.exit(failures === 0 ? 0 : 1);
+}
+
 const ts = typescriptMatrix();
 const db = databaseMatrix();
 
@@ -137,7 +211,7 @@ const db = databaseMatrix();
 */
 const totalTs = ROLES.reduce((n, r) => n + ts[r].length, 0);
 const totalDb = ROLES.reduce((n, r) => n + db[r].length, 0);
-if (totalTs === 0 || totalDb === 0) {
+if (tooEmptyToCompare(ts, db)) {
   console.error(
     `Refusing to compare: TypeScript has ${totalTs} capability assignments and the ` +
       `database has ${totalDb}. One of the two was not read correctly.`,
@@ -145,25 +219,47 @@ if (totalTs === 0 || totalDb === 0) {
   process.exit(2);
 }
 
-const problems = [];
-for (const role of ROLES) {
-  for (const capability of ts[role]) {
-    if (!db[role].includes(capability)) {
-      problems.push(
-        `${role}: TypeScript grants \`${capability}\` and the database does not — ` +
-          "the UI will offer an action the server refuses",
-      );
+/**
+ * Every way the two matrices can disagree, as sentences.
+ *
+ * Extracted so `--self-test` can run it against deliberately wrong matrices and
+ * prove it reports rather than passes. This was the only parity gate in the
+ * project with no self-test, which mattered more here than elsewhere: the
+ * TypeScript side is PARSED OUT OF SOURCE with a regex, and a regex that
+ * silently matches nothing is the classic way a gate goes green for ever.
+ *
+ * The empty-matrix refusal above guards that direction. The sibling risk is the
+ * COMPARISON never firing, which was verified by hand once while this was
+ * written -- granting `manage_users` to `field_personnel` was reported
+ * correctly -- and a check verified by hand once, before the last change
+ * anybody makes, is a check that expires.
+ */
+function compareMatrices(tsMatrix, dbMatrix, roles = ROLES) {
+  const found = [];
+
+  for (const role of roles) {
+    for (const capability of tsMatrix[role] ?? []) {
+      if (!(dbMatrix[role] ?? []).includes(capability)) {
+        found.push(
+          `${role}: TypeScript grants \`${capability}\` and the database does not -- ` +
+            "the UI will offer an action the server refuses",
+        );
+      }
+    }
+    for (const capability of dbMatrix[role] ?? []) {
+      if (!(tsMatrix[role] ?? []).includes(capability)) {
+        found.push(
+          `${role}: the database grants \`${capability}\` and TypeScript does not -- ` +
+            "the office is entitled to something the interface never offers",
+        );
+      }
     }
   }
-  for (const capability of db[role]) {
-    if (!ts[role].includes(capability)) {
-      problems.push(
-        `${role}: the database grants \`${capability}\` and TypeScript does not — ` +
-          "the office is entitled to something the interface never offers",
-      );
-    }
-  }
+
+  return found;
 }
+
+const problems = compareMatrices(ts, db);
 
 console.log("Default capabilities, TypeScript vs database:\n");
 for (const role of ROLES) {
