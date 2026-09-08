@@ -126,8 +126,9 @@ export async function setArchiveState(
   id: string,
   archived: boolean,
   reason: string | null,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner | Pet>> {
-  return backend().setArchiveState(table, id, archived, reason);
+  return backend().setArchiveState(table, id, archived, reason, audit);
 }
 
 /**

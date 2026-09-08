@@ -350,6 +350,7 @@ export async function setArchiveState(
   id: string,
   archived: boolean,
   reason: string | null,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner | Pet>> {
   const rows: (Owner | Pet)[] = table === "owners" ? store().owners : store().pets;
   const row = rows.find((r) => r.id === id);
@@ -371,6 +372,7 @@ export async function setArchiveState(
   row.updatedAt = now;
   row.version += 1;
 
+  await audited(table, id, audit);
   return { ok: true, value: row };
 }
 

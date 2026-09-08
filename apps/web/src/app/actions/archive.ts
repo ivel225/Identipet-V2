@@ -103,22 +103,24 @@ export async function archiveOwner(
     };
   }
 
-  const archived = await setArchiveState("owners", ownerId, true, parsed.data.reason);
+  /*
+    The entry goes IN with the change. Checklist item 22 -- archiving is this
+    project's substitute for deletion, so a record vanishing from every search
+    with nothing saying who removed it is the event somebody would come looking
+    for.
+  */
+  const archived = await setArchiveState("owners", ownerId, true, parsed.data.reason, {
+    actor: actorFrom(allowed.viewer),
+    action: "owner.archived",
+    reason: parsed.data.reason,
+    changes: [{ field: "archivedAt", before: null, after: "archived" }],
+  });
   if (!archived.ok) {
     if (archived.reason === "not_found") {
       return { status: "error", message: "That owner record could not be found." };
     }
     return { status: "error", message: "That record is already archived." };
   }
-
-  await record({
-    actor: actorFrom(allowed.viewer),
-    action: "owner.archived",
-    entityTable: "owners",
-    entityId: ownerId,
-    reason: parsed.data.reason,
-    changes: [{ field: "archivedAt", before: null, after: "archived" }],
-  });
 
   revalidatePath("/owners");
   revalidatePath(`/owners/${ownerId}`);
@@ -139,22 +141,18 @@ export async function restoreOwner(ownerId: string): Promise<FormState> {
   const owner = await getOwner(ownerId);
   const previousReason = owner?.archiveReason ?? null;
 
-  const restored = await setArchiveState("owners", ownerId, false, null);
+  const restored = await setArchiveState("owners", ownerId, false, null, {
+    actor: actorFrom(allowed.viewer),
+    action: "owner.restored",
+    reason: `Previously archived: ${previousReason ?? "no reason recorded"}`,
+    changes: [{ field: "archivedAt", before: "archived", after: null }],
+  });
   if (!restored.ok) {
     if (restored.reason === "not_found") {
       return { status: "error", message: "That owner record could not be found." };
     }
     return { status: "error", message: "That record is not archived." };
   }
-
-  await record({
-    actor: actorFrom(allowed.viewer),
-    action: "owner.restored",
-    entityTable: "owners",
-    entityId: ownerId,
-    reason: `Previously archived: ${previousReason ?? "no reason recorded"}`,
-    changes: [{ field: "archivedAt", before: "archived", after: null }],
-  });
 
   revalidatePath("/owners");
   revalidatePath(`/owners/${ownerId}`);
@@ -182,7 +180,12 @@ export async function archivePet(
   const pet = await getPet(petId);
   if (!pet) return { status: "error", message: "That pet record could not be found." };
 
-  const archivedPet = await setArchiveState("pets", petId, true, parsed.data.reason);
+  const archivedPet = await setArchiveState("pets", petId, true, parsed.data.reason, {
+    actor: actorFrom(allowed.viewer),
+    action: "pet.archived",
+    reason: parsed.data.reason,
+    changes: [{ field: "archivedAt", before: null, after: "archived" }],
+  });
   if (!archivedPet.ok) {
     if (archivedPet.reason === "not_found") {
       return { status: "error", message: "That pet record could not be found." };
@@ -206,18 +209,6 @@ export async function archivePet(
       changes: [{ field: "status", before: "active", after: "revoked" }],
     });
   }
-
-  await record({
-    actor: actorFrom(allowed.viewer),
-    action: "pet.archived",
-    entityTable: "pets",
-    entityId: petId,
-    reason: parsed.data.reason,
-    changes: [
-      { field: "archivedAt", before: null, after: "archived" },
-      { field: "activeTag", before: liveTag ? "revoked" : null, after: null },
-    ],
-  });
 
   revalidatePath("/pets");
   revalidatePath(`/pets/${petId}`);
@@ -251,22 +242,18 @@ export async function restorePet(petId: string): Promise<FormState> {
 
   const previousReason = pet.archiveReason;
 
-  const restoredPet = await setArchiveState("pets", petId, false, null);
+  const restoredPet = await setArchiveState("pets", petId, false, null, {
+    actor: actorFrom(allowed.viewer),
+    action: "pet.restored",
+    reason: `Previously archived: ${previousReason ?? "no reason recorded"}`,
+    changes: [{ field: "archivedAt", before: "archived", after: null }],
+  });
   if (!restoredPet.ok) {
     if (restoredPet.reason === "not_found") {
       return { status: "error", message: "That pet record could not be found." };
     }
     return { status: "error", message: "That record is not archived." };
   }
-
-  await record({
-    actor: actorFrom(allowed.viewer),
-    action: "pet.restored",
-    entityTable: "pets",
-    entityId: petId,
-    reason: `Previously archived: ${previousReason ?? "no reason recorded"}`,
-    changes: [{ field: "archivedAt", before: "archived", after: null }],
-  });
 
   revalidatePath("/pets");
   revalidatePath(`/pets/${petId}`);

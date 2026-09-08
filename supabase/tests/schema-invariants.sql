@@ -572,6 +572,90 @@ insert into results (area, what, expected, actual) values
        where action = 'user.role_changed' and reason = 'invariant probe'));
 
 -- ---------------------------------------------------------------------------
+-- An archive and its audit entry commit together
+-- ---------------------------------------------------------------------------
+
+/*
+  The same property as the permission writes, on the writes that stand in for
+  deletion. A record vanishing from every search with nothing saying who
+  removed it or why is precisely the event somebody would come looking for.
+
+  The interesting probe is the last one. `archive_keeps_households_whole`
+  refuses to archive a household with live animals, and it raises INSIDE this
+  function -- after `record_audit` would otherwise have run. If the two were
+  not one transaction, the trail would carry an entry for an archive the
+  database went on to reject.
+
+  These run after the archive probes above, which leave the household live and
+  its animal archived.
+*/
+/*
+  Each call is its OWN statement, and the assertions come after it.
+
+  Calling the function inside the same `insert into results` as a
+  `select count(*)` that checks its effect does not work: one statement sees
+  one snapshot, so the count cannot see a row inserted by a sibling VALUES
+  entry. That is a property of the probe, not of the code -- and it is written
+  down because the first version of this section failed for exactly that reason
+  and looked like the audit entry going missing.
+
+  The animal is left ARCHIVED by the probes further up, which walk a household
+  down and back. Restoring it first is the setup this needs and an assertion
+  worth having: the restore direction records an entry too.
+*/
+select public.set_pet_archive_audited(
+  'cccccccc-0000-4000-8000-000000000001', false, null,
+  'pet.restored', 'restore probe', '{"archivedAt":"archived"}'::jsonb, null);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'restoring an animal records its own entry', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'pet.restored' and reason = 'restore probe'));
+
+select public.set_pet_archive_audited(
+  'cccccccc-0000-4000-8000-000000000001', true, 'invariant probe',
+  'pet.archived', 'archive probe', null, '{"archivedAt":"archived"}'::jsonb);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'archiving an animal records one entry', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'pet.archived' and reason = 'archive probe'));
+
+/*
+  Nothing changed, so nothing is recorded. Archiving twice is not an error
+  worth an entry, and an audit trail that logs non-events is one nobody reads.
+*/
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'archiving it again changes nothing', 'unchanged',
+     public.set_pet_archive_audited(
+       'cccccccc-0000-4000-8000-000000000001', true, 'invariant probe',
+       'pet.archived', 'archive probe', null, null));
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'and records nothing the second time', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'pet.archived' and reason = 'archive probe'));
+
+/*
+  The constraint fires from inside the function. `bbbbbbbb-...dc02` is the
+  "Dela Cruz" household inserted for the duplicate probes; give it a live
+  animal and archiving it must be refused -- taking the audit entry with it.
+*/
+insert into public.pets (id, owner_id, name, species, sex, registration_status)
+values ('cccccccc-0000-4000-8000-0000000000dc', 'bbbbbbbb-0000-4000-8000-00000000dc02',
+        'Askal', 'dog', 'female', 'verified');
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'archiving a household with a live animal is refused', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.set_owner_archive_audited(
+            'bbbbbbbb-0000-4000-8000-00000000dc02', true, 'invariant probe',
+            'owner.archived', 'refused archive probe', null, null)$q$)),
+  ('atomicity', 'and no entry survives for the archive it refused', '0',
+     (select count(*)::text from public.audit_events
+       where reason = 'refused archive probe'));
+
+-- ---------------------------------------------------------------------------
 -- Report
 -- ---------------------------------------------------------------------------
 

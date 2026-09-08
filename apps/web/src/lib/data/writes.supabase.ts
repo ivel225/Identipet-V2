@@ -541,29 +541,37 @@ export async function setArchiveState(
   id: string,
   archived: boolean,
   reason: string | null,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner | Pet>> {
   const supabase = await createClient();
-  const returning = table === "owners" ? OWNER_RETURNING : PET_RETURNING;
+  const { before, after } = snapshots(audit.changes);
 
-  const query = supabase
-    .from(table)
-    .update({
-      archived_at: archived ? new Date().toISOString() : null,
-      archive_reason: archived ? reason : null,
-    })
-    .eq("id", id);
+  /*
+    The archive and its audit entry in one transaction. Checklist item 22:
+    archiving is this project's substitute for deletion, so a record vanishing
+    from every search with nothing saying who removed it is exactly the event
+    somebody would come looking for.
 
-  const { data, error } = await (
-    archived ? query.is("archived_at", null) : query.not("archived_at", "is", null)
-  )
-    .select(returning)
-    .maybeSingle();
+    `archive_keeps_households_whole` fires inside this transaction too, so a
+    refused archive takes its audit entry with it rather than recording
+    something the database then rejected.
+  */
+  const { data, error } = await supabase.rpc(
+    table === "owners" ? "set_owner_archive_audited" : "set_pet_archive_audited",
+    {
+      p_id: id,
+      p_archived: archived,
+      p_archive_reason: archived ? reason : null,
+      p_action: audit.action,
+      p_reason: audit.reason ?? null,
+      p_before: before,
+      p_after: after,
+    },
+  );
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-
-  if (!data) {
-    const { data: existing } = await supabase.from(table).select("id").eq("id", id).maybeSingle();
-    if (!existing) return { ok: false, reason: "not_found" };
+  if (data === "not_found") return { ok: false, reason: "not_found" };
+  if (data === "unchanged") {
     return {
       ok: false,
       reason: "refused",
@@ -571,9 +579,26 @@ export async function setArchiveState(
     };
   }
 
+  /*
+    Read back through the column list the caller's mapper expects, rather than
+    having the function build it. That list carries a join -- `barangays (
+      name )` -- and reproducing its nested shape in SQL would duplicate
+    something the query owns. This is a READ after a committed write; what had
+    to be atomic already was.
+  */
+  const returning = table === "owners" ? OWNER_RETURNING : PET_RETURNING;
+  const { data: row, error: readError } = await supabase
+    .from(table)
+    .select(returning)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
+  if (!row) return { ok: false, reason: "not_found" };
+
   return table === "owners"
-    ? { ok: true, value: toOwner(data as unknown as OwnerReturned) }
-    : { ok: true, value: toPet(data as unknown as PetReturned) };
+    ? { ok: true, value: toOwner(row as unknown as OwnerReturned) }
+    : { ok: true, value: toPet(row as unknown as PetReturned) };
 }
 
 /**

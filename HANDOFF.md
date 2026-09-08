@@ -2783,9 +2783,17 @@ it is not the right thing to ship.
         whether they exist — the write also decides the entity table and row, so a role change
         cannot be filed against the wrong one. `schema-invariants.sql` proves both directions,
         including the half no request can reach: a failed audit entry takes the change with it.
-        STILL OUTSTANDING: the ordinary field writes — owners, pets, vaccinations, tags, archive,
-        photo paths — roughly a dozen, each needing the same treatment. Until they move, a
-        transient failure of `record_audit` on those paths leaves an edit whose only trace is the
-        `AUDIT-GAP` line in the server log.
+        ARCHIVING now does too, through `set_owner_archive_audited` and `set_pet_archive_audited` —
+        second because archiving is this project's substitute for deletion, so a record vanishing
+        from every search with nothing saying who removed it is the event somebody would come
+        looking for. Those return an OUTCOME rather than the row: the caller's column list carries a
+        join, and rebuilding its nested shape in SQL would duplicate something the query owns, so
+        the caller re-reads through the select it already had. That second trip is a READ; what had
+        to be atomic already was. The probes cover the interaction worth knowing about —
+        `archive_keeps_households_whole` raises INSIDE the function, so an archive the database
+        refuses takes its audit entry with it rather than recording something that never happened.
+        STILL OUTSTANDING: owners, pets, vaccinations, tags and photo paths — about ten more, each
+        needing the same treatment. Until they move, a transient failure of `record_audit` on those
+        paths leaves an edit whose only trace is the `AUDIT-GAP` line in the server log.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
