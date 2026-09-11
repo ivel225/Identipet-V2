@@ -96,7 +96,7 @@ still coarser than 100 m — and are not a survey. `is_within_pilot_area()` is s
 nothing, and whether an out-of-area capture should ever be refused remains the office's decision.
 See §10.11.
 
-**Test counts as of this handoff (2026-09-11):** 1,401 unit (1,213 web, 188 mobile), 761
+**Test counts as of this handoff (2026-09-11):** 1,405 unit (1,213 web, 192 mobile), 761
 end-to-end (687 against fixtures, 74 against PostgreSQL), 212 database-suite assertions, and 142
 mutation guards, every one of which has been shown to fail when the thing it guards is broken.
 
@@ -2095,8 +2095,14 @@ and `duplicate-rule-excludes-middle-name` is in the mutation manifest.
   save. The pin picker draws the barangay, a dashed city edge and the fix's accuracy circle, amber
   past 100 m, and a poor fix is now announced as a warning rather than in green. `CITY_BOUNDS` shrank
   from a guessed envelope to the real outline plus about three kilometres, held equal between the map
-  config and the importer by `city-envelope.test.ts`. **Not done:** the mobile app's capture screen
-  does not run the pin check yet, and nothing server-side records whether a saved point was inside.
+  config and the importer by `city-envelope.test.ts`. The field app's capture screen runs the same
+  check with the same words, city half only, because a household registered in the field has no
+  barangay yet; the outline reaches both apps from one place, `@identipet/domain/city-outline`, kept
+  out of the package index so screens that never check a point do not carry it. **Not done:**
+  nothing server-side records whether a saved point was inside, which is a schema and audit change
+  worth making only once the office decides what an out-of-area point should do (§12.5 item 20). The
+  mobile warning is covered by a unit test of the rule it calls, not by a test of the screen; the
+  field app has no screen tests.
 
 - **Barangay boundary geometry is still not loaded, and the geometry is the missing half — not the
   code.** `is_within_pilot_area()` has existed since migration 002 and has never been able to answer

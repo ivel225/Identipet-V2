@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // MapLibre 6 removed the default export; everything is a named import now.
 import { MapLibreMap, Marker, NavigationControl, type MapMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { classifyAccuracy, type AreaGeometry, type PolygonGeometry } from "@identipet/domain";
+import { classifyAccuracy, type AreaGeometry } from "@identipet/domain";
+import { CITY_OUTLINE } from "@identipet/domain/city-outline";
 import { accuracyCircle } from "./accuracy-circle";
-import cityOutline from "./city-outline.json";
 import { CITY_BOUNDS, clampToCity, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
 import {
   ACCURACY_FILL_LAYER,
@@ -89,7 +89,7 @@ export function LocationPicker({
     than whatever existed when the map was built. See `picker-overlays.ts`.
   */
   const overlays = useRef<PickerOverlayData>({
-    city: cityOutline as unknown as PolygonGeometry,
+    city: CITY_OUTLINE,
     barangay: barangayOutline,
     accuracy: null,
     accuracyPoor: false,
@@ -243,7 +243,7 @@ export function LocationPicker({
   const latitude = value?.latitude;
   useEffect(() => {
     overlays.current = {
-      city: cityOutline as unknown as PolygonGeometry,
+      city: CITY_OUTLINE,
       barangay: barangayOutline,
       accuracy:
         longitude === undefined || latitude === undefined

@@ -1,6 +1,24 @@
-{
-  "type": "Polygon",
-  "coordinates": [
+/**
+ * Cagayan de Oro's outline, for telling a household point inside the city from
+ * one outside it.
+ *
+ * From the NAMRIA/PSA COD-AB admin-3 layer, release v03 (CC BY-IGO, retrieved
+ * 2026-09-11), the same release as the barangay outlines in migration 034.
+ * Simplified to ten metres with Douglas-Peucker so it can travel in a phone's
+ * bundle: 1,023 vertices rather than 7,674. No barangay vertex falls more
+ * than ten metres outside it, which is a third of `PIN_BOUNDARY_SLACK_M`, so a
+ * real in-city point never reads as outside.
+ *
+ * Its own entry point, `@identipet/domain/city-outline`, rather than the
+ * package index. Every screen that imports a rule from the domain would
+ * otherwise carry twenty kilobytes of coordinates it never reads.
+ */
+
+import type { PolygonGeometry } from "./pin-check";
+
+export const CITY_OUTLINE: PolygonGeometry = {
+  type: "Polygon",
+  coordinates: [
     [
       [124.753993, 8.512379],
       [124.754091, 8.512262],
@@ -1024,7 +1042,7 @@
       [124.756748, 8.513131],
       [124.756068, 8.513332],
       [124.755464, 8.513243],
-      [124.753993, 8.512379]
-    ]
-  ]
-}
+      [124.753993, 8.512379],
+    ],
+  ],
+};

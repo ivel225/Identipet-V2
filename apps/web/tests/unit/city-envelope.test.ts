@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import cityOutline from "@/components/map/city-outline.json";
+import { CITY_OUTLINE } from "@identipet/domain/city-outline";
 import boundaries from "@/lib/data/barangay-boundaries.json";
 
 /**
@@ -42,7 +42,7 @@ function importerBounds(): number[] {
 }
 
 type Ring = [number, number][];
-const cityRing = (cityOutline as unknown as { coordinates: Ring[] }).coordinates[0]!;
+const cityRing = CITY_OUTLINE.coordinates[0]!;
 const barangayRings = (
   boundaries as unknown as { features: { geometry: { coordinates: Ring[] } }[] }
 ).features.flatMap((f) => f.geometry.coordinates);

@@ -318,8 +318,8 @@ export function LocationCapture({
   useEffect(() => {
     if (!checked || city) return;
     let live = true;
-    void import("@/components/map/city-outline.json").then((outline) => {
-      if (live) setCity(outline.default as unknown as AreaGeometry);
+    void import("@identipet/domain/city-outline").then(({ CITY_OUTLINE }) => {
+      if (live) setCity(CITY_OUTLINE);
     });
     return () => {
       live = false;

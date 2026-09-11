@@ -7,7 +7,7 @@ import {
   placePoint,
   type PolygonGeometry,
 } from "@identipet/domain";
-import cityOutline from "@/components/map/city-outline.json";
+import { CITY_OUTLINE } from "@identipet/domain/city-outline";
 import boundaries from "@/lib/data/barangay-boundaries.json";
 
 /**
@@ -42,7 +42,7 @@ const SQUARE: PolygonGeometry = {
   ],
 };
 
-const city = cityOutline as unknown as PolygonGeometry;
+const city = CITY_OUTLINE;
 type Feature = { properties: { code: string; name: string }; geometry: PolygonGeometry };
 const barangays = (boundaries as unknown as { features: Feature[] }).features;
 const named = (code: string) => barangays.find((f) => f.properties.code === code)!;

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Location from "expo-location";
-import { accuracyAdvice } from "@identipet/domain";
+import { accuracyAdvice, pinAdvice } from "@identipet/domain";
+import { CITY_OUTLINE } from "@identipet/domain/city-outline";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
 import { useTheme } from "../use-theme";
@@ -107,6 +108,23 @@ export function LocationCaptureScreen({
 
   const poorFixAdvice = accuracyAdvice(reading?.accuracyM);
 
+  /*
+    The same check the web form runs, with the same words, and the city half
+    only: a household registered in the field has no barangay yet, so there is
+    no outline on its record to compare against. A fix that lands outside the
+    city is still worth saying out loud at the doorstep, where it can be
+    retaken, rather than at the office a week later.
+  */
+  const placeAdvice = reading
+    ? pinAdvice({
+        longitude: reading.longitude,
+        latitude: reading.latitude,
+        accuracyM: reading.accuracyM,
+        city: CITY_OUTLINE,
+        barangay: null,
+      })
+    : null;
+
   return (
     <View style={{ gap: 16 }}>
       <Card>
@@ -158,6 +176,12 @@ export function LocationCaptureScreen({
               {reading.accuracyM != null ? ` · ±${Math.round(reading.accuracyM)} m` : ""}
             </Text>
             {poorFixAdvice ? <Text style={styles.bodyText}>{poorFixAdvice}</Text> : null}
+          </Banner>
+        ) : null}
+
+        {placeAdvice ? (
+          <Banner tone="warn" title="That point is outside the city">
+            <Text style={styles.bodyText}>{placeAdvice}</Text>
           </Banner>
         ) : null}
 

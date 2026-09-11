@@ -28,7 +28,7 @@ export const PILOT_ZOOM = Number(process.env.NEXT_PUBLIC_PILOT_DEFAULT_ZOOM ?? 1
  * register is empty or the map simply is not looking at the city any more —
  * and getting back means knowing where the city was.
  *
- * Taken from the real city outline (`city-outline.json`, NAMRIA/PSA COD-AB
+ * Taken from the real city outline (`CITY_OUTLINE` in `@identipet/domain/city-outline`, NAMRIA/PSA COD-AB
  * admin 3), which spans 124.456–124.803 E and 8.160–8.521 N, plus about three
  * kilometres. It used to be a guess nearly twice that size in each direction.
  *
