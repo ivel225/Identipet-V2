@@ -1,6 +1,11 @@
 import Link from "next/link";
 import type { HTMLAttributes, ReactNode } from "react";
-import type { RegistrationStatus, TagStatus, VaccinationStanding } from "@identipet/domain";
+import {
+  pilotDateOf,
+  type RegistrationStatus,
+  type TagStatus,
+  type VaccinationStanding,
+} from "@identipet/domain";
 
 /**
  * Surface container.
@@ -55,11 +60,14 @@ export function PageHeader({
   title,
   description,
   actions,
+  updatedAt,
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
   actions?: ReactNode;
+  /** Optional record timestamp, shown on detail pages as operational context. */
+  updatedAt?: string | null;
 }) {
   return (
     <header className="border-border-base mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b pb-5">
@@ -75,6 +83,11 @@ export function PageHeader({
         {description ? (
           <p className="text-text-muted mt-1.5 max-w-[65ch] text-sm leading-relaxed">
             {description}
+          </p>
+        ) : null}
+        {updatedAt ? (
+          <p className="text-text-subtle mt-2 text-xs">
+            Last updated <time dateTime={updatedAt}>{pilotDateOf(updatedAt) ?? updatedAt}</time>
           </p>
         ) : null}
       </div>

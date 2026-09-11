@@ -2,6 +2,7 @@ import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
 import { applyBatch } from "@/lib/sync/apply";
 import { getApiViewer } from "@/lib/session/viewer";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
+import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { syncRequestSchema } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -29,6 +30,9 @@ import type { NextRequest } from "next/server";
   checklist carries the move to a shared store.
 */
 export async function POST(request: NextRequest) {
+  const csrfRefusal = rejectCrossSiteMutation(request.headers);
+  if (csrfRefusal) return csrfRefusal;
+
   let raw: unknown;
   try {
     raw = await request.json();

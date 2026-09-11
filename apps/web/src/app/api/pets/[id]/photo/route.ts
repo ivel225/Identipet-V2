@@ -1,9 +1,10 @@
 import { getPet } from "@/lib/data/repository";
 import { setPetPhotoPath } from "@/lib/data/writes";
-import { actorFrom, record } from "@/lib/audit/record";
+import { actorFrom } from "@/lib/audit/record";
 import { deletePhoto, putPhoto } from "@/lib/photos/store";
 import { getApiViewer } from "@/lib/session/viewer";
 import { readBounded } from "@/lib/http/bounded-body";
+import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { can, MAX_IMAGE_BYTES, sanitiseImage } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -34,6 +35,9 @@ import type { NextRequest } from "next/server";
  *    misconfigured route away from being served.
  */
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const csrfRefusal = rejectCrossSiteMutation(request.headers);
+  if (csrfRefusal) return csrfRefusal;
+
   const { id: petId } = await context.params;
   const viewer = await getApiViewer(request);
 
@@ -111,7 +115,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     uploadedBy: viewer.profile.id,
   });
 
-  const linked = await setPetPhotoPath(petId, stored.id);
+  const linked = await setPetPhotoPath(petId, stored.id, {
+    actor: actorFrom(viewer),
+    action: "pet.updated",
+    reason: previous ? "Identification photograph replaced." : "Identification photograph added.",
+    changes: [{ field: "photoPath", before: previous, after: stored.id }],
+  });
   if (!linked.ok) {
     // The row did not take the new path, so nothing points at these bytes.
     // Remove them rather than leaving an unreferenced photograph behind.
@@ -124,17 +133,6 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
   // Only now is the old photograph unreachable, and only now is it forgotten.
   if (previous) await deletePhoto(previous);
-
-  await record({
-    actor: actorFrom(viewer),
-    action: "pet.updated",
-    entityTable: "pets",
-    entityId: petId,
-    reason: previous ? "Identification photograph replaced." : "Identification photograph added.",
-    // The photo id is not sensitive on its own — it is unguessable and reveals
-    // nothing without passing the fetch route's own check.
-    changes: [{ field: "photoPath", before: previous, after: stored.id }],
-  });
 
   return Response.json(
     {
@@ -156,6 +154,9 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
  * audit trail; the bytes do not.
  */
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const csrfRefusal = rejectCrossSiteMutation(request.headers);
+  if (csrfRefusal) return csrfRefusal;
+
   const { id: petId } = await context.params;
   const viewer = await getApiViewer(request);
 
@@ -189,7 +190,12 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
   // The row first, then the bytes. If the delete fails after the row is
   // cleared the photograph is already unreachable, which is the outcome that
   // was asked for; the reverse order could serve bytes the record says are gone.
-  const cleared = await setPetPhotoPath(petId, null);
+  const cleared = await setPetPhotoPath(petId, null, {
+    actor: actorFrom(viewer),
+    action: "pet.updated",
+    reason: "Identification photograph removed.",
+    changes: [{ field: "photoPath", before: previous, after: null }],
+  });
   if (!cleared.ok) {
     return Response.json(
       { error: "not_found", message: "That animal was not found." },
@@ -197,15 +203,6 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     );
   }
   await deletePhoto(previous);
-
-  await record({
-    actor: actorFrom(viewer),
-    action: "pet.updated",
-    entityTable: "pets",
-    entityId: petId,
-    reason: "Identification photograph removed.",
-    changes: [{ field: "photoPath", before: previous, after: null }],
-  });
 
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }

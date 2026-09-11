@@ -40,10 +40,12 @@ import type {
 /**
  * Optimistic concurrency, as a WHERE clause.
  *
- * `.eq("version", baseVersion)` is the whole mechanism: the update matches no
+ * Owners and pets both pass the base version to their audited SQL function,
+ * whose UPDATE matches it inside the transaction that writes the audit entry.
+ * Either path matches no
  * row if somebody else has saved since this caller read it, and the trigger
  * bumps `version` on every successful write. Read-then-write would have a gap
- * between the two statements; this has none.
+ * between the two statements; neither path does.
  *
  * The distinction that matters when nothing was updated: the row may be gone,
  * or it may have moved on. Those need different messages, so the caller looks
@@ -124,31 +126,37 @@ function toOwner(row: OwnerReturned): Owner {
   The fixture backend composes it in TypeScript; here the database owns it, so
   the two cannot disagree about how a middle initial is joined.
 */
-function ownerColumns(input: OwnerWriteInput) {
-  return {
-    first_name: input.firstName,
-    middle_name: input.middleName,
-    last_name: input.lastName,
-    contact_number: input.contactNumber,
-    email: input.email,
-    address_line: input.addressLine,
-    barangay_id: input.barangayId,
-  };
-}
-
 export async function createOwner(
   input: OwnerWriteInput,
   status: RegistrationStatus,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("owners")
-    .insert({ ...ownerColumns(input), registration_status: status })
-    .select(OWNER_RETURNING)
-    .single();
+  const { data: ownerId, error } = await supabase.rpc("create_owner_audited", {
+    p_first_name: input.firstName,
+    p_middle_name: input.middleName,
+    p_last_name: input.lastName,
+    p_contact_number: input.contactNumber,
+    p_email: input.email,
+    p_address_line: input.addressLine,
+    p_barangay_id: input.barangayId,
+    p_registration_status: status,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
+  const { data, error: readError } = await supabase
+    .from("owners")
+    .select(OWNER_RETURNING)
+    .eq("id", ownerId as string)
+    .single();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toOwner(data as unknown as OwnerReturned) };
 }
 
@@ -156,19 +164,38 @@ export async function updateOwner(
   id: string,
   baseVersion: number,
   input: OwnerWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("owners")
-    .update(ownerColumns(input))
-    .eq("id", id)
-    .eq("version", baseVersion)
-    .select(OWNER_RETURNING)
-    .maybeSingle();
+  const { data: outcome, error } = await supabase.rpc("update_owner_audited", {
+    p_id: id,
+    p_base_version: baseVersion,
+    p_first_name: input.firstName,
+    p_middle_name: input.middleName,
+    p_last_name: input.lastName,
+    p_contact_number: input.contactNumber,
+    p_email: input.email,
+    p_address_line: input.addressLine,
+    p_barangay_id: input.barangayId,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) return resolveMissedUpdate("owners", id);
+  if (outcome !== "updated") return resolveMissedUpdate("owners", id);
+
+  const { data, error: readError } = await supabase
+    .from("owners")
+    .select(OWNER_RETURNING)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
+  if (!data) return { ok: false, reason: "not_found" };
 
   return { ok: true, value: toOwner(data as unknown as OwnerReturned) };
 }
@@ -218,32 +245,38 @@ function toPet(row: PetReturned): Pet {
   };
 }
 
-function petColumns(input: PetWriteInput) {
-  return {
-    owner_id: input.ownerId,
-    name: input.name,
-    species: input.species,
-    breed: input.breed,
-    sex: input.sex,
-    color: input.color,
-    birth_date: input.birthDate,
-    distinguishing_marks: input.distinguishingMarks,
-  };
-}
-
 export async function createPet(
   input: PetWriteInput,
   status: RegistrationStatus,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Pet>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("pets")
-    .insert({ ...petColumns(input), registration_status: status })
-    .select(PET_RETURNING)
-    .single();
+  const { data: petId, error } = await supabase.rpc("create_pet_audited", {
+    p_owner_id: input.ownerId,
+    p_name: input.name,
+    p_species: input.species,
+    p_breed: input.breed,
+    p_sex: input.sex,
+    p_color: input.color,
+    p_birth_date: input.birthDate,
+    p_distinguishing_marks: input.distinguishingMarks,
+    p_registration_status: status,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
+  const { data, error: readError } = await supabase
+    .from("pets")
+    .select(PET_RETURNING)
+    .eq("id", petId as string)
+    .single();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toPet(data as unknown as PetReturned) };
 }
 
@@ -251,19 +284,39 @@ export async function updatePet(
   id: string,
   baseVersion: number,
   input: PetWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Pet>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("pets")
-    .update(petColumns(input))
-    .eq("id", id)
-    .eq("version", baseVersion)
-    .select(PET_RETURNING)
-    .maybeSingle();
+  const { data: outcome, error } = await supabase.rpc("update_pet_audited", {
+    p_id: id,
+    p_base_version: baseVersion,
+    p_owner_id: input.ownerId,
+    p_name: input.name,
+    p_species: input.species,
+    p_breed: input.breed,
+    p_sex: input.sex,
+    p_color: input.color,
+    p_birth_date: input.birthDate,
+    p_distinguishing_marks: input.distinguishingMarks,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) return resolveMissedUpdate("pets", id);
+  if (outcome !== "updated") return resolveMissedUpdate("pets", id);
+
+  const { data, error: readError } = await supabase
+    .from("pets")
+    .select(PET_RETURNING)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
+  if (!data) return { ok: false, reason: "not_found" };
 
   return { ok: true, value: toPet(data as unknown as PetReturned) };
 }
@@ -313,27 +366,36 @@ function toVaccination(row: VaccinationReturned): VaccinationRecord {
 
 export async function createVaccination(
   input: VaccinationWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<VaccinationRecord>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("vaccination_records")
-    .insert({
-      pet_id: input.petId,
-      vaccine_name: input.vaccineName,
-      date_administered: input.dateAdministered,
-      next_due_date: input.nextDueDate,
-      dose: input.dose,
-      manufacturer: input.manufacturer,
-      batch_lot: input.batchLot,
-      administered_by: input.administeredBy,
-      facility: input.facility,
-      notes: input.notes,
-    })
-    .select(VACCINATION_RETURNING)
-    .single();
+  const { data: vaccinationId, error } = await supabase.rpc("create_vaccination_audited", {
+    p_pet_id: input.petId,
+    p_vaccine_name: input.vaccineName,
+    p_date_administered: input.dateAdministered,
+    p_next_due_date: input.nextDueDate,
+    p_dose: input.dose,
+    p_manufacturer: input.manufacturer,
+    p_batch_lot: input.batchLot,
+    p_administered_by: input.administeredBy,
+    p_facility: input.facility,
+    p_notes: input.notes,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
+  const { data, error: readError } = await supabase
+    .from("vaccination_records")
+    .select(VACCINATION_RETURNING)
+    .eq("id", vaccinationId as string)
+    .single();
+
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toVaccination(data as unknown as VaccinationReturned) };
 }
 
@@ -349,10 +411,12 @@ export async function correctVaccination(
   originalId: string,
   reason: string,
   input: VaccinationWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<VaccinationRecord>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data: newId, error } = await supabase.rpc("correct_vaccination", {
+  const { data: newId, error } = await supabase.rpc("correct_vaccination_audited", {
     p_original_id: originalId,
     p_reason: reason,
     p_vaccine_name: input.vaccineName,
@@ -364,6 +428,10 @@ export async function correctVaccination(
     p_administered_by: input.administeredBy,
     p_facility: input.facility,
     p_notes: input.notes,
+    p_action: audit.action,
+    p_audit_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
   });
 
   if (error) {
@@ -423,14 +491,21 @@ function toTag(row: TagReturned): NfcTag {
   };
 }
 
-export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTag>> {
+export async function issueTag(
+  input: TagIssueInput,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("nfc_tags")
-    .insert({ pet_id: input.petId, token_hash: input.tokenHash, status: "issued" })
-    .select(TAG_RETURNING)
-    .single();
+  const { data: tagId, error } = await supabase.rpc("issue_nfc_tag_audited", {
+    p_pet_id: input.petId,
+    p_token_hash: input.tokenHash,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   /*
     A refusal here is most likely `nfc_tags_one_active_per_pet` — the partial
@@ -439,25 +514,38 @@ export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTa
     makes it true against a second request that arrived in between.
   */
   if (error) return { ok: false, reason: "refused", message: error.message };
+  const { data, error: readError } = await supabase
+    .from("nfc_tags")
+    .select(TAG_RETURNING)
+    .eq("id", tagId as string)
+    .single();
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toTag(data as unknown as TagReturned) };
 }
 
-export async function markTagVerified(tagId: string): Promise<WriteOutcome<NfcTag>> {
+export async function markTagVerified(
+  tagId: string,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("nfc_tags")
-    .update({ status: "active", verified_at: new Date().toISOString() })
-    .eq("id", tagId)
-    // Only a newly issued tag can be verified, enforced in the WHERE rather
-    // than by reading first — two statements would leave a gap in which the
-    // tag could be replaced by somebody else.
-    .eq("status", "issued")
-    .select(TAG_RETURNING)
-    .maybeSingle();
+  const { data: verified, error } = await supabase.rpc("verify_nfc_tag_audited", {
+    p_tag_id: tagId,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) return { ok: false, reason: "not_found" };
+  if (!verified) return { ok: false, reason: "not_found" };
+  const { data, error: readError } = await supabase
+    .from("nfc_tags")
+    .select(TAG_RETURNING)
+    .eq("id", tagId)
+    .single();
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toTag(data as unknown as TagReturned) };
 }
 
@@ -465,13 +553,19 @@ export async function replaceTag(
   oldTagId: string,
   newTokenHash: string,
   reason: string,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data: newId, error } = await supabase.rpc("replace_nfc_tag", {
+  const { data: newId, error } = await supabase.rpc("replace_nfc_tag_audited", {
     p_old_tag_id: oldTagId,
     p_new_token_hash: newTokenHash,
-    p_reason: reason,
+    p_replacement_reason: reason,
+    p_action: audit.action,
+    p_audit_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
   });
 
   if (error) {
@@ -495,23 +589,25 @@ export async function replaceTag(
   return { ok: true, value: toTag(data as unknown as TagReturned) };
 }
 
-export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
+export async function deactivateTag(
+  tagId: string,
+  reason: string,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("nfc_tags")
-    .update({
-      status: "revoked",
-      revoked_at: new Date().toISOString(),
-      revoked_reason: reason,
-    })
-    .eq("id", tagId)
-    .in("status", ["issued", "active"])
-    .select(TAG_RETURNING)
-    .maybeSingle();
+  const { data: deactivated, error } = await supabase.rpc("deactivate_nfc_tag_audited", {
+    p_tag_id: tagId,
+    p_revocation_reason: reason,
+    p_action: audit.action,
+    p_audit_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!data) {
+  if (!deactivated) {
     const { data: existing } = await supabase
       .from("nfc_tags")
       .select("status")
@@ -521,6 +617,12 @@ export async function deactivateTag(tagId: string, reason: string): Promise<Writ
     return { ok: false, reason: "refused", message: "already inactive" };
   }
 
+  const { data, error: readError } = await supabase
+    .from("nfc_tags")
+    .select(TAG_RETURNING)
+    .eq("id", tagId)
+    .single();
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toTag(data as unknown as TagReturned) };
 }
 
@@ -1036,18 +1138,29 @@ export async function recordScanRefusal(
 export async function setPetPhotoPath(
   petId: string,
   photoPath: string | null,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<{ updatedAt: string }>> {
   const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
 
-  const { data, error } = await supabase
-    .from("pets")
-    .update({ photo_path: photoPath })
-    .eq("id", petId)
-    .is("archived_at", null)
-    .select("updated_at")
-    .maybeSingle();
+  const { data: updated, error } = await supabase.rpc("set_pet_photo_path_audited", {
+    p_pet_id: petId,
+    p_photo_path: photoPath,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
 
   if (error) return { ok: false, reason: "refused", message: error.message };
+  if (!updated) return { ok: false, reason: "not_found" };
+
+  const { data, error: readError } = await supabase
+    .from("pets")
+    .select("updated_at")
+    .eq("id", petId)
+    .maybeSingle();
+  if (readError) return { ok: false, reason: "refused", message: readError.message };
   if (!data) return { ok: false, reason: "not_found" };
 
   return { ok: true, value: { updatedAt: data.updated_at } };

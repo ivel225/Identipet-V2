@@ -133,6 +133,10 @@ export default defineConfig({
       */
       reuseExistingServer: false,
       timeout: 180_000,
+      // Production-build tests use in-memory fixtures. This is the only
+      // process allowed to enable the fixture role switcher in a production
+      // build; deployed production remains fail-closed.
+      env: { ...process.env, IDENTIPET_E2E: "1" },
     },
     {
       /*

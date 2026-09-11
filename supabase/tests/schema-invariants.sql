@@ -656,6 +656,213 @@ insert into results (area, what, expected, actual) values
        where reason = 'refused archive probe'));
 
 -- ---------------------------------------------------------------------------
+-- Owner changes and their audit entries commit together
+-- ---------------------------------------------------------------------------
+
+/*
+  Owner create and update used to be ordinary PostgREST writes followed by a
+  separate audit RPC. That let a transient audit failure leave the household
+  changed with no durable explanation. These probes keep the guarantee close
+  to the database: both the ordinary path and the failure path must be true
+  regardless of which server action happened to call them.
+*/
+select public.create_owner_audited(
+  'Atomic', null, 'Household', null, null, null, null, 'draft',
+  'owner.created', 'owner atomic create probe', null,
+  '{"firstName":"Atomic","lastName":"Household"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'creating a household writes its audit entry', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'owner.created' and reason = 'owner atomic create probe')),
+  ('atomicity', 'and the household exists with it', '1',
+     (select count(*)::text from public.owners
+       where first_name = 'Atomic' and last_name = 'Household'));
+
+/*
+  An overlong action violates audit_events.action only when record_audit runs.
+  The update therefore happens first, and the rejected RPC must still leave
+  the original name intact rather than committing an unexplained edit.
+*/
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'a failed owner audit takes the update with it', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.update_owner_audited(
+            (select id from public.owners where first_name = 'Atomic' and last_name = 'Household'),
+            1, 'Changed', null, 'Household', null, null, null, null,
+            repeat('x', 81), 'owner failed audit probe',
+            '{"firstName":"Atomic"}'::jsonb,
+            '{"firstName":"Changed"}'::jsonb)$q$)),
+  ('atomicity', 'so the household remains unchanged after the failed update', 'Atomic',
+     (select first_name from public.owners
+       where first_name = 'Atomic' and last_name = 'Household')),
+  ('atomicity', 'and no owner audit entry survives the failed update', '0',
+     (select count(*)::text from public.audit_events
+       where reason = 'owner failed audit probe'));
+
+-- ---------------------------------------------------------------------------
+-- Pet changes and their audit entries commit together
+-- ---------------------------------------------------------------------------
+
+/*
+  The pet path has the same necessary property as the household path above:
+  either a registered animal and its explanation are both durable, or neither
+  is. Use the atomic household so the foreign key remains a real constraint in
+  this probe instead of relying on a synthetic fixture id.
+*/
+select public.create_pet_audited(
+  (select id from public.owners where first_name = 'Atomic' and last_name = 'Household'),
+  'Atomic Pet', 'dog', null, 'unknown', null, null, null, 'draft',
+  'pet.created', 'pet atomic create probe', null,
+  '{"name":"Atomic Pet","species":"dog"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'creating an animal writes its audit entry', '1',
+     (select count(*)::text from public.audit_events
+       where action = 'pet.created' and reason = 'pet atomic create probe')),
+  ('atomicity', 'and the animal exists with it', '1',
+     (select count(*)::text from public.pets where name = 'Atomic Pet'));
+
+/*
+  This constraint failure happens only after the UPDATE has matched its version.
+  The rejected call must therefore leave the original name and no audit event.
+*/
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'a failed pet audit takes the update with it', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.update_pet_audited(
+            (select id from public.pets where name = 'Atomic Pet'),
+            1,
+            (select id from public.owners where first_name = 'Atomic' and last_name = 'Household'),
+            'Changed Atomic Pet', 'dog', null, 'unknown', null, null, null,
+            repeat('x', 81), 'pet failed audit probe',
+            '{"name":"Atomic Pet"}'::jsonb,
+            '{"name":"Changed Atomic Pet"}'::jsonb)$q$)),
+  ('atomicity', 'so the animal remains unchanged after the failed update', 'Atomic Pet',
+     (select name from public.pets where name = 'Atomic Pet')),
+  ('atomicity', 'and no pet audit entry survives the failed update', '0',
+     (select count(*)::text from public.audit_events
+       where reason = 'pet failed audit probe'));
+
+-- ---------------------------------------------------------------------------
+-- Tag lifecycle changes and their audit entries commit together
+-- ---------------------------------------------------------------------------
+
+/*
+  A tag's state is an operational safety fact: an issued tag must not become
+  active, replaced, or revoked without the corresponding explanation. Exercise
+  every lifecycle operation with an audit failure after its data write, then
+  prove the tag stayed in its prior state. The successful path between each
+  failure supplies the state required by the following operation.
+*/
+select public.issue_nfc_tag_audited(
+  (select id from public.pets where name = 'Atomic Pet'),
+  repeat('c', 64), 'tag.issued', 'tag atomic issue probe', null,
+  '{"status":"issued"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'issuing a tag writes its audit entry', '1',
+     (select count(*)::text from public.audit_events where reason = 'tag atomic issue probe')),
+  ('atomicity', 'and the issued tag exists with it', '1',
+     (select count(*)::text from public.nfc_tags where token_hash = repeat('c', 64) and status = 'issued')),
+  ('atomicity', 'a failed tag issue audit creates no tag', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.issue_nfc_tag_audited(
+            (select id from public.pets where name = 'Atomic Pet'), repeat('d', 64),
+            repeat('x', 81), 'tag failed issue probe', null, null)$q$)),
+  ('atomicity', 'and no tag survives the failed issue audit', '0',
+     (select count(*)::text from public.nfc_tags where token_hash = repeat('d', 64))),
+  ('atomicity', 'a failed verification audit leaves the tag issued', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.verify_nfc_tag_audited(
+            (select id from public.nfc_tags where token_hash = repeat('c', 64)),
+            repeat('x', 81), 'tag failed verify probe', null, null)$q$)),
+  ('atomicity', 'and the failed verification did not activate it', 'issued',
+     (select status::text from public.nfc_tags where token_hash = repeat('c', 64)));
+
+select public.verify_nfc_tag_audited(
+  (select id from public.nfc_tags where token_hash = repeat('c', 64)),
+  'tag.verified', 'tag atomic verify probe',
+  '{"status":"issued"}'::jsonb, '{"status":"active"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'verifying a tag writes its audit entry', '1',
+     (select count(*)::text from public.audit_events where reason = 'tag atomic verify probe')),
+  ('atomicity', 'a failed replacement audit leaves the old tag active', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.replace_nfc_tag_audited(
+            (select id from public.nfc_tags where token_hash = repeat('c', 64)), repeat('e', 64),
+            'tag replacement probe', repeat('x', 81), 'tag failed replacement probe', null, null)$q$)),
+  ('atomicity', 'and creates no replacement after the failed audit', '0',
+     (select count(*)::text from public.nfc_tags where token_hash = repeat('e', 64))),
+  ('atomicity', 'and the old tag remains active', 'active',
+     (select status::text from public.nfc_tags where token_hash = repeat('c', 64)));
+
+select public.replace_nfc_tag_audited(
+  (select id from public.nfc_tags where token_hash = repeat('c', 64)), repeat('e', 64),
+  'tag replacement probe', 'tag.replaced', 'tag atomic replacement probe',
+  '{"status":"active"}'::jsonb, '{"status":"replaced","replacement":"issued"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'replacing a tag writes its audit entry', '1',
+     (select count(*)::text from public.audit_events where reason = 'tag atomic replacement probe')),
+  ('atomicity', 'a failed deactivation audit leaves the replacement issued', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.deactivate_nfc_tag_audited(
+            (select id from public.nfc_tags where token_hash = repeat('e', 64)),
+            'tag deactivation probe', repeat('x', 81), 'tag failed deactivation probe', null, null)$q$)),
+  ('atomicity', 'and the failed deactivation did not revoke it', 'issued',
+     (select status::text from public.nfc_tags where token_hash = repeat('e', 64)));
+
+select public.deactivate_nfc_tag_audited(
+  (select id from public.nfc_tags where token_hash = repeat('e', 64)),
+  'tag deactivation probe', 'tag.deactivated', 'tag atomic deactivation probe',
+  '{"status":"issued"}'::jsonb, '{"status":"revoked"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'deactivating a tag writes its audit entry', '1',
+     (select count(*)::text from public.audit_events where reason = 'tag atomic deactivation probe'));
+
+-- ---------------------------------------------------------------------------
+-- Photo path changes and their audit entries commit together
+-- ---------------------------------------------------------------------------
+
+/*
+  Storage bytes are intentionally outside this transaction, but the pointer
+  that makes those bytes reachable is not. If recording the change fails, the
+  old pointer must remain so the route can safely discard its new orphaned
+  object without losing the prior photograph.
+*/
+select public.set_pet_photo_path_audited(
+  (select id from public.pets where name = 'Atomic Pet'), 'atomic-photo.jpg',
+  'pet.updated', 'photo atomic update probe', null,
+  '{"photoPath":"atomic-photo.jpg"}'::jsonb
+);
+
+insert into results (area, what, expected, actual) values
+  ('atomicity', 'setting a photo path writes its audit entry', '1',
+     (select count(*)::text from public.audit_events where reason = 'photo atomic update probe')),
+  ('atomicity', 'and the photo path changes with it', 'atomic-photo.jpg',
+     (select photo_path from public.pets where name = 'Atomic Pet')),
+  ('atomicity', 'a failed photo audit takes the pointer update with it', 'REJECTED',
+     pg_temp.accepted(
+       $q$select public.set_pet_photo_path_audited(
+            (select id from public.pets where name = 'Atomic Pet'), 'failed-photo.jpg',
+            repeat('x', 81), 'photo failed audit probe',
+            '{"photoPath":"atomic-photo.jpg"}'::jsonb,
+            '{"photoPath":"failed-photo.jpg"}'::jsonb)$q$)),
+  ('atomicity', 'so the prior photo path remains reachable', 'atomic-photo.jpg',
+     (select photo_path from public.pets where name = 'Atomic Pet')),
+  ('atomicity', 'and no photo audit entry survives the failed update', '0',
+     (select count(*)::text from public.audit_events where reason = 'photo failed audit probe'));
+
+-- ---------------------------------------------------------------------------
 -- Report
 -- ---------------------------------------------------------------------------
 

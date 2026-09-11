@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 /**
  * Accessible form primitives.
@@ -119,6 +119,61 @@ export function TextField({
         aria-describedby={describedBy(id, hint, errors)}
         className={CONTROL}
       />
+    </Wrapper>
+  );
+}
+
+/**
+ * A password field with an explicit reveal control.
+ *
+ * Password managers continue to see the original `name` and `autocomplete`
+ * values; changing the rendered type only lets the person check what they
+ * typed before submitting a one-time or newly chosen password.
+ */
+export function PasswordField({
+  id,
+  name,
+  label,
+  required,
+  hint,
+  errors,
+  autoComplete,
+}: {
+  id: string;
+  name: string;
+  label: string;
+  required?: boolean;
+  hint?: string;
+  errors?: string[];
+  autoComplete?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <Wrapper id={id} label={label} required={required} hint={hint} errors={errors}>
+      <div className="relative">
+        <input
+          id={id}
+          name={name}
+          type={visible ? "text" : "password"}
+          autoComplete={autoComplete}
+          required={required}
+          aria-required={required || undefined}
+          aria-invalid={errors?.length ? true : undefined}
+          aria-describedby={describedBy(id, hint, errors)}
+          className={`${CONTROL} pr-16`}
+        />
+        <button
+          type="button"
+          aria-controls={id}
+          aria-pressed={visible}
+          aria-label={`${visible ? "Hide" : "Show"} password`}
+          onClick={() => setVisible((current) => !current)}
+          className="text-primary hover:text-primary-hover absolute inset-y-0 right-0 min-w-14 px-3 text-xs font-medium"
+        >
+          {visible ? "Hide" : "Show"}
+        </button>
+      </div>
     </Wrapper>
   );
 }

@@ -1,6 +1,7 @@
 import "server-only";
 import { store } from "@/lib/data/store";
 import { DATA_SOURCE } from "@/lib/data/source";
+import { record, type AuditActor } from "@/lib/audit/record";
 import * as sql from "./access.supabase";
 import type { HouseholdPoints } from "./access.supabase";
 import { can } from "@identipet/domain";
@@ -96,6 +97,55 @@ export async function getHouseholdLocation(
   return store().householdLocations.get(ownerId) ?? null;
 }
 
+/**
+ * Why a location entry says where it came from.
+ *
+ * A point recorded at a desk carries no reason. One synced from a field device
+ * says so, and `sync.db.spec.ts` keys on it: knowing a household's point arrived
+ * from a phone in the field, not from somebody at the office, is part of what
+ * the trail is for. It was written by `apply.ts` for both backends until the
+ * location audit moved into `write_household_location`, which dropped it --
+ * so it is named once here and passed through to both.
+ */
+export const SYNCED_LOCATION_REASON = "Captured in the field and synced from a device.";
+
+/**
+ * The audit entry for a household location write, when the backend is FIXTURES.
+ *
+ * PostgreSQL writes this entry inside `write_household_location` (migration
+ * 033), in the same transaction as the point, and the action and the sync path
+ * both stopped writing their own. That left fixtures mode with no entry from
+ * the action at all -- a location change the audit screen never showed -- and a
+ * sync entry that disagreed with the database: always "captured" even when a
+ * point already existed, with a reason and a field list PostgreSQL never wrote.
+ *
+ * One helper, used by both fixtures writers, and it mirrors 033 exactly:
+ * "updated" when a point existed and "captured" when it did not, filed against
+ * the owner, no reason, and the three fields -- values REDACTED to "recorded",
+ * because `view_audit_log` is a weaker bar than `view_exact_location` and
+ * logging the coordinates would route round the gate that protects them.
+ */
+export async function recordFixtureLocationAudit(
+  ownerId: string,
+  hadLocation: boolean,
+  source: HouseholdLocation["source"],
+  reason: string | null,
+  actor: AuditActor | null,
+): Promise<void> {
+  await record({
+    actor,
+    action: hadLocation ? "location.updated" : "location.captured",
+    entityTable: "owners",
+    entityId: ownerId,
+    reason,
+    changes: [
+      { field: "householdLocation", before: hadLocation ? "recorded" : null, after: "recorded" },
+      { field: "locationSource", before: null, after: source },
+      { field: "accuracyM", before: null, after: "recorded" },
+    ],
+  });
+}
+
 /** Records a household point through whichever backend is active. */
 export async function setHouseholdLocation(
   ownerId: string,
@@ -107,6 +157,12 @@ export async function setHouseholdLocation(
     accuracyM: number | null;
     source: HouseholdLocation["source"];
   },
+  /*
+    Who made the change, for the FIXTURES audit entry. PostgreSQL ignores it:
+    `write_household_location` takes the actor from `auth.uid()`, so a caller
+    cannot attribute a location change to somebody else.
+  */
+  actor: AuditActor | null,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   if (DATA_SOURCE === "supabase") {
     if (input.source === null) {
@@ -118,6 +174,10 @@ export async function setHouseholdLocation(
   }
 
   const now = new Date().toISOString();
+
+  // Read BEFORE the write below overwrites it: whether a point already existed
+  // is what makes this entry a capture or a change.
+  const hadLocation = store().owners.find((o) => o.id === ownerId)?.hasHouseholdLocation ?? false;
 
   store().householdLocations.set(ownerId, {
     longitude: input.longitude,
@@ -153,6 +213,7 @@ export async function setHouseholdLocation(
     owner.version += 1;
   }
 
+  await recordFixtureLocationAudit(ownerId, hadLocation, input.source, null, actor);
   return { ok: true };
 }
 

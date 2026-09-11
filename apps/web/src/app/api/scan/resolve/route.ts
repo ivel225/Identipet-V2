@@ -8,6 +8,7 @@ import {
 import type { ScanResolution } from "@identipet/domain";
 import { getApiViewer } from "@/lib/session/viewer";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
+import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import type { NextRequest } from "next/server";
 
 /**
@@ -54,6 +55,9 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  const csrfRefusal = rejectCrossSiteMutation(request.headers);
+  if (csrfRefusal) return csrfRefusal;
+
   let parsedBody: unknown;
   try {
     parsedBody = await request.json();

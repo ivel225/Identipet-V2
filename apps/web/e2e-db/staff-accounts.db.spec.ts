@@ -131,7 +131,7 @@ test.describe("the account that was just created", () => {
 
     await page.goto("/sign-in");
     await page.getByLabel("Email address").fill(staff.email);
-    await page.getByLabel("Password").fill(staff.password);
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill(staff.password);
     await page.getByRole("button", { name: "Sign in" }).click();
 
     await expect(page.getByText(staff.name, { exact: false }).first()).toBeVisible({

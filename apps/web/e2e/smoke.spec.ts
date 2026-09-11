@@ -32,6 +32,7 @@ test("security headers are applied", async ({ request }) => {
 
   expect(headers["x-content-type-options"]).toBe("nosniff");
   expect(headers["x-frame-options"]).toBe("DENY");
+  expect(headers["strict-transport-security"]).toBe("max-age=63072000; includeSubDomains");
   expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
   expect(headers["permissions-policy"]).toContain("geolocation=(self)");
 });

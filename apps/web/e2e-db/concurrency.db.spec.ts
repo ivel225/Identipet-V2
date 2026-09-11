@@ -10,10 +10,11 @@ import { statePath } from "./support/accounts";
  * is an array in one process.
  *
  * PostgreSQL keeps the same promise by a completely different mechanism:
- * `.eq("version", baseVersion)` in the UPDATE, so a stale write matches no row
- * at all, plus a trigger that bumps `version` on every accepted write. Nothing
- * about the TypeScript test says whether the trigger fires, whether the WHERE
- * clause is still in the query, or whether the two agree.
+ * `update_owner_audited` matches the supplied base version in its SQL UPDATE,
+ * so a stale write matches no row at all, plus a trigger that bumps `version`
+ * on every accepted write. Nothing about the TypeScript test says whether the
+ * trigger fires, whether the WHERE clause is still in the function, or whether
+ * the two agree.
  *
  * The failure being guarded against is a LOST UPDATE: two people editing one
  * household, the second silently overwriting the first, with no error and

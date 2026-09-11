@@ -2,6 +2,7 @@ import { getApiViewer } from "@/lib/session/viewer";
 import { actorFrom } from "@/lib/audit/record";
 import { issueTagForActor } from "@/lib/tags/issue";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
+import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { can, tagIssueRequestSchema, type DeviceTagIssued } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -28,6 +29,9 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
+  const csrfRefusal = rejectCrossSiteMutation(request.headers);
+  if (csrfRefusal) return csrfRefusal;
+
   const viewer = await getApiViewer(request);
 
   if (!viewer || !viewer.active) {

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getActiveTagForPet, getOwner, getPet, listPetsForOwner } from "@/lib/data/repository";
 import { deactivateTag, setArchiveState } from "@/lib/data/writes";
-import { actorFrom, record } from "@/lib/audit/record";
+import { actorFrom } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import { archiveSchema, can, fieldErrorsFrom, type FormState } from "@identipet/domain";
 
@@ -197,17 +197,15 @@ export async function archivePet(
   // nobody can find. Revoke it as part of the same action rather than leaving
   // it to be noticed later.
   const liveTag = await getActiveTagForPet(petId);
+  let tagDeactivated = false;
   if (liveTag) {
-    await deactivateTag(liveTag.id, `Pet archived: ${parsed.data.reason}`);
-
-    await record({
+    const tagOutcome = await deactivateTag(liveTag.id, `Pet archived: ${parsed.data.reason}`, {
       actor: actorFrom(allowed.viewer),
       action: "tag.deactivated",
-      entityTable: "nfc_tags",
-      entityId: liveTag.id,
       reason: `Pet archived: ${parsed.data.reason}`,
       changes: [{ field: "status", before: "active", after: "revoked" }],
     });
+    tagDeactivated = tagOutcome.ok;
   }
 
   revalidatePath("/pets");
@@ -216,7 +214,7 @@ export async function archivePet(
 
   return {
     status: "success",
-    message: liveTag
+    message: tagDeactivated
       ? "Archived, and its collar tag deactivated so it no longer resolves."
       : "Archived. The record is retained and still referenced by its history.",
   };

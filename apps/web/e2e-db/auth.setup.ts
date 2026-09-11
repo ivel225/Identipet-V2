@@ -25,7 +25,20 @@ for (const role of Object.keys(ACCOUNTS) as Role[]) {
     await page.goto("/sign-in");
 
     await page.getByLabel("Email address").fill(account.email);
-    await page.getByLabel("Password").fill(PASSWORD);
+    /*
+      By ROLE and accessible name, not by label text, because the password field
+      now carries a "Show password" toggle and neither label query can tell them
+      apart. `getByLabel("Password")` matches a case-insensitive substring, so it
+      found the input AND the toggle and strict mode refused it. Making it exact
+      matched NOTHING: `getByLabel` compares the <label>'s text, which is
+      "Password*", while the asterisk is aria-hidden. The accessible name is
+      exactly "Password", and Playwright's own snapshot at the failure lists
+      `textbox "Password"` and `button "Show password"`, so this matches one
+      element. Both failures stopped this setup and silently skipped every
+      database spec behind it. `devices.db.spec.ts` and
+      `staff-accounts.db.spec.ts` fill the same field the same way.
+    */
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill(PASSWORD);
     await page.getByRole("button", { name: "Sign in" }).click();
 
     /*

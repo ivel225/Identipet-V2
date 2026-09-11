@@ -101,6 +101,7 @@ test.describe("issuing", () => {
     const payload = await readIssuedPayload(page);
     expect(payload).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
     await expect(page.getByText("Write this to the tag now")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy payload" })).toBeVisible();
 
     // Not active until verified — an unverified tag may never have reached
     // hardware.

@@ -2765,7 +2765,7 @@ it is not the right thing to ship.
         adjudicate a household near a line. `is_within_pilot_area()` is still called by nothing.
 21. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
         scan-to-status budget is the one most likely to move.
-22. [ ] **Make a write and its audit entry commit together.** The FOUR PERMISSION WRITES now do:
+22. [x] **Make a write and its audit entry commit together.** The FOUR PERMISSION WRITES now do:
         `set_profile_role_audited`, `set_profile_active_audited`,
         `upsert_capability_grant_audited` and `remove_capability_grant_audited` each write the row
         and call `record_audit` in one transaction. Those first because an unaudited permission
@@ -2792,8 +2792,21 @@ it is not the right thing to ship.
         to be atomic already was. The probes cover the interaction worth knowing about —
         `archive_keeps_households_whole` raises INSIDE the function, so an archive the database
         refuses takes its audit entry with it rather than recording something that never happened.
-        STILL OUTSTANDING: owners, pets, vaccinations, tags and photo paths — about ten more, each
-        needing the same treatment. Until they move, a transient failure of `record_audit` on those
-        paths leaves an edit whose only trace is the `AUDIT-GAP` line in the server log.
+        OWNER create and update now do too, through `create_owner_audited` and
+        `update_owner_audited`; the owner invariant probes force an actual audit-table constraint
+        failure after the update, proving the change rolls back with its missing entry. Pet create
+        and update now do too, through `create_pet_audited` and
+        `update_pet_audited`; their invariant probes likewise force the audit-table constraint to
+        reject the second half and prove the animal row rolls back. Vaccination creation and
+        correction now use `create_vaccination_audited` and `correct_vaccination_audited`; the
+        latter keeps its existing original-archive/replacement transaction and folds the audit
+        entry into it. Tag issue, verification, replacement and deactivation now do too, through
+        `issue_nfc_tag_audited`, `verify_nfc_tag_audited`, `replace_nfc_tag_audited` and
+        `deactivate_nfc_tag_audited`; the rollback probes force each audit insert to fail after the
+        corresponding tag change and prove the prior tag state remains. Photo paths now do too,
+        through `set_pet_photo_path_audited`: storage cannot join PostgreSQL's transaction, but the
+        pointer that makes an object reachable and the event explaining it either commit together or
+        leave the prior pointer intact. Every register write reachable from the application now has
+        this property; those probes have now run against a database rebuilt from scratch, and pass. Verifying that work found two gaps, both fixed: in fixtures mode the web action's location change wrote no audit entry at all and the sync path's entry said "captured" even for a replacement, so both now go through `recordFixtureLocationAudit`, which mirrors `write_household_location`; and in PostgreSQL, moving the entry into that function had dropped the "synced from a device" reason, so it now takes `p_reason`, `apply_sync_operation` passes it, and `location-audit-reason.test.ts` keeps that SQL literal equal to `SYNCED_LOCATION_REASON`.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**

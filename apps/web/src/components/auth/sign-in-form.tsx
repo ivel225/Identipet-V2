@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import { signIn } from "@/app/actions/auth";
-import { FormMessage, TextField } from "@/components/forms/fields";
+import { FormMessage, PasswordField, TextField } from "@/components/forms/fields";
 import { IDLE_FORM_STATE } from "@identipet/domain";
 
 /**
@@ -38,11 +38,10 @@ export function SignInForm() {
           errors={state.fieldErrors?.email}
         />
 
-        <TextField
+        <PasswordField
           id="password"
           name="password"
           label="Password"
-          type="password"
           required
           autoComplete="current-password"
           errors={state.fieldErrors?.password}

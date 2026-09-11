@@ -177,12 +177,12 @@
   {
     "id": "sync-location-audit-redaction",
     "guard": "Synced coordinates never reach the audit trail",
-    "why": "view_audit_log is a weaker bar than view_exact_location. Writing the values into the trail routes straight round the gate that protects them, permanently and for every past capture.",
-    "file": "src/lib/sync/apply.ts",
+    "why": "view_audit_log is a weaker bar than view_exact_location, so an audit entry carrying a synced household's coordinates would route round the gate that protects them. The redaction used to be a `changes` array written by apply.ts after the sync returned; the entry now comes from recordFixtureLocationAudit, shared with the web action and mirroring write_household_location, and the sync path is where a coordinate could be handed to it. This mutant passes the longitude where the capture source belongs.",
+    "file": "src/lib/sync/apply.fixtures.ts",
     "edits": [
       {
-        "find": "      changes: [{ field: \"householdLocation\", before: null, after: \"recorded\" }],",
-        "replace": "      changes: [{ field: \"householdLocation\", before: null, after: String(operation.payload.longitude) }], /* MUTANT */",
+        "find": "      await recordFixtureLocationAudit(ownerId, hadLocation, input.source, SYNCED_LOCATION_REASON, {",
+        "replace": "      await recordFixtureLocationAudit(ownerId, hadLocation, String(input.longitude) as typeof input.source, SYNCED_LOCATION_REASON, { /* MUTANT: a coordinate reaches the trail */",
         "occurrences": 1
       }
     ],
@@ -559,12 +559,12 @@
     "id": "sync-db-location-audited",
     "suite": "db",
     "guard": "A location synced from a device is written to the audit trail in PostgreSQL",
-    "why": "The audit entry is written by TypeScript AFTER the RPC returns, as a second request on the same bearer token into record_audit -- a different policy, evaluated separately. A field worker whose capture is allowed but whose audit insert is refused would leave the register holding a household point that the trail says nobody ever recorded, and every screen would look correct. Only a test that reads the trail back as somebody holding view_audit_log can see it.",
-    "file": "src/lib/sync/apply.ts",
+    "why": "The database function writes the location and its audit event in one transaction. A field worker whose capture is allowed must leave a trace readable by someone holding view_audit_log, or the register could contain a point the trail never records.",
+    "file": "../../supabase/migrations/20260910000033_audited_household_location_write.sql",
     "edits": [
       {
-        "find": "  if (outcome.status === \"applied\" && operation.entity === \"household_location\") {",
-        "replace": "  if (outcome.status === \"applied\" && operation.entity === \"household_location\" && operation.capturedAt < 0) { /* MUTANT: capturedAt is non-negative by schema, so the entry is never written */",
+        "find": "    case when v_had_location then 'location.updated' else 'location.captured' end,",
+        "replace": "    'location.write_refused', /* MUTANT: successful location change is not audited */",
         "occurrences": 1
       }
     ],
@@ -575,12 +575,12 @@
     "id": "sync-db-audit-redaction",
     "suite": "db",
     "guard": "Synced coordinates never reach the audit trail, through the real record_audit round trip",
-    "why": "The fixtures entry of the same name proves the redaction rule. This one proves it survives the journey the real trail makes: projected into before_data/after_data JSONB by record_audit, read back out, and rendered on /audit for somebody holding view_audit_log -- which is a weaker bar than view_exact_location, so a value that slipped through would route straight round the gate protecting it.",
-    "file": "src/lib/sync/apply.ts",
+    "why": "The fixtures entry of the same name proves the redaction rule. This one proves the database function supplies only redacted JSONB to record_audit, which a view_audit_log holder may read without also holding view_exact_location.",
+    "file": "../../supabase/migrations/20260910000033_audited_household_location_write.sql",
     "edits": [
       {
-        "find": "      changes: [{ field: \"householdLocation\", before: null, after: \"recorded\" }],",
-        "replace": "      changes: [{ field: \"householdLocation\", before: null, after: String(operation.payload.longitude) }], /* MUTANT */",
+        "find": "      'householdLocation', 'recorded',",
+        "replace": "      'householdLocation', p_longitude::text, /* MUTANT: audit leaks the coordinate */",
         "occurrences": 1
       }
     ],
@@ -907,14 +907,14 @@
   },
   {
     "id": "stale-write-refused-by-postgres",
-    "guard": "The UPDATE matches on the caller's base version",
-    "why": "PostgreSQL keeps the same promise by a different mechanism from the fixtures: the base version is a WHERE clause, so a stale write matches no row, and a trigger bumps the version on every accepted write. The TypeScript test says nothing about whether the clause is still in the query or whether the trigger fires -- and if the clause goes, every save succeeds and lost updates become invisible. This mutation widens the clause to one that is always true, so every stale write lands.",
-    "file": "src/lib/data/writes.supabase.ts",
+    "guard": "The audited owner RPC matches on the caller's base version",
+    "why": "PostgreSQL keeps the same promise by a different mechanism from the fixtures: the audited RPC puts the base version in its UPDATE WHERE clause, so a stale write matches no row, and a trigger bumps the version on every accepted write. The TypeScript test says nothing about whether that clause is still in the function or whether the trigger fires -- and if the clause goes, every save succeeds and lost updates become invisible. This mutation widens the clause to one that is always true, so every stale write lands.",
+    "file": "../../supabase/migrations/20260910000027_audited_owner_writes.sql",
     "edits": [
       {
-        "find": "    .eq(\"id\", id)\n    .eq(\"version\", baseVersion)",
-        "replace": "    .eq(\"id\", id)\n    .gte(\"version\", Math.min(baseVersion, 0)) /* MUTANT: version no longer constrains the update */",
-        "occurrences": 2
+        "find": "     and version = p_base_version;",
+        "replace": "     and version >= 0 /* MUTANT: a stale version no longer constrains the update */;",
+        "occurrences": 1
       }
     ],
     "spec": "e2e-db/concurrency.db.spec.ts",

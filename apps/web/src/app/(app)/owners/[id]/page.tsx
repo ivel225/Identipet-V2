@@ -84,6 +84,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
       <PageHeader
         title={owner.fullName}
         description="Owner and household record"
+        updatedAt={owner.updatedAt}
         actions={
           <>
             {canShowOnMap ? (
@@ -145,8 +146,30 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
               <Field label="Status">
                 <RegistrationBadge status={owner.registrationStatus} />
               </Field>
-              <Field label="Contact number">{owner.contactNumber ?? "—"}</Field>
-              <Field label="Email">{owner.email ?? "—"}</Field>
+              <Field label="Contact number">
+                {owner.contactNumber ? (
+                  <a
+                    href={`tel:${owner.contactNumber.replace(/[^+\d]/g, "")}`}
+                    className="text-primary hover:text-primary-hover underline underline-offset-2"
+                  >
+                    {owner.contactNumber}
+                  </a>
+                ) : (
+                  "—"
+                )}
+              </Field>
+              <Field label="Email">
+                {owner.email ? (
+                  <a
+                    href={`mailto:${owner.email}`}
+                    className="text-primary hover:text-primary-hover underline underline-offset-2"
+                  >
+                    {owner.email}
+                  </a>
+                ) : (
+                  "—"
+                )}
+              </Field>
               <Field label="Barangay">{owner.barangayName ?? "—"}</Field>
               <Field label="Address">{owner.addressLine ?? "—"}</Field>
             </dl>

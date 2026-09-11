@@ -1,7 +1,11 @@
 import { BARANGAYS } from "@/lib/data/fixtures";
 import { newId, store } from "@/lib/data/store";
 import type { ScanViewer } from "@/lib/scan/resolve";
-import { canViewExactLocation } from "@/lib/location/access";
+import {
+  SYNCED_LOCATION_REASON,
+  canViewExactLocation,
+  recordFixtureLocationAudit,
+} from "@/lib/location/access";
 import { can } from "@identipet/domain";
 import type { Owner, Pet, SyncOperation, SyncOperationOutcome } from "@identipet/domain";
 
@@ -207,11 +211,28 @@ export async function applyOperation(
         verifiedAt: null,
       });
 
+      // Read before the flag is set below: it decides "captured" or "changed".
+      const hadLocation = owner.hasHouseholdLocation;
+
       owner.hasHouseholdLocation = true;
       owner.locationSource = input.source;
       owner.locationVerifiedAt = null;
       owner.updatedAt = now;
       owner.version += 1;
+
+      /*
+        The entry is written HERE, by the same helper the web action uses, so
+        the two fixtures writers cannot disagree with each other or with
+        `write_household_location`. It used to be added afterwards in
+        `apply.ts`, which could not tell a first point from a replacement and
+        so always said "captured".
+      */
+      const profile = store().profiles.find((p) => p.id === viewer.id);
+      await recordFixtureLocationAudit(ownerId, hadLocation, input.source, SYNCED_LOCATION_REASON, {
+        id: viewer.id,
+        name: profile?.displayName ?? "Field worker",
+        role: viewer.role,
+      });
 
       ledger().set(clientOperationId, { entityId: ownerId, appliedAt: Date.now() });
       return { clientOperationId, status: "applied", entityId: ownerId };

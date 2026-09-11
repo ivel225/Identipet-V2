@@ -1,9 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { actorFrom } from "@/lib/audit/record";
 import { getOwner } from "@/lib/data/repository";
 import { canViewExactLocation, setHouseholdLocation } from "@/lib/location/access";
-import { actorFrom, record } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import { can, fieldErrorsFrom, householdLocationSchema, type FormState } from "@identipet/domain";
 
@@ -104,12 +104,16 @@ export async function captureHouseholdLocation(
   */
   const previous = owner.hasHouseholdLocation;
 
-  const written = await setHouseholdLocation(ownerId, {
-    longitude: input.longitude,
-    latitude: input.latitude,
-    accuracyM: input.accuracyM,
-    source: input.source,
-  });
+  const written = await setHouseholdLocation(
+    ownerId,
+    {
+      longitude: input.longitude,
+      latitude: input.latitude,
+      accuracyM: input.accuracyM,
+      source: input.source,
+    },
+    actorFrom(viewer),
+  );
 
   if (!written.ok) {
     return {
@@ -118,30 +122,9 @@ export async function captureHouseholdLocation(
     };
   }
 
-  /*
-    Coordinates are NOT written to the audit trail — only that they changed.
-    `view_audit_log` is a weaker bar than `view_exact_location`, so recording
-    the values would route round the very gate that protects them.
-
-    The previous SOURCE is not recorded either, and that is a narrowing from
-    what this used to do. It read the old value out of the in-memory location
-    map, which no longer exists in Supabase mode — the column is revoked, and
-    an application that could read the old point to describe it could read the
-    current one too. What an auditor needs is that a point was captured or
-    changed, by whom, and when; the previous capture method is in the earlier
-    audit entry for that household.
-  */
-  await record({
-    actor: actorFrom(viewer),
-    action: previous ? "location.updated" : "location.captured",
-    entityTable: "owners",
-    entityId: ownerId,
-    changes: [
-      { field: "householdLocation", before: previous ? "recorded" : null, after: "recorded" },
-      { field: "locationSource", before: null, after: input.source },
-      { field: "accuracyM", before: null, after: "recorded" },
-    ],
-  });
+  // The database function writes the redacted audit entry in the same
+  // transaction as the point. Keeping it out of this action prevents a
+  // successful location write from surviving a failed second-round-trip audit.
 
   revalidatePath(`/owners/${ownerId}`);
   revalidatePath("/owners");

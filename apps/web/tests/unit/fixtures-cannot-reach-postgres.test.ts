@@ -11,8 +11,9 @@ import { describe, expect, it } from "vitest";
  * currently only GATED rather than gone is the argument in
  * `lib/data/source.ts`: the danger of a fake session is not that a production
  * build exists, it is "a fake session standing in front of real records" — and
- * `DEV_SESSION_ENABLED` is `DATA_SOURCE === "fixtures"`, so the moment a real
- * database is attached the switcher stops working everywhere.
+ * `DEV_SESSION_ENABLED` needs fixture data and a non-production build, so the
+ * moment a real database is attached — or a normal production build starts —
+ * the switcher stops working.
  *
  * That argument is sound and it rests entirely on one property: in fixtures
  * mode, nothing reaches PostgreSQL. Which was true by inspection and by
@@ -21,11 +22,11 @@ import { describe, expect, it } from "vitest";
  * ## The way in this actually guards
  *
  * Fixtures is the DEFAULT — an unset `IDENTIPET_DATA_SOURCE` falls back to it.
- * So the misconfiguration nobody would notice is a deployment that forgets the
- * variable: it boots, it serves, the role switcher works, and anyone who sends
- * `x-identipet-dev-role: administrator` is an administrator. Today that reaches
- * seeded fixtures and nothing else, which is why it is an embarrassment rather
- * than a breach.
+ * So the misconfiguration nobody would notice is a development server that
+ * forgets the variable: it boots, it serves, the role switcher works, and
+ * anyone who sends `x-identipet-dev-role: administrator` is an administrator.
+ * A normal production build disables that switcher before this safety net is
+ * needed.
  *
  * It stops being merely an embarrassment the moment one `.supabase` module is
  * imported somewhere that does not check `DATA_SOURCE`. Then the same forged

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { FormMessage } from "@/components/forms/fields";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { FormMessage, PasswordField } from "@/components/forms/fields";
 
 /**
  * When the form summary takes focus, and when it must not.
@@ -98,5 +98,36 @@ describe("the form summary and focus", () => {
     const summary = screen.getByRole("alert");
     expect(summary).toHaveAttribute("tabindex", "-1");
     expect(summary).toHaveTextContent("Enter a valid contact number.");
+  });
+});
+
+describe("password visibility", () => {
+  it("reveals and re-hides a password without changing the field identity", () => {
+    render(
+      <PasswordField
+        id="password"
+        name="password"
+        label="Password"
+        required
+        autoComplete="current-password"
+      />,
+    );
+
+    const input = document.getElementById("password");
+    expect(input).toBeInstanceOf(HTMLInputElement);
+    if (!(input instanceof HTMLInputElement)) throw new Error("Password input did not render");
+    expect(input).toHaveAttribute("type", "password");
+    expect(input).toHaveAttribute("name", "password");
+    expect(input).toHaveAttribute("autocomplete", "current-password");
+
+    const toggle = screen.getByRole("button", { name: "Show password" });
+    expect(toggle).toHaveAttribute("type", "button");
+    fireEvent.click(toggle);
+
+    expect(input).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "Hide password" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 });

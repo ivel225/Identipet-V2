@@ -67,6 +67,7 @@ function derive(input: OwnerWriteInput) {
 export async function createOwner(
   input: OwnerWriteInput,
   status: RegistrationStatus,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner>> {
   const { fullName, barangayName } = derive(input);
   const now = new Date().toISOString();
@@ -94,6 +95,13 @@ export async function createOwner(
   };
 
   store().owners.push(owner);
+  try {
+    await audited("owners", owner.id, audit);
+  } catch (error) {
+    const index = store().owners.findIndex((candidate) => candidate.id === owner.id);
+    if (index >= 0) store().owners.splice(index, 1);
+    throw error;
+  }
   return { ok: true, value: owner };
 }
 
@@ -101,10 +109,13 @@ export async function updateOwner(
   id: string,
   baseVersion: number,
   input: OwnerWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner>> {
   const { fullName, barangayName } = derive(input);
+  const owners = store().owners;
+  const original = owners.find((owner) => owner.id === id);
 
-  const result = updateWithVersion(store().owners, id, baseVersion, (current) => ({
+  const result = updateWithVersion(owners, id, baseVersion, (current) => ({
     ...current,
     firstName: input.firstName,
     middleName: input.middleName,
@@ -118,16 +129,27 @@ export async function updateOwner(
     updatedAt: new Date().toISOString(),
   }));
 
-  return result.ok
-    ? { ok: true, value: result.value }
-    : result.reason === "not_found"
+  if (!result.ok) {
+    return result.reason === "not_found"
       ? { ok: false, reason: "not_found" }
       : { ok: false, reason: "conflict", currentVersion: result.currentVersion };
+  }
+
+  try {
+    await audited("owners", id, audit);
+  } catch (error) {
+    const index = owners.findIndex((owner) => owner.id === id);
+    if (index >= 0 && original) owners[index] = original;
+    throw error;
+  }
+
+  return { ok: true, value: result.value };
 }
 
 export async function createPet(
   input: PetWriteInput,
   status: RegistrationStatus,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Pet>> {
   const now = new Date().toISOString();
 
@@ -151,6 +173,13 @@ export async function createPet(
   };
 
   store().pets.push(pet);
+  try {
+    await audited("pets", pet.id, audit);
+  } catch (error) {
+    const index = store().pets.findIndex((candidate) => candidate.id === pet.id);
+    if (index >= 0) store().pets.splice(index, 1);
+    throw error;
+  }
   return { ok: true, value: pet };
 }
 
@@ -158,8 +187,11 @@ export async function updatePet(
   id: string,
   baseVersion: number,
   input: PetWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Pet>> {
-  const result = updateWithVersion(store().pets, id, baseVersion, (current) => ({
+  const pets = store().pets;
+  const original = pets.find((pet) => pet.id === id);
+  const result = updateWithVersion(pets, id, baseVersion, (current) => ({
     ...current,
     // Reassignable. A pet recorded against the wrong household is a correction
     // the office has to be able to make, and omitting this here would have
@@ -175,15 +207,26 @@ export async function updatePet(
     updatedAt: new Date().toISOString(),
   }));
 
-  return result.ok
-    ? { ok: true, value: result.value }
-    : result.reason === "not_found"
+  if (!result.ok) {
+    return result.reason === "not_found"
       ? { ok: false, reason: "not_found" }
       : { ok: false, reason: "conflict", currentVersion: result.currentVersion };
+  }
+
+  try {
+    await audited("pets", id, audit);
+  } catch (error) {
+    const index = pets.findIndex((pet) => pet.id === id);
+    if (index >= 0 && original) pets[index] = original;
+    throw error;
+  }
+
+  return { ok: true, value: result.value };
 }
 
 export async function createVaccination(
   input: VaccinationWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<VaccinationRecord>> {
   const record: VaccinationRecord = {
     id: newId(),
@@ -204,6 +247,13 @@ export async function createVaccination(
   };
 
   store().vaccinations.push(record);
+  try {
+    await audited("vaccination_records", record.id, audit);
+  } catch (error) {
+    const index = store().vaccinations.findIndex((candidate) => candidate.id === record.id);
+    if (index >= 0) store().vaccinations.splice(index, 1);
+    throw error;
+  }
   return { ok: true, value: record };
 }
 
@@ -219,6 +269,7 @@ export async function correctVaccination(
   originalId: string,
   reason: string,
   input: VaccinationWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<VaccinationRecord>> {
   const records = store().vaccinations;
   const original = records.find((v) => v.id === originalId);
@@ -230,6 +281,7 @@ export async function correctVaccination(
     return { ok: false, reason: "refused", message: "already corrected" };
   }
 
+  const originalSnapshot = { ...original };
   const now = new Date().toISOString();
   original.archivedAt = now;
   original.archiveReason = reason;
@@ -253,10 +305,21 @@ export async function correctVaccination(
   };
 
   records.push(replacement);
+  try {
+    await audited("vaccination_records", original.id, audit);
+  } catch (error) {
+    const index = records.findIndex((record) => record.id === replacement.id);
+    if (index >= 0) records.splice(index, 1);
+    Object.assign(original, originalSnapshot);
+    throw error;
+  }
   return { ok: true, value: replacement };
 }
 
-export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTag>> {
+export async function issueTag(
+  input: TagIssueInput,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
   const tag: NfcTag = {
     id: newId(),
     petId: input.petId,
@@ -272,15 +335,32 @@ export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTa
   };
 
   store().tags.push(tag);
+  try {
+    await audited("nfc_tags", tag.id, audit);
+  } catch (error) {
+    const index = store().tags.findIndex((candidate) => candidate.id === tag.id);
+    if (index >= 0) store().tags.splice(index, 1);
+    throw error;
+  }
   return { ok: true, value: tag };
 }
 
-export async function markTagVerified(tagId: string): Promise<WriteOutcome<NfcTag>> {
+export async function markTagVerified(
+  tagId: string,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
   const tag = store().tags.find((t) => t.id === tagId);
   if (!tag) return { ok: false, reason: "not_found" };
 
+  const original = { ...tag };
   tag.status = "active";
   tag.verifiedAt = new Date().toISOString();
+  try {
+    await audited("nfc_tags", tag.id, audit);
+  } catch (error) {
+    Object.assign(tag, original);
+    throw error;
+  }
   return { ok: true, value: tag };
 }
 
@@ -289,6 +369,7 @@ export async function replaceTag(
   oldTagId: string,
   newTokenHash: string,
   reason: string,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   const tags = store().tags;
   const old = tags.find((t) => t.id === oldTagId);
@@ -299,6 +380,7 @@ export async function replaceTag(
   }
 
   const now = new Date().toISOString();
+  const original = { ...old };
 
   // Retire first, so the one-live-tag rule is never momentarily violated.
   old.status = "replaced";
@@ -320,19 +402,38 @@ export async function replaceTag(
   };
 
   tags.push(replacement);
+  try {
+    await audited("nfc_tags", old.id, audit);
+  } catch (error) {
+    const index = tags.findIndex((tag) => tag.id === replacement.id);
+    if (index >= 0) tags.splice(index, 1);
+    Object.assign(old, original);
+    throw error;
+  }
   return { ok: true, value: replacement };
 }
 
-export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
+export async function deactivateTag(
+  tagId: string,
+  reason: string,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
   const tag = store().tags.find((t) => t.id === tagId);
   if (!tag) return { ok: false, reason: "not_found" };
   if (tag.status === "replaced" || tag.status === "revoked") {
     return { ok: false, reason: "refused", message: "already inactive" };
   }
 
+  const original = { ...tag };
   tag.status = "revoked";
   tag.revokedAt = new Date().toISOString();
   tag.revokedReason = reason;
+  try {
+    await audited("nfc_tags", tag.id, audit);
+  } catch (error) {
+    Object.assign(tag, original);
+    throw error;
+  }
   return { ok: true, value: tag };
 }
 
@@ -630,13 +731,22 @@ async function recordScanEvent(input: {
 export async function setPetPhotoPath(
   petId: string,
   photoPath: string | null,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<{ updatedAt: string }>> {
   const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
   if (!pet) return { ok: false, reason: "not_found" };
 
+  const original = { ...pet };
   pet.photoPath = photoPath;
   pet.updatedAt = new Date().toISOString();
   pet.version += 1;
+
+  try {
+    await audited("pets", pet.id, audit);
+  } catch (error) {
+    Object.assign(pet, original);
+    throw error;
+  }
 
   return { ok: true, value: { updatedAt: pet.updatedAt } };
 }

@@ -2,7 +2,7 @@
 
 import { useActionState } from "react";
 import { changePassword } from "@/app/actions/account";
-import { FormMessage } from "@/components/forms/fields";
+import { FormMessage, PasswordField } from "@/components/forms/fields";
 import { Card } from "@/components/ui/primitives";
 import { IDLE_FORM_STATE, MIN_PASSWORD_LENGTH, type FormState } from "@identipet/domain";
 
@@ -36,45 +36,22 @@ export function ChangePasswordForm() {
       <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
         <FormMessage status={state.status} message={state.message} />
 
-        <div>
-          <label htmlFor="new-password" className="mb-1 block text-sm font-medium">
-            New password
-          </label>
-          <p className="text-text-subtle mb-1 text-xs">
-            At least {MIN_PASSWORD_LENGTH} characters. A short phrase you can remember beats a short
-            one you cannot.
-          </p>
-          <input
-            id="new-password"
-            name="newPassword"
-            type="password"
-            autoComplete="new-password"
-            aria-invalid={state.fieldErrors?.newPassword?.length ? true : undefined}
-            className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
-          />
-          {state.fieldErrors?.newPassword?.length ? (
-            <p className="text-danger mt-1 text-xs">{state.fieldErrors.newPassword.join(" ")}</p>
-          ) : null}
-        </div>
+        <PasswordField
+          id="new-password"
+          name="newPassword"
+          label="New password"
+          hint={`At least ${MIN_PASSWORD_LENGTH} characters. A short phrase you can remember beats a short one you cannot.`}
+          autoComplete="new-password"
+          errors={state.fieldErrors?.newPassword}
+        />
 
-        <div>
-          <label htmlFor="confirm-password" className="mb-1 block text-sm font-medium">
-            Type it again
-          </label>
-          <input
-            id="confirm-password"
-            name="confirmPassword"
-            type="password"
-            autoComplete="new-password"
-            aria-invalid={state.fieldErrors?.confirmPassword?.length ? true : undefined}
-            className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
-          />
-          {state.fieldErrors?.confirmPassword?.length ? (
-            <p className="text-danger mt-1 text-xs">
-              {state.fieldErrors.confirmPassword.join(" ")}
-            </p>
-          ) : null}
-        </div>
+        <PasswordField
+          id="confirm-password"
+          name="confirmPassword"
+          label="Type it again"
+          autoComplete="new-password"
+          errors={state.fieldErrors?.confirmPassword}
+        />
 
         <button
           type="submit"

@@ -64,3 +64,10 @@ claude-flow.config.json
 data/memory/
 .claude/proven-config.json
 .claude/.proven-config-version
+
+# Local tool state: a pnpm content store created in the repo root, an
+# external tool's scratch folder, and a dev-server crash log. None is source,
+# and Prettier walks anything git does not ignore.
+.pnpm-store/
+.codex-tmp/
+debug.log

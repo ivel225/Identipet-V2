@@ -141,3 +141,31 @@ test.describe("every route", () => {
     });
   }
 });
+
+test("an unknown URL uses the IdentiPet 404 page", async ({ page }) => {
+  const response = await page.goto("/this-page-does-not-exist", { waitUntil: "networkidle" });
+
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to sign in" })).toHaveAttribute(
+    "href",
+    "/sign-in",
+  );
+});
+
+test("owner contact values open the phone and mail applications", async ({ page }) => {
+  await page
+    .context()
+    .addCookies([{ name: "identipet_dev_role", value: "administrator", url: APP_ORIGIN }]);
+  await page.goto("/owners/c0000000-0000-4000-8000-000000000001", { waitUntil: "networkidle" });
+
+  await expect(page.getByText(/^Last updated/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "+63 917 555 0101" })).toHaveAttribute(
+    "href",
+    "tel:+639175550101",
+  );
+  await expect(page.getByRole("link", { name: "owner1@example.test" })).toHaveAttribute(
+    "href",
+    "mailto:owner1@example.test",
+  );
+});

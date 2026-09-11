@@ -35,8 +35,8 @@ import type {
  * that must not differ between backends, and inline store mutations made them
  * impossible to share.
  *
- * What stays in the actions: validation, the capability check, the audit
- * entry, and revalidation. What moves here: the write itself.
+ * What stays in the actions: validation, the capability check, and
+ * revalidation. What moves here: the write and its audit entry together.
  *
  * The capability check remains in the action even though the database enforces
  * the same thing, and that duplication is deliberate. The policy is what makes
@@ -59,65 +59,82 @@ function backend() {
 export async function createOwner(
   input: OwnerWriteInput,
   status: RegistrationStatus,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner>> {
-  return backend().createOwner(input, status);
+  return backend().createOwner(input, status, audit);
 }
 
 export async function updateOwner(
   id: string,
   baseVersion: number,
   input: OwnerWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Owner>> {
-  return backend().updateOwner(id, baseVersion, input);
+  return backend().updateOwner(id, baseVersion, input, audit);
 }
 
 export async function createPet(
   input: PetWriteInput,
   status: RegistrationStatus,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Pet>> {
-  return backend().createPet(input, status);
+  return backend().createPet(input, status, audit);
 }
 
 export async function updatePet(
   id: string,
   baseVersion: number,
   input: PetWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<Pet>> {
-  return backend().updatePet(id, baseVersion, input);
+  return backend().updatePet(id, baseVersion, input, audit);
 }
 
 export async function createVaccination(
   input: VaccinationWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<VaccinationRecord>> {
-  return backend().createVaccination(input);
+  return backend().createVaccination(input, audit);
 }
 
 export async function correctVaccination(
   originalId: string,
   reason: string,
   input: VaccinationWriteInput,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<VaccinationRecord>> {
-  return backend().correctVaccination(originalId, reason, input);
+  return backend().correctVaccination(originalId, reason, input, audit);
 }
 
-export async function issueTag(input: TagIssueInput): Promise<WriteOutcome<NfcTag>> {
-  return backend().issueTag(input);
+export async function issueTag(
+  input: TagIssueInput,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
+  return backend().issueTag(input, audit);
 }
 
-export async function markTagVerified(tagId: string): Promise<WriteOutcome<NfcTag>> {
-  return backend().markTagVerified(tagId);
+export async function markTagVerified(
+  tagId: string,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
+  return backend().markTagVerified(tagId, audit);
 }
 
 export async function replaceTag(
   oldTagId: string,
   newTokenHash: string,
   reason: string,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
-  return backend().replaceTag(oldTagId, newTokenHash, reason);
+  return backend().replaceTag(oldTagId, newTokenHash, reason, audit);
 }
 
-export async function deactivateTag(tagId: string, reason: string): Promise<WriteOutcome<NfcTag>> {
-  return backend().deactivateTag(tagId, reason);
+export async function deactivateTag(
+  tagId: string,
+  reason: string,
+  audit: AuditSpec,
+): Promise<WriteOutcome<NfcTag>> {
+  return backend().deactivateTag(tagId, reason, audit);
 }
 
 /** Soft archive or restore an owner or a pet. Never a hard delete. */
@@ -262,6 +279,7 @@ export async function recordScanRefusal(actorId: string | null, result: ScanResu
 export async function setPetPhotoPath(
   petId: string,
   photoPath: string | null,
+  audit: AuditSpec,
 ): Promise<WriteOutcome<{ updatedAt: string }>> {
-  return backend().setPetPhotoPath(petId, photoPath);
+  return backend().setPetPhotoPath(petId, photoPath, audit);
 }

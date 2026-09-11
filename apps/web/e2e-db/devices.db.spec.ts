@@ -50,7 +50,7 @@ async function signInFresh(
 
   await page.goto("/sign-in");
   await page.getByLabel("Email address").fill(FIELD.email);
-  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("textbox", { name: "Password", exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText(FIELD.name, { exact: false }).first()).toBeVisible({
     timeout: 20_000,

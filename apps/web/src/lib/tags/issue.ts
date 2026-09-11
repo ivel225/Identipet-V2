@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getActiveTagForPet, getPet } from "@/lib/data/repository";
 import { issueTag as issueTagRecord } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
-import { record as recordAudit, type AuditActor } from "@/lib/audit/record";
+import type { AuditActor } from "@/lib/audit/record";
 import { formatTagPayload, generateTagToken } from "@identipet/domain";
 
 /**
@@ -59,19 +59,17 @@ export async function issueTagForActor(
 
   // Only the digest reaches storage. The plaintext exists here, in the
   // response, and on the physical tag — nowhere else, ever.
-  const issued = await issueTagRecord({ petId, tokenHash: hashTagToken(token) });
+  const issued = await issueTagRecord(
+    { petId, tokenHash: hashTagToken(token) },
+    {
+      actor,
+      action: "tag.issued",
+      changes: [{ field: "status", before: null, after: "issued" }],
+    },
+  );
   if (!issued.ok) {
     return { ok: false, message: "That tag could not be issued. Try again." };
   }
-
-  // The token itself is never logged — only that a tag was issued.
-  await recordAudit({
-    actor,
-    action: "tag.issued",
-    entityTable: "nfc_tags",
-    entityId: issued.value.id,
-    changes: [{ field: "status", before: null, after: "issued" }],
-  });
 
   revalidatePath(`/pets/${petId}`);
 

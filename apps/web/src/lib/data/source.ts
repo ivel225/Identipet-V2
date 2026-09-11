@@ -48,7 +48,7 @@ export const DATA_SOURCE: DataSource = readDataSource();
 /**
  * Whether the local development session is permitted.
  *
- * Tied to the data source rather than to NODE_ENV, deliberately.
+ * Tied to the data source and disabled in ordinary production builds.
  *
  * NODE_ENV was the wrong condition: it made the app unusable in a production
  * *build* even when that build was running locally against fixtures, which is
@@ -56,14 +56,23 @@ export const DATA_SOURCE: DataSource = readDataSource();
  * danger of a fake session is not "a production build exists" — it is "a fake
  * session is standing in front of real records".
  *
- * Binding it to `DATA_SOURCE === "fixtures"` states that directly: the moment
- * a real database is attached, the development session stops working
- * everywhere, in every build, with no environment variable able to revive it.
- * There is no flag to forget to unset.
+ * Binding it to `DATA_SOURCE === "fixtures"` states the first boundary
+ * directly: the moment a real database is attached, the development session
+ * stops working everywhere, with no environment variable able to revive it.
+ * The second boundary is build mode: production must not serve a role-switcher
+ * even when a deployment accidentally omits IDENTIPET_DATA_SOURCE.
  *
- * The consequence is intentional and worth stating plainly: setting
- * IDENTIPET_DATA_SOURCE=supabase turns off the role switcher and the fake
- * session with it. Supabase mode requires a real sign-in, because a real
- * database requires a real `auth.uid()` for any policy to mean anything.
+ * The Playwright production-build harness is the sole exception. It sets a
+ * process-local `IDENTIPET_E2E=1` and uses only in-memory fixtures; this lets
+ * the suite exercise the shipping bundle without reopening the switcher for a
+ * deployed environment.
  */
-export const DEV_SESSION_ENABLED: boolean = DATA_SOURCE === "fixtures";
+export function developmentSessionEnabled(
+  dataSource: DataSource,
+  nodeEnv = process.env.NODE_ENV,
+  isE2e = process.env.IDENTIPET_E2E === "1",
+): boolean {
+  return dataSource === "fixtures" && (nodeEnv !== "production" || isE2e);
+}
+
+export const DEV_SESSION_ENABLED = developmentSessionEnabled(DATA_SOURCE);

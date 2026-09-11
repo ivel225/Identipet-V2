@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 
 import { can } from "@identipet/domain";
 import { fieldErrorsFrom, ownerInputSchema, type FormState } from "@identipet/domain";
-import { actorFrom, diffFields, record } from "@/lib/audit/record";
+import { actorFrom, diffFields } from "@/lib/audit/record";
 import {
   createOwner as createOwnerRecord,
   updateOwner as updateOwnerRecord,
@@ -34,6 +34,16 @@ function readOwnerForm(formData: FormData) {
     barangayId: String(formData.get("barangayId") ?? ""),
   };
 }
+
+const OWNER_AUDIT_FIELDS = [
+  "firstName",
+  "middleName",
+  "lastName",
+  "contactNumber",
+  "email",
+  "addressLine",
+  "barangayId",
+] as const;
 
 export async function createOwner(_prevState: FormState, formData: FormData): Promise<FormState> {
   /*
@@ -69,7 +79,11 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
   // deliberate second step by a human.
   const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
 
-  const created = await createOwnerRecord(input, registrationStatus);
+  const created = await createOwnerRecord(input, registrationStatus, {
+    actor: actorFrom(viewer),
+    action: "owner.created",
+    changes: diffFields(null, input as unknown as Record<string, unknown>, OWNER_AUDIT_FIELDS),
+  });
   if (!created.ok) {
     /*
       The only failure a create can have here is a refusal — there is no row to
@@ -83,22 +97,6 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
     };
   }
   const owner = created.value;
-
-  await record({
-    actor: actorFrom(viewer),
-    action: "owner.created",
-    entityTable: "owners",
-    entityId: owner.id,
-    changes: diffFields(null, owner as unknown as Record<string, unknown>, [
-      "firstName",
-      "middleName",
-      "lastName",
-      "contactNumber",
-      "email",
-      "addressLine",
-      "barangayId",
-    ]),
-  });
 
   revalidatePath("/owners");
   revalidatePath("/");
@@ -141,7 +139,15 @@ export async function updateOwner(
 
   const input = parsed.data;
 
-  const result = await updateOwnerRecord(ownerId, baseVersion, input);
+  const result = await updateOwnerRecord(ownerId, baseVersion, input, {
+    actor: actorFrom(viewer),
+    action: "owner.updated",
+    changes: diffFields(
+      existing as unknown as Record<string, unknown>,
+      input as unknown as Record<string, unknown>,
+      OWNER_AUDIT_FIELDS,
+    ),
+  });
 
   if (!result.ok) {
     if (result.reason === "not_found") {
@@ -161,26 +167,6 @@ export async function updateOwner(
       conflict: { yourVersion: baseVersion, currentVersion: result.currentVersion },
     };
   }
-
-  await record({
-    actor: actorFrom(viewer),
-    action: "owner.updated",
-    entityTable: "owners",
-    entityId: ownerId,
-    changes: diffFields(
-      existing as unknown as Record<string, unknown>,
-      result.value as unknown as Record<string, unknown>,
-      [
-        "firstName",
-        "middleName",
-        "lastName",
-        "contactNumber",
-        "email",
-        "addressLine",
-        "barangayId",
-      ],
-    ),
-  });
 
   revalidatePath("/owners");
   revalidatePath(`/owners/${ownerId}`);

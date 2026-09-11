@@ -2,6 +2,15 @@ packages:
   - "apps/*"
   - "packages/*"
 
+# Metro needs a flat, npm-like dependency tree. pnpm 11 reads non-registry
+# project settings from this file, so keeping this only in .npmrc is ignored.
+nodeLinker: hoisted
+
+# Expo's Xcode-project parser requests uuid@^7.0.3. Keep its stable v4 API
+# while forcing the advisory-fixed implementation throughout the workspace.
+overrides:
+  uuid: 11.1.1
+
 allowBuilds:
   sharp: false
   unrs-resolver: false

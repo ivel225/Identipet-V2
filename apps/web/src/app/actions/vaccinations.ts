@@ -6,8 +6,7 @@ import {
   createVaccination as createVaccinationRecord,
   correctVaccination as correctVaccinationRecord,
 } from "@/lib/data/writes";
-// Imported as recordAudit: `record` is already a local variable in this file.
-import { actorFrom, diffFields, record as recordAudit } from "@/lib/audit/record";
+import { actorFrom, diffFields } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import {
   can,
@@ -48,6 +47,18 @@ function readForm(formData: FormData) {
     notes: String(formData.get("notes") ?? ""),
   };
 }
+
+const VACCINATION_AUDIT_FIELDS = [
+  "vaccineName",
+  "dateAdministered",
+  "nextDueDate",
+  "dose",
+  "manufacturer",
+  "batchLot",
+  "administeredBy",
+  "facility",
+  "notes",
+] as const;
 
 async function guard(): Promise<
   | { ok: true; viewer: NonNullable<Awaited<ReturnType<typeof getExplicitViewer>>> }
@@ -110,7 +121,7 @@ export async function createVaccination(
     return { status: "error", message: "That pet record could not be found." };
   }
 
-  const created = await createVaccinationRecord({
+  const writeInput = {
     petId: input.petId,
     vaccineName: input.vaccineName,
     // Non-null is guaranteed by the schema's refine; the cast documents that.
@@ -122,6 +133,15 @@ export async function createVaccination(
     administeredBy: input.administeredBy,
     facility: input.facility,
     notes: input.notes,
+  };
+  const created = await createVaccinationRecord(writeInput, {
+    actor: actorFrom(allowed.viewer),
+    action: "vaccination.created",
+    changes: diffFields(
+      null,
+      writeInput as unknown as Record<string, unknown>,
+      VACCINATION_AUDIT_FIELDS,
+    ),
   });
 
   if (!created.ok) {
@@ -130,26 +150,6 @@ export async function createVaccination(
       message: "That vaccination could not be recorded. Check the details and try again.",
     };
   }
-  const record = created.value;
-
-  await recordAudit({
-    actor: actorFrom(allowed.viewer),
-    action: "vaccination.created",
-    entityTable: "vaccination_records",
-    entityId: record.id,
-    changes: diffFields(null, record as unknown as Record<string, unknown>, [
-      "vaccineName",
-      "dateAdministered",
-      "nextDueDate",
-      "dose",
-      "manufacturer",
-      "batchLot",
-      "administeredBy",
-      "facility",
-      "notes",
-    ]),
-  });
-
   revalidatePath(`/pets/${input.petId}`);
   revalidatePath("/pets");
 
@@ -208,7 +208,7 @@ export async function correctVaccination(
     between the two cannot leave a clinical record archived with no
     replacement, which would read as a vaccination that never happened.
   */
-  const corrected = await correctVaccinationRecord(originalId, reasonParsed.data.reason, {
+  const writeInput = {
     petId: "",
     vaccineName: input.vaccineName,
     dateAdministered: input.dateAdministered as string,
@@ -219,7 +219,22 @@ export async function correctVaccination(
     administeredBy: input.administeredBy,
     facility: input.facility,
     notes: input.notes,
-  });
+  };
+  const corrected = await correctVaccinationRecord(
+    originalId,
+    reasonParsed.data.reason,
+    writeInput,
+    {
+      actor: actorFrom(allowed.viewer),
+      action: "vaccination.corrected",
+      reason: reasonParsed.data.reason,
+      changes: diffFields(
+        original as unknown as Record<string, unknown>,
+        writeInput as unknown as Record<string, unknown>,
+        VACCINATION_AUDIT_FIELDS,
+      ),
+    },
+  );
 
   if (!corrected.ok) {
     if (corrected.reason === "not_found") {
@@ -232,29 +247,6 @@ export async function correctVaccination(
       message: "This record has already been corrected. Correct the current record instead.",
     };
   }
-
-  await recordAudit({
-    actor: actorFrom(allowed.viewer),
-    action: "vaccination.corrected",
-    entityTable: "vaccination_records",
-    entityId: original.id,
-    reason: reasonParsed.data.reason,
-    changes: diffFields(
-      original as unknown as Record<string, unknown>,
-      input as unknown as Record<string, unknown>,
-      [
-        "vaccineName",
-        "dateAdministered",
-        "nextDueDate",
-        "dose",
-        "manufacturer",
-        "batchLot",
-        "administeredBy",
-        "facility",
-        "notes",
-      ],
-    ),
-  });
 
   revalidatePath(`/pets/${original.petId}`);
 

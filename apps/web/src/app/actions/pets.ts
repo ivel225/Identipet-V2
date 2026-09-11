@@ -6,7 +6,7 @@ import { getOwner, getPet } from "@/lib/data/repository";
 import { createPet as createPetRecord, updatePet as updatePetRecord } from "@/lib/data/writes";
 import { can } from "@identipet/domain";
 import { fieldErrorsFrom, petInputSchema, type FormState } from "@identipet/domain";
-import { actorFrom, diffFields, record } from "@/lib/audit/record";
+import { actorFrom, diffFields } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 
 /** See the note in owners.ts — authorization is re-checked inside the action. */
@@ -23,6 +23,17 @@ function readPetForm(formData: FormData) {
     distinguishingMarks: String(formData.get("distinguishingMarks") ?? ""),
   };
 }
+
+const PET_AUDIT_FIELDS = [
+  "name",
+  "species",
+  "breed",
+  "sex",
+  "color",
+  "birthDate",
+  "distinguishingMarks",
+  "ownerId",
+] as const;
 
 export async function createPet(_prevState: FormState, formData: FormData): Promise<FormState> {
   /*
@@ -72,7 +83,11 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
   // submit straight to pending. Nothing is created `verified`.
   const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
 
-  const created = await createPetRecord(input, registrationStatus);
+  const created = await createPetRecord(input, registrationStatus, {
+    actor: actorFrom(viewer),
+    action: "pet.created",
+    changes: diffFields(null, input as unknown as Record<string, unknown>, PET_AUDIT_FIELDS),
+  });
   if (!created.ok) {
     return {
       status: "error",
@@ -80,23 +95,6 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
     };
   }
   const pet = created.value;
-
-  await record({
-    actor: actorFrom(viewer),
-    action: "pet.created",
-    entityTable: "pets",
-    entityId: pet.id,
-    changes: diffFields(null, pet as unknown as Record<string, unknown>, [
-      "name",
-      "species",
-      "breed",
-      "sex",
-      "color",
-      "birthDate",
-      "distinguishingMarks",
-      "ownerId",
-    ]),
-  });
 
   revalidatePath("/pets");
   revalidatePath(`/owners/${owner.id}`);
@@ -138,7 +136,15 @@ export async function updatePet(
 
   const input = parsed.data;
 
-  const result = await updatePetRecord(petId, baseVersion, input);
+  const result = await updatePetRecord(petId, baseVersion, input, {
+    actor: actorFrom(viewer),
+    action: "pet.updated",
+    changes: diffFields(
+      existing as unknown as Record<string, unknown>,
+      input as unknown as Record<string, unknown>,
+      PET_AUDIT_FIELDS,
+    ),
+  });
 
   if (!result.ok) {
     if (result.reason === "not_found") {
@@ -157,18 +163,6 @@ export async function updatePet(
       conflict: { yourVersion: baseVersion, currentVersion: result.currentVersion },
     };
   }
-
-  await record({
-    actor: actorFrom(viewer),
-    action: "pet.updated",
-    entityTable: "pets",
-    entityId: petId,
-    changes: diffFields(
-      existing as unknown as Record<string, unknown>,
-      result.value as unknown as Record<string, unknown>,
-      ["name", "species", "breed", "sex", "color", "birthDate", "distinguishingMarks", "ownerId"],
-    ),
-  });
 
   revalidatePath("/pets");
   revalidatePath(`/pets/${petId}`);

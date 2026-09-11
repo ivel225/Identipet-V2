@@ -33,6 +33,9 @@ export function TagSection({
     null,
   );
   const [reason, setReason] = useState("");
+  const [copyState, setCopyState] = useState<{ kind: "success" | "error"; message: string } | null>(
+    null,
+  );
 
   const live = tags.find((t) => t.status === "issued" || t.status === "active");
   const awaitingVerification = live?.status === "issued" ? live : null;
@@ -47,6 +50,20 @@ export function TagSection({
         setScannedBack("");
       }
     });
+  }
+
+  async function copyPayload(payload: string) {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard is unavailable");
+      await navigator.clipboard.writeText(payload);
+      setCopyState({ kind: "success", message: "Tag payload copied." });
+    } catch {
+      setCopyState({
+        kind: "error",
+        message:
+          "This browser cannot copy the payload. Select the value above and copy it manually.",
+      });
+    }
   }
 
   return (
@@ -82,6 +99,28 @@ export function TagSection({
           >
             {result.payload}
           </code>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const payload = result.payload;
+                if (payload) void copyPayload(payload);
+              }}
+              className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
+            >
+              Copy payload
+            </button>
+            {copyState ? (
+              <p
+                role={copyState.kind === "error" ? "alert" : "status"}
+                className={
+                  copyState.kind === "error" ? "text-danger text-xs" : "text-success text-xs"
+                }
+              >
+                {copyState.message}
+              </p>
+            ) : null}
+          </div>
           {/*
             The write itself, where the payload is — not on a later screen.
 

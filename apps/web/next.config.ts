@@ -48,6 +48,11 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           // This is a staff tool holding owner PII — never allow framing.
           { key: "X-Frame-Options", value: "DENY" },
+          // Enforce HTTPS after the first secure visit. This is intentionally
+          // sent by the app (rather than only documented for the reverse
+          // proxy), so every production response including API routes carries
+          // the transport policy. Browsers ignore it on local HTTP.
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
           // Do not leak record identifiers in the Referer header to third
           // parties (notably the map tile host and Google Maps directions).
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
