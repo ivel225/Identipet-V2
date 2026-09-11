@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
+import { NavigationProgress } from "@/components/shell/navigation-progress";
 import { redirect } from "next/navigation";
 import { BottomNav, Sidebar } from "@/components/shell/app-nav";
 import { ThemeToggle } from "@/components/shell/theme-toggle";
@@ -46,7 +47,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-full flex-col">
-      <header className="border-border-base bg-surface-raised sticky top-0 z-30 border-b">
+      {/* Suspense: it reads the search params, which render only in the browser. */}
+      <Suspense fallback={null}>
+        <NavigationProgress />
+      </Suspense>
+
+      <header
+        data-print="hide"
+        className="border-border-base bg-surface-raised sticky top-0 z-30 border-b"
+      >
         {/*
           flex-wrap is load-bearing, not cosmetic. At 375px the logo, overflow
           menu, role select and Switch button together need ~392px and pushed

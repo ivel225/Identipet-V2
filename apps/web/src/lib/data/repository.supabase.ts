@@ -485,6 +485,19 @@ export async function getOwner(id: string): Promise<Owner | null> {
   return data ? toOwner(data as unknown as OwnerRow) : null;
 }
 
+export async function listArchivedOwners(): Promise<Owner[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("owners")
+    .select(`${OWNER_COLUMNS}, barangays ( name )`)
+    .not("archived_at", "is", null)
+    .order("archived_at", { ascending: false })
+    .order("id");
+
+  if (error) throw new Error(`listArchivedOwners: ${error.message}`);
+  return (data as unknown as OwnerRow[]).map(toOwner);
+}
+
 /**
  * Households whose first-and-last name closely matches a candidate.
  *
@@ -657,6 +670,19 @@ export async function getPet(id: string): Promise<Pet | null> {
 
   if (error) throw new Error(`getPet: ${error.message}`);
   return data ? toPet(data as unknown as PetRow) : null;
+}
+
+export async function listArchivedPets(): Promise<Pet[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("pets")
+    .select(PET_COLUMNS)
+    .not("archived_at", "is", null)
+    .order("archived_at", { ascending: false })
+    .order("id");
+
+  if (error) throw new Error(`listArchivedPets: ${error.message}`);
+  return (data as unknown as PetRow[]).map(toPet);
 }
 
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
@@ -1157,6 +1183,32 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
       .is("pet_id", null)
       .in("status", ["issued", "active"])
       .order("label"),
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    petId: r.pet_id,
+    tokenHash: r.token_hash,
+    status: r.status,
+    issuedAt: r.issued_at,
+    verifiedAt: r.verified_at,
+    revokedAt: r.revoked_at,
+    revokedReason: r.revoked_reason,
+    replacedTagId: r.replaced_tag_id,
+    label: r.label,
+  }));
+}
+
+export async function listRemovedStockTags(): Promise<NfcTag[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listRemovedStockTags",
+    await supabase
+      .from("nfc_tags")
+      .select(TAG_COLUMNS)
+      .is("pet_id", null)
+      .eq("status", "revoked")
+      .order("revoked_at", { ascending: false }),
   );
 
   return rows.map((r) => ({

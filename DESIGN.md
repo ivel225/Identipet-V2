@@ -264,7 +264,7 @@ to do about it.
 - "Archived. The record is retained and still referenced by its history." — not "Success!"
 - "This household still has 1 registered animal. Archive or reassign it first."
 - "Step outside, wait a moment, and try again." — the reader is at a doorstep, not a debugger
-- Button labels are specific verbs: "Record a vaccination", "Issue a tag" — never "Submit"
+- Button labels are specific verbs: "Record a vaccination", "Link tag" — never "Submit"
 - **Banned:** elevate, seamless, unleash, next-gen, revolutionary
 
 ## Accessibility floor

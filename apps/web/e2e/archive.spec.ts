@@ -219,13 +219,17 @@ test.describe("archiving an animal deactivates its tag", () => {
     const petId = await createPet(request, ownerId, `${label}Pet`);
 
     await viewAs(page, "administrator");
+
+    /*
+      Issued through the device route: the pet record no longer creates codes
+      (collars come from Tag Storage), and this test needs a live tag with a
+      payload it can scan, not the storage flow.
+    */
+    const issued = await page.request.post("/api/tags/issue", { data: { petId } });
+    expect(issued.status(), await issued.text()).toBe(201);
+    const payload = ((await issued.json()) as { payload: string }).payload;
+
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-
-    const code = page.locator("code").filter({ hasText: "identipet:v1:" });
-    await expect(code).toBeVisible();
-    const payload = ((await code.textContent()) ?? "").trim();
-
     await page.getByLabel("Scanned tag code").fill(payload);
     await page.getByRole("button", { name: "Verify" }).click();
     await expect(page.getByText("Tag verified and active.")).toBeVisible();
@@ -241,6 +245,84 @@ test.describe("archiving an animal deactivates its tag", () => {
     expect(
       (await (await page.request.post("/api/scan/resolve", { data: { payload } })).json()).result,
     ).toBe("inactive");
+  });
+});
+
+/**
+ * The Archive page: everything put away, with Restore, in one place.
+ */
+test.describe("the archive page", () => {
+  test("lists an archived household with its reason, and restores it", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const label = unique(testInfo, "Bin");
+    const ownerId = await createOwner(request, label);
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await archive(page, "owner", "Registered twice by mistake.");
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
+
+    // By URL: on a phone the link sits in the "More" menu, not the bottom bar.
+    await page.goto("/archive");
+    const row = page.getByTestId("archived-owner").filter({ hasText: `Arch ${label}` });
+    await expect(row).toContainText("Registered twice by mistake.");
+    await row.getByRole("button", { name: `Restore Arch ${label}` }).click();
+    await expect(
+      page.getByTestId("archived-owner").filter({ hasText: `Arch ${label}` }),
+    ).toHaveCount(0, { timeout: 15_000 });
+
+    await page.goto(`/owners?q=${label}`);
+    await expect(page.getByText(`Arch ${label}`)).toBeVisible();
+  });
+
+  test("an animal waits for its household to be restored first", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const label = unique(testInfo, "BinPet");
+    const ownerId = await createOwner(request, label);
+    const petId = await createPet(request, ownerId, `${label}Pet`);
+
+    await viewAs(page, "administrator");
+    await page.goto(`/pets/${petId}`);
+    await archive(page, "pet", "Animal deceased, reported by the household.");
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
+    await page.goto(`/owners/${ownerId}`);
+    await archive(page, "owner", "Household moved out of the pilot area.");
+    await expect(page.getByText("This record is archived")).toBeVisible({ timeout: 15_000 });
+
+    await page.goto("/archive");
+    const petRow = page.getByTestId("archived-pet").filter({ hasText: `${label}Pet` });
+    await expect(petRow).toContainText("Household archived");
+
+    // Restoring it now would recreate the orphan the archive guard prevents.
+    await petRow.getByRole("button", { name: `Restore ${label}Pet` }).click();
+    await expect(petRow.getByText(/Restore the household first/)).toBeVisible();
+
+    const ownerRow = page.getByTestId("archived-owner").filter({ hasText: `Arch ${label}` });
+    await ownerRow.getByRole("button", { name: `Restore Arch ${label}` }).click();
+    await expect(ownerRow).toHaveCount(0, { timeout: 15_000 });
+
+    await page
+      .getByTestId("archived-pet")
+      .filter({ hasText: `${label}Pet` })
+      .getByRole("button", { name: `Restore ${label}Pet` })
+      .click();
+    await expect(page.getByTestId("archived-pet").filter({ hasText: `${label}Pet` })).toHaveCount(
+      0,
+      { timeout: 15_000 },
+    );
+  });
+
+  test("field personnel have no archive", async ({ page }) => {
+    await viewAs(page, "field_personnel");
+    await page.goto("/archive");
+
+    await expect(page.getByRole("link", { name: "Archive", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("archived-owner")).toHaveCount(0);
+    await expect(page.getByTestId("archived-pet")).toHaveCount(0);
   });
 });
 

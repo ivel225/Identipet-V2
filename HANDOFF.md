@@ -457,27 +457,56 @@ Android to go and find Chrome on Android.
 ### Stock tags, tag IDs and tag storage
 
 Staff asked for blank tags to be numbered at a desk before anybody knows which animal they are for.
-Migrations 035–037 and the scan, pet and storage screens do that:
+Migrations 035–039 and the scan, pet and storage screens do that:
 
 - **A blank tag scanned by staff becomes stock at once.** It gets the next free ID (`CDO-000001`
   upward, from a sequence that skips any number already used) and a random code to write. The card
-  shows only the ID, a way to change it, and **Write to tag**. The chip still carries only
-  `identipet:v1:<token>`; the ID is for the plastic.
+  shows the ID, a way to change it, an optional **Assign to a pet**, and **Write to tag**. The chip
+  still carries only `identipet:v1:<token>`; the ID is for the plastic.
+- **The pet on the write card is optional and must already be registered.** It is searched from the
+  register (archived records excluded; nothing is created from a typed name), and a pet that already
+  holds a live tag is shown but cannot be chosen. The choice is NOT linked when made: it travels with
+  the read-back, and `confirmScannedStockTag` links it only after confirming, and only if the tag
+  read back is the one it was chosen for. The link is the same audited `tag.assigned` write as from
+  a pet's record. With no pet chosen the tag stays in storage.
 - **The ID can be changed by hand**, from that card or from Tag Storage, for a collar pre-printed
   with another number. The same format check and the same uniqueness rule apply, and the change is
   audited as `tag.label_changed`.
 - **A stock tag is confirmed by reading it back** on the scan screen — never by typing its code,
   which proves only that somebody has the code. Scanning stock reads `unassigned`, which names no
   pet and so can never be the `known` scan that grants field personnel an exact location.
-- **Linking** is from a pet's record ("Link a tag by its ID") or when registering the pet ("Collar
-  tag (optional)", which lists only confirmed stock). An unconfirmed tag is refused, because a
-  number that never reached a chip must not become a collar. Audited as `tag.assigned`.
+- **A pet's collar only ever comes from storage.** The pet record no longer creates codes: "Issue a
+  tag" is gone. Linking is from the record ("Link a tag from storage", which suggests confirmed
+  stock and accepts a typed ID) or when registering the pet ("Collar tag (optional)"). An
+  unconfirmed tag is refused, because a number that never reached a chip must not become a collar.
+  Audited as `tag.assigned`. The field app's `POST /api/tags/issue` still issues straight onto a
+  pet.
+- **Replacing takes a tag from storage too** (migration 038, `replace_nfc_tag_with_stock_audited`).
+  "Replacement tag from storage" plus a reason of at least 10 characters: the old tag is retired as
+  `replaced` with that reason, the storage tag is linked in its place pointing back at it, and both
+  rows change in one transaction. The storage tag must be confirmed and unlinked; the old tag never
+  returns to storage. Audited as `tag.replaced` on the old tag.
 - **Tag Storage** (`/tags`, `manage_tags`) lists every unlinked tag as "Ready to link" or "Scan once
   to confirm".
+- **The Archive page** (`/archive`) gathers everything put away: archived owners and pets (shown to
+  and restored by `edit_verified_records`, through the same actions as the record pages, so an
+  animal is still refused while its household is archived) and tags removed from storage (shown to
+  and restored by `manage_tags`). Nothing in the system is deleted, so this is the recycle bin.
+  Field personnel hold neither capability and get no link and a refusal by URL.
+- **A removed tag can be recycled.** Removing deactivates a stock tag (reason optional); the
+  Archive's "Tags removed from storage" list offers **Restore** (migration 039,
+  `restore_stock_tag_audited`, audited as `tag.restored`). It comes back with the same ID and the
+  code already on its chip — no rewrite — as "Ready to link" if it had been read back, otherwise
+  "Scan once to confirm". Refused for any tag that was ever on a pet: a retired collar is that
+  animal's history and must not answer scans again.
 - **Deliberately not built:** an ID never resolves a scan or looks an animal up. It is sequential and
   printed where anyone can read it, so a screen that accepted it would let somebody step through
   `CDO-000001`, `CDO-000002`, … and browse the register.
 
+- **A pet's tag read over NFC opens its profile.** The scan screen goes straight to
+  `/pets/<id>?scanned=1`, which says "Found by scanning its collar tag" with **Scan another tag**.
+  NFC is held for ten seconds after that so Android's own tag screen does not cover the profile. A
+  typed code still shows the result card.
 - **A scanned stock tag is marked "Not assigned"** as a badge beside its ID, on the web and in the
   field app's result title.
 - **A tag carrying an IdentiPet code the register does not know can be reused.** Staff who read it
@@ -486,6 +515,22 @@ Migrations 035–037 and the scan, pet and storage screens do that:
   "not issued by IdentiPet". Everywhere else a non-blank tag is still refused.
 
 `check:scan-parity` now compares the stock branches too (13 cases).
+
+### Polish from the website and security checklists
+
+- **Page titles.** A pet's tab shows its name. An owner's shows "Household record": a household's
+  full name has no business in browser history.
+- **Printing a pet's record.** A **Print** button on the pet's page; the print styles drop the header,
+  both navigations, every button and form, restore the light colours under a dark theme (browsers
+  print without backgrounds, so dark-theme text would vanish), and add a "Printed from IdentiPet"
+  line. Mark anything else to leave off paper with `data-print="hide"`.
+- **Loading between pages.** A thin bar at the top when a link takes longer than 150 ms
+  (`components/shell/navigation-progress.tsx`). A route-level `loading.tsx` was tried and removed:
+  it makes every page stream, so a missing record answered 200 instead of 404 and the offline cache
+  could keep an error page.
+- **No raw error text on screen.** Creating a user, resetting a password and changing your own
+  password show plain refusals (`lib/auth/refusals.ts`); the auth service's own code and message go
+  to the server log (`lib/log/server.ts`), never to the page, and never with the input.
 
 ### Locking a tag is NOT possible from the browser
 

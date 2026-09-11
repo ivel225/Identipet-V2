@@ -42,6 +42,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "tag.deactivated": "Tag deactivated",
   "tag.assigned": "Tag linked to a pet",
   "tag.label_changed": "Tag ID changed",
+  "tag.restored": "Tag restored to storage",
   "location.captured": "Location captured",
   "location.updated": "Location changed",
   "report.exported": "Report exported",

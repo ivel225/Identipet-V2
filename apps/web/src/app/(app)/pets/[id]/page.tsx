@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -13,11 +14,13 @@ import {
   getOwner,
   getPet,
   listTagsForPet,
+  listUnassignedTags,
   listVaccinationHistoryForPet,
   listVaccinationsForPet,
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
-import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { formatAge, pilotDateOf, vaccinationStanding } from "@identipet/domain";
+import { PrintButton } from "@/components/ui/print-button";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { TagSection } from "@/components/tags/tag-section";
 import { PetPhoto } from "@/components/pets/pet-photo";
@@ -27,8 +30,17 @@ import { getViewer } from "@/lib/session/viewer";
 const SPECIES_LABEL = { dog: "Dog", cat: "Cat", other: "Other" } as const;
 const SEX_LABEL = { male: "Male", female: "Female", unknown: "Unknown" } as const;
 
-export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">) {
+/** The pet's name in the browser tab, so several open records can be told apart. */
+export async function generateMetadata({ params }: PageProps<"/pets/[id]">): Promise<Metadata> {
   const { id } = await params;
+  const pet = await getPet(id);
+  return { title: pet ? pet.name : "Pet not found" };
+}
+
+export default async function PetDetailPage({ params, searchParams }: PageProps<"/pets/[id]">) {
+  const { id } = await params;
+  // Set by the scan screen when a collar read opened this record.
+  const { scanned } = await searchParams;
 
   const [viewer, pet] = await Promise.all([getViewer(), getPet(id)]);
   if (!pet) notFound();
@@ -44,6 +56,17 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
   const standing = vaccinationStanding(vaccinations);
   const mayManageVaccinations = can(viewer, "manage_vaccinations");
   const mayManageTags = can(viewer, "manage_tags");
+
+  /*
+    The ready tags in storage, suggested when linking or replacing. Only
+    confirmed ones — the action refuses the rest — and only fetched for
+    somebody who may manage tags.
+  */
+  const stockTagLabels = mayManageTags
+    ? (await listUnassignedTags())
+        .filter((tag) => tag.status === "active" && tag.label)
+        .map((tag) => tag.label!)
+    : [];
 
   return (
     <>
@@ -69,6 +92,7 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
                 Show on the map
               </ButtonLink>
             ) : null}
+            <PrintButton />
             {pet.registrationStatus !== "verified" || can(viewer, "edit_verified_records") ? (
               <ButtonLink href={`/pets/${pet.id}/edit`} variant="secondary">
                 Edit
@@ -77,6 +101,24 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
           </>
         }
       />
+
+      {/*
+        Arrived here from a collar scan. Said, with the way back, because the
+        next thing somebody at a doorstep or a pound does is scan another
+        animal.
+      */}
+      {scanned === "1" ? (
+        <div
+          role="status"
+          data-print="hide"
+          className="border-success/40 bg-success-soft text-success mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border px-3.5 py-2 text-sm"
+        >
+          <span className="font-medium">Found by scanning its collar tag.</span>
+          <Link href="/scan" className="font-medium underline-offset-2 hover:underline">
+            Scan another tag
+          </Link>
+        </div>
+      ) : null}
 
       <div className="mb-4 flex flex-wrap gap-2">
         <RegistrationBadge status={pet.registrationStatus} />
@@ -112,7 +154,12 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
           />
         </section>
 
-        <TagSection petId={pet.id} tags={tags} canManage={mayManageTags} />
+        <TagSection
+          petId={pet.id}
+          tags={tags}
+          canManage={mayManageTags}
+          stockTagLabels={stockTagLabels}
+        />
       </div>
 
       <VaccinationSection
@@ -124,12 +171,18 @@ export default async function PetDetailPage({ params }: PageProps<"/pets/[id]">)
       />
 
       {owner ? (
-        <p className="mt-6 text-sm">
+        <p data-print="hide" className="mt-6 text-sm">
           <Link href={`/owners/${owner.id}`} className="text-primary hover:underline">
             View owner and household record →
           </Link>
         </p>
       ) : null}
+
+      {/* Only on paper: where the sheet came from, and when. */}
+      <p data-print="only" className="text-text-subtle mt-6 text-xs">
+        Printed from IdentiPet, City Veterinary Office of Cagayan de Oro, on{" "}
+        {pilotDateOf(new Date().toISOString())}.
+      </p>
 
       <ArchivePanel
         kind="pet"

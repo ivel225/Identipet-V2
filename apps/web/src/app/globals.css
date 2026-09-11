@@ -342,3 +342,88 @@ code,
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lifted);
 }
+
+/* The page-change bar in components/shell/navigation-progress.tsx. It eases
+   towards most of the width and stops there: it says "on its way", not a
+   percentage it cannot know. */
+@keyframes identipet-progress {
+  from {
+    transform: scaleX(0.08);
+  }
+  to {
+    transform: scaleX(0.9);
+  }
+}
+
+/* ===========================================================================
+   Print
+
+   Printing a record — a pet's page, most often, for an owner or a pound —
+   gives the record, not the application around it. Controls marked
+   `data-print="hide"` (the app header, both navigations, page actions) and
+   every button and form are dropped; `data-print="only"` appears on paper
+   alone.
+
+   The LIGHT tokens are restored whatever the screen theme. Browsers print
+   without background colours by default, so dark-theme text — near-white —
+   would land on white paper and vanish.
+   =========================================================================== */
+
+[data-print="only"] {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  :root:not([data-theme="light"]),
+  :root[data-theme] {
+    color-scheme: light;
+
+    --surface: oklch(0.976 0.004 250);
+    --surface-raised: oklch(0.995 0.002 250);
+    --surface-sunken: oklch(0.952 0.006 250);
+    --border: oklch(0.905 0.008 250);
+    --border-strong: oklch(0.635 0.017 250);
+    --text: oklch(0.24 0.024 258);
+    --text-muted: oklch(0.49 0.022 256);
+    --text-subtle: oklch(0.512 0.02 256);
+    --primary: oklch(0.5 0.088 184);
+    --primary-fg: oklch(0.99 0.008 184);
+    --primary-soft: oklch(0.945 0.035 184);
+    --success: oklch(0.5 0.125 152);
+    --success-soft: oklch(0.955 0.035 152);
+    --warning: oklch(0.5 0.104 70);
+    --warning-soft: oklch(0.955 0.04 80);
+    --danger: oklch(0.51 0.17 25);
+    --danger-soft: oklch(0.955 0.021 25);
+    --info: oklch(0.5 0.15 258);
+    --info-soft: oklch(0.955 0.02 258);
+  }
+
+  [data-print="hide"],
+  button,
+  form,
+  details,
+  .skip-link {
+    display: none !important;
+  }
+
+  [data-print="only"] {
+    display: block !important;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+
+  * {
+    box-shadow: none !important;
+  }
+
+  a {
+    text-decoration: none !important;
+  }
+}

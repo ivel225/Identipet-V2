@@ -26,6 +26,12 @@ import { LocationCapture } from "@/components/location/location-capture";
 import { getHouseholdLocation, locationAccessBasis } from "@/lib/location/access";
 import { getViewer } from "@/lib/session/viewer";
 
+/*
+  Not the owner's name. A tab title lands in browser history and in the
+  window list, and a household's full name has no business in either.
+*/
+export const metadata = { title: "Household record" };
+
 /** A barangay's name and outline, by id, or null when either is missing. */
 async function barangayOutlineFor(barangayId: string) {
   const [barangays, outlines] = await Promise.all([listBarangays(), listBarangayBoundaries()]);

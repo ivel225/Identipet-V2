@@ -1,7 +1,9 @@
+import Link from "next/link";
+import { StockTagRemove } from "@/components/tags/stock-tag-remove";
 import { TagIdEditor } from "@/components/tags/tag-id-editor";
 import { Badge, ButtonLink, Card, PageHeader } from "@/components/ui/primitives";
 import { EmptyState, PermissionDeniedState } from "@/components/ui/states";
-import { listUnassignedTags } from "@/lib/data/repository";
+import { listRemovedStockTags, listUnassignedTags } from "@/lib/data/repository";
 import { requireCapability } from "@/lib/session/guard";
 import { pilotDateOf } from "@identipet/domain";
 
@@ -19,6 +21,9 @@ export const metadata = { title: "Tag storage" };
  *   * scan once to confirm — issued, but never read back. It may never have
  *     reached a chip, which is exactly why it cannot be linked yet.
  *
+ * Tags removed from storage are listed in the Archive, with everything else
+ * that was put away, and restored from there.
+ *
  * Behind `manage_tags`, like every other tag operation. The page is refused
  * here by direct URL as well as left out of the navigation, and the rows
  * behind it are refused by RLS regardless.
@@ -27,7 +32,7 @@ export default async function TagStoragePage() {
   const { allowed } = await requireCapability("manage_tags");
   if (!allowed) return <PermissionDeniedState what="tag storage" />;
 
-  const tags = await listUnassignedTags();
+  const [tags, removed] = await Promise.all([listUnassignedTags(), listRemovedStockTags()]);
   const ready = tags.filter((tag) => tag.status === "active").length;
 
   return (
@@ -67,6 +72,7 @@ export default async function TagStoragePage() {
                 >
                   Created {pilotDateOf(tag.issuedAt) ?? tag.issuedAt}
                 </time>
+                <StockTagRemove tagId={tag.id} label={tag.label} />
               </li>
             ))}
           </ul>
@@ -76,6 +82,16 @@ export default async function TagStoragePage() {
           </p>
         </Card>
       )}
+
+      {removed.length > 0 ? (
+        <p className="text-text-muted mt-4 text-sm">
+          {removed.length} removed {removed.length === 1 ? "tag is" : "tags are"} in the{" "}
+          <Link href="/archive" className="text-primary font-medium hover:underline">
+            Archive
+          </Link>
+          , where {removed.length === 1 ? "it" : "they"} can be restored.
+        </p>
+      ) : null}
     </>
   );
 }

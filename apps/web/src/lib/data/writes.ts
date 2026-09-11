@@ -24,6 +24,8 @@ import type {
   TagAssignResult,
   TagIssueInput,
   TagRenameResult,
+  TagReplaceFromStockResult,
+  TagRestoreResult,
   VaccinationWriteInput,
   WriteOutcome,
 } from "./writes.types";
@@ -138,6 +140,24 @@ export async function renameTagLabel(
   audit: AuditSpec,
 ): Promise<TagRenameResult> {
   return backend().renameTagLabel(tagId, label, audit);
+}
+
+/** Put a tag that was removed from storage back into it, with its ID and code. */
+export async function restoreRemovedTag(
+  tagId: string,
+  audit: AuditSpec,
+): Promise<TagRestoreResult> {
+  return backend().restoreRemovedTag(tagId, audit);
+}
+
+/** Retire a pet's tag and link a verified storage tag in its place, in one step. */
+export async function replaceTagWithStock(
+  oldTagId: string,
+  label: string,
+  reason: string,
+  audit: AuditSpec,
+): Promise<TagReplaceFromStockResult> {
+  return backend().replaceTagWithStock(oldTagId, label, reason, audit);
 }
 
 export async function replaceTag(

@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
 import { confirmScannedStockTag } from "@/app/actions/tags";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
-import { BlankTagAssign } from "@/components/scan/blank-tag-assign";
+import { BlankTagAssign, type PetChoice } from "@/components/scan/blank-tag-assign";
 import { useNfcSupport } from "@/lib/nfc/support";
 import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
@@ -34,6 +35,9 @@ type ScanPhase =
    * only place that knows there was no text record to begin with.
    */
   | { kind: "blank" };
+
+/** How long NFC stays held after a read opens a pet's profile. See ScanPanel. */
+const NFC_RELEASE_DELAY_MS = 10_000;
 
 /** Pulls the first text record out of an NDEF message. */
 function readTextRecord(message: NDEFMessage): string | null {
@@ -67,23 +71,63 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
     presses scan again.
   */
   const acceptingRef = useRef(false);
+  /*
+    The registered pet chosen on the write card, kept here because that card
+    is gone by the time the tag is read back — which is when it is linked.
+  */
+  const [intended, setIntended] = useState<PetChoice | null>(null);
 
-  // Abort any in-flight scan when the screen goes away, so the NFC radio is
-  // not left listening after the user navigates on.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const router = useRouter();
+  /** Set when a read is about to open a pet's profile. See the cleanup below. */
+  const openingProfileRef = useRef(false);
 
-  const resolve = useCallback(async (payload: string, source: "nfc" | "typed") => {
-    setPhase({ kind: "resolving" });
-    try {
-      const resolution = await resolveTagPayload(payload);
-      setPhase({ kind: "resolved", resolution, payload, source });
-    } catch {
-      setPhase({
-        kind: "read_error",
-        message: "The tag could not be checked. Try again, or work offline and sync later.",
-      });
-    }
-  }, []);
+  /*
+    Stop listening when the screen goes away, so the NFC radio is not left on
+    after the user navigates on.
+
+    Except right after a tag opened a pet's profile. The collar is still
+    against the phone at that moment, and releasing NFC hands the tag straight
+    to Android's own "New tag scanned" screen, which would cover the profile —
+    the problem `acceptingRef` exists for. So the session is held a few seconds
+    longer, ignoring every read, and then closed.
+  */
+  useEffect(
+    () => () => {
+      const controller = abortRef.current;
+      if (openingProfileRef.current && controller) {
+        window.setTimeout(() => controller.abort(), NFC_RELEASE_DELAY_MS);
+      } else {
+        controller?.abort();
+      }
+    },
+    [],
+  );
+
+  const resolve = useCallback(
+    async (payload: string, source: "nfc" | "typed") => {
+      setPhase({ kind: "resolving" });
+      try {
+        const resolution = await resolveTagPayload(payload);
+        setPhase({ kind: "resolved", resolution, payload, source });
+        /*
+          A collar read over NFC that belongs to a pet opens its profile: the
+          phone is at the animal, and the profile is what is wanted. A typed
+          code keeps the result card — that is a deliberate lookup at a desk.
+          The scan is already recorded by the resolver either way.
+        */
+        if (source === "nfc" && resolution.result === "known") {
+          openingProfileRef.current = true;
+          router.push(`/pets/${resolution.pet.petId}?scanned=1`);
+        }
+      } catch {
+        setPhase({
+          kind: "read_error",
+          message: "The tag could not be checked. Try again, or work offline and sync later.",
+        });
+      }
+    },
+    [router],
+  );
 
   /**
    * A tag that carried nothing.
@@ -176,6 +220,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
     abortRef.current?.abort();
     setPhase({ kind: "idle" });
     setManualToken("");
+    setIntended(null);
   }, []);
 
   return (
@@ -295,7 +340,13 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       </Card>
 
       {/* ---------------- Outcome ---------------- */}
-      <ScanOutcome phase={phase} onReset={reset} canManageTags={canManageTags} />
+      <ScanOutcome
+        phase={phase}
+        onReset={reset}
+        canManageTags={canManageTags}
+        intended={intended}
+        onChoosePet={setIntended}
+      />
     </div>
   );
 }
@@ -304,10 +355,14 @@ function ScanOutcome({
   phase,
   onReset,
   canManageTags,
+  intended,
+  onChoosePet,
 }: {
   phase: ScanPhase;
   onReset: () => void;
   canManageTags: boolean;
+  intended: PetChoice | null;
+  onChoosePet: (choice: PetChoice | null) => void;
 }) {
   if (phase.kind === "idle" || phase.kind === "arming" || phase.kind === "listening") return null;
 
@@ -334,7 +389,7 @@ function ScanOutcome({
           the same capability for itself — this decides whether the control is
           shown, never whether it is allowed.
         */}
-        {canManageTags ? <BlankTagAssign /> : null}
+        {canManageTags ? <BlankTagAssign onChoosePet={onChoosePet} /> : null}
       </div>
     );
   }
@@ -402,6 +457,12 @@ function ScanOutcome({
             </p>
           )}
 
+          {phase.source === "nfc" ? (
+            <p role="status" className="text-text-subtle mt-3 text-xs">
+              Opening {pet.name}&rsquo;s profile…
+            </p>
+          ) : null}
+
           <div className="mt-3 flex flex-wrap gap-2">
             <Link
               href={`/pets/${pet.petId}`}
@@ -423,13 +484,18 @@ function ScanOutcome({
           payload={phase.payload}
           source={phase.source}
           canManageTags={canManageTags}
+          intended={intended}
           onReset={onReset}
         />
       );
 
     case "unknown":
       return (
-        <UnknownTagOutcome canReuse={canManageTags && phase.source === "nfc"} onReset={onReset} />
+        <UnknownTagOutcome
+          canReuse={canManageTags && phase.source === "nfc"}
+          onReset={onReset}
+          onChoosePet={onChoosePet}
+        />
       );
 
     case "inactive":
@@ -482,7 +548,15 @@ function ScanOutcome({
  * "not issued by IdentiPet" (malformed), not unknown, and is never offered;
  * nor is a blank tag, which has its own flow.
  */
-function UnknownTagOutcome({ canReuse, onReset }: { canReuse: boolean; onReset: () => void }) {
+function UnknownTagOutcome({
+  canReuse,
+  onReset,
+  onChoosePet,
+}: {
+  canReuse: boolean;
+  onReset: () => void;
+  onChoosePet: (choice: PetChoice | null) => void;
+}) {
   const [reusing, setReusing] = useState(false);
 
   return (
@@ -505,7 +579,7 @@ function UnknownTagOutcome({ canReuse, onReset }: { canReuse: boolean; onReset: 
           <ResetButton onReset={onReset} />
         </div>
       </Outcome>
-      {reusing ? <BlankTagAssign allowOverwrite /> : null}
+      {reusing ? <BlankTagAssign allowOverwrite onChoosePet={onChoosePet} /> : null}
     </div>
   );
 }
@@ -516,6 +590,9 @@ function UnknownTagOutcome({ canReuse, onReset }: { canReuse: boolean; onReset: 
  * When somebody who manages tags READS it — not types its code — and it is
  * still waiting to be confirmed, that read is the confirmation: the chip
  * really carries the code, so the tag becomes active and can be linked.
+ *
+ * If a registered pet was chosen for this tag while writing it, the same
+ * confirmation links it; the server checks the choice names this very tag.
  */
 function StockTagOutcome({
   label,
@@ -523,6 +600,7 @@ function StockTagOutcome({
   payload,
   source,
   canManageTags,
+  intended,
   onReset,
 }: {
   label: string | null;
@@ -530,9 +608,14 @@ function StockTagOutcome({
   payload: string;
   source: "nfc" | "typed";
   canManageTags: boolean;
+  intended: PetChoice | null;
   onReset: () => void;
 }) {
-  const [confirmation, setConfirmation] = useState<{ ok: boolean; message: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<{
+    ok: boolean;
+    message: string;
+    pet: { id: string; name: string } | null;
+  } | null>(null);
   const started = useRef(false);
   const confirms = canManageTags && source === "nfc" && awaitingVerification;
 
@@ -540,25 +623,49 @@ function StockTagOutcome({
     // Once per read; React runs effects twice in development.
     if (!confirms || started.current) return;
     started.current = true;
-    void confirmScannedStockTag(payload).then((result) =>
-      setConfirmation({ ok: result.status === "success", message: result.message }),
+    void confirmScannedStockTag(payload, intended ?? undefined).then((result) =>
+      setConfirmation({
+        ok: result.status === "success",
+        message: result.message,
+        pet:
+          result.status === "success" && result.petId
+            ? { id: result.petId, name: result.petName ?? "the pet" }
+            : null,
+      }),
     );
-  }, [confirms, payload]);
+  }, [confirms, payload, intended]);
+
+  const linkedPet = confirmation?.pet ?? null;
 
   return (
-    <Outcome tone="warning" title={label ? `Tag ${label}` : "Unlinked tag"}>
+    <Outcome
+      tone={linkedPet ? "success" : "warning"}
+      title={label ? `Tag ${label}` : "Unlinked tag"}
+    >
       {/*
         Said as a badge before anything else. A tag with an ID reads as a
         registered collar at a glance, and the one fact that matters here is
-        that no animal is behind it yet.
+        whether an animal is behind it.
       */}
       <div className="mb-2">
-        <Badge tone="warning">Not assigned</Badge>
+        {linkedPet ? (
+          <Badge tone="success">Assigned</Badge>
+        ) : (
+          <Badge tone="warning">Not assigned</Badge>
+        )}
       </div>
-      <p>
-        This tag is not linked to a pet yet.
-        {canManageTags ? " Link it from the pet’s page, under Collar tag → Link a tag." : ""}
-      </p>
+      {linkedPet ? (
+        <p>
+          <Link href={`/pets/${linkedPet.id}`} className="text-primary font-medium hover:underline">
+            Open {linkedPet.name}&rsquo;s record
+          </Link>
+        </p>
+      ) : (
+        <p>
+          This tag is not linked to a pet yet.
+          {canManageTags ? " Link it from the pet’s page, under Collar tag → Link a tag." : ""}
+        </p>
+      )}
       {confirms ? (
         <p
           role="status"

@@ -115,6 +115,14 @@ export async function getOwner(id: string): Promise<Owner | null> {
   return backend().getOwner(id);
 }
 
+/**
+ * Archived households, most recently archived first. For the Archive page,
+ * where they can be restored; every other list leaves them out.
+ */
+export async function listArchivedOwners(): Promise<Owner[]> {
+  return backend().listArchivedOwners();
+}
+
 /** Owners whose canonical name closely matches a candidate, most similar first. */
 export async function findPossibleDuplicateOwners(
   firstName: string,
@@ -143,6 +151,11 @@ export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
 /** One pet, INCLUDING archived. See getOwner for why. */
 export async function getPet(id: string): Promise<Pet | null> {
   return backend().getPet(id);
+}
+
+/** Archived animals, most recently archived first. See listArchivedOwners. */
+export async function listArchivedPets(): Promise<Pet[]> {
+  return backend().listArchivedPets();
 }
 
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
@@ -227,6 +240,14 @@ export async function listActiveTags(): Promise<NfcTag[]> {
 /** Stock: tags with an ID and no animal yet, issued or confirmed. */
 export async function listUnassignedTags(): Promise<NfcTag[]> {
   return backend().listUnassignedTags();
+}
+
+/**
+ * Tags removed from storage: never on a pet, deactivated. Most recent first.
+ * Kept listable so a removal made by mistake can be undone.
+ */
+export async function listRemovedStockTags(): Promise<NfcTag[]> {
+  return backend().listRemovedStockTags();
 }
 
 /** The live pet whose photograph this is, if any. */

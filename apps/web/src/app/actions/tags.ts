@@ -5,12 +5,15 @@ import {
   findTagByTokenHash,
   getActiveTagForPet,
   getOwner,
+  getPet,
   getTag,
   listPets,
 } from "@/lib/data/repository";
 import {
   assignTagToPet,
   renameTagLabel,
+  replaceTagWithStock,
+  restoreRemovedTag,
   deactivateTag as deactivateTagRecord,
   markTagVerified,
   replaceTag as replaceTagRecord,
@@ -58,6 +61,9 @@ export interface TagActionResult {
   tagId?: string;
   /** The printed label as stored, normalised, when one was given. */
   label?: string | null;
+  /** The pet a tag was just linked to, when the action linked one. */
+  petId?: string;
+  petName?: string;
 }
 
 async function guard(): Promise<TagActionResult | null> {
@@ -194,8 +200,17 @@ export async function linkTagToPet(petId: unknown, rawId: unknown): Promise<TagA
  * Called by the scan screen with the payload it just read off the chip, so
  * `active` still means written AND read back. Never from a typed code: typing
  * the code proves somebody has it, not that a tag carries it.
+ *
+ * `intended` is the registered pet chosen while writing, if any. It is linked
+ * here, after the confirmation, and ONLY when it names the tag actually read —
+ * a choice made for one tag can never land on another one scanned by mistake.
+ * The link is the same audited write as linking from a pet's record, so the
+ * database still refuses a pet that is missing, archived or already tagged.
  */
-export async function confirmScannedStockTag(payload: unknown): Promise<TagActionResult> {
+export async function confirmScannedStockTag(
+  payload: unknown,
+  intended?: unknown,
+): Promise<TagActionResult> {
   const refused = await guard();
   if (refused) return refused;
 
@@ -209,23 +224,66 @@ export async function confirmScannedStockTag(payload: unknown): Promise<TagActio
   if (!tag || tag.petId !== null) {
     return { status: "error", message: "That is not an unlinked tag." };
   }
-  if (tag.status === "active") {
-    return { status: "success", message: "This tag is confirmed.", label: tag.label };
-  }
-  if (tag.status !== "issued") {
-    return { status: "error", message: "That tag has been replaced or deactivated." };
+
+  const alreadyConfirmed = tag.status === "active";
+  if (!alreadyConfirmed) {
+    if (tag.status !== "issued") {
+      return { status: "error", message: "That tag has been replaced or deactivated." };
+    }
+    const verified = await markTagVerified(tag.id, {
+      actor: actorFrom(await getExplicitViewer()),
+      action: "tag.verified",
+      changes: [{ field: "status", before: "issued", after: "active" }],
+    });
+    if (!verified.ok) {
+      return { status: "error", message: "That tag could not be confirmed. Scan it again." };
+    }
   }
 
-  const verified = await markTagVerified(tag.id, {
+  const confirmed = alreadyConfirmed ? "This tag is confirmed." : "Written and confirmed.";
+  const petId = intendedPetFor(intended, tag.id);
+  if (!petId || !tag.label) {
+    return { status: "success", message: confirmed, label: tag.label };
+  }
+
+  const pet = await getPet(petId);
+  const linked = await assignTagToPet(tag.label, petId, {
     actor: actorFrom(await getExplicitViewer()),
-    action: "tag.verified",
-    changes: [{ field: "status", before: "issued", after: "active" }],
+    action: "tag.assigned",
+    changes: [
+      { field: "petId", before: null, after: petId },
+      { field: "label", before: tag.label, after: tag.label },
+    ],
   });
-  if (!verified.ok) {
-    return { status: "error", message: "That tag could not be confirmed. Scan it again." };
+  if (linked !== "linked") {
+    return {
+      status: "error",
+      message: `${confirmed} Not linked to ${pet?.name ?? "that pet"}: ${
+        LINK_MESSAGES[linked] ?? LINK_MESSAGES.not_found!
+      }`,
+      label: tag.label,
+    };
   }
 
-  return { status: "success", message: "Written and confirmed.", label: tag.label };
+  revalidatePath(`/pets/${petId}`);
+  revalidatePath("/tags");
+  const name = pet?.name ?? "the pet";
+  return {
+    status: "success",
+    message: alreadyConfirmed
+      ? `Tag linked to ${name}.`
+      : `Written, confirmed and linked to ${name}.`,
+    label: tag.label,
+    petId,
+    petName: pet?.name,
+  };
+}
+
+/** The pet chosen for exactly this tag, or null. Untrusted, like every argument. */
+function intendedPetFor(intended: unknown, tagId: string): string | null {
+  if (typeof intended !== "object" || intended === null) return null;
+  const { tagId: forTag, petId } = intended as Record<string, unknown>;
+  return forTag === tagId && typeof petId === "string" && petId.length > 0 ? petId : null;
 }
 
 const RENAME_MESSAGES: Record<string, string> = {
@@ -427,10 +485,192 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
   const tag = deactivated.value;
 
   if (tag.petId) revalidatePath(`/pets/${tag.petId}`);
+  // A stock tag leaves Tag Storage when it is deactivated.
+  revalidatePath("/tags");
 
   return {
     status: "success",
     message: "Tag deactivated. Scanning it will now report it as inactive.",
+  };
+}
+
+const REPLACE_FROM_STORAGE_MESSAGES: Record<string, string> = {
+  not_found: "That tag could not be found.",
+  old_inactive: "That tag is already inactive.",
+  stock_not_found: "No tag has that ID. Check the number printed on the tag.",
+  same_tag: "That is this pet's current tag. Choose a different tag from storage.",
+  already_linked: "That tag is already linked to another pet.",
+  not_verified:
+    "That tag has not been scanned back yet, so it may never have been written. Scan it once on the Scan page first.",
+  stock_inactive: "That tag has been replaced or deactivated and cannot be used.",
+};
+
+/**
+ * Replace a pet's tag with one from Tag Storage.
+ *
+ * The current tag is retired — never returned to storage, so a collar taken off
+ * one animal cannot quietly end up on another — and the storage tag takes its
+ * place, pointing back at it, in one transaction. The replacement must have
+ * been scanned back, for the same reason linking requires it.
+ *
+ * Every argument is untrusted. The reason rule is the one replacing has always
+ * had: at least ten characters, because a missing collar is the event somebody
+ * will come looking for.
+ */
+export async function replaceTagFromStorage(
+  tagId: unknown,
+  rawId: unknown,
+  reason: unknown,
+): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  if (typeof tagId !== "string" || tagId.length === 0) {
+    return { status: "error", message: REPLACE_FROM_STORAGE_MESSAGES.not_found! };
+  }
+
+  const trimmed = typeof reason === "string" ? reason.trim() : "";
+  if (trimmed.length < 10) {
+    return {
+      status: "error",
+      message: "Explain why the tag is being replaced, in at least 10 characters.",
+    };
+  }
+
+  const parsed = parseTagLabel(rawId);
+  if (!parsed.ok) return { status: "error", message: parsed.message };
+  if (!parsed.label) {
+    return {
+      status: "error",
+      message: "Choose the replacement tag from storage, or type its ID.",
+    };
+  }
+
+  const old = await getTag(tagId);
+  if (!old) return { status: "error", message: REPLACE_FROM_STORAGE_MESSAGES.not_found! };
+
+  const result = await replaceTagWithStock(tagId, parsed.label, trimmed, {
+    actor: actorFrom(await getExplicitViewer()),
+    action: "tag.replaced",
+    reason: trimmed,
+    changes: [
+      { field: "status", before: old.status, after: "replaced" },
+      { field: "replacement", before: null, after: parsed.label },
+    ],
+  });
+
+  if (result !== "replaced") {
+    return {
+      status: "error",
+      message: REPLACE_FROM_STORAGE_MESSAGES[result] ?? REPLACE_FROM_STORAGE_MESSAGES.not_found!,
+    };
+  }
+
+  if (old.petId) revalidatePath(`/pets/${old.petId}`);
+  revalidatePath("/tags");
+  return {
+    status: "success",
+    message: `Tag replaced with ${parsed.label}.`,
+    label: parsed.label,
+  };
+}
+
+/**
+ * Take a tag out of Tag Storage, with or without a reason.
+ *
+ * A deactivation, not a delete: the brief rules out hard deletion, and a tag
+ * whose code may still be on a chip in a drawer has to stay explainable. The
+ * reason is optional here — staff asked — but the record never goes without
+ * one: `nfc_tags_revocation_has_reason` refuses that in the database, and a
+ * blank would read as a gap in the trail. So an empty reason is recorded as
+ * exactly that, "no reason given", and a typed one keeps its words.
+ *
+ * Only for stock. A tag on an animal is deactivated from the animal's record,
+ * where the ten-character reason still applies, because removing a live collar
+ * is the event somebody will come looking for.
+ */
+export async function removeStockTag(tagId: unknown, reason: unknown): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  if (typeof tagId !== "string" || tagId.length === 0) {
+    return { status: "error", message: "That tag could not be found." };
+  }
+
+  const tag = await getTag(tagId);
+  if (!tag) return { status: "error", message: "That tag could not be found." };
+  if (tag.petId !== null) {
+    return {
+      status: "error",
+      message: "That tag is linked to a pet. Deactivate it from the pet's record instead.",
+    };
+  }
+
+  const typed = typeof reason === "string" ? reason.trim() : "";
+  const recorded = typed
+    ? `Removed from tag storage: ${typed}`
+    : "Removed from tag storage; no reason given.";
+
+  const deactivated = await deactivateTagRecord(tagId, recorded, {
+    actor: actorFrom(await getExplicitViewer()),
+    action: "tag.deactivated",
+    reason: recorded,
+    changes: [{ field: "status", before: tag.status, after: "revoked" }],
+  });
+  if (!deactivated.ok) {
+    if (deactivated.reason === "not_found") {
+      return { status: "error", message: "That tag could not be found." };
+    }
+    return { status: "error", message: "That tag is already inactive." };
+  }
+
+  revalidatePath("/tags");
+  return { status: "success", message: "Tag removed from storage." };
+}
+
+const RESTORE_MESSAGES: Record<string, string> = {
+  not_found: "That tag could not be found.",
+  linked: "That tag was on a pet, so it is history rather than stock and cannot be restored.",
+  not_removed: "That tag is already in storage.",
+};
+
+/**
+ * Put a tag removed from storage back into it — recycling it.
+ *
+ * An audited correction of a removal, not a new tag: the ID and the code on the
+ * chip are the ones it had, so nothing needs writing again. A tag that had been
+ * read back returns ready to link; one that never was returns needing a scan.
+ *
+ * Only for a tag that was never on a pet. A collar retired from an animal is
+ * part of that animal's history, and bringing it back would make a replaced or
+ * deactivated collar answer scans again.
+ */
+export async function restoreStockTag(tagId: unknown): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  if (typeof tagId !== "string" || tagId.length === 0) {
+    return { status: "error", message: RESTORE_MESSAGES.not_found! };
+  }
+
+  const tag = await getTag(tagId);
+  if (!tag) return { status: "error", message: RESTORE_MESSAGES.not_found! };
+
+  const result = await restoreRemovedTag(tagId, {
+    actor: actorFrom(await getExplicitViewer()),
+    action: "tag.restored",
+    reason: "Restored to tag storage.",
+    changes: [{ field: "status", before: tag.status, after: tag.verifiedAt ? "active" : "issued" }],
+  });
+  if (result !== "restored") {
+    return { status: "error", message: RESTORE_MESSAGES[result] ?? RESTORE_MESSAGES.not_found! };
+  }
+
+  revalidatePath("/tags");
+  return {
+    status: "success",
+    message: `${tag.label ?? "The tag"} is back in storage.`,
+    label: tag.label,
   };
 }
 

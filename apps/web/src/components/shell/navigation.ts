@@ -26,6 +26,7 @@ export type NavIcon =
   | "map"
   | "vaccinations"
   | "tags"
+  | "archive"
   | "reports"
   | "users"
   | "audit";
@@ -49,6 +50,19 @@ export const NAV_ITEMS: readonly NavItem[] = [
     shortLabel: "Tags",
     icon: "tags",
     capability: "manage_tags",
+  },
+  {
+    /*
+      Everything archived or removed, in one place, with Restore. Nothing in
+      this system is deleted, so this is where "I removed the wrong one" gets
+      undone. Shown to whoever may archive records; the page itself shows each
+      section only to somebody allowed to restore what is in it.
+    */
+    href: "/archive",
+    label: "Archive",
+    shortLabel: "Archive",
+    icon: "archive",
+    capability: "edit_verified_records",
   },
   {
     href: "/reports",

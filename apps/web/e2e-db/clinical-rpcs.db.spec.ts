@@ -127,7 +127,7 @@ test.describe("replacing a tag", () => {
    * is already a replaced tag on the animal, so `toHaveCount(1)` becomes two.
    * Neither problem exists for a subject that did not exist a minute ago.
    */
-  test("retires the old one with its reason and issues exactly one live successor", async ({
+  test("retires the old one with its reason and links exactly one successor from storage", async ({
     page,
     request,
   }) => {
@@ -137,16 +137,59 @@ test.describe("replacing a tag", () => {
     const issued = await request.post("/api/tags/issue", { data: { petId } });
     expect(issued.status(), await issued.text()).toBe(201);
 
+    /*
+      And something to replace it WITH. Collars come from Tag Storage, so the
+      successor is a real stock tag: read blank, written, and read back through
+      the scan screen, against a stand-in for Web NFC that remembers what was
+      written. Only the chip is simulated — the tag, its ID and its
+      confirmation all go through PostgreSQL.
+    */
+    await page.addInitScript(() => {
+      const KEY = "e2e-db-fake-tag";
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write(message: { records: { data: string }[] }) {
+          localStorage.setItem(KEY, message.records[0]!.data);
+        }
+        async scan() {
+          const stored = localStorage.getItem(KEY);
+          setTimeout(() => {
+            const records = stored
+              ? [{ recordType: "text", encoding: "utf-8", data: new TextEncoder().encode(stored) }]
+              : [];
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const stockId = (await idText.textContent())!.trim();
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText(/Written\./)).toBeVisible();
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+
     await page.goto(`/pets/${petId}`);
 
     await page.getByRole("button", { name: "Replace" }).click();
+    await page.getByLabel("Replacement tag from storage").fill(stockId);
     await page
       .getByLabel(/why/i)
       .fill("Collar lost in the field; the household asked for a replacement.");
-    await page.getByRole("button", { name: "Issue replacement" }).click();
+    await page.getByRole("button", { name: "Replace tag" }).click();
 
-    // The successor's payload is shown once, and only once.
-    await expect(page.getByText(/^identipet:v1:[0-9a-f]{32}$/)).toBeVisible();
+    await expect(page.getByText(`Tag replaced with ${stockId}.`)).toBeVisible();
 
     /*
       The old tag is retired, with the reason attached. Matched on the status
@@ -162,7 +205,7 @@ test.describe("replacing a tag", () => {
       `nfc_tags_one_active_per_pet` exists to hold. Two would mean a collar
       that resolves and a collar that also resolves, for one animal.
     */
-    await expect(page.locator('[data-tag-status="issued"]')).toHaveCount(1);
-    await expect(page.locator('[data-tag-status="active"]')).toHaveCount(0);
+    await expect(page.locator('[data-tag-status="active"]')).toHaveCount(1);
+    await expect(page.locator('[data-tag-status="issued"]')).toHaveCount(0);
   });
 });

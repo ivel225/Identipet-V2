@@ -152,6 +152,53 @@ test.describe("navigation reachability", () => {
   });
 });
 
+test.describe("changing pages", () => {
+  test("a slow page change shows that it is loading", async ({ page }) => {
+    /*
+      Hold the next page back long enough for the bar to be seen. Installed
+      BEFORE the dashboard loads, because Next fetches a visible link's page in
+      the background as soon as it renders, and a navigation that reuses that
+      early fetch would otherwise not wait at all.
+    */
+    await page.route(/\/owners(\?|$)/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.continue();
+    });
+    await page.goto("/");
+
+    await page.getByRole("link", { name: "Owners", exact: true }).first().click();
+    await expect(page.getByTestId("navigation-progress")).toBeVisible();
+
+    await expect(page.getByRole("heading", { level: 1, name: "Owners" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("navigation-progress")).toHaveCount(0);
+  });
+});
+
+test.describe("record pages", () => {
+  test("a pet's tab is titled with its name, an owner's is not", async ({ page }) => {
+    await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
+    await expect(page).toHaveTitle("Bantay · IdentiPet");
+
+    // A household's full name must not land in browser history.
+    await page.getByRole("link", { name: /View owner and household record/ }).click();
+    await expect(page).toHaveTitle("Household record · IdentiPet");
+  });
+
+  test("a pet's page prints as the record, without the application around it", async ({ page }) => {
+    await page.goto("/pets/d0000000-0000-4000-8000-000000000001");
+    await expect(page.getByRole("button", { name: "Print" })).toBeVisible();
+    await expect(page.getByText(/Printed from IdentiPet/)).toBeHidden();
+
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();
+    await expect(page.getByText(/Printed from IdentiPet/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Print" })).toBeHidden();
+    await expect(page.getByRole("link", { name: "Your account" })).toBeHidden();
+  });
+});
+
 test.describe("tag scanning", () => {
   test("explains that Web NFC is unavailable and offers the code fallback", async ({ page }) => {
     // Chromium on desktop has no NDEFReader, which is exactly the case field
@@ -189,6 +236,43 @@ test.describe("tag scanning", () => {
     await expect(page.getByRole("button", { name: "Start NFC scan" })).toHaveCount(0);
     await expect(page.getByText(/not on a secure connection/)).toBeVisible();
     await expect(page.getByText(/runs only in Chrome on Android/)).toHaveCount(0);
+  });
+
+  /*
+    A collar read over NFC that belongs to a pet goes straight to its profile.
+    Playwright has no Web NFC, so the read comes from a stand-in carrying
+    Bantay's seeded code. A TYPED code keeps the result card — the test below.
+  */
+  test("a pet's tag read over NFC opens its profile", async ({ page }) => {
+    await page.addInitScript(() => {
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write() {}
+        async scan() {
+          setTimeout(() => {
+            const data = new TextEncoder().encode("identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90");
+            for (const handler of this.handlers.reading ?? []) {
+              handler({ message: { records: [{ recordType: "text", encoding: "utf-8", data }] } });
+            }
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+
+    await expect(page).toHaveURL(/\/pets\/d0000000-0000-4000-8000-000000000001\?scanned=1$/);
+    await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();
+    await expect(page.getByText("Found by scanning its collar tag.")).toBeVisible();
+
+    await page.getByRole("link", { name: "Scan another tag" }).click();
+    await expect(page).toHaveURL(/\/scan$/);
   });
 
   test("resolves a known tag code to a pet", async ({ page }) => {

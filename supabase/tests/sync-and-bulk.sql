@@ -385,11 +385,17 @@ insert into results (persona, what, expected, actual) values
     The trail records that a bulk read happened and how much it returned, never
     the values. An audit table that quotes what it is guarding becomes a second
     permanent copy of it, readable by anybody holding the weaker view_audit_log.
+
+    Matched as a whole number, not a substring. A map read records the
+    viewport it asked about, by design, and a real viewport edge such as
+    8.47618875980065 contains "8.4761" — which failed this probe on a local
+    database somebody had simply panned the map on. The household's own
+    latitude serialises as exactly 8.4761, so a leak still matches.
   */
   ('audit', 'no coordinate reached the trail', '0',
      (select count(*)::text from public.audit_events
        where coalesce(after_data::text, '') || coalesce(before_data::text, '')
-             like '%8.4761%'));
+             ~ '(^|[^0-9.])8\.4761([^0-9]|$)'));
 
 -- === Resolving a tag, and who may write a scan =============================
 --

@@ -17,6 +17,7 @@ export function Sidebar({ items }: { items: NavItem[] }) {
   return (
     <nav
       aria-label="Main"
+      data-print="hide"
       className="border-border-base bg-surface-raised hidden w-60 shrink-0 border-r lg:block"
     >
       <ul className="sticky top-0 space-y-0.5 p-3">
@@ -76,6 +77,7 @@ export function BottomNav({ items }: { items: NavItem[] }) {
   return (
     <nav
       aria-label="Main"
+      data-print="hide"
       className="border-border-base bg-surface-raised fixed inset-x-0 bottom-0 z-40 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
       <ul className="flex">

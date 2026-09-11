@@ -124,3 +124,24 @@ export type TagAssignResult =
 
 /** What changing a tag's ID did. Mirrors `rename_nfc_tag_label_audited`. */
 export type TagRenameResult = "renamed" | "unchanged" | "taken" | "not_found" | "inactive";
+
+/**
+ * What restoring a tag removed from storage did. Mirrors
+ * `restore_stock_tag_audited`: `linked` for a tag that was ever on a pet, which
+ * is history rather than stock, and `not_removed` for one still in service.
+ */
+export type TagRestoreResult = "restored" | "not_found" | "linked" | "not_removed";
+
+/**
+ * What replacing a pet's tag with one from storage did. Mirrors
+ * `replace_nfc_tag_with_stock_audited`.
+ */
+export type TagReplaceFromStockResult =
+  | "replaced"
+  | "not_found"
+  | "old_inactive"
+  | "stock_not_found"
+  | "same_tag"
+  | "already_linked"
+  | "not_verified"
+  | "stock_inactive";

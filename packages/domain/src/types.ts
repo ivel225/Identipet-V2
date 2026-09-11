@@ -247,6 +247,7 @@ export type AuditAction =
   | "tag.deactivated"
   | "tag.assigned"
   | "tag.label_changed"
+  | "tag.restored"
   | "location.captured"
   | "location.updated"
   | "report.exported"

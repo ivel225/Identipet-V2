@@ -12,6 +12,7 @@ import { APP_ORIGIN } from "./support/origins";
 
 const ROLE_HEADER = "x-identipet-dev-role";
 const STAFF = { [ROLE_HEADER]: "veterinary_staff" };
+const ADMIN = { [ROLE_HEADER]: "administrator" };
 
 async function viewAs(page: Page, role: "veterinary_staff" | "field_personnel") {
   await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
@@ -74,63 +75,59 @@ function label(testInfo: { testId: string }) {
 }
 
 /**
- * Reads the one-time payload the issue step reveals.
+ * Issues a tag straight onto a pet through the device route, returning the
+ * one-time payload.
  *
- * `previous` matters: after a replacement the old payload is still on screen
- * for a moment, so waiting only for "a code element is visible" returns the
- * stale value and the test compares a payload against itself.
+ * The pet record no longer creates codes — collars come from Tag Storage — so
+ * tests that need a pet holding a freshly issued, unverified tag get one the way
+ * the field app would.
+ *
+ * That route allows thirty issues a minute PER ACCOUNT, and this file runs
+ * once per browser project inside the same minute, alongside the device API
+ * spec issuing as staff. So the calls are split between the two roles that may
+ * issue — `as` — which keeps each account well inside the limit rather than
+ * racing it.
  */
-async function readIssuedPayload(page: Page, previous?: string): Promise<string> {
-  const code = page.locator("code").filter({ hasText: "identipet:v1:" });
-  await expect(code).toBeVisible();
-  if (previous) await expect(code).not.toHaveText(previous);
-  return ((await code.textContent()) ?? "").trim();
+async function issueForPet(
+  request: APIRequestContext,
+  petId: string,
+  as: typeof STAFF | typeof ADMIN = STAFF,
+): Promise<string> {
+  const res = await request.post("/api/tags/issue", { headers: as, data: { petId } });
+  expect(res.status(), await res.text()).toBe(201);
+  return ((await res.json()) as { payload: string }).payload;
 }
 
-test.describe("issuing", () => {
-  test("reveals the payload exactly once and marks the tag unverified", async ({
-    page,
-    request,
-  }, testInfo) => {
+test.describe("a pet's collar comes from storage", () => {
+  test("the pet record creates no codes of its own", async ({ page, request }, testInfo) => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-
-    const payload = await readIssuedPayload(page);
-    expect(payload).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
-    await expect(page.getByText("Write this to the tag now")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Copy payload" })).toBeVisible();
-
-    // Not active until verified — an unverified tag may never have reached
-    // hardware.
-    await expect(page.getByText("Issued, not verified")).toBeVisible();
-
-    // Reloading must NOT show it again.
-    await page.reload();
-    await expect(page.getByText("Write this to the tag now")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Issue a tag" })).toHaveCount(0);
+    await expect(page.getByLabel("Link a tag from storage")).toBeVisible();
     await expect(page.locator("code").filter({ hasText: "identipet:v1:" })).toHaveCount(0);
   });
 
-  test("refuses a second live tag on the same pet", async ({ page, request }, testInfo) => {
+  test("a pet with a live tag is offered no second one", async ({ page, request }, testInfo) => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
+    await issueForPet(request, petId, ADMIN);
 
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    await readIssuedPayload(page);
-
-    // The control is gone once a tag is live.
-    await expect(page.getByRole("button", { name: "Issue a tag" })).toHaveCount(0);
+    // Not active until verified — an unverified tag may never have reached hardware.
+    await expect(page.getByText("Issued, not verified")).toBeVisible();
+    await expect(page.getByLabel("Link a tag from storage")).toHaveCount(0);
   });
 
-  test("field personnel cannot issue", async ({ page, request }, testInfo) => {
+  test("field personnel can neither link nor replace", async ({ page, request }, testInfo) => {
     const petId = await freshPet(request, label(testInfo));
+    // A live tag, so a Replace button would be there to find if it leaked.
+    await issueForPet(request, petId, ADMIN);
     await viewAs(page, "field_personnel");
 
     await page.goto(`/pets/${petId}`);
-    await expect(page.getByRole("button", { name: "Issue a tag" })).toHaveCount(0);
+    await expect(page.getByLabel("Link a tag from storage")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Replace" })).toHaveCount(0);
   });
 });
@@ -140,9 +137,8 @@ test.describe("verification", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    const payload = await issueForPet(request, petId);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const payload = await readIssuedPayload(page);
 
     await page.getByLabel("Scanned tag code").fill(payload);
     await page.getByRole("button", { name: "Verify" }).click();
@@ -155,9 +151,8 @@ test.describe("verification", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    await issueForPet(request, petId);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    await readIssuedPayload(page);
 
     await page.getByLabel("Scanned tag code").fill("identipet:v1:" + "0".repeat(32));
     await page.getByRole("button", { name: "Verify" }).click();
@@ -179,9 +174,8 @@ test.describe("verification", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    const payload = await issueForPet(request, petId);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const payload = await readIssuedPayload(page);
 
     await page.getByLabel("Scanned tag code").fill(payload.toUpperCase());
     await page.getByRole("button", { name: "Verify" }).click();
@@ -202,9 +196,8 @@ test.describe("verification", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    await issueForPet(request, petId);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    await readIssuedPayload(page);
 
     await page.getByLabel("Scanned tag code").fill("identipet:v1:not-a-token");
     await page.getByRole("button", { name: "Verify" }).click();
@@ -220,9 +213,8 @@ test.describe("the issued token actually resolves", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    const payload = await issueForPet(request, petId, ADMIN);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const payload = await readIssuedPayload(page);
 
     await page.getByLabel("Scanned tag code").fill(payload);
     await page.getByRole("button", { name: "Verify" }).click();
@@ -255,9 +247,8 @@ test.describe("the issued token actually resolves", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    const payload = await issueForPet(request, petId, ADMIN);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const payload = await readIssuedPayload(page);
 
     // Scanned before the verification step below is ever reached.
     const res = await request.post("/api/scan/resolve", {
@@ -275,9 +266,8 @@ test.describe("the issued token actually resolves", () => {
     await viewAs(page, "veterinary_staff");
     const petId = await freshPet(request, label(testInfo));
 
+    const payload = await issueForPet(request, petId, ADMIN);
     await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const payload = await readIssuedPayload(page);
 
     await page.getByRole("button", { name: "Deactivate" }).click();
     await page.getByLabel(/Why\?/).fill("Collar was lost during a barangay sweep.");
@@ -294,110 +284,56 @@ test.describe("the issued token actually resolves", () => {
   });
 });
 
-test.describe("replacement", () => {
-  test("retires the old tag, issues a new one, and keeps the chain", async ({
-    page,
-    request,
-  }, testInfo) => {
-    await viewAs(page, "veterinary_staff");
-    const petId = await freshPet(request, label(testInfo));
-
-    await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const original = await readIssuedPayload(page);
-
-    await page.getByRole("button", { name: "Replace" }).click();
-    await page.getByLabel(/Why\?/).fill("Tag physically damaged and unreadable.");
-    await page.getByRole("button", { name: "Issue replacement" }).click();
-
-    const replacement = await readIssuedPayload(page, original);
-    expect(replacement).not.toBe(original);
-
-    // Both tags remain in the history: one replaced, one awaiting verification.
-    // Exact: the adjacent "Replace"/"Deactivate" controls concatenate to
-    // "ReplaceDeactivate", which contains "replaced" case-insensitively.
-    await expect(page.getByText("Replaced", { exact: true })).toBeVisible();
-    await expect(page.getByText("Issued, not verified")).toBeVisible();
-    await expect(page.getByText("· replacement")).toBeVisible();
-    await expect(page.getByText("Tag physically damaged and unreadable.")).toBeVisible();
-
-    // The retired tag now reports inactive rather than resolving the pet.
-    const res = await request.post("/api/scan/resolve", {
-      headers: STAFF,
-      data: { payload: original },
-    });
-    expect((await res.json()).result).toBe("inactive");
-  });
-
-  test("requires a substantive reason", async ({ page, request }, testInfo) => {
-    await viewAs(page, "veterinary_staff");
-    const petId = await freshPet(request, label(testInfo));
-
-    await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    await readIssuedPayload(page);
-
-    await page.getByRole("button", { name: "Replace" }).click();
-    await page.getByLabel(/Why\?/).fill("broke");
-    await page.getByRole("button", { name: "Issue replacement" }).click();
-
-    await expect(page.getByText(/at least 10 characters/)).toBeVisible();
-  });
-});
-
 /**
- * Writing the payload onto a blank tag.
+ * Writing a tag.
  *
- * The office buys empty NTAG215s, so provisioning one is part of the product
- * rather than something staff do in another app. Playwright has no NDEFReader,
- * so the supported path is exercised against an injected stub — which is the
- * only way to assert WHAT gets written, and that is the part worth asserting:
- * a tag written with the wrong record type, or with anything beyond the opaque
- * token, is a tag this system cannot resolve or must not have produced.
+ * New codes are created only from a blank tag on the scan screen, so that is
+ * where writing is tested. Playwright has no NDEFReader, so the path runs
+ * against an injected stub — the only way to assert WHAT gets written, which is
+ * the part worth asserting: a tag written with the wrong record type, or with
+ * anything beyond the opaque token, is a tag this system cannot resolve or must
+ * not have produced.
+ *
+ * The "device without NFC" case that used to live here is gone with the pet
+ * record's issue button: without NFC there is no blank tag to read, so the
+ * writer is never reached. `app.spec.ts` covers what that device is told.
  */
 test.describe("writing a tag", () => {
-  /** A stand-in for Web NFC that records what it was asked to write. */
-  async function stubNfc(page: Page) {
+  /** A blank tag that records what it was asked to write. */
+  async function stubRecordingBlankTag(page: Page) {
     await page.addInitScript(() => {
       const calls: unknown[] = [];
       (window as unknown as { __nfcWrites: unknown[] }).__nfcWrites = calls;
 
       class FakeNDEFReader {
-        async scan() {}
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
         async write(message: unknown, options?: unknown) {
           calls.push({ message, options });
         }
-        addEventListener() {}
-        removeEventListener() {}
+        async scan() {
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) {
+              handler({ message: { records: [] } });
+            }
+          }, 50);
+        }
       }
 
       (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
     });
   }
 
-  test("a device without NFC is told so, and offered no button", async ({ page }, testInfo) => {
+  test("writes the opaque code as a text record, and refuses to overwrite", async ({ page }) => {
+    await stubRecordingBlankTag(page);
     await viewAs(page, "veterinary_staff");
-    const petId = await freshPet(page.request, label(testInfo));
 
-    await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    await readIssuedPayload(page);
-
-    // Playwright ships no NDEFReader, so this is the real unsupported path.
-    await expect(page.getByText("This device cannot write tags")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Write to tag" })).toHaveCount(0);
-  });
-
-  test("writes the issued payload as a text record, and refuses to overwrite", async ({
-    page,
-  }, testInfo) => {
-    await stubNfc(page);
-    await viewAs(page, "veterinary_staff");
-    const petId = await freshPet(page.request, label(testInfo));
-
-    await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    const payload = await readIssuedPayload(page);
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
 
     await page.getByRole("button", { name: "Write to tag" }).click();
     await expect(page.getByText("Written.")).toBeVisible();
@@ -414,19 +350,13 @@ test.describe("writing a tag", () => {
       },
     ];
 
-    /*
-      A `text` record, because that is what the scan side reads first. Writing
-      any other record type produces a tag that reads as unregistered — which
-      looks exactly like faulty hardware.
-    */
+    // A `text` record, because that is what the scan side reads first.
     expect(message.records).toHaveLength(1);
     expect(message.records[0].recordType).toBe("text");
-    expect(message.records[0].data).toBe(payload);
 
     /*
-      The token and NOTHING else. A tag answers any phone that comes near it,
-      with no authentication, so anything identifying written here is readable
-      by whoever picks up a lost collar.
+      The token and NOTHING else — not the ID printed on the plastic, not a
+      name. A tag answers any phone that comes near it, with no authentication.
     */
     expect(message.records[0].data).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
 
@@ -435,26 +365,17 @@ test.describe("writing a tag", () => {
   });
 
   /*
-    Locking is not offered here, and its absence is the assertion.
-
-    Web NFC exposes `scan()` and `write()` and nothing else — no call to make a
-    tag read-only, and no raw access to the lock bytes. A button implying
-    otherwise would be a promise the platform cannot keep.
-
-    The line is asserted WORD FOR WORD on two claims, because both are easy to
-    soften into something untrue. A tag written here can be rewritten by anyone
-    with a phone, and locking is not built anywhere yet — an earlier draft said
-    it "needs the field app", which sends somebody off to use a feature that
-    does not exist.
+    Locking is not offered, and its absence is the assertion. Web NFC exposes
+    `scan()` and `write()` and nothing else. Asserted word for word on two
+    claims that are easy to soften into something untrue.
   */
-  test("says plainly that a browser cannot lock a tag", async ({ page }, testInfo) => {
-    await stubNfc(page);
+  test("says plainly that a browser cannot lock a tag", async ({ page }) => {
+    await stubRecordingBlankTag(page);
     await viewAs(page, "veterinary_staff");
-    const petId = await freshPet(page.request, label(testInfo));
 
-    await page.goto(`/pets/${petId}`);
-    await page.getByRole("button", { name: "Issue a tag" }).click();
-    await readIssuedPayload(page);
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
 
     await expect(page.getByText(/does not lock the tag/i)).toBeVisible();
     await expect(page.getByText(/rewritten by any phone/i)).toBeVisible();
@@ -512,7 +433,7 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByText("Unreadable tag")).toHaveCount(0);
   });
 
-  test("staff are given the next free ID, and asked for nothing else", async ({ page }) => {
+  test("staff are given the next free ID, and a pet is only optional", async ({ page }) => {
     await stubBlankTag(page);
     await viewAs(page, "veterinary_staff");
 
@@ -522,8 +443,8 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByRole("heading", { name: "Tag ID" })).toBeVisible();
     await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
     await expect(page.getByRole("button", { name: "Write to tag" })).toBeVisible();
-    // Generated, not typed: no label field and no pet search on this card.
-    await expect(page.getByLabel("Search pets by name, breed or markings")).toHaveCount(0);
+    // Generated, not typed. A registered pet may be chosen; nothing requires one.
+    await expect(page.getByLabel("Assign to a pet (optional)")).toBeVisible();
     await expect(page.getByLabel(/Label printed on the collar/)).toHaveCount(0);
   });
 
@@ -599,7 +520,7 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByText(/Written\./)).toBeVisible();
 
     await page.goto(`/pets/${petId}`);
-    await page.getByLabel("Link a tag by its ID").fill(id);
+    await page.getByLabel("Link a tag from storage").fill(id);
     await page.getByRole("button", { name: "Link tag" }).click();
     await expect(page.getByText(/has not been scanned back yet/)).toBeVisible();
 
@@ -612,7 +533,7 @@ test.describe("assigning a blank tag", () => {
 
     await page.goto(`/pets/${petId}`);
     // Typed on a phone, in whatever case: normalised to the one ID.
-    await page.getByLabel("Link a tag by its ID").fill(id.toLowerCase());
+    await page.getByLabel("Link a tag from storage").fill(id.toLowerCase());
     await page.getByRole("button", { name: "Link tag" }).click();
     await expect(page.getByText(`Tag ${id} linked.`)).toBeVisible();
     await expect(page.getByTestId("tag-label")).toHaveText(id);
@@ -623,7 +544,7 @@ test.describe("assigning a blank tag", () => {
     const petId = await freshPet(page.request, label(testInfo), `NoSuch${label(testInfo)}`);
 
     await page.goto(`/pets/${petId}`);
-    await page.getByLabel("Link a tag by its ID").fill("CDO-999999");
+    await page.getByLabel("Link a tag from storage").fill("CDO-999999");
     await page.getByRole("button", { name: "Link tag" }).click();
 
     await expect(page.getByText("No tag has that ID.", { exact: false })).toBeVisible();
@@ -768,6 +689,206 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("button", { name: /scan/i }).first().click();
     await expect(page.getByRole("heading", { name: "Tag not recognised" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Reuse this tag" })).toHaveCount(0);
+  });
+
+  /**
+   * Removing a tag from storage is a deactivation, not an erasure — the brief
+   * rules out hard deletion — and explaining why is optional. An empty reason is
+   * recorded as "no reason given" rather than left blank.
+   */
+  test("a tag can be removed from storage without giving a reason", async ({ page }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+
+    await page.goto("/tags");
+    const row = page.getByTestId("stock-tag").filter({ hasText: id });
+    await row.getByRole("button", { name: "Remove" }).click();
+
+    // The reason is optional: removing with the box left empty is allowed.
+    await expect(row.getByLabel(/Reason/)).toHaveValue("");
+    await row.getByRole("button", { name: "Remove tag" }).click();
+    await expect(page.getByTestId("stock-tag").filter({ hasText: id })).toHaveCount(0);
+  });
+
+  /**
+   * Recycling a tag removed by mistake. It comes back with the same ID and the
+   * same code — the chip was never touched — so a confirmed tag is ready to
+   * link again and scans as a tag in storage, not as a deactivated one.
+   */
+  test("a removed tag can be restored to storage with the same ID", async ({ page }) => {
+    await stubOneRealTag(page);
+    await viewAs(page, "veterinary_staff");
+    const id = await confirmedStockTag(page);
+
+    await page.goto("/tags");
+    const row = page.getByTestId("stock-tag").filter({ hasText: id });
+    await row.getByRole("button", { name: "Remove" }).click();
+    await row.getByLabel(/Reason/).fill("Put aside by mistake");
+    await row.getByRole("button", { name: "Remove tag" }).click();
+
+    await expect(page.getByTestId("stock-tag").filter({ hasText: id })).toHaveCount(0);
+    await page.goto("/archive");
+
+    const removed = page.getByTestId("removed-tag").filter({ hasText: id });
+    await expect(removed).toContainText("Put aside by mistake");
+    await removed.getByRole("button", { name: `Restore ${id}` }).click();
+    await expect(page.getByTestId("removed-tag").filter({ hasText: id })).toHaveCount(0);
+
+    await page.goto("/tags");
+    const restored = page.getByTestId("stock-tag").filter({ hasText: id });
+    await expect(restored).toContainText("Ready to link");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+    await expect(page.getByRole("heading", { name: `Tag ${id}` })).toBeVisible();
+    await expect(page.getByText("Not assigned", { exact: true })).toBeVisible();
+  });
+
+  /** A confirmed tag in storage — scanned blank, written, read back. Returns its ID. */
+  async function confirmedStockTag(page: Page): Promise<string> {
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText(/Written\./)).toBeVisible();
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+    return id;
+  }
+
+  /**
+   * Replacing a pet's tag with one from storage: the old tag is retired with its
+   * reason, the storage tag takes its place and points back at it, and nothing
+   * returns to storage.
+   */
+  test("replacing a pet's tag uses a storage tag and retires the old one", async ({
+    page,
+    request,
+  }, testInfo) => {
+    await stubOneRealTag(page);
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(request, label(testInfo));
+    const original = await issueForPet(request, petId, ADMIN);
+    const replacementId = await confirmedStockTag(page);
+
+    await page.goto(`/pets/${petId}`);
+    // Offered as a suggestion; typed below in lower case all the same.
+    await expect(page.locator(`#stock-tag-ids option[value="${replacementId}"]`)).toHaveCount(1);
+    await page.getByRole("button", { name: "Replace" }).click();
+    await page.getByLabel("Replacement tag from storage").fill(replacementId.toLowerCase());
+    await page.getByLabel(/Why\?/).fill("Tag physically damaged and unreadable.");
+    await page.getByRole("button", { name: "Replace tag" }).click();
+
+    await expect(page.getByText(`Tag replaced with ${replacementId}.`)).toBeVisible();
+    // The badge's own attribute: the text "Replaced" also matches the Replace button.
+    await expect(page.locator('[data-tag-status="replaced"]')).toHaveCount(1);
+    await expect(page.getByTestId("tag-label").filter({ hasText: replacementId })).toBeVisible();
+    await expect(page.getByText("· replacement")).toBeVisible();
+    await expect(page.getByText("Tag physically damaged and unreadable.")).toBeVisible();
+
+    // The retired tag reports inactive rather than resolving the pet.
+    const res = await request.post("/api/scan/resolve", {
+      headers: STAFF,
+      data: { payload: original },
+    });
+    expect((await res.json()).result).toBe("inactive");
+
+    // And the storage tag is on the pet now, not waiting in storage.
+    await page.goto("/tags");
+    await expect(page.getByTestId("stock-tag").filter({ hasText: replacementId })).toHaveCount(0);
+  });
+
+  test("replacing needs a substantive reason and a tag that exists", async ({
+    page,
+    request,
+  }, testInfo) => {
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(request, label(testInfo));
+    await issueForPet(request, petId, ADMIN);
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Replace" }).click();
+    await page.getByLabel("Replacement tag from storage").fill("CDO-999999");
+    await page.getByLabel(/Why\?/).fill("broke");
+    await page.getByRole("button", { name: "Replace tag" }).click();
+    await expect(page.getByText(/at least 10 characters/)).toBeVisible();
+
+    await page.getByLabel(/Why\?/).fill("Tag physically damaged and unreadable.");
+    await page.getByRole("button", { name: "Replace tag" }).click();
+    await expect(page.getByText("No tag has that ID.", { exact: false })).toBeVisible();
+  });
+
+  /**
+   * The optional pet on the write card. Chosen before writing, linked only when
+   * the tag is read back — the same rule as linking from a pet's record, so a
+   * write that never reached the chip cannot become a collar.
+   */
+  test("a registered pet chosen while writing is linked when the tag is read back", async ({
+    page,
+  }, testInfo) => {
+    await stubOneRealTag(page);
+    await viewAs(page, "veterinary_staff");
+    const name = `Chosen${label(testInfo)}`;
+    const petId = await freshPet(page.request, label(testInfo), name);
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+
+    await page.getByLabel("Assign to a pet (optional)").fill(name);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: `Choose ${name}` }).click();
+    await expect(page.getByTestId("chosen-pet")).toContainText(name);
+
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText(/Written\./)).toBeVisible();
+
+    // Read back on the same screen: the choice lives until the tag is confirmed.
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+    await expect(page.getByText(`Written, confirmed and linked to ${name}.`)).toBeVisible();
+    await expect(page.getByText("Assigned", { exact: true })).toBeVisible();
+
+    await page.getByRole("link", { name: new RegExp(`Open ${name}.s record`) }).click();
+    await expect(page).toHaveURL(new RegExp(`/pets/${petId}$`));
+    await expect(page.getByTestId("tag-label")).toHaveText(id);
+  });
+
+  test("only registered pets without a live tag can be chosen", async ({
+    page,
+    request,
+  }, testInfo) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+    const name = `Tagged${label(testInfo)}`;
+    const petId = await freshPet(request, label(testInfo), name);
+    await issueForPet(request, petId, ADMIN);
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+
+    // Nothing is created from a typed name: an animal not in the register is not offered.
+    const search = page.getByLabel("Assign to a pet (optional)");
+    await search.fill(`Unregistered${label(testInfo)}`);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText(/No registered pet matches that/)).toBeVisible();
+
+    await search.fill(name);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("Already has a live tag")).toBeVisible();
+    await expect(page.getByRole("button", { name: `Choose ${name}` })).toHaveCount(0);
   });
 
   test("field personnel cannot open tag storage", async ({ page }) => {

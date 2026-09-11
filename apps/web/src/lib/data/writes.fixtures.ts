@@ -29,6 +29,8 @@ import type {
   TagAssignResult,
   TagIssueInput,
   TagRenameResult,
+  TagReplaceFromStockResult,
+  TagRestoreResult,
   VaccinationWriteInput,
   WriteOutcome,
 } from "./writes.types";
@@ -450,6 +452,80 @@ export async function renameTagLabel(
     throw error;
   }
   return "renamed";
+}
+
+/**
+ * Put a tag removed from storage back into it. Mirrors
+ * `restore_stock_tag_audited`: only a tag that was never on a pet, back to
+ * `active` if it had been read back and `issued` if not.
+ */
+export async function restoreRemovedTag(
+  tagId: string,
+  audit: AuditSpec,
+): Promise<TagRestoreResult> {
+  const tag = store().tags.find((candidate) => candidate.id === tagId);
+
+  if (!tag) return "not_found";
+  if (tag.petId !== null) return "linked";
+  if (tag.status !== "revoked") return "not_removed";
+
+  const original = { ...tag };
+  tag.status = tag.verifiedAt ? "active" : "issued";
+  tag.revokedAt = null;
+  tag.revokedReason = null;
+  try {
+    await audited("nfc_tags", tag.id, audit);
+  } catch (error) {
+    Object.assign(tag, original);
+    throw error;
+  }
+  return "restored";
+}
+
+/**
+ * Retire a pet's tag and link a verified storage tag in its place. Mirrors
+ * `replace_nfc_tag_with_stock_audited`, answer for answer, and — like it — both
+ * changes or neither.
+ */
+export async function replaceTagWithStock(
+  oldTagId: string,
+  label: string,
+  reason: string,
+  audit: AuditSpec,
+): Promise<TagReplaceFromStockResult> {
+  const tags = store().tags;
+  const old = tags.find((tag) => tag.id === oldTagId);
+
+  if (!old) return "not_found";
+  if (old.petId === null || (old.status !== "issued" && old.status !== "active")) {
+    return "old_inactive";
+  }
+
+  const stock = tags.find((tag) => tag.label === label);
+  if (!stock) return "stock_not_found";
+  if (stock.id === old.id) return "same_tag";
+  if (stock.petId !== null) return "already_linked";
+  if (stock.status === "issued") return "not_verified";
+  if (stock.status !== "active") return "stock_inactive";
+
+  const oldSnapshot = { ...old };
+  const stockSnapshot = { ...stock };
+
+  // Retire first, so the one-live-tag rule is never momentarily violated.
+  old.status = "replaced";
+  old.revokedAt = new Date().toISOString();
+  old.revokedReason = reason;
+  stock.petId = old.petId;
+  stock.replacedTagId = old.id;
+
+  try {
+    await audited("nfc_tags", old.id, audit);
+  } catch (error) {
+    Object.assign(old, oldSnapshot);
+    Object.assign(stock, stockSnapshot);
+    throw error;
+  }
+  return "replaced";
 }
 
 /** Retire the old tag and issue its replacement. Both, or neither. */

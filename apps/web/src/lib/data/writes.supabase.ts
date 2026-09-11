@@ -1,4 +1,10 @@
 import "server-only";
+import {
+  accountCreationRefusal,
+  PASSWORD_RESET_REFUSAL,
+  passwordChangeRefusal,
+} from "@/lib/auth/refusals";
+import { logServerError } from "@/lib/log/server";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -24,6 +30,8 @@ import type {
   TagAssignResult,
   TagIssueInput,
   TagRenameResult,
+  TagReplaceFromStockResult,
+  TagRestoreResult,
   VaccinationWriteInput,
   WriteOutcome,
 } from "./writes.types";
@@ -553,6 +561,31 @@ export async function assignTagToPet(
   return (data as TagAssignResult | null) ?? "not_found";
 }
 
+export async function replaceTagWithStock(
+  oldTagId: string,
+  label: string,
+  reason: string,
+  audit: AuditSpec,
+): Promise<TagReplaceFromStockResult> {
+  const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
+
+  const { data, error } = await supabase.rpc("replace_nfc_tag_with_stock_audited", {
+    p_old_tag_id: oldTagId,
+    p_label: label,
+    p_replacement_reason: reason,
+    p_action: audit.action,
+    p_audit_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
+
+  // The function answers every expected refusal in words; anything that
+  // raises rolled the whole replacement back, and is reported as a failure.
+  if (error) return "not_found";
+  return (data as TagReplaceFromStockResult | null) ?? "not_found";
+}
+
 export async function renameTagLabel(
   tagId: string,
   label: string,
@@ -574,6 +607,25 @@ export async function renameTagLabel(
   // raise is reported as a failure rather than as success.
   if (error) return "not_found";
   return (data as TagRenameResult | null) ?? "not_found";
+}
+
+export async function restoreRemovedTag(
+  tagId: string,
+  audit: AuditSpec,
+): Promise<TagRestoreResult> {
+  const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
+
+  const { data, error } = await supabase.rpc("restore_stock_tag_audited", {
+    p_tag_id: tagId,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
+
+  if (error) return "not_found";
+  return (data as TagRestoreResult | null) ?? "not_found";
 }
 
 export async function markTagVerified(
@@ -808,30 +860,13 @@ export async function createStaffAccount(
 
   if (authError || !created.user) {
     /*
-      The one refusal worth naming, because it is the one an administrator can
-      act on. Everything else keeps the auth service's own words, which are
-      more use to whoever reads the log than a sentence invented here.
-
-      Checked against the running auth service rather than guessed:
-
-        POST /auth/v1/admin/users  {"email": <one already registered>}
-          -> 422 {"error_code":"email_exists",
-                  "msg":"A user with this email address has already been registered"}
-
-      The code is what the service commits to; the message test behind it is a
-      fallback for a client that does not surface one.
+      One refusal is named, because it is the one an administrator can act on:
+      the email already has an account. Everything else is a plain sentence on
+      the screen, with the auth service's own words kept in the server log
+      rather than shown — see lib/auth/refusals.ts.
     */
-    const duplicate =
-      authError?.code === "email_exists" ||
-      /already (been )?registered|already exists/i.test(authError?.message ?? "");
-
-    return {
-      ok: false,
-      reason: "refused",
-      message: duplicate
-        ? "An account already exists for that email address."
-        : (authError?.message ?? "That account could not be created."),
-    };
+    logServerError("createStaffAccount", authError);
+    return { ok: false, reason: "refused", message: accountCreationRefusal(authError) };
   }
 
   const supabase = await createClient();
@@ -895,7 +930,10 @@ export async function resetStaffPassword(profileId: string): Promise<WriteOutcom
     .eq("id", profileId)
     .maybeSingle();
 
-  if (error) return { ok: false, reason: "refused", message: error.message };
+  if (error) {
+    logServerError("resetStaffPassword", error);
+    return { ok: false, reason: "refused", message: PASSWORD_RESET_REFUSAL };
+  }
   if (!profile) return { ok: false, reason: "not_found" };
 
   const temporaryPassword = generateTemporaryPassword();
@@ -906,7 +944,8 @@ export async function resetStaffPassword(profileId: string): Promise<WriteOutcom
   });
 
   if (updateError) {
-    return { ok: false, reason: "refused", message: updateError.message };
+    logServerError("resetStaffPassword", updateError);
+    return { ok: false, reason: "refused", message: PASSWORD_RESET_REFUSAL };
   }
 
   return { ok: true, value: temporaryPassword };
@@ -1257,13 +1296,8 @@ export async function changeOwnPassword(newPassword: string): Promise<WriteOutco
       code, and would otherwise be the kind of guard that quietly stops
       matching one upgrade later with nothing to notice.
     */
-    const same =
-      error.code === "same_password" || /same.*password|should be different/i.test(error.message);
-    return {
-      ok: false,
-      reason: "refused",
-      message: same ? "That is already your password. Choose a different one." : error.message,
-    };
+    logServerError("changeOwnPassword", error);
+    return { ok: false, reason: "refused", message: passwordChangeRefusal(error) };
   }
 
   return { ok: true, value: null };

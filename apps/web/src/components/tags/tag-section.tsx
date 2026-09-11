@@ -1,30 +1,37 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { deactivateTag, issueTag, linkTagToPet, replaceTag, verifyTag } from "@/app/actions/tags";
+import { deactivateTag, linkTagToPet, replaceTagFromStorage, verifyTag } from "@/app/actions/tags";
 import type { TagActionResult } from "@/app/actions/tags";
 import { Card, TagBadge } from "@/components/ui/primitives";
-import { TagWriter } from "@/components/tags/tag-writer";
 import { pilotDateOf, TAG_LABEL_MAX } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
 /**
- * Collar tag management.
+ * A pet's collar tag.
  *
- * The one screen where a secret is briefly visible. When a tag is issued the
- * server returns the plaintext payload exactly once, for writing to the NTAG215
- * and printing as a QR fallback. It is never stored and cannot be retrieved
- * again, so the UI says so in as many words rather than letting someone
- * navigate away and discover it later.
+ * Every collar comes from Tag Storage. Assigning links a stock tag by its ID;
+ * replacing retires the current tag and puts a stock tag in its place. This
+ * screen never mints a code of its own any more — new codes are created only
+ * by scanning a blank tag, so every tag that reaches an animal has been written
+ * and read back first.
+ *
+ * The ID field does both jobs staff asked for: it offers the ready tags in
+ * storage as suggestions, and it takes an ID typed straight off the plastic.
+ * The server decides either way, so a suggestion is a convenience, never a
+ * permission.
  */
 export function TagSection({
   petId,
   tags,
   canManage,
+  stockTagLabels = [],
 }: {
   petId: string;
   tags: NfcTag[];
   canManage: boolean;
+  /** IDs of stock tags ready to link, suggested in the ID fields. */
+  stockTagLabels?: string[];
 }) {
   const [pending, startTransition] = useTransition();
   const [result, setResult] = useState<TagActionResult | null>(null);
@@ -33,11 +40,8 @@ export function TagSection({
     null,
   );
   const [reason, setReason] = useState("");
-  // The ID printed on a stock tag, typed to link that tag to this pet.
   const [linkId, setLinkId] = useState("");
-  const [copyState, setCopyState] = useState<{ kind: "success" | "error"; message: string } | null>(
-    null,
-  );
+  const [replacementId, setReplacementId] = useState("");
 
   const live = tags.find((t) => t.status === "issued" || t.status === "active");
   const awaitingVerification = live?.status === "issued" ? live : null;
@@ -51,58 +55,41 @@ export function TagSection({
         setReason("");
         setScannedBack("");
         setLinkId("");
+        setReplacementId("");
       }
     });
   }
 
-  async function copyPayload(payload: string) {
-    try {
-      if (!navigator.clipboard?.writeText) throw new Error("Clipboard is unavailable");
-      await navigator.clipboard.writeText(payload);
-      setCopyState({ kind: "success", message: "Tag payload copied." });
-    } catch {
-      setCopyState({
-        kind: "error",
-        message:
-          "This browser cannot copy the payload. Select the value above and copy it manually.",
-      });
-    }
-  }
+  const storageHint =
+    stockTagLabels.length > 0
+      ? `${stockTagLabels.length} ready in Tag Storage. Choose one, or type the ID on the tag.`
+      : "No tags are ready in Tag Storage. Scan a blank tag on the Scan page, or type the ID on a confirmed tag.";
 
   return (
     <section aria-labelledby="tags">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <h2 id="tags" className="text-sm font-semibold">
-          Collar tag
-        </h2>
-        {canManage && !live ? (
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => run(() => issueTag(petId))}
-            className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
-          >
-            {pending ? "Issuing…" : "Issue a tag"}
-          </button>
-        ) : null}
-      </div>
+      <h2 id="tags" className="mb-2 text-sm font-semibold">
+        Collar tag
+      </h2>
+
+      {/* One shared list, so both ID fields suggest the same ready tags. */}
+      <datalist id="stock-tag-ids">
+        {stockTagLabels.map((id) => (
+          <option key={id} value={id} />
+        ))}
+      </datalist>
 
       {canManage && !live ? (
         <div className="mb-3">
-          {/*
-            Linking stock: a tag numbered and written at a desk, matched to this
-            animal now it is here. Only a tag that has been scanned back can be
-            linked, so a number that never reached a chip cannot become a collar.
-          */}
           <label htmlFor="tag-link-id" className="block text-sm font-medium">
-            Link a tag by its ID
+            Link a tag from storage
           </label>
           <div className="mt-1 flex flex-wrap gap-2">
             <input
               id="tag-link-id"
+              list="stock-tag-ids"
               value={linkId}
               onChange={(event) => setLinkId(event.target.value)}
-              placeholder="CDO-000001"
+              placeholder="Choose or type an ID"
               maxLength={TAG_LABEL_MAX}
               autoComplete="off"
               autoCapitalize="characters"
@@ -113,68 +100,16 @@ export function TagSection({
               type="button"
               disabled={pending || !linkId.trim()}
               onClick={() => run(() => linkTagToPet(petId, linkId))}
-              className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium disabled:opacity-60"
+              className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
             >
               Link tag
             </button>
           </div>
+          <p className="text-text-subtle mt-1 text-xs">{storageHint}</p>
         </div>
       ) : null}
 
-      {/* The one-time payload. */}
-      {result?.payload ? (
-        <Card className="border-warning/50 mb-3">
-          <p className="text-warning text-sm font-semibold">Write this to the tag now</p>
-          <p className="text-text-muted mt-1 text-xs">
-            Shown once and never again. Only a hash is stored, so this cannot be recovered — if you
-            lose it, deactivate the tag and issue another.
-          </p>
-          <code
-            className="border-border-base bg-surface-sunken mt-2 block overflow-x-auto rounded-lg border p-3 font-mono text-xs break-all"
-            tabIndex={0}
-            aria-label="Tag payload to write"
-          >
-            {result.payload}
-          </code>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const payload = result.payload;
-                if (payload) void copyPayload(payload);
-              }}
-              className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
-            >
-              Copy payload
-            </button>
-            {copyState ? (
-              <p
-                role={copyState.kind === "error" ? "alert" : "status"}
-                className={
-                  copyState.kind === "error" ? "text-danger text-xs" : "text-success text-xs"
-                }
-              >
-                {copyState.message}
-              </p>
-            ) : null}
-          </div>
-          {/*
-            The write itself, where the payload is — not on a later screen.
-
-            The value is shown exactly once and cannot be recovered, so any
-            step that involves carrying it somewhere else is a step where a
-            tag gets lost.
-          */}
-          <TagWriter payload={result.payload} />
-
-          <p className="text-text-subtle mt-2 text-xs">
-            Print the same value as a QR code on the tag so it can still be identified when NFC is
-            unavailable.
-          </p>
-        </Card>
-      ) : null}
-
-      {result && !result.payload ? (
+      {result ? (
         <div
           role="status"
           className={`mb-3 rounded-lg border p-3 text-sm ${
@@ -187,7 +122,11 @@ export function TagSection({
         </div>
       ) : null}
 
-      {/* Verification step. */}
+      {/*
+        Verification, for a tag still waiting to be read back. Tags linked from
+        storage arrive already confirmed; this remains for any tag issued before
+        storage existed, and for the field app's issue route.
+      */}
       {canManage && awaitingVerification ? (
         <Card className="border-info/40 mb-3">
           <p className="text-sm font-semibold">Verify the tag</p>
@@ -228,13 +167,37 @@ export function TagSection({
         </Card>
       ) : null}
 
-      {/* Reason prompt for replace / deactivate. */}
+      {/* Replace (with a tag from storage) or deactivate. */}
       {reasonFor ? (
         <Card className="border-warning/40 mb-3">
           <p className="text-sm font-semibold">
             {reasonFor.kind === "replace" ? "Replace this tag" : "Deactivate this tag"}
           </p>
-          <label htmlFor="tag-reason" className="text-text-muted mt-1 block text-xs">
+
+          {reasonFor.kind === "replace" ? (
+            <div className="mt-2">
+              <label htmlFor="tag-replacement-id" className="block text-sm font-medium">
+                Replacement tag from storage
+              </label>
+              <input
+                id="tag-replacement-id"
+                list="stock-tag-ids"
+                value={replacementId}
+                onChange={(event) => setReplacementId(event.target.value)}
+                placeholder="Choose or type an ID"
+                maxLength={TAG_LABEL_MAX}
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                className="border-border-strong bg-surface-raised mt-1 min-h-11 w-full rounded-lg border px-3 font-mono text-sm uppercase sm:max-w-xs"
+              />
+              <p className="text-text-subtle mt-1 text-xs">
+                The current tag is retired and cannot go back into storage. {storageHint}
+              </p>
+            </div>
+          ) : null}
+
+          <label htmlFor="tag-reason" className="text-text-muted mt-2 block text-xs">
             Why? This is recorded against the tag permanently.
           </label>
           <textarea
@@ -247,23 +210,24 @@ export function TagSection({
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={pending}
+              disabled={pending || (reasonFor.kind === "replace" && !replacementId.trim())}
               onClick={() =>
                 run(() =>
                   reasonFor.kind === "replace"
-                    ? replaceTag(reasonFor.id, reason)
+                    ? replaceTagFromStorage(reasonFor.id, replacementId, reason)
                     : deactivateTag(reasonFor.id, reason),
                 )
               }
               className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
             >
-              {reasonFor.kind === "replace" ? "Issue replacement" : "Confirm deactivation"}
+              {reasonFor.kind === "replace" ? "Replace tag" : "Confirm deactivation"}
             </button>
             <button
               type="button"
               onClick={() => {
                 setReasonFor(null);
                 setReason("");
+                setReplacementId("");
               }}
               className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-4 text-sm font-medium"
             >
@@ -276,8 +240,8 @@ export function TagSection({
       <Card>
         {tags.length === 0 ? (
           <p className="text-text-muted text-sm">
-            No tag has been issued for this pet.
-            {canManage ? "" : " Ask veterinary staff to issue one."}
+            No tag has been linked to this pet.
+            {canManage ? "" : " Ask veterinary staff to link one."}
           </p>
         ) : (
           <ul className="divide-border-base divide-y text-sm">
@@ -301,14 +265,20 @@ export function TagSection({
                     <span className="ml-auto flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setReasonFor({ id: tag.id, kind: "replace" })}
+                        onClick={() => {
+                          setResult(null);
+                          setReasonFor({ id: tag.id, kind: "replace" });
+                        }}
                         className="text-primary min-h-11 text-sm hover:underline"
                       >
                         Replace
                       </button>
                       <button
                         type="button"
-                        onClick={() => setReasonFor({ id: tag.id, kind: "deactivate" })}
+                        onClick={() => {
+                          setResult(null);
+                          setReasonFor({ id: tag.id, kind: "deactivate" });
+                        }}
                         className="text-danger min-h-11 text-sm hover:underline"
                       >
                         Deactivate

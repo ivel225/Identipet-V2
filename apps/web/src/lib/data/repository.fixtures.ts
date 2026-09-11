@@ -108,6 +108,12 @@ export async function listProfiles(): Promise<Profile[]> {
 // Owners
 // ---------------------------------------------------------------------------
 
+export async function listArchivedOwners(): Promise<Owner[]> {
+  return store()
+    .owners.filter((o) => o.archivedAt)
+    .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+}
+
 export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
   const search = filters.search?.trim().toLowerCase();
 
@@ -193,6 +199,12 @@ export async function findPossibleDuplicateOwners(
 // ---------------------------------------------------------------------------
 // Pets
 // ---------------------------------------------------------------------------
+
+export async function listArchivedPets(): Promise<Pet[]> {
+  return store()
+    .pets.filter((p) => p.archivedAt)
+    .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+}
 
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const search = filters.search?.trim().toLowerCase();
@@ -365,6 +377,12 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
   return store()
     .tags.filter((t) => t.petId === null && (t.status === "issued" || t.status === "active"))
     .sort((a, b) => (a.label ?? "").localeCompare(b.label ?? ""));
+}
+
+export async function listRemovedStockTags(): Promise<NfcTag[]> {
+  return store()
+    .tags.filter((t) => t.petId === null && t.status === "revoked")
+    .sort((a, b) => (b.revokedAt ?? "").localeCompare(a.revokedAt ?? ""));
 }
 
 /** The live pet whose photograph this is, if any. */
