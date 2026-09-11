@@ -4,10 +4,11 @@ import { VALID_ROLES } from "@/lib/session/viewer";
 import type { UserRole } from "@identipet/domain";
 
 /**
- * Development-only role switcher.
+ * Development-only role switcher, in the development-session banner.
  *
  * Rendered as a plain form with a submit button rather than an auto-submitting
- * select, so it works without JavaScript and needs no client bundle.
+ * select, so it works without JavaScript and needs no client bundle. Full
+ * touch height on a phone, compact beside the banner text on a desktop.
  */
 export function DevRoleSwitcher({ current }: { current: UserRole }) {
   return (
@@ -19,7 +20,7 @@ export function DevRoleSwitcher({ current }: { current: UserRole }) {
         id="dev-role"
         name="role"
         defaultValue={current}
-        className="border-border-strong bg-surface-raised text-text min-h-11 rounded-lg border px-2 text-xs"
+        className="border-border-strong bg-surface-raised text-text min-h-11 flex-1 rounded-lg border px-2.5 text-xs sm:flex-none lg:min-h-9"
       >
         {VALID_ROLES.map((role) => (
           <option key={role} value={role}>
@@ -29,7 +30,7 @@ export function DevRoleSwitcher({ current }: { current: UserRole }) {
       </select>
       <button
         type="submit"
-        className="border-border-strong bg-surface-raised hover:bg-surface-sunken min-h-11 rounded-lg border px-3 text-xs font-medium"
+        className="border-border-strong bg-surface-raised hover:bg-surface-sunken min-h-11 rounded-lg border px-3.5 text-xs font-medium lg:min-h-9"
       >
         Switch
       </button>

@@ -100,7 +100,7 @@ export function TagSection({
               type="button"
               disabled={pending || !linkId.trim()}
               onClick={() => run(() => linkTagToPet(petId, linkId))}
-              className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
+              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
             >
               Link tag
             </button>
@@ -159,7 +159,7 @@ export function TagSection({
                   verifyTag(awaitingVerification.id, scannedBack),
                 )
               }
-              className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
+              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
             >
               Verify
             </button>
@@ -218,7 +218,7 @@ export function TagSection({
                     : deactivateTag(reasonFor.id, reason),
                 )
               }
-              className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
+              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
             >
               {reasonFor.kind === "replace" ? "Replace tag" : "Confirm deactivation"}
             </button>

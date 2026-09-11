@@ -6,10 +6,17 @@
 
 ## Aesthetic direction
 
-**A precision civic instrument.** A municipal record system holding household names, contact
-numbers, photographs and exact coordinates, operated by clinic staff at a desk and by field
-personnel one-handed in daylight. It should read like air-traffic control software — calm, high
-contrast, the interface disappearing behind the data — never like a product landing page.
+**A precision civic instrument, in navy and electric blue.** A municipal record system holding
+household names, contact numbers, photographs and exact coordinates, operated by clinic staff at a
+desk and by field personnel one-handed in daylight. Deep navy panels, one blue accent, outline
+icons, 16px cards; the dark theme is the reference look and the light theme is the same system with
+the lights on. It should still read like instrument software — calm, high contrast, the interface
+disappearing behind the data.
+
+**It must not look generated.** Decoration is spent in exactly one place: the faint glow behind
+the dashboard's collar. No glowing button shadows, no gradient text, no gradient fills on
+controls, no emoji, no pill-shaped everything. Radii are fixed per role (controls 10–12px, cards
+16px, the two shell panels 20px), and every icon is drawn to one 24-unit grid at one stroke.
 
 The test for any change: does it help someone find a record faster, or does it decorate?
 
@@ -92,19 +99,26 @@ dashboard.
 
 ## Colour tokens
 
-Full definitions in `apps/web/src/app/globals.css`. Neutral hue is **250 (slate)**; the single
-accent is **teal at 184**, ~0.09 chroma.
+Full definitions in `apps/web/src/app/globals.css`. Neutrals carry a **navy tint (hue 262–268)**;
+the single accent is **electric blue at 263**.
+
+The accent is TWO tokens, because no single blue passes both jobs on the dark navy: light enough to
+read as link text (4.5:1 on the surfaces) and dark enough to carry a near-white label (4.5:1 under
+it). `--primary` is the text and outline blue; `--primary-solid` is the fill a label sits on —
+buttons, the active theme choice, avatars. `bg-primary` is no longer used as a fill anywhere.
 
 ```css
---surface: oklch(0.976 0.004 250); /* page                    */
---surface-raised: oklch(0.995 0.002 250); /* cards, header — NOT #fff */
---surface-sunken: oklch(0.952 0.006 250); /* wells, table headers    */
---text: oklch(0.24 0.024 258); /* off-black, slate-tinted */
---text-muted: oklch(0.49 0.022 256);
---text-subtle: oklch(0.512 0.02 256); /* AA on all three surfaces */
---primary: oklch(0.5 0.088 184); /* the one accent          */
---border: oklch(0.905 0.008 250); /* dividers — decorative   */
---border-strong: oklch(0.635 0.017 250); /* controls — 3:1, see below */
+/* light */
+--surface: oklch(0.972 0.007 262); /* page                         */
+--surface-raised: oklch(0.993 0.002 262); /* cards — NOT #fff             */
+--primary: oklch(0.5 0.17 263); /* links, outlines             */
+--primary-solid: oklch(0.52 0.19 263); /* fills under a label          */
+/* dark — the reference look */
+--surface: oklch(0.155 0.03 268); /* page                         */
+--surface-raised: oklch(0.2 0.036 266); /* cards and panels             */
+--surface-sunken: oklch(0.25 0.045 265); /* icon wells, hover            */
+--primary: oklch(0.76 0.12 262); /* link text on navy            */
+--primary-solid: oklch(0.54 0.2 263); /* button fill, white label     */
 ```
 
 Three rules the tokens encode:
@@ -124,7 +138,8 @@ Three rules the tokens encode:
   rendered at 4.2:1 for exactly this reason. `pnpm check:contrast --fit` prints in-gamut
   replacements.
 
-**Banned:** purple→blue gradients, pure `#000`/`#FFF`, a second accent, untinted shadows.
+**Banned:** purple→blue gradients, pure `#000`/`#FFF`, a second accent, untinted shadows, glow
+shadows on controls, gradient text.
 
 ## Shadows
 
@@ -161,10 +176,14 @@ No animation library. Every transition here is CSS on the element that owns it.
 
 ## Layout
 
-- Shell: fixed `15rem` sidebar at `lg`, bottom bar below. Content column is the working surface.
+- Shell, desktop: two floating panels on the page — a sticky `16rem` sidebar (mark, profile card
+  with the greeting and account menu, navigation, Appearance) and the content panel beside it.
+- Shell, phone: a top bar with the account chip (its menu holds the theme control, Account, the
+  destinations the bottom bar cannot hold, and Sign out), the page, and a five-slot bottom bar
+  whose current item is a filled pill.
 - Reading width: `max-w-[65ch]` on all prose
-- Radius scale: `4 / 6 / 10 / 14px`. **10px is the working default.** 2.5rem corners read as a toy
-  in a records system; square corners read as unfinished.
+- Radius by role: controls `10–12px`, cards `16px` (`rounded-2xl`), shell panels `20px`. Larger
+  corners read as a toy in a records system; square corners read as unfinished.
 - Full-height sections: `min-h-[100dvh]`, never `h-screen`
 - Mobile collapses to one column with `px-4`
 
@@ -172,8 +191,11 @@ No animation library. Every transition here is CSS on the element that owns it.
 a single list; boxing every row says the opposite and makes the eye step over six borders to read
 a column of names. Applies to owners, pets, scans, audit entries, queue items.
 
-**The dashboard overview is a ruled strip, not five cards.** Five equal cards say five equally
-important things, which these are not — they are one instrument panel.
+**The dashboard is two arrangements of one set of facts.** A desktop leads with the title and its
+two actions, then the identification card, the registry overview and the scan status side by side,
+then recent scans beside quick actions. A phone leads with the greeting and a full-width Scan a tag,
+then the figures as tiles (Awaiting check turns amber with "Needs review" only when non-zero) and a
+week's scans as a line. Each arrangement hides at the other's breakpoint, so one `h1` is on screen.
 
 ## Component inventory
 
@@ -308,6 +330,13 @@ Three checks, plus one audit that has to be run by hand.
 exclude it from the proxy matcher.
 
 ## Last updated
+
+2026-09-12 — Redesigned both platforms in navy and electric blue from the supplied mockups: floating
+sidebar and content panels on a desktop, a top bar with an account menu and a pill bottom bar on a
+phone, a new dashboard for each, outline icons, and 16px cards. The accent is now split into
+`--primary` (text) and `--primary-solid` (fills), because no one blue clears contrast for both on
+navy. The field app's palette is the new tokens converted to hex. `check:contrast` passes all 50
+pairs in both themes.
 
 2026-09-03 — Added a Light / Dark / System control to both platforms. `System` is one of the three
 rather than the absence of the other two: following the operating system is what everybody gets who

@@ -33,6 +33,7 @@ test.describe("reaching your own account", () => {
       await viewAs(page, role);
       await page.goto("/pets");
 
+      await page.getByRole("button", { name: "Account menu" }).click();
       await page.getByRole("link", { name: "Your account" }).click();
 
       await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();

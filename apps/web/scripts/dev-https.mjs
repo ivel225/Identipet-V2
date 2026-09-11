@@ -48,6 +48,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
+import tls from "node:tls";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -126,8 +127,33 @@ const door = http.createServer((request, response) => {
   request.pipe(upstream);
 });
 
-// Page-reload websockets are not proxied; the field app never opens one.
-door.on("upgrade", (_request, socket) => socket.destroy());
+/*
+  Websockets are tunnelled too, not refused.
+
+  The field app never opens one, so refusing upgrades looked harmless. It was
+  not: a BROWSER that loads a page through this door gets Next's development
+  client, which opens `/_next/hmr` and does not finish starting the page
+  without it — every button on the page stayed dead and the map never drew.
+  So the upgrade request is replayed over TLS to the HTTPS server and the two
+  sockets are joined byte for byte.
+*/
+door.on("upgrade", (request, socket, head) => {
+  const upstream = tls.connect(
+    { host: "localhost", port: HTTPS_PORT, servername: "localhost", rejectUnauthorized: false },
+    () => {
+      const lines = [`${request.method} ${request.url} HTTP/${request.httpVersion}`];
+      for (let i = 0; i < request.rawHeaders.length; i += 2) {
+        lines.push(`${request.rawHeaders[i]}: ${request.rawHeaders[i + 1]}`);
+      }
+      upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+      if (head && head.length > 0) upstream.write(head);
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    },
+  );
+  upstream.on("error", () => socket.destroy());
+  socket.on("error", () => upstream.destroy());
+});
 
 door.on("error", (error) => {
   console.error(`[dev-https] plain-HTTP door on ${HTTP_PORT} could not start: ${error.message}`);

@@ -154,24 +154,23 @@ test.describe("focus keeps moving", () => {
     expect(new Set(seen).size).toBeGreaterThan(5);
   });
 
-  test("the overflow menu can be opened and left by keyboard", async ({ page }) => {
+  test("the account menu can be opened and left by keyboard", async ({ page }) => {
     await signIn(page);
-    // The <details> overflow menu exists only below lg, where the bottom bar
-    // cannot hold every destination.
+    // On a phone, the destinations the bottom bar cannot hold live in the account menu.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
 
-    const menu = page.getByRole("group").filter({ hasText: "More" }).first();
-    const summary = page.getByText("More", { exact: true });
-    await expect(summary).toBeVisible();
+    const button = page.getByRole("button", { name: "Account menu" });
+    await expect(button).toBeVisible();
 
-    await summary.focus();
+    await button.focus();
     await page.keyboard.press("Enter");
-    await expect(menu).toHaveAttribute("open", "");
+    await expect(button).toHaveAttribute("aria-expanded", "true");
 
-    // Escape, or tabbing onward, must both be possible. A menu that traps
-    // focus until a mouse dismisses it is a trap.
+    // Escape closes it and hands focus back; tabbing onward must still be
+    // possible. A menu that traps focus until a mouse dismisses it is a trap.
     await page.keyboard.press("Escape");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
     await page.keyboard.press("Tab");
     expect(await describeFocus(page)).not.toBe("«body»");
   });

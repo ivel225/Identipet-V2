@@ -139,7 +139,7 @@ export function TagWriter({
           type="button"
           onClick={() => void write()}
           disabled={support === "checking"}
-          className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
+          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
         >
           {phase.kind === "written" ? "Write another tag" : "Write to tag"}
         </button>

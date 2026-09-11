@@ -36,7 +36,7 @@ export default function GlobalError({
           <button
             type="button"
             onClick={reset}
-            className="bg-primary text-primary-fg hover:bg-primary-hover mt-5 inline-flex min-h-11 items-center rounded-md px-4 text-sm font-medium"
+            className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover mt-5 inline-flex min-h-11 items-center rounded-md px-4 text-sm font-medium"
           >
             Try again
           </button>

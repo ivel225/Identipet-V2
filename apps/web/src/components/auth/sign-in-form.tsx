@@ -51,7 +51,7 @@ export function SignInForm() {
       <button
         type="submit"
         disabled={pending}
-        className="bg-primary text-primary-fg hover:bg-primary-hover shadow-resting flex min-h-12 w-full items-center justify-center rounded-md px-4 text-[0.9375rem] font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60"
+        className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover shadow-resting flex min-h-12 w-full items-center justify-center rounded-md px-4 text-[0.9375rem] font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60"
       >
         {pending ? "Signing in…" : "Sign in"}
       </button>

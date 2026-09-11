@@ -1,9 +1,10 @@
 "use client";
 
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useId, useLayoutEffect, useSyncExternalStore } from "react";
+import { Icon, type Glyph } from "./icons";
 
 /**
- * Light / Dark / System, as three radio buttons in a segmented control.
+ * Light / Dark / System, as three radio buttons.
  *
  * ## Why System is one of the three and not the absence of a choice
  *
@@ -19,26 +20,29 @@ import { useLayoutEffect, useSyncExternalStore } from "react";
  * attribute. That asymmetry is the whole design. With no attribute, the
  * `@media (prefers-color-scheme: dark)` rule in globals.css decides — which
  * means the page keeps following the operating system if it changes while the
- * tab is open, with no `matchMedia` listener to maintain. Stamping a resolved
- * value instead would freeze the theme at whatever the setting was on load.
+ * tab is open, with no `matchMedia` listener to maintain.
  *
  * The first paint is handled elsewhere: an inline script in the document head
  * (see `src/app/layout.tsx`) stamps the stored choice before the browser
- * paints. Doing it here, in an effect, would show the wrong theme for a frame
- * on every navigation.
+ * paints.
+ *
+ * ## Two looks, one control
+ *
+ * `tiles` is the sidebar's Appearance panel on a desktop: an icon over each
+ * label. `compact` is the phone's account menu: icons only, with the label
+ * kept for screen readers and for the radio's accessible name. The control can
+ * be on the page twice (one of them hidden by the breakpoint), so its ids and
+ * its radio group name come from `useId` rather than a constant.
  */
 
 export const THEME_STORAGE_KEY = "identipet-theme";
 
-/** Static: this control is rendered once, in the header. */
-const LEGEND_ID = "colour-theme-label";
-
 export type ThemeChoice = "light" | "dark" | "system";
 
-const CHOICES: { value: ThemeChoice; label: string }[] = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
+const CHOICES: { value: ThemeChoice; label: string; glyph: Glyph }[] = [
+  { value: "light", label: "Light", glyph: "sun" },
+  { value: "dark", label: "Dark", glyph: "moon" },
+  { value: "system", label: "System", glyph: "monitor" },
 ];
 
 function isThemeChoice(value: string | null): value is ThemeChoice {
@@ -60,10 +64,10 @@ export function storedChoice(): ThemeChoice {
 /**
  * Subscribers to the stored choice.
  *
- * `useSyncExternalStore` needs something to subscribe TO, and localStorage
- * emits nothing to the tab that wrote it — the `storage` event fires only in
- * OTHER tabs. So writes are announced here, and the `storage` event is listened
- * for as well, which makes a change in one tab move the control in the rest.
+ * localStorage emits nothing to the tab that wrote it — the `storage` event
+ * fires only in OTHER tabs. So writes are announced here, and the `storage`
+ * event is listened for as well, which makes a change in one tab move the
+ * control in the rest.
  */
 const listeners = new Set<() => void>();
 
@@ -76,13 +80,7 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-/**
- * Put the choice on the document. No persistence, no notification.
- *
- * Separate from `apply` because the dev-remount repair below has to re-stamp
- * what is already stored, and persisting it again there would be a write for
- * no reason.
- */
+/** Put the choice on the document. No persistence, no notification. */
 function stamp(choice: ThemeChoice): void {
   const root = document.documentElement;
 
@@ -108,91 +106,79 @@ export function apply(choice: ThemeChoice): void {
   for (const notify of listeners) notify();
 }
 
-export function ThemeToggle() {
-  /*
-    `useSyncExternalStore`, not an effect, and the same pattern the scan
-    panel's NFC check uses.
+export function ThemeToggle({ variant = "compact" }: { variant?: "compact" | "tiles" }) {
+  const id = useId();
+  const legendId = `${id}-label`;
 
-    The stored choice lives in localStorage, which the server cannot see, so
-    the server snapshot is `system` and the client resolves the real value on
-    its first render — no cascading setState, and no frame where the wrong
-    button reads as pressed. The VISIBLE theme is already right by then: the
-    head script stamped it before paint.
+  /*
+    `useSyncExternalStore`, not an effect. The stored choice lives in
+    localStorage, which the server cannot see, so the server snapshot is
+    `system` and the client resolves the real value on its first render.
   */
   const choice = useSyncExternalStore<ThemeChoice>(subscribe, storedChoice, () => "system");
 
   /*
-    Re-stamp the attribute after React's development remount.
-
-    Strict Mode remounts once to surface bugs, and on that remount React resets
-    `<html>` to only the attributes it manages from JSX — clearing the one the
-    head script set. The page then renders in the wrong theme in development
-    only, which is the worst place for it: it looks like the feature is broken
-    while production is fine.
-
-    `useLayoutEffect`, not `useEffect`, so the repair lands before paint rather
-    than as a visible flip. A no-op in production, where nothing clears it.
+    Re-stamp the attribute after React's development remount, which resets
+    `<html>` to only the attributes React manages. `useLayoutEffect` so the
+    repair lands before paint. A no-op in production.
   */
   useLayoutEffect(() => {
     stamp(choice);
   }, [choice]);
 
+  const tiles = variant === "tiles";
+
   return (
     /*
-      `role="radiogroup"` stated, not inferred.
-
-      A <fieldset> full of radios is exposed as a plain `group`, which is the
-      correct default for a fieldset and the wrong description of this: it is
-      one choice among three, and a screen reader should say so. The name comes
-      from `aria-labelledby` rather than the legend, because legend-names-
-      fieldset is a fieldset-specific mapping and does not survive overriding
-      the role.
+      `role="radiogroup"` stated, not inferred: a <fieldset> of radios is
+      exposed as a plain `group`, and this is one choice among three. The name
+      comes from `aria-labelledby`, because legend-names-fieldset does not
+      survive overriding the role.
     */
     <fieldset
       role="radiogroup"
-      aria-labelledby={LEGEND_ID}
-      className="border-border-strong flex items-center rounded-lg border p-0.5"
+      aria-labelledby={legendId}
+      className={
+        tiles
+          ? "border-border-base bg-surface grid grid-cols-3 gap-1 rounded-xl border p-1"
+          : "border-border-base bg-surface grid grid-cols-3 gap-1 rounded-full border p-1"
+      }
     >
-      <legend id={LEGEND_ID} className="sr-only">
+      <legend id={legendId} className="sr-only">
         Colour theme
       </legend>
 
-      {CHOICES.map(({ value, label }) => {
+      {CHOICES.map(({ value, label, glyph }) => {
         const active = choice === value;
         return (
           <label
             key={value}
-            className={`has-[:focus-visible]:outline-ring relative flex min-h-9 cursor-pointer items-center rounded-md px-2.5 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 ${
+            className={`has-[:focus-visible]:outline-ring relative flex cursor-pointer items-center justify-center transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 ${
+              tiles
+                ? "min-h-14 flex-col gap-1 rounded-lg text-[0.6875rem] font-medium"
+                : "min-h-10 min-w-11 rounded-full px-2.5"
+            } ${
               active
-                ? "bg-primary text-primary-fg"
+                ? "bg-primary-solid text-primary-fg"
                 : "text-text-muted hover:bg-surface-sunken hover:text-text"
             }`}
           >
             {/*
-              A real radio input, made invisible rather than removed — and
-              stretched over the whole label rather than left at `sr-only`.
-
-              Keeping the browser's own radio semantics means arrow-key
-              navigation and the pressed state come for free, instead of being
-              reimplemented on a styled div. But `sr-only` collapses the input
-              to one clipped pixel UNDER its own label, so the label swallows
-              every pointer event aimed at it: nothing could click the control
-              directly, which is also exactly what the end-to-end test hit.
-
-              `absolute inset-0 opacity-0` makes the input the hit target it
-              already appears to be. The visible ring is drawn on the label via
-              `has-[:focus-visible]`, since the input itself has nothing to
-              show.
+              A real radio input, invisible and stretched over the whole label,
+              so arrow-key navigation and the checked state come from the
+              browser and the input is the hit target it appears to be. The
+              ring is drawn on the label via `has-[:focus-visible]`.
             */}
             <input
               type="radio"
-              name="colour-theme"
+              name={`${id}-theme`}
               value={value}
               checked={active}
               onChange={() => apply(value)}
               className="absolute inset-0 cursor-pointer opacity-0"
             />
-            {label}
+            <Icon name={glyph} className="size-4" />
+            <span className={tiles ? "" : "sr-only"}>{label}</span>
           </label>
         );
       })}

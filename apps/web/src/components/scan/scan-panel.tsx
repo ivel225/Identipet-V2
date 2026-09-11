@@ -282,7 +282,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
                 type="button"
                 onClick={startScan}
                 disabled={phase.kind === "listening" || phase.kind === "resolving"}
-                className="bg-primary text-primary-fg hover:bg-primary-hover shadow-resting mt-4 flex min-h-14 w-full items-center justify-center rounded-md px-4 text-[0.9375rem] font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60"
+                className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover shadow-resting mt-4 flex min-h-14 w-full items-center justify-center rounded-md px-4 text-[0.9375rem] font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60"
               >
                 {phase.kind === "listening"
                   ? "Waiting for a tag…"
@@ -338,7 +338,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
               // primary weight instead of sitting as a secondary control
               // beside an action that cannot run.
               noNfc
-                ? "bg-primary text-primary-fg hover:bg-primary-hover shadow-resting"
+                ? "bg-primary-solid text-primary-fg hover:bg-primary-solid-hover shadow-resting"
                 : "border-border-strong hover:bg-surface-sunken border"
             }`}
           >
@@ -495,7 +495,7 @@ function ScanOutcome({
           <div className="mt-3 flex flex-wrap gap-2">
             <Link
               href={`/pets/${pet.petId}`}
-              className="bg-primary text-primary-fg hover:bg-primary-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
             >
               Open full profile
             </Link>
@@ -600,7 +600,7 @@ function UnknownTagOutcome({
             <button
               type="button"
               onClick={() => setReusing(true)}
-              className="bg-primary text-primary-fg hover:bg-primary-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
             >
               Reuse this tag
             </button>

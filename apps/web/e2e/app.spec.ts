@@ -24,7 +24,14 @@ async function viewAs(page: Page, role: Role) {
 test.describe("application shell", () => {
   test("dashboard renders with navigation", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Good day");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    // The greeting is the page title on a phone and sits in the sidebar on a desktop.
+    await expect(
+      page
+        .getByText(/Good day/)
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Main" }).first()).toBeVisible();
   });
 
@@ -132,11 +139,10 @@ test.describe("navigation reachability", () => {
     await page.goto("/");
 
     // The bottom bar holds only five primary destinations, so the rest must be
-    // reachable from the header menu or they are unreachable on a phone.
-    const more = page.getByRole("group").filter({ hasText: "More" }).first();
-    await more.getByText("More").click();
-    await expect(more.getByRole("link", { name: "User Management" })).toBeVisible();
-    await expect(more.getByRole("link", { name: "Reports" })).toBeVisible();
+    // reachable from the account menu or they are unreachable on a phone.
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await expect(page.getByRole("link", { name: "User Management" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Reports" })).toBeVisible();
   });
 
   test("the dev role switcher actually changes the session", async ({ page }) => {

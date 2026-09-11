@@ -17,7 +17,7 @@
  * They were previously stock Tailwind slate and teal — close enough to look
  * deliberate in a screenshot and wrong in the two ways that matter. The web
  * palette carries a slate hue through every neutral including the raised
- * surface, which was `#ffffff` here; and the accents were a different teal
+ * surface, which was `#ffffff` here; and the accents were a different colour
  * entirely, so the two halves of one municipal system did not agree on their
  * own brand colour.
  *
@@ -42,24 +42,24 @@
  */
 export const palettes = {
   light: {
-    surface: "#f5f7fa",
+    surface: "#f3f6fb",
     /** Not `#ffffff`. Nothing in this system is a pure neutral. */
-    surfaceRaised: "#fcfdff",
-    surfaceSunken: "#eceff3",
+    surfaceRaised: "#fcfdfe",
+    surfaceSunken: "#e8edf5",
 
     /** A divider. Deliberately light — it is not a control boundary. */
-    border: "#dce0e5",
+    border: "#d9dee8",
     /** A control boundary, and it must clear 3:1 for WCAG 1.4.11. */
-    borderStrong: "#838c95",
+    borderStrong: "#7c8799",
 
-    text: "#18202b",
-    textMuted: "#58616d",
-    textSubtle: "#5f6772",
+    text: "#131a2b",
+    textMuted: "#505869",
+    textSubtle: "#586172",
 
-    primary: "#027369",
-    primaryHover: "#006057",
-    primaryFg: "#f6fefc",
-    primarySoft: "#d4f5ef",
+    primary: "#295fd4",
+    primaryHover: "#1c4dba",
+    primaryFg: "#fafcff",
+    primarySoft: "#e1ecff",
 
     success: "#12773d",
     successSoft: "#e0f7e5",
@@ -71,36 +71,36 @@ export const palettes = {
     infoSoft: "#e8f1fe",
   },
   dark: {
-    surface: "#0e131b",
-    surfaceRaised: "#161c26",
-    surfaceSunken: "#080c13",
+    surface: "#070b19",
+    surfaceRaised: "#0e1526",
+    surfaceSunken: "#172137",
 
-    border: "#2b313a",
-    borderStrong: "#68717e",
+    border: "#232d43",
+    borderStrong: "#69758d",
 
-    text: "#e7ecf0",
-    textMuted: "#a7afb7",
-    textSubtle: "#858d96",
+    text: "#f0f4f9",
+    textMuted: "#b6becc",
+    textSubtle: "#9ca5b5",
 
     /*
-      Lighter and more saturated than the light theme's teal, not the same
-      colour on a dark ground. `#027369` on `#161c26` is 1.6:1 — legible as a
-      shape and unreadable as text.
+      The solid accent a light label sits on, as on the web's buttons. The web
+      draws link TEXT in a lighter blue on the dark ground; this app uses the
+      accent as a fill, so it carries the solid shade here.
     */
-    primary: "#37d5c1",
-    primaryHover: "#74e9d6",
-    /** Dark ink ON the accent, which is now the lighter of the two. */
-    primaryFg: "#001613",
-    primarySoft: "#023933",
+    primary: "#2b63e0",
+    primaryHover: "#1e52c6",
+    /** Light ink on the solid accent — near-white, never pure white. */
+    primaryFg: "#f8fafe",
+    primarySoft: "#1a2b56",
 
-    success: "#69d98d",
-    successSoft: "#12361e",
-    warning: "#f3b94c",
-    warningSoft: "#432a08",
-    danger: "#f97770",
-    dangerSoft: "#521d1b",
-    info: "#80b3fd",
-    infoSoft: "#183053",
+    success: "#66da85",
+    successSoft: "#0e371d",
+    warning: "#fbba4a",
+    warningSoft: "#452902",
+    danger: "#fe7f78",
+    dangerSoft: "#531b19",
+    info: "#8bb9fd",
+    infoSoft: "#163056",
   },
 } as const;
 

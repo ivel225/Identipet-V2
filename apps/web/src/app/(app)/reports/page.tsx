@@ -74,7 +74,7 @@ export default async function ReportsPage() {
                 <a
                   href={`/api/reports/${report.kind}`}
                   download
-                  className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium"
+                  className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium"
                 >
                   Download CSV
                 </a>

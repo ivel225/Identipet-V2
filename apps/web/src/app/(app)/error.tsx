@@ -32,7 +32,7 @@ export default function AppError({
       <button
         type="button"
         onClick={reset}
-        className="bg-primary text-primary-fg hover:bg-primary-hover mt-3 rounded-lg px-3.5 py-2 text-sm font-medium"
+        className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover mt-3 rounded-lg px-3.5 py-2 text-sm font-medium"
       >
         Try again
       </button>

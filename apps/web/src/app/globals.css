@@ -24,9 +24,9 @@
         on the colour, and because field staff read this in sunlight.
 
    Colours are OKLCH: perceptually uniform, so lightening a surface by 0.03 L
-   looks like the same step at every hue. Neutral hue is 250 (slate) and the
-   accent is teal at 185 — one accent, ~0.09 chroma, well under the point where
-   it starts competing with the data.
+   looks like the same step at every hue. Neutrals carry a navy tint (hue
+   262–268) and the one accent is electric blue at 263. The dark theme is the
+   reference look: deep navy panels, blue light on them.
    =========================================================================== */
 
 :root {
@@ -38,23 +38,26 @@
   color-scheme: light;
 
   /* --- Surfaces: three levels, no more. Depth beyond this is noise. ------- */
-  --surface: oklch(0.976 0.004 250); /* page */
-  --surface-raised: oklch(0.995 0.002 250); /* cards, header — NOT #fff */
-  --surface-sunken: oklch(0.952 0.006 250); /* wells, table headers */
+  --surface: oklch(0.972 0.007 262); /* page */
+  --surface-raised: oklch(0.993 0.002 262); /* cards, header — NOT #fff */
+  --surface-sunken: oklch(0.945 0.012 262); /* wells, table headers */
 
-  --border: oklch(0.905 0.008 250);
-  --border-strong: oklch(0.635 0.017 250);
+  --border: oklch(0.9 0.014 262);
+  --border-strong: oklch(0.62 0.03 262);
 
   /* --- Text: three weights of emphasis, all AA against every surface ------ */
-  --text: oklch(0.24 0.024 258); /* off-black, slate-tinted */
-  --text-muted: oklch(0.49 0.022 256); /* secondary prose */
-  --text-subtle: oklch(0.512 0.02 256); /* labels, metadata */
+  --text: oklch(0.22 0.035 266); /* off-black, slate-tinted */
+  --text-muted: oklch(0.46 0.03 264); /* secondary prose */
+  --text-subtle: oklch(0.49 0.03 264); /* labels, metadata */
 
   /* --- One accent ------------------------------------------------------- */
-  --primary: oklch(0.5 0.088 184);
-  --primary-hover: oklch(0.44 0.078 184);
-  --primary-fg: oklch(0.99 0.008 184); /* tinted, not pure white */
-  --primary-soft: oklch(0.945 0.035 184);
+  --primary: oklch(0.5 0.17 263);
+  --primary-hover: oklch(0.44 0.16 263);
+  /* The solid accent a white label sits on — buttons, the active control. */
+  --primary-solid: oklch(0.52 0.19 263);
+  --primary-solid-hover: oklch(0.46 0.18 263);
+  --primary-fg: oklch(0.99 0.004 262); /* tinted, not pure white */
+  --primary-soft: oklch(0.94 0.028 263);
 
   /* --- Status: approved families. Amber not yellow, rose not pure red. --- */
   --success: oklch(0.5 0.125 152);
@@ -66,16 +69,15 @@
   --info: oklch(0.5 0.15 258);
   --info-soft: oklch(0.955 0.02 258);
 
-  --ring: oklch(0.5 0.088 184);
+  --ring: oklch(0.52 0.19 263);
 
   /* --- Elevation ---------------------------------------------------------
      Tinted toward the neutral hue, never black. An untinted shadow reads as
      grey haze over a coloured surface; a hue-matched one reads as depth.
      Two levels only: resting, and lifted (menus, popovers, the map card).   */
-  --shadow-resting:
-    0 1px 2px -1px oklch(0.35 0.03 250 / 0.06), 0 1px 3px oklch(0.35 0.03 250 / 0.05);
+  --shadow-resting: 0 1px 2px -1px oklch(0.3 0.05 264 / 0.07), 0 1px 3px oklch(0.3 0.05 264 / 0.06);
   --shadow-lifted:
-    0 1px 2px -1px oklch(0.35 0.03 250 / 0.05), 0 12px 28px -12px oklch(0.3 0.04 250 / 0.16);
+    0 1px 2px -1px oklch(0.3 0.05 264 / 0.06), 0 16px 32px -14px oklch(0.28 0.06 264 / 0.2);
 
   /* --- Geometry ----------------------------------------------------------
      A tight radius scale. A records system with 2.5rem corners reads as a toy;
@@ -105,38 +107,41 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --surface: oklch(0.185 0.018 258);
-    --surface-raised: oklch(0.225 0.021 258);
-    --surface-sunken: oklch(0.155 0.016 258);
+    --surface: oklch(0.155 0.03 268);
+    --surface-raised: oklch(0.2 0.036 266);
+    --surface-sunken: oklch(0.25 0.045 265);
 
-    --border: oklch(0.31 0.018 258);
-    --border-strong: oklch(0.545 0.023 258);
+    --border: oklch(0.3 0.042 265);
+    --border-strong: oklch(0.56 0.04 264);
 
-    --text: oklch(0.94 0.008 250);
-    --text-muted: oklch(0.75 0.015 252);
-    --text-subtle: oklch(0.64 0.016 252);
+    --text: oklch(0.965 0.008 262);
+    --text-muted: oklch(0.8 0.022 262);
+    --text-subtle: oklch(0.72 0.026 262);
 
     /* Accents need more chroma in the dark to hold the same presence. */
-    --primary: oklch(0.79 0.13 182);
-    --primary-hover: oklch(0.86 0.11 182);
-    --primary-fg: oklch(0.18 0.032 184);
-    --primary-soft: oklch(0.31 0.054 184);
+    --primary: oklch(0.76 0.12 262);
+    --primary-hover: oklch(0.82 0.088 262);
+    /* The solid accent a white label sits on — buttons, the active control. */
+    --primary-solid: oklch(0.54 0.2 263);
+    --primary-solid-hover: oklch(0.48 0.19 263);
+    --primary-fg: oklch(0.985 0.006 262);
+    --primary-soft: oklch(0.3 0.08 265);
 
-    --success: oklch(0.8 0.15 152);
-    --success-soft: oklch(0.3 0.06 152);
-    --warning: oklch(0.82 0.14 80);
-    --warning-soft: oklch(0.31 0.06 70);
-    --danger: oklch(0.72 0.16 25);
-    --danger-soft: oklch(0.31 0.08 25);
-    --info: oklch(0.76 0.12 258);
-    --info-soft: oklch(0.31 0.07 258);
+    --success: oklch(0.8 0.16 150);
+    --success-soft: oklch(0.3 0.065 152);
+    --warning: oklch(0.83 0.145 78);
+    --warning-soft: oklch(0.31 0.065 70);
+    --danger: oklch(0.74 0.155 25);
+    --danger-soft: oklch(0.31 0.085 25);
+    --info: oklch(0.78 0.11 258);
+    --info-soft: oklch(0.31 0.075 258);
 
-    --ring: oklch(0.79 0.13 182);
+    --ring: oklch(0.76 0.12 262);
 
     /* Shadow does almost nothing on a dark surface — separation comes from
        the border instead, so these stay deliberately faint. */
-    --shadow-resting: 0 1px 2px oklch(0 0 0 / 0.35);
-    --shadow-lifted: 0 16px 32px -16px oklch(0 0 0 / 0.6);
+    --shadow-resting: 0 1px 2px oklch(0.05 0.02 268 / 0.5);
+    --shadow-lifted: 0 18px 40px -18px oklch(0.03 0.02 268 / 0.75);
   }
 }
 
@@ -166,38 +171,41 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --surface: oklch(0.185 0.018 258);
-  --surface-raised: oklch(0.225 0.021 258);
-  --surface-sunken: oklch(0.155 0.016 258);
+  --surface: oklch(0.155 0.03 268);
+  --surface-raised: oklch(0.2 0.036 266);
+  --surface-sunken: oklch(0.25 0.045 265);
 
-  --border: oklch(0.31 0.018 258);
-  --border-strong: oklch(0.545 0.023 258);
+  --border: oklch(0.3 0.042 265);
+  --border-strong: oklch(0.56 0.04 264);
 
-  --text: oklch(0.94 0.008 250);
-  --text-muted: oklch(0.75 0.015 252);
-  --text-subtle: oklch(0.64 0.016 252);
+  --text: oklch(0.965 0.008 262);
+  --text-muted: oklch(0.8 0.022 262);
+  --text-subtle: oklch(0.72 0.026 262);
 
   /* Accents need more chroma in the dark to hold the same presence. */
-  --primary: oklch(0.79 0.13 182);
-  --primary-hover: oklch(0.86 0.11 182);
-  --primary-fg: oklch(0.18 0.032 184);
-  --primary-soft: oklch(0.31 0.054 184);
+  --primary: oklch(0.76 0.12 262);
+  --primary-hover: oklch(0.82 0.088 262);
+  /* The solid accent a white label sits on — buttons, the active control. */
+  --primary-solid: oklch(0.54 0.2 263);
+  --primary-solid-hover: oklch(0.48 0.19 263);
+  --primary-fg: oklch(0.985 0.006 262);
+  --primary-soft: oklch(0.3 0.08 265);
 
-  --success: oklch(0.8 0.15 152);
-  --success-soft: oklch(0.3 0.06 152);
-  --warning: oklch(0.82 0.14 80);
-  --warning-soft: oklch(0.31 0.06 70);
-  --danger: oklch(0.72 0.16 25);
-  --danger-soft: oklch(0.31 0.08 25);
-  --info: oklch(0.76 0.12 258);
-  --info-soft: oklch(0.31 0.07 258);
+  --success: oklch(0.8 0.16 150);
+  --success-soft: oklch(0.3 0.065 152);
+  --warning: oklch(0.83 0.145 78);
+  --warning-soft: oklch(0.31 0.065 70);
+  --danger: oklch(0.74 0.155 25);
+  --danger-soft: oklch(0.31 0.085 25);
+  --info: oklch(0.78 0.11 258);
+  --info-soft: oklch(0.31 0.075 258);
 
-  --ring: oklch(0.79 0.13 182);
+  --ring: oklch(0.76 0.12 262);
 
   /* Shadow does almost nothing on a dark surface — separation comes from
      the border instead, so these stay deliberately faint. */
-  --shadow-resting: 0 1px 2px oklch(0 0 0 / 0.35);
-  --shadow-lifted: 0 16px 32px -16px oklch(0 0 0 / 0.6);
+  --shadow-resting: 0 1px 2px oklch(0.05 0.02 268 / 0.5);
+  --shadow-lifted: 0 18px 40px -18px oklch(0.03 0.02 268 / 0.75);
 }
 
 @theme inline {
@@ -215,6 +223,8 @@
   --color-primary-hover: var(--primary-hover);
   --color-primary-fg: var(--primary-fg);
   --color-primary-soft: var(--primary-soft);
+  --color-primary-solid: var(--primary-solid);
+  --color-primary-solid-hover: var(--primary-solid-hover);
 
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
@@ -343,6 +353,34 @@ code,
   box-shadow: var(--shadow-lifted);
 }
 
+/* The dashboard's identification card: a blue glow over a faint grid, faded
+   out towards the edges so the text below sits on the plain card. Tokens only,
+   so both themes get it; decorative, on an element that is aria-hidden. */
+.hero-glow {
+  background-image:
+    radial-gradient(
+      55% 60% at 55% 34%,
+      color-mix(in oklch, var(--primary-solid) 30%, transparent),
+      transparent 72%
+    ),
+    linear-gradient(
+      to right,
+      color-mix(in oklch, var(--primary) 16%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in oklch, var(--primary) 16%, transparent) 1px,
+      transparent 1px
+    );
+  background-size:
+    auto,
+    26px 26px,
+    26px 26px;
+  -webkit-mask-image: radial-gradient(85% 80% at 55% 32%, black 35%, transparent 100%);
+  mask-image: radial-gradient(85% 80% at 55% 32%, black 35%, transparent 100%);
+}
+
 /* The page-change bar in components/shell/navigation-progress.tsx. It eases
    towards most of the width and stops there: it says "on its way", not a
    percentage it cannot know. */
@@ -382,17 +420,20 @@ code,
   :root[data-theme] {
     color-scheme: light;
 
-    --surface: oklch(0.976 0.004 250);
-    --surface-raised: oklch(0.995 0.002 250);
-    --surface-sunken: oklch(0.952 0.006 250);
-    --border: oklch(0.905 0.008 250);
-    --border-strong: oklch(0.635 0.017 250);
-    --text: oklch(0.24 0.024 258);
-    --text-muted: oklch(0.49 0.022 256);
-    --text-subtle: oklch(0.512 0.02 256);
-    --primary: oklch(0.5 0.088 184);
-    --primary-fg: oklch(0.99 0.008 184);
-    --primary-soft: oklch(0.945 0.035 184);
+    --surface: oklch(0.972 0.007 262);
+    --surface-raised: oklch(0.993 0.002 262);
+    --surface-sunken: oklch(0.945 0.012 262);
+    --border: oklch(0.9 0.014 262);
+    --border-strong: oklch(0.62 0.03 262);
+    --text: oklch(0.22 0.035 266);
+    --text-muted: oklch(0.46 0.03 264);
+    --text-subtle: oklch(0.49 0.03 264);
+    --primary: oklch(0.5 0.17 263);
+    /* The solid accent a white label sits on — buttons, the active control. */
+    --primary-solid: oklch(0.52 0.19 263);
+    --primary-solid-hover: oklch(0.46 0.18 263);
+    --primary-fg: oklch(0.99 0.004 262);
+    --primary-soft: oklch(0.94 0.028 263);
     --success: oklch(0.5 0.125 152);
     --success-soft: oklch(0.955 0.035 152);
     --warning: oklch(0.5 0.104 70);

@@ -161,8 +161,8 @@ const PAIRS = [
   ["primary", "surface-raised", 4.5, "link text on a card"],
   ["primary", "surface-sunken", 4.5, "link text in a well"],
   ["primary", "primary-soft", 4.5, "the active navigation item"],
-  ["primary-fg", "primary", 4.5, "label on the primary button"],
-  ["primary-fg", "primary-hover", 4.5, "label on the primary button, hovered"],
+  ["primary-fg", "primary-solid", 4.5, "label on the primary button"],
+  ["primary-fg", "primary-solid-hover", 4.5, "label on the primary button, hovered"],
 
   ["success", "success-soft", 4.5, "success badge"],
   ["warning", "warning-soft", 4.5, "warning badge"],
@@ -310,14 +310,14 @@ if (process.argv.includes("--self-test")) {
       */
       !tokensAgree(
         parseTokens(darkFromMedia),
-        parseTokens(darkFromMedia.replace("oklch(0.185 0.018 258)", "oklch(0.9 0.018 258)")),
+        parseTokens(darkFromMedia.replace("oklch(0.155 0.03 268)", "oklch(0.9 0.018 258)")),
       ),
     ],
     [
       "a missing token is detected",
       !tokensAgree(
         parseTokens(darkFromMedia),
-        parseTokens(darkFromMedia.replace("--surface: oklch(0.185 0.018 258);", "")),
+        parseTokens(darkFromMedia.replace("--surface: oklch(0.155 0.03 268);", "")),
       ),
     ],
   ];

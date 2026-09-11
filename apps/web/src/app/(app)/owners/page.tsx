@@ -173,7 +173,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
 
         <button
           type="submit"
-          className="bg-primary text-primary-fg hover:bg-primary-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
         >
           Search
         </button>

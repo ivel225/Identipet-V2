@@ -47,7 +47,7 @@ import { purgeOfflineCaches } from "@/components/pwa/service-worker";
  * out is worse than a cache that outlives the session — so the sign-out
  * proceeds either way, and the catch says so rather than swallowing silently.
  */
-export function SignOutButton() {
+export function SignOutButton({ inMenu = false }: { inMenu?: boolean } = {}) {
   async function handleSignOut() {
     try {
       await purgeOfflineCaches();
@@ -64,7 +64,11 @@ export function SignOutButton() {
     <form action={handleSignOut}>
       <button
         type="submit"
-        className="border-border-strong hover:bg-surface-sunken flex min-h-11 items-center rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+        className={
+          inMenu
+            ? "hover:bg-surface-sunken flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+            : "border-border-strong hover:bg-surface-sunken flex min-h-11 items-center rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+        }
       >
         Sign out
       </button>

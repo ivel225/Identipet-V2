@@ -23,7 +23,7 @@ export default function NotFound() {
       <div className="mt-5">
         <Link
           href="/sign-in"
-          className="bg-primary text-primary-fg shadow-resting hover:bg-primary-hover inline-flex min-h-11 items-center justify-center rounded-md px-4 text-sm font-medium transition-[background-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.985]"
+          className="bg-primary-solid text-primary-fg shadow-resting hover:bg-primary-solid-hover inline-flex min-h-11 items-center justify-center rounded-md px-4 text-sm font-medium transition-[background-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.985]"
         >
           Go to sign in
         </Link>

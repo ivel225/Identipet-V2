@@ -94,7 +94,7 @@ export function NavigationProgress() {
       data-print="hide"
       className="pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 overflow-hidden"
     >
-      <div className="bg-primary h-full w-full origin-left animate-[identipet-progress_6s_cubic-bezier(0.16,1,0.3,1)_forwards]" />
+      <div className="bg-primary-solid h-full w-full origin-left animate-[identipet-progress_6s_cubic-bezier(0.16,1,0.3,1)_forwards]" />
     </div>
   );
 }

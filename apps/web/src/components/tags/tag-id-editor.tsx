@@ -102,7 +102,7 @@ export function TagIdEditor({
           type="button"
           onClick={save}
           disabled={pending || !draft.trim()}
-          className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
+          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
         >
           {pending ? "Saving…" : "Save"}
         </button>

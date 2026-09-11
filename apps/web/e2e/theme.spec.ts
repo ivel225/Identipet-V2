@@ -30,6 +30,21 @@ async function background(page: Page) {
   return page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 }
 
+/**
+ * Bring the control on screen. On a desktop it is in the sidebar's Appearance
+ * panel; on a phone it is inside the account menu. Retried, because a press
+ * that lands before the page has hydrated opens nothing.
+ */
+async function revealThemeControl(page: Page) {
+  const radio = page.getByRole("radio", { name: "Dark" });
+  await expect(async () => {
+    if (!(await radio.isVisible())) {
+      await page.getByRole("button", { name: "Account menu" }).click();
+    }
+    await expect(radio).toBeVisible({ timeout: 1_000 });
+  }).toPass();
+}
+
 async function stamped(page: Page) {
   return page.evaluate(() => document.documentElement.dataset.theme ?? null);
 }
@@ -41,6 +56,7 @@ test.describe("choosing a theme", () => {
 
   test("the control offers Light, Dark and System", async ({ page }) => {
     await page.goto("/");
+    await revealThemeControl(page);
 
     const group = page.getByRole("radiogroup", { name: "Colour theme" });
     await expect(group.getByRole("radio", { name: "Light" })).toBeVisible();
@@ -50,6 +66,7 @@ test.describe("choosing a theme", () => {
 
   test("picking Dark changes the page and is remembered", async ({ page }) => {
     await page.goto("/");
+    await revealThemeControl(page);
     await page.getByRole("radio", { name: "Dark" }).check();
 
     expect(await stamped(page)).toBe("dark");
@@ -108,6 +125,7 @@ test.describe("choosing a theme", () => {
 
   test("the choice still applies after a full page load", async ({ page }) => {
     await page.goto("/");
+    await revealThemeControl(page);
     await page.getByRole("radio", { name: "Dark" }).check();
     const dark = await background(page);
 
@@ -150,8 +168,10 @@ test.describe("choosing a theme", () => {
     });
 
     await page.goto("/");
+    await revealThemeControl(page);
     await page.getByRole("radio", { name: "Dark" }).check();
     await page.goto("/");
+    await revealThemeControl(page);
 
     /*
       No `domcontentloaded` wait here, and no assertion about the attribute at
@@ -174,6 +194,7 @@ test.describe("choosing a theme", () => {
   test("System hands control back to the operating system", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/");
+    await revealThemeControl(page);
 
     await page.getByRole("radio", { name: "Light" }).check();
     expect(await stamped(page)).toBe("light");
@@ -191,9 +212,11 @@ test.describe("choosing a theme", () => {
 
   test("the stored choice is reflected in which button reads as pressed", async ({ page }) => {
     await page.goto("/");
+    await revealThemeControl(page);
     await page.getByRole("radio", { name: "Dark" }).check();
 
     await page.goto("/owners");
+    await revealThemeControl(page);
     await expect(page.getByRole("radio", { name: "Dark" })).toBeChecked();
     await expect(page.getByRole("radio", { name: "System" })).not.toBeChecked();
   });

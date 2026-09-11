@@ -40,7 +40,7 @@ export function Card({
   return (
     <div
       {...rest}
-      className={`border-border-base bg-surface-raised rounded-md border p-4 sm:p-5 ${depth} ${className}`}
+      className={`border-border-base bg-surface-raised rounded-2xl border p-4 sm:p-5 ${depth} ${className}`}
     >
       {children}
     </div>
@@ -70,14 +70,14 @@ export function PageHeader({
   updatedAt?: string | null;
 }) {
   return (
-    <header className="border-border-base mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b pb-5">
+    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-0">
         {eyebrow ? (
           <p className="text-text-subtle mb-1.5 text-[0.6875rem] font-semibold tracking-[0.14em] uppercase">
             {eyebrow}
           </p>
         ) : null}
-        <h1 className="text-2xl leading-[1.15] font-semibold tracking-tight text-balance sm:text-[1.75rem]">
+        <h1 className="text-[1.75rem] leading-[1.1] font-semibold tracking-tight text-balance sm:text-[2rem]">
           {title}
         </h1>
         {description ? (
@@ -118,7 +118,7 @@ const DOT_CLASSES: Record<Tone, string> = {
   warning: "bg-warning",
   danger: "bg-danger",
   info: "bg-info",
-  primary: "bg-primary",
+  primary: "bg-primary-solid",
 };
 
 /** Ring form of the same dot, for the second status axis. See Badge. */
@@ -299,12 +299,12 @@ export function ButtonLink({
   // curve. `transition-all` would animate layout properties too and is one of
   // the cheapest ways to make an interface feel sluggish on mid-range Android.
   const base =
-    "inline-flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium " +
+    "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium " +
     "transition-[background-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] " +
     "active:scale-[0.985]";
   const styles =
     variant === "primary"
-      ? "bg-primary text-primary-fg shadow-resting hover:bg-primary-hover"
+      ? "bg-primary-solid text-primary-fg shadow-resting hover:bg-primary-solid-hover"
       : "border border-border-strong bg-surface-raised text-text hover:bg-surface-sunken";
 
   return (

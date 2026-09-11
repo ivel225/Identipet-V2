@@ -169,7 +169,7 @@ export function PetForm({
         <button
           type="submit"
           disabled={pending}
-          className="bg-primary text-primary-fg hover:bg-primary-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
+          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
         >
           {pending ? "Saving…" : isEdit ? "Save changes" : "Create pet"}
         </button>
