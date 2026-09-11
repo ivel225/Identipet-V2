@@ -454,13 +454,39 @@ Android to go and find Chrome on Android.
 - [ ] Time from tap to visible pet status is under 2 seconds on the pilot network
 - [ ] Desktop and iOS show the unsupported message with the code-entry fallback
 
+### The field app against the same database
+
+The field app has no database of its own: it signs in and reads through the web server's API. It
+was not seeing the web app's data for three reasons, all fixed:
+
+- **`.env.local` said `fixtures`**, so an ordinary `pnpm dev` served in-memory data that resets on
+  restart. It now says `supabase`. The E2E suite pins its own servers to fixtures in
+  `playwright.config.ts`, so it is unaffected.
+- **The app's server address defaults to `http://localhost:3000`**, which on a phone is the phone
+  itself. Set it in the app's Settings.
+- **The database-backed phone server is HTTPS with a self-signed certificate.** Chrome lets a
+  person tap past the warning; an app's requests cannot. `dev-https.mjs` therefore also opens a
+  plain-HTTP door on **port 3001** that passes every request to the same server.
+
+So, with the `identipet-dev-https` configuration running:
+
+| Who                 | Address                    |
+| ------------------- | -------------------------- |
+| Chrome on the phone | `https://192.168.1.4:3000` |
+| The field app       | `http://192.168.1.4:3001`  |
+
+In the field app: Settings → Server address `http://192.168.1.4:3001`, then sign in with a seeded
+account (§7). On the database the role chips are ignored; the account's own role applies. If the
+phone cannot reach port 3001, Windows Firewall may be blocking it for Node — allowing it is a
+system setting for the machine's owner to change.
+
 ### Stock tags, tag IDs and tag storage
 
 Staff asked for blank tags to be numbered at a desk before anybody knows which animal they are for.
 Migrations 035–039 and the scan, pet and storage screens do that:
 
 - **A blank tag scanned by staff becomes stock at once.** It gets the next free ID (`CDO-000001`
-  upward, from a sequence that skips any number already used) and a random code to write. The card
+  upward — always the lowest number no tag carries, so none is skipped; migration 040) and a random code to write. The card
   shows the ID, a way to change it, an optional **Assign to a pet**, and **Write to tag**. The chip
   still carries only `identipet:v1:<token>`; the ID is for the plastic.
 - **The pet on the write card is optional and must already be registered.** It is searched from the
@@ -507,6 +533,10 @@ Migrations 035–039 and the scan, pet and storage screens do that:
   `/pets/<id>?scanned=1`, which says "Found by scanning its collar tag" with **Scan another tag**.
   NFC is held for ten seconds after that so Android's own tag screen does not cover the profile. A
   typed code still shows the result card.
+- **The Scan page listens as soon as it opens**, once the site holds NFC permission (the first press
+  of **Start NFC scan** grants it), and again after "Scan another tag". A tag held to the phone there
+  is read by IdentiPet instead of going to Android's own "New tag scanned" screen. On other pages,
+  or with Chrome closed, Android still takes the tag — it carries no URL, by design.
 - **A scanned stock tag is marked "Not assigned"** as a badge beside its ID, on the web and in the
   field app's result title.
 - **A tag carrying an IdentiPet code the register does not know can be reused.** Staff who read it

@@ -848,8 +848,7 @@ test.describe("assigning a blank tag", () => {
     const id = (await idText.textContent())!.trim();
 
     await page.getByLabel("Assign to a pet (optional)").fill(name);
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await page.getByRole("button", { name: `Choose ${name}` }).click();
+    await page.getByRole("option", { name: new RegExp(name) }).click();
     await expect(page.getByTestId("chosen-pet")).toContainText(name);
 
     await page.getByRole("button", { name: "Write to tag" }).click();
@@ -882,13 +881,30 @@ test.describe("assigning a blank tag", () => {
     // Nothing is created from a typed name: an animal not in the register is not offered.
     const search = page.getByLabel("Assign to a pet (optional)");
     await search.fill(`Unregistered${label(testInfo)}`);
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.getByText(/No registered pet matches that/)).toBeVisible();
 
     await search.fill(name);
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText("Already has a live tag")).toBeVisible();
-    await expect(page.getByRole("button", { name: `Choose ${name}` })).toHaveCount(0);
+    const option = page.getByRole("option", { name: new RegExp(name) });
+    await expect(option).toContainText("Already has a live tag");
+    await expect(option).toHaveAttribute("aria-disabled", "true");
+    // Forced: Playwright will not click a disabled option, which is the point.
+    await option.click({ force: true });
+    await expect(page.getByTestId("chosen-pet")).toHaveCount(0);
+  });
+
+  test("the pet list drops down before anything is typed", async ({ page }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+
+    await page.getByRole("button", { name: "Show pets" }).click();
+    const list = page.getByRole("listbox", { name: "Registered pets" });
+    await expect(list).toBeVisible();
+    // Scoped to the list: the development role switcher has options too.
+    await expect(list.getByRole("option").first()).toBeVisible();
   });
 
   test("field personnel cannot open tag storage", async ({ page }) => {

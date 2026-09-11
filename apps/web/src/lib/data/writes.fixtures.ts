@@ -321,22 +321,14 @@ export async function correctVaccination(
 }
 
 /**
- * The next free tag ID, handed out the way `next_nfc_tag_label()` does it:
- * `CDO-000001` upward, never a number already on a tag.
+ * The next tag ID, handed out the way `next_nfc_tag_label()` does it: the
+ * lowest `CDO-NNNNNN` number no tag carries, so numbers run without gaps.
  */
 function nextTagLabel(): string {
-  const tags = store().tags;
-  const taken = new Set(tags.map((tag) => tag.label));
-  let number = tags.reduce((highest, tag) => {
-    const match = /^CDO-(\d{6})$/.exec(tag.label ?? "");
-    return match ? Math.max(highest, Number(match[1])) : highest;
-  }, 0);
-  let label: string;
-  do {
-    number += 1;
-    label = `CDO-${String(number).padStart(6, "0")}`;
-  } while (taken.has(label));
-  return label;
+  const taken = new Set(store().tags.map((tag) => tag.label));
+  let number = 1;
+  while (taken.has(`CDO-${String(number).padStart(6, "0")}`)) number += 1;
+  return `CDO-${String(number).padStart(6, "0")}`;
 }
 
 export async function issueTag(

@@ -39,3 +39,19 @@ export function useNfcSupport(): NfcSupport {
     () => "checking",
   );
 }
+
+/**
+ * Whether this site already holds NFC permission.
+ *
+ * Chrome lets a page start scanning without a tap only once permission has
+ * been granted; the very first scan needs the button, because that press is
+ * what asks. A browser that does not know the "nfc" permission answers false.
+ */
+export async function nfcPermissionGranted(): Promise<boolean> {
+  try {
+    const status = await navigator.permissions.query({ name: "nfc" as PermissionName });
+    return status.state === "granted";
+  } catch {
+    return false;
+  }
+}

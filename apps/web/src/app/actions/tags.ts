@@ -7,7 +7,7 @@ import {
   getOwner,
   getPet,
   getTag,
-  listPets,
+  listPetsPage,
 } from "@/lib/data/repository";
 import {
   assignTagToPet,
@@ -693,17 +693,17 @@ export interface TaggablePet {
  * to browse households from a screen whose whole design assumes you are
  * holding an animal's collar.
  *
- * Capped, and empty for an empty query. Returning the whole register to a bare
- * request would make this an export by another name.
+ * Capped at eight, typed or not. An empty query lists the first eight by name,
+ * so the list can drop down before anything is typed; returning the whole
+ * register to a bare request would make this an export by another name.
  */
-export async function searchPetsForTagging(query: string): Promise<TaggablePet[]> {
+export async function searchPetsForTagging(query: unknown): Promise<TaggablePet[]> {
   const refused = await guard();
   if (refused) return [];
 
-  const trimmed = query.trim();
-  if (trimmed.length < 2) return [];
-
-  const pets = (await listPets({ search: trimmed })).slice(0, 8);
+  const trimmed = typeof query === "string" ? query.trim().slice(0, 80) : "";
+  const page = await listPetsPage(trimmed ? { search: trimmed } : {}, { page: 1, pageSize: 8 });
+  const pets = page.rows;
 
   return Promise.all(
     pets.map(async (pet) => {

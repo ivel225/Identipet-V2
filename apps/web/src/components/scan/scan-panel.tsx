@@ -7,7 +7,7 @@ import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
 import { confirmScannedStockTag } from "@/app/actions/tags";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
 import { BlankTagAssign, type PetChoice } from "@/components/scan/blank-tag-assign";
-import { useNfcSupport } from "@/lib/nfc/support";
+import { nfcPermissionGranted, useNfcSupport } from "@/lib/nfc/support";
 import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
 type ScanPhase =
@@ -150,8 +150,11 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
   }, []);
 
   /**
-   * Web NFC requires a user gesture — this can only be called from a click
-   * handler. Chrome will reject a scan started on page load.
+   * Start listening for a tag.
+   *
+   * The first time, Web NFC requires a user gesture: this runs from the
+   * button, and the press is what asks for permission. Once the site holds
+   * that permission Chrome allows it without one — see `armIfPermitted`.
    */
   const startScan = useCallback(async () => {
     setPhase({ kind: "arming" });
@@ -203,6 +206,28 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
     }
   }, [resolve, blank]);
 
+  /*
+    Listen straight away when the site already holds NFC permission.
+
+    Without this a tag held to the phone before pressing the button went to
+    Android's own "New tag scanned" screen, which shows the raw code and does
+    nothing with it — the physical test hit exactly that. Chrome allows a scan
+    without a tap once permission is granted, so this page arms itself on
+    arrival and again after "Scan another tag". Only once on arrival:
+    re-arming on every render would wipe a result off the screen.
+  */
+  const armIfPermitted = useCallback(async () => {
+    if (support !== "supported") return;
+    if (await nfcPermissionGranted()) void startScan();
+  }, [support, startScan]);
+
+  const armedOnArrival = useRef(false);
+  useEffect(() => {
+    if (support !== "supported" || armedOnArrival.current) return;
+    armedOnArrival.current = true;
+    void armIfPermitted();
+  }, [support, armIfPermitted]);
+
   const submitManual = useCallback(
     (event: React.FormEvent) => {
       event.preventDefault();
@@ -221,7 +246,9 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
     setPhase({ kind: "idle" });
     setManualToken("");
     setIntended(null);
-  }, []);
+    // With permission already held, go straight back to listening.
+    void armIfPermitted();
+  }, [armIfPermitted]);
 
   return (
     <div className="space-y-4">
@@ -247,7 +274,9 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
           ) : (
             <>
               <p className="text-text-muted text-sm leading-relaxed">
-                Press the button, then hold the back of the phone against the collar tag.
+                {phase.kind === "listening"
+                  ? "Listening. Hold the back of the phone against the collar tag."
+                  : "Press the button, then hold the back of the phone against the collar tag."}
               </p>
               <button
                 type="button"

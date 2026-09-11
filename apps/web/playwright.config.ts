@@ -136,7 +136,12 @@ export default defineConfig({
       // Production-build tests use in-memory fixtures. This is the only
       // process allowed to enable the fixture role switcher in a production
       // build; deployed production remains fail-closed.
-      env: { ...process.env, IDENTIPET_E2E: "1" },
+      //
+      // The data source is pinned here, not left to `.env.local`: a developer's
+      // `.env.local` may point at the local database, and a variable already in
+      // the environment beats a `.env` file. Without this the whole suite would
+      // run against real rows with no role switcher.
+      env: { ...process.env, IDENTIPET_E2E: "1", IDENTIPET_DATA_SOURCE: "fixtures" },
     },
     {
       /*
@@ -152,6 +157,8 @@ export default defineConfig({
       url: devURL,
       reuseExistingServer: !process.env.CI,
       timeout: 180_000,
+      // Pinned to fixtures for the same reason as the production server above.
+      env: { ...process.env, IDENTIPET_DATA_SOURCE: "fixtures" },
     },
   ],
 });

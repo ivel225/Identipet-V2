@@ -275,6 +275,44 @@ test.describe("tag scanning", () => {
     await expect(page).toHaveURL(/\/scan$/);
   });
 
+  /*
+    Once the site holds NFC permission the scan page listens on arrival, so a
+    tag held to the phone is read here instead of by Android's own tag screen.
+  */
+  test("with NFC permission already granted, the scan page reads a tag without a tap", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const query = navigator.permissions.query.bind(navigator.permissions);
+      navigator.permissions.query = ((descriptor: PermissionDescriptor) =>
+        descriptor.name === ("nfc" as PermissionName)
+          ? Promise.resolve({ state: "granted" } as PermissionStatus)
+          : query(descriptor)) as typeof navigator.permissions.query;
+
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write() {}
+        async scan() {
+          setTimeout(() => {
+            const data = new TextEncoder().encode("identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90");
+            for (const handler of this.handlers.reading ?? []) {
+              handler({ message: { records: [{ recordType: "text", encoding: "utf-8", data }] } });
+            }
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+
+    await page.goto("/scan");
+    // No button is pressed.
+    await expect(page).toHaveURL(/\/pets\/d0000000-0000-4000-8000-000000000001\?scanned=1$/);
+  });
+
   test("resolves a known tag code to a pet", async ({ page }) => {
     await page.goto("/scan");
     await page.getByLabel("Tag code").fill("a1b2c3d4e5f60718293a4b5c6d7e8f90");

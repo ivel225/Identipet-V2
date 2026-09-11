@@ -1,31 +1,76 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { searchPetsForTagging, type TaggablePet } from "@/app/actions/tags";
 
+/** Wait this long after the last keystroke before searching. */
+const SEARCH_DELAY_MS = 250;
+
+const LIST_ID = "tag-assign-options";
+
 /**
- * Find a registered pet to put a tag on.
+ * Choose a registered pet for a tag: a list that drops down, and can be typed
+ * into to narrow it.
  *
  * Only animals already in the register can be chosen — nothing here creates
- * one. The search is the `manage_tags`-guarded action, which lists no archived
- * records, and the link itself is refused by the database for any pet that is
- * missing or archived, whatever a client sends.
+ * one. The list comes from the `manage_tags`-guarded search, which shows no
+ * archived records and at most eight at a time, and the link itself is refused
+ * by the database for any pet that is missing, archived or already tagged,
+ * whatever a client sends. A pet that already has a live tag is listed, so its
+ * absence is not a mystery, but cannot be picked.
  *
- * It returns owner names, which is why it is only ever rendered for somebody
- * who manages tags.
+ * A combobox in the ARIA sense: the input keeps focus, the arrow keys move
+ * through the options, Enter chooses, Escape closes.
+ *
+ * It shows owner names, which is why it is only ever rendered for somebody who
+ * manages tags.
  */
 export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void }) {
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
   const [matches, setMatches] = useState<TaggablePet[] | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [active, setActive] = useState(-1);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const latestRequest = useRef(0);
 
-  function search() {
-    const q = query.trim();
-    if (q.length < 2) return;
-    startTransition(async () => {
-      setMatches(await searchPetsForTagging(q));
-    });
+  // Search on opening and as the person types. The latest request wins.
+  useEffect(() => {
+    if (!open) return;
+    const request = ++latestRequest.current;
+    const timer = window.setTimeout(() => {
+      void searchPetsForTagging(query).then((pets) => {
+        if (request !== latestRequest.current) return;
+        setMatches(pets);
+        setActive(-1);
+      });
+    }, SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, query]);
+
+  function choose(pet: TaggablePet) {
+    if (pet.hasLiveTag) return;
+    setOpen(false);
+    onChoose(pet);
   }
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    const count = matches?.length ?? 0;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setOpen(true);
+      setActive((index) => Math.min(count - 1, index + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive((index) => Math.max(0, index - 1));
+    } else if (event.key === "Enter" && open && matches && active >= 0) {
+      event.preventDefault();
+      choose(matches[active]!);
+    } else if (event.key === "Escape") {
+      setOpen(false);
+    }
+  }
+
+  const activePet = open && active >= 0 ? matches?.[active] : undefined;
 
   return (
     <div>
@@ -33,73 +78,100 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
         Assign to a pet <span className="text-text-subtle font-normal">(optional)</span>
       </label>
       <p id="tag-assign-search-hint" className="text-text-muted mt-0.5 text-xs">
-        Only registered pets are listed. Leave this empty to keep the tag in storage.
+        Choose from the list, or type to find one. Only registered pets are listed. Leave this empty
+        to keep the tag in storage.
       </p>
 
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="relative mt-2">
         <input
+          ref={inputRef}
           id="tag-assign-search"
-          type="search"
-          value={query}
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={LIST_ID}
+          aria-autocomplete="list"
+          aria-activedescendant={activePet ? `tag-assign-option-${activePet.id}` : undefined}
           aria-describedby="tag-assign-search-hint"
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              search();
-            }
+          autoComplete="off"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setOpen(true);
           }}
-          placeholder="Pet name, breed or markings"
-          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 text-sm"
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+          placeholder="Choose or type a pet's name"
+          className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border pr-11 pl-3 text-sm"
         />
         <button
           type="button"
-          onClick={search}
-          disabled={pending || query.trim().length < 2}
-          className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium disabled:opacity-60"
+          tabIndex={-1}
+          aria-label={open ? "Hide pets" : "Show pets"}
+          // Keep focus in the input, so opening the list does not also close it.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setOpen((value) => !value);
+            inputRef.current?.focus();
+          }}
+          className="text-text-subtle hover:text-text absolute inset-y-0 right-0 flex w-11 items-center justify-center"
         >
-          {pending ? "Searching…" : "Search"}
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4" fill="none">
+            <path
+              d="m6 9 6 6 6-6"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
-      </div>
 
-      {matches?.length === 0 ? (
-        <p className="text-text-muted mt-2 text-sm">
-          No registered pet matches that. Register the animal first, or link the tag from its record
-          later.
-        </p>
-      ) : null}
-
-      {matches && matches.length > 0 ? (
-        <ul className="divide-border-base border-border-base mt-2 divide-y rounded-lg border">
-          {matches.map((pet) => (
-            <li key={pet.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-              <span className="min-w-0">
+        {open ? (
+          <ul
+            id={LIST_ID}
+            role="listbox"
+            aria-label="Registered pets"
+            className="border-border-base bg-surface-raised shadow-lifted absolute inset-x-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border py-1"
+          >
+            {matches === null ? (
+              <li role="presentation" className="text-text-muted px-3 py-2 text-sm">
+                Loading pets…
+              </li>
+            ) : null}
+            {matches?.length === 0 ? (
+              <li role="presentation" className="text-text-muted px-3 py-2 text-sm">
+                No registered pet matches that. Register the animal first, or link the tag from its
+                record later.
+              </li>
+            ) : null}
+            {matches?.map((pet, index) => (
+              <li
+                key={pet.id}
+                id={`tag-assign-option-${pet.id}`}
+                role="option"
+                aria-selected={index === active}
+                aria-disabled={pet.hasLiveTag || undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(pet)}
+                onMouseEnter={() => setActive(index)}
+                className={`flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 ${
+                  index === active ? "bg-surface-sunken" : ""
+                } ${pet.hasLiveTag ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+              >
                 <span className="text-sm font-medium">{pet.name}</span>
-                <span className="text-text-subtle ml-2 text-xs">
+                <span className="text-text-subtle text-xs">
                   {pet.species} · {pet.ownerName}
                 </span>
-              </span>
-
-              {/*
-                A pet may hold one live tag. Said here, before the tag is
-                written, rather than as a refusal after it has been read back.
-              */}
-              {pet.hasLiveTag ? (
-                <span className="text-text-subtle ml-auto text-xs">Already has a live tag</span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onChoose(pet)}
-                  aria-label={`Choose ${pet.name}`}
-                  className="text-primary ml-auto min-h-11 text-sm font-medium hover:underline"
-                >
-                  Choose
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+                {pet.hasLiveTag ? (
+                  <span className="text-text-subtle ml-auto text-xs">Already has a live tag</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   );
 }
