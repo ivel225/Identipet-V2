@@ -21,7 +21,9 @@ import type {
   PetWriteInput,
   StaffAccountCreated,
   StaffAccountInput,
+  TagAssignResult,
   TagIssueInput,
+  TagRenameResult,
   VaccinationWriteInput,
   WriteOutcome,
 } from "./writes.types";
@@ -463,7 +465,7 @@ export async function correctVaccination(
 
 const TAG_RETURNING =
   "id, pet_id, token_hash, status, issued_at, verified_at, revoked_at, " +
-  "revoked_reason, replaced_tag_id";
+  "revoked_reason, replaced_tag_id, label";
 
 interface TagReturned {
   id: string;
@@ -475,6 +477,7 @@ interface TagReturned {
   revoked_at: string | null;
   revoked_reason: string | null;
   replaced_tag_id: string | null;
+  label: string | null;
 }
 
 function toTag(row: TagReturned): NfcTag {
@@ -488,6 +491,7 @@ function toTag(row: TagReturned): NfcTag {
     revokedAt: row.revoked_at,
     revokedReason: row.revoked_reason,
     replacedTagId: row.replaced_tag_id,
+    label: row.label,
   };
 }
 
@@ -521,6 +525,55 @@ export async function issueTag(
     .single();
   if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toTag(data as unknown as TagReturned) };
+}
+
+export async function assignTagToPet(
+  label: string,
+  petId: string,
+  audit: AuditSpec,
+): Promise<TagAssignResult> {
+  const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
+
+  const { data, error } = await supabase.rpc("assign_nfc_tag_audited", {
+    p_label: label,
+    p_pet_id: petId,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
+
+  /*
+    `nfc_tags_one_active_per_pet` refusing a link that raced another one is
+    the only error expected here, and it means exactly what `pet_has_tag`
+    says. Anything else is reported the same way rather than as success.
+  */
+  if (error) return error.code === "23505" ? "pet_has_tag" : "not_found";
+  return (data as TagAssignResult | null) ?? "not_found";
+}
+
+export async function renameTagLabel(
+  tagId: string,
+  label: string,
+  audit: AuditSpec,
+): Promise<TagRenameResult> {
+  const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
+
+  const { data, error } = await supabase.rpc("rename_nfc_tag_label_audited", {
+    p_tag_id: tagId,
+    p_label: label,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
+
+  // A taken ID comes back as `taken`, not as an error; anything that does
+  // raise is reported as a failure rather than as success.
+  if (error) return "not_found";
+  return (data as TagRenameResult | null) ?? "not_found";
 }
 
 export async function markTagVerified(

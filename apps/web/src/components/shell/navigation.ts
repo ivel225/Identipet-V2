@@ -44,6 +44,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
     primary: true,
   },
   {
+    href: "/tags",
+    label: "Tag Storage",
+    shortLabel: "Tags",
+    icon: "tags",
+    capability: "manage_tags",
+  },
+  {
     href: "/reports",
     label: "Reports",
     shortLabel: "Reports",

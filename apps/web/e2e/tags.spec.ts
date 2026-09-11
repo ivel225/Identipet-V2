@@ -512,14 +512,19 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByText("Unreadable tag")).toHaveCount(0);
   });
 
-  test("staff are offered the assignment control", async ({ page }) => {
+  test("staff are given the next free ID, and asked for nothing else", async ({ page }) => {
     await stubBlankTag(page);
     await viewAs(page, "veterinary_staff");
 
     await page.goto("/scan");
     await page.getByRole("button", { name: /scan/i }).first().click();
 
-    await expect(page.getByRole("heading", { name: "Assign this tag to a pet" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Tag ID" })).toBeVisible();
+    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+    await expect(page.getByRole("button", { name: "Write to tag" })).toBeVisible();
+    // Generated, not typed: no label field and no pet search on this card.
+    await expect(page.getByLabel("Search pets by name, breed or markings")).toHaveCount(0);
+    await expect(page.getByLabel(/Label printed on the collar/)).toHaveCount(0);
   });
 
   /*
@@ -535,28 +540,286 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("button", { name: /scan/i }).first().click();
 
     await expect(page.getByText("This tag is blank")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Assign this tag to a pet" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Tag ID" })).toHaveCount(0);
   });
 
-  test("assigning issues a payload for the chosen pet", async ({ page }, testInfo) => {
-    await stubBlankTag(page);
+  /**
+   * A Web NFC stand-in for ONE physical tag that remembers what was written to
+   * it — blank until written, then carrying that text record — across page
+   * loads, as a real tag carried from the scan screen to a pet's record would.
+   */
+  async function stubOneRealTag(page: Page) {
+    await page.addInitScript(() => {
+      const KEY = "e2e-fake-tag-contents";
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write(message: { records: { data: string }[] }) {
+          localStorage.setItem(KEY, message.records[0]!.data);
+        }
+        async scan() {
+          const stored = localStorage.getItem(KEY);
+          setTimeout(() => {
+            const records = stored
+              ? [{ recordType: "text", encoding: "utf-8", data: new TextEncoder().encode(stored) }]
+              : [];
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+  }
+
+  /**
+   * The whole stock lifecycle, in the order a desk does it: number a blank tag,
+   * write it, read it back, and link it to an animal by the number on it.
+   *
+   * The refusal in the middle is the point of requiring a read-back. A number
+   * copied from a card that never reached a chip must not become a collar.
+   */
+  test("a stock tag is written, confirmed by reading it back, then linked by its ID", async ({
+    page,
+  }, testInfo) => {
+    await stubOneRealTag(page);
     await viewAs(page, "veterinary_staff");
 
-    const name = `Assign${label(testInfo)}`;
-    const petId = await freshPet(page.request, label(testInfo), name);
-    expect(petId).toBeTruthy();
+    const petId = await freshPet(page.request, label(testInfo), `Stock${label(testInfo)}`);
 
     await page.goto("/scan");
     await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByRole("heading", { name: "Assign this tag to a pet" })).toBeVisible();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
 
-    await page.getByLabel("Search pets by name, breed or markings").fill(name);
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText(/Written\./)).toBeVisible();
 
-    await page.getByRole("button", { name: `Assign to ${name}` }).click();
+    await page.goto(`/pets/${petId}`);
+    await page.getByLabel("Link a tag by its ID").fill(id);
+    await page.getByRole("button", { name: "Link tag" }).click();
+    await expect(page.getByText(/has not been scanned back yet/)).toBeVisible();
 
-    const code = page.getByLabel("Tag payload to write");
-    await expect(code).toBeVisible();
-    expect((await code.textContent())?.trim()).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByRole("heading", { name: `Tag ${id}` })).toBeVisible();
+    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+    // An ID but no animal: said as a badge, not left to the body text.
+    await expect(page.getByText("Not assigned", { exact: true })).toBeVisible();
+
+    await page.goto(`/pets/${petId}`);
+    // Typed on a phone, in whatever case: normalised to the one ID.
+    await page.getByLabel("Link a tag by its ID").fill(id.toLowerCase());
+    await page.getByRole("button", { name: "Link tag" }).click();
+    await expect(page.getByText(`Tag ${id} linked.`)).toBeVisible();
+    await expect(page.getByTestId("tag-label")).toHaveText(id);
+  });
+
+  test("an ID no tag carries is refused", async ({ page }, testInfo) => {
+    await viewAs(page, "veterinary_staff");
+    const petId = await freshPet(page.request, label(testInfo), `NoSuch${label(testInfo)}`);
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByLabel("Link a tag by its ID").fill("CDO-999999");
+    await page.getByRole("button", { name: "Link tag" }).click();
+
+    await expect(page.getByText("No tag has that ID.", { exact: false })).toBeVisible();
+  });
+
+  test("tag storage lists a new stock tag, and says what it still needs", async ({ page }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+
+    await page.goto("/tags");
+    const row = page.getByTestId("stock-tag").filter({ hasText: id });
+    await expect(row).toBeVisible();
+    // Never read back, so not linkable yet — and the row says what to do about it.
+    await expect(row).toContainText("Scan once to confirm");
+  });
+
+  /**
+   * A generated ID changed by hand — for a collar pre-printed with its own
+   * number — and the refusal that keeps a typed ID as trustworthy as a
+   * generated one: no two tags may share it.
+   */
+  test("a generated ID can be changed by hand, and one already taken is refused", async ({
+    page,
+  }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+    const chosen = `PRE-${Date.now().toString(36)}`.toUpperCase();
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const generated = (await idText.textContent())!.trim();
+
+    await page.getByRole("button", { name: "Change ID" }).click();
+    // Typed in lower case on a phone; stored as the one normalised ID.
+    await page.getByLabel("New ID").fill(chosen.toLowerCase());
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(idText).toHaveText(chosen);
+
+    await page.goto("/tags");
+    await expect(page.getByTestId("stock-tag").filter({ hasText: chosen })).toBeVisible();
+    await expect(page.getByTestId("stock-tag").filter({ hasText: generated })).toHaveCount(0);
+
+    // A second blank tag cannot take the ID the first one now carries.
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+    await page.getByRole("button", { name: "Change ID" }).click();
+    await page.getByLabel("New ID").fill(chosen);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+      page.getByText("Another tag already has that ID.", { exact: false }),
+    ).toBeVisible();
+  });
+
+  /**
+   * A tag carrying a well-formed code the register does not know — what a
+   * development server reset leaves behind — is reused rather than stranded,
+   * and the rewrite is confirmed the same way as any other stock tag.
+   */
+  test("a tag with a code the register does not know can be reused", async ({ page }) => {
+    await page.addInitScript(() => {
+      const KEY = "e2e-fake-tag-contents";
+      if (localStorage.getItem(KEY) === null) {
+        // Well-formed, but issued by nothing this register knows.
+        localStorage.setItem(KEY, `identipet:v1:${"ab".repeat(16)}`);
+      }
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write(message: { records: { data: string }[] }, options?: { overwrite?: boolean }) {
+          // A real tag that already carries data refuses a non-overwriting write.
+          if (options?.overwrite === false && localStorage.getItem(KEY)) {
+            throw new DOMException("The tag is not empty.", "NotSupportedError");
+          }
+          localStorage.setItem(KEY, message.records[0]!.data);
+        }
+        async scan() {
+          const stored = localStorage.getItem(KEY);
+          setTimeout(() => {
+            const records = stored
+              ? [{ recordType: "text", encoding: "utf-8", data: new TextEncoder().encode(stored) }]
+              : [];
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByRole("heading", { name: "Tag not recognised" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Reuse this tag" }).click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText(/Written\./)).toBeVisible();
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByRole("heading", { name: `Tag ${id}` })).toBeVisible();
+    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+  });
+
+  test("field personnel are not offered to reuse an unknown tag", async ({ page }) => {
+    await page.addInitScript(() => {
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener() {}
+        async write() {}
+        async scan() {
+          setTimeout(() => {
+            const data = new TextEncoder().encode(`identipet:v1:${"cd".repeat(16)}`);
+            const records = [{ recordType: "text", encoding: "utf-8", data }];
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+    await viewAs(page, "field_personnel");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByRole("heading", { name: "Tag not recognised" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reuse this tag" })).toHaveCount(0);
+  });
+
+  test("field personnel cannot open tag storage", async ({ page }) => {
+    await viewAs(page, "field_personnel");
+    await page.goto("/tags");
+
+    await expect(page.getByText("You do not have access")).toBeVisible();
+    await expect(page.getByTestId("stock-tag")).toHaveCount(0);
+  });
+
+  /**
+   * Registering straight onto a confirmed tag from storage.
+   *
+   * Asserted from both ends: an unconfirmed tag is not offered at all, and once
+   * chosen the tag is on the new animal's record and gone from storage.
+   */
+  test("registering a pet can put a confirmed tag from storage on its collar", async ({
+    page,
+  }, testInfo) => {
+    await stubOneRealTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    const idText = page.getByTestId("stock-tag-id");
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+    await page.getByRole("button", { name: "Write to tag" }).click();
+    await expect(page.getByText(/Written\./)).toBeVisible();
+
+    await page.goto("/pets/new");
+    await expect(page.locator(`#tagLabel option[value="${id}"]`)).toHaveCount(0);
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: /scan/i }).first().click();
+    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+    // An ID but no animal: said as a badge, not left to the body text.
+    await expect(page.getByText("Not assigned", { exact: true })).toBeVisible();
+
+    const name = `Collared${label(testInfo)}`;
+    await page.goto("/pets/new");
+    await page.getByLabel("Owner").click();
+    await page.getByRole("listbox").getByRole("option").first().click();
+    await page.getByLabel("Pet name").fill(name);
+    await page.getByLabel("Species").selectOption("dog");
+    await page.getByLabel("Collar tag (optional)").selectOption(id);
+    await page.getByRole("button", { name: "Create pet" }).click();
+
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+    await expect(page.getByTestId("tag-label")).toHaveText(id);
+
+    await page.goto("/tags");
+    await expect(page.getByTestId("stock-tag").filter({ hasText: id })).toHaveCount(0);
   });
 });

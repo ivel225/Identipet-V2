@@ -71,3 +71,6 @@ data/memory/
 .pnpm-store/
 .codex-tmp/
 debug.log
+
+# Self-signed development certificate for the phone NFC test (HANDOFF section 8). Never committed.
+apps/web/certificates/

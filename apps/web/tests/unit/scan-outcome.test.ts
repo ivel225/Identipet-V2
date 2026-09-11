@@ -79,6 +79,39 @@ describe("an active tag", () => {
   });
 });
 
+describe("a stock tag, linked to no animal", () => {
+  /*
+    Stock is numbered at a desk before anybody decides which animal it is for.
+    In service it reads `unassigned`; retired it reads `inactive`. Neither can
+    name a pet, because there is none — and naming nothing is also what keeps
+    it out of the exact-location entitlement, which is keyed on `known`.
+  */
+  it.each<TagStatus>(["issued", "active"])("%s stock is unassigned and names nothing", (status) => {
+    expect(resolveScanOutcome({ tag: { status, petId: null }, petIsLive: false })).toEqual({
+      result: "unassigned",
+      petId: null,
+    });
+  });
+
+  it.each<TagStatus>(["replaced", "revoked"])(
+    "retired %s stock is inactive and names nothing",
+    (status) => {
+      expect(resolveScanOutcome({ tag: { status, petId: null }, petIsLive: false })).toEqual({
+        result: "inactive",
+        petId: null,
+      });
+    },
+  );
+
+  it("is never known, whatever is said about a pet", () => {
+    for (const status of ["issued", "active", "replaced", "revoked"] as TagStatus[]) {
+      expect(resolveScanOutcome({ tag: { status, petId: null }, petIsLive: true }).result).not.toBe(
+        "known",
+      );
+    }
+  });
+});
+
 describe("the rule as a whole", () => {
   /*
     Every combination, so a future branch cannot be added that quietly changes

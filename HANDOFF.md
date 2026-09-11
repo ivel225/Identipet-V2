@@ -96,9 +96,10 @@ still coarser than 100 m — and are not a survey. `is_within_pilot_area()` is s
 nothing, and whether an out-of-area capture should ever be refused remains the office's decision.
 See §10.11.
 
-**Test counts as of this handoff (2026-09-11):** 1,405 unit (1,213 web, 192 mobile), 761
-end-to-end (687 against fixtures, 74 against PostgreSQL), 212 database-suite assertions, and 142
-mutation guards, every one of which has been shown to fail when the thing it guards is broken.
+**Test counts as of this handoff (2026-09-11):** 1,438 unit (1,246 web, 192 mobile), 775
+end-to-end (701 against fixtures — 699 in the last full run plus the two tag-reuse tests run since
+with the tag specs — and 74 against PostgreSQL), 212 database-suite assertions, and 144 mutation
+guards, every one of which has been shown to fail when the thing it guards is broken.
 
 Four specs run on one device project only, each for a stated reason:
 `users.spec.ts` and `duplicates.spec.ts` mutate or create global state that the other project's
@@ -396,24 +397,50 @@ plaintext code; these exist solely because there is no database yet.
 
 ---
 
-## 8. NFC physical-test checklist — **NOT YET PERFORMED**
+## 8. NFC physical-test checklist — **PARTLY PERFORMED (web app, 2026-09-11)**
 
-**No NFC operation has been verified against physical hardware.** Every scan path in this build was
-exercised through typed codes and automated tests. The parsing, error handling and resolution logic
-are tested; the hardware read/write is not.
+**The web app's core tag operations have now run against physical hardware**, as reported by the
+user from their own NFC-capable Android phone in Chrome with NTAG215 tags, against this machine's
+development server. Those results are the user's observations relayed to the session, not something
+the session could see; the items not listed as done below have still not been tried on hardware.
 
-Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, and HTTPS
-(`next dev --experimental-https` — Web NFC refuses to run in an insecure context, so a plain
-`http://192.168.x.x` address will silently offer no NFC at all).
+**How the phone was connected, because the obvious ways do not work.** Web NFC exists only on a
+secure origin. Plain `http://<lan-ip>:3000` offers no NFC at all, and Chrome's "Insecure origins
+treated as secure" flag did not take effect on that phone. `next dev --experimental-https` on its
+own installs a root certificate into the operating system with `mkcert`, which is a system security
+change. What worked, with neither:
 
-- [ ] Chrome for Android reports NFC as supported (the unsupported banner does not appear)
+1. Generate a self-signed certificate for the LAN address into `apps/web/certificates/` (gitignored):
+   `openssl req -x509 -newkey rsa:2048 -nodes -days 30 -keyout apps/web/certificates/dev-key.pem -out apps/web/certificates/dev-cert.pem -subj "/CN=IdentiPet local development" -addext "subjectAltName=IP:<lan-ip>,DNS:localhost,IP:127.0.0.1"`
+2. Set `IDENTIPET_DEV_ORIGINS=<lan-ip>` in `apps/web/.env.local`; Next 16 otherwise refuses the dev
+   server's scripts to any origin but localhost, and the page renders but never hydrates.
+3. Start the `identipet-dev-https` configuration in `.claude/launch.json`
+   (`node apps/web/scripts/dev-https.mjs`). It passes that key and certificate to
+   `next dev --experimental-https`, so `mkcert` is never run, and it runs against the LOCAL
+   DATABASE rather than fixtures. Fixture data lives in memory: the first physical test lost a
+   written, confirmed tag when the server restarted, and the chip then read as "not registered".
+   Sign in with a seeded account from `e2e-db/support/accounts.ts`. The ordinary `pnpm dev` stays
+   on fixtures.
+4. On the phone, open `https://<lan-ip>:3000` and accept the one-time certificate warning.
+
+The scan screen now says which of the two reasons applies when NFC is missing — an insecure
+connection or a browser without Web NFC — because it used to tell somebody holding Chrome on
+Android to go and find Chrome on Android.
+
+- [x] Chrome for Android reports NFC as supported — over HTTPS only, as above
 - [ ] Pressing "Start NFC scan" prompts for permission
 - [ ] Denying permission shows the permission-denied state, not a crash
-- [ ] Pressing "Write to tag" on a freshly issued payload writes a blank NTAG215
+- [x] Pressing "Write to tag" writes a blank NTAG215 — done for a stock tag from the scan screen
 - [ ] Writing refuses a tag that already carries data, rather than replacing it
-- [ ] The written tag scans back and verifies, moving `issued` to `active`
-- [ ] Scanning a BLANK tag reports "This tag is blank", not "unreadable"
-- [ ] A blank scan offers **Assign this tag to a pet** to staff
+- [x] The written tag scans back and verifies, moving `issued` to `active` — stock tag read back on
+      the scan screen showed "Written and confirmed."
+- [x] Scanning a BLANK tag reports "This tag is blank", not "unreadable"
+- [x] A blank scan gives staff the next free tag ID and a write button (this replaced **Assign this
+      tag to a pet** — see "Stock tags" below)
+- [x] A stock tag, once confirmed, is listed in Tag Storage as ready and can be chosen when
+      registering a pet, after which it shows on that pet's record
+- [x] Holding the tag against the phone after a result no longer pulls up Android's own "New tag
+      scanned" screen — the web session now stays open while a result is shown
 - [ ] A blank scan does NOT offer it to field personnel
 - [ ] Assigning from the scan screen issues and writes without retyping the payload
 - [ ] A pet that already holds a live tag is shown as such, before the tag is presented
@@ -426,6 +453,39 @@ Requires: an NFC-capable Android phone, Chrome for Android, blank NTAG215 tags, 
 - [ ] Field Personnel see no owner contact details in the scan result
 - [ ] Time from tap to visible pet status is under 2 seconds on the pilot network
 - [ ] Desktop and iOS show the unsupported message with the code-entry fallback
+
+### Stock tags, tag IDs and tag storage
+
+Staff asked for blank tags to be numbered at a desk before anybody knows which animal they are for.
+Migrations 035–037 and the scan, pet and storage screens do that:
+
+- **A blank tag scanned by staff becomes stock at once.** It gets the next free ID (`CDO-000001`
+  upward, from a sequence that skips any number already used) and a random code to write. The card
+  shows only the ID, a way to change it, and **Write to tag**. The chip still carries only
+  `identipet:v1:<token>`; the ID is for the plastic.
+- **The ID can be changed by hand**, from that card or from Tag Storage, for a collar pre-printed
+  with another number. The same format check and the same uniqueness rule apply, and the change is
+  audited as `tag.label_changed`.
+- **A stock tag is confirmed by reading it back** on the scan screen — never by typing its code,
+  which proves only that somebody has the code. Scanning stock reads `unassigned`, which names no
+  pet and so can never be the `known` scan that grants field personnel an exact location.
+- **Linking** is from a pet's record ("Link a tag by its ID") or when registering the pet ("Collar
+  tag (optional)", which lists only confirmed stock). An unconfirmed tag is refused, because a
+  number that never reached a chip must not become a collar. Audited as `tag.assigned`.
+- **Tag Storage** (`/tags`, `manage_tags`) lists every unlinked tag as "Ready to link" or "Scan once
+  to confirm".
+- **Deliberately not built:** an ID never resolves a scan or looks an animal up. It is sequential and
+  printed where anyone can read it, so a screen that accepted it would let somebody step through
+  `CDO-000001`, `CDO-000002`, … and browse the register.
+
+- **A scanned stock tag is marked "Not assigned"** as a badge beside its ID, on the web and in the
+  field app's result title.
+- **A tag carrying an IdentiPet code the register does not know can be reused.** Staff who read it
+  (never type it) are offered "Reuse this tag": a new ID and a write that may replace the old code.
+  Never offered to field personnel, for a typed code, or for a tag from another system, which reads
+  "not issued by IdentiPet". Everywhere else a non-blank tag is still refused.
+
+`check:scan-parity` now compares the stock branches too (13 cases).
 
 ### Locking a tag is NOT possible from the browser
 

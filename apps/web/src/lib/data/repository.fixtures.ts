@@ -360,6 +360,13 @@ export async function listActiveTags(): Promise<NfcTag[]> {
   return store().tags.filter((t) => t.status === "active");
 }
 
+/** Stock: tags with an ID and no animal yet, issued or confirmed, by ID. */
+export async function listUnassignedTags(): Promise<NfcTag[]> {
+  return store()
+    .tags.filter((t) => t.petId === null && (t.status === "issued" || t.status === "active"))
+    .sort((a, b) => (a.label ?? "").localeCompare(b.label ?? ""));
+}
+
 /** The live pet whose photograph this is, if any. */
 export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
   return store().pets.find((p) => p.photoPath === photoPath && !p.archivedAt) ?? null;

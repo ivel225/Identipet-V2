@@ -325,6 +325,7 @@ export const TAGS: NfcTag[] = [
     revokedAt: null,
     revokedReason: null,
     replacedTagId: null,
+    label: null,
   },
   {
     id: "e0000000-0000-4000-8000-000000000002",
@@ -336,6 +337,7 @@ export const TAGS: NfcTag[] = [
     revokedAt: null,
     revokedReason: null,
     replacedTagId: null,
+    label: null,
   },
   // A replaced tag, so tag history has something real to show.
   {
@@ -348,6 +350,7 @@ export const TAGS: NfcTag[] = [
     revokedAt: "2026-07-01T05:00:00Z",
     revokedReason: "Collar lost; replacement tag issued.",
     replacedTagId: null,
+    label: null,
   },
   {
     id: "e0000000-0000-4000-8000-000000000004",
@@ -359,6 +362,7 @@ export const TAGS: NfcTag[] = [
     revokedAt: null,
     revokedReason: null,
     replacedTagId: "e0000000-0000-4000-8000-000000000003",
+    label: null,
   },
 ];
 

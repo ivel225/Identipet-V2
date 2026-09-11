@@ -689,7 +689,7 @@ export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
  * meant to prevent.
  */
 const TAG_COLUMNS =
-  "id, pet_id, token_hash, status, issued_at, verified_at, revoked_at, revoked_reason, replaced_tag_id";
+  "id, pet_id, token_hash, status, issued_at, verified_at, revoked_at, revoked_reason, replaced_tag_id, label";
 
 /**
  * The tag row, stated rather than inferred.
@@ -710,6 +710,7 @@ interface TagRow {
   revoked_at: string | null;
   revoked_reason: string | null;
   replaced_tag_id: string | null;
+  label: string | null;
 }
 
 export async function listTagsForPet(petId: string): Promise<NfcTag[]> {
@@ -733,6 +734,7 @@ export async function listTagsForPet(petId: string): Promise<NfcTag[]> {
     revokedAt: r.revoked_at,
     revokedReason: r.revoked_reason,
     replacedTagId: r.replaced_tag_id,
+    label: r.label,
   }));
 }
 
@@ -934,6 +936,7 @@ export async function getTag(id: string): Promise<NfcTag | null> {
     revoked_at: string | null;
     revoked_reason: string | null;
     replaced_tag_id: string | null;
+    label: string | null;
   };
 
   return {
@@ -946,6 +949,7 @@ export async function getTag(id: string): Promise<NfcTag | null> {
     revokedAt: r.revoked_at,
     revokedReason: r.revoked_reason,
     replacedTagId: r.replaced_tag_id,
+    label: r.label,
   };
 }
 
@@ -998,6 +1002,7 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
     revoked_at: string | null;
     revoked_reason: string | null;
     replaced_tag_id: string | null;
+    label: string | null;
   };
 
   return {
@@ -1010,6 +1015,7 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
     revokedAt: r.revoked_at,
     revokedReason: r.revoked_reason,
     replacedTagId: r.replaced_tag_id,
+    label: r.label,
   };
 }
 
@@ -1131,6 +1137,39 @@ export async function listActiveTags(): Promise<NfcTag[]> {
     revokedAt: r.revoked_at,
     revokedReason: r.revoked_reason,
     replacedTagId: r.replaced_tag_id,
+    label: r.label,
+  }));
+}
+
+/**
+ * Stock: tags with an ID and no animal yet, issued or confirmed, by ID.
+ *
+ * Not paged. This is a drawer of tags waiting for collars, not the register;
+ * if it ever runs to a thousand, the office has a different problem.
+ */
+export async function listUnassignedTags(): Promise<NfcTag[]> {
+  const supabase = await createClient();
+  const rows = orThrow(
+    "listUnassignedTags",
+    await supabase
+      .from("nfc_tags")
+      .select(TAG_COLUMNS)
+      .is("pet_id", null)
+      .in("status", ["issued", "active"])
+      .order("label"),
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    petId: r.pet_id,
+    tokenHash: r.token_hash,
+    status: r.status,
+    issuedAt: r.issued_at,
+    verifiedAt: r.verified_at,
+    revokedAt: r.revoked_at,
+    revokedReason: r.revoked_reason,
+    replacedTagId: r.replaced_tag_id,
+    label: r.label,
   }));
 }
 

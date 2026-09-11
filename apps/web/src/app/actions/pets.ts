@@ -2,9 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { getOwner, getPet } from "@/lib/data/repository";
-import { createPet as createPetRecord, updatePet as updatePetRecord } from "@/lib/data/writes";
-import { can } from "@identipet/domain";
+import { getOwner, getPet, listUnassignedTags } from "@/lib/data/repository";
+import {
+  assignTagToPet,
+  createPet as createPetRecord,
+  updatePet as updatePetRecord,
+} from "@/lib/data/writes";
+import { can, parseTagLabel } from "@identipet/domain";
 import { fieldErrorsFrom, petInputSchema, type FormState } from "@identipet/domain";
 import { actorFrom, diffFields } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
@@ -79,6 +83,38 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
     };
   }
 
+  /*
+    The optional collar tag from storage, checked BEFORE the animal exists: a
+    tag that is no longer available is a field error on a form still holding
+    everything typed, not an animal saved without the tag somebody chose.
+  */
+  const tagChoice = parseTagLabel(formData.get("tagLabel"));
+  if (!tagChoice.ok) {
+    return {
+      status: "error",
+      message: tagChoice.message,
+      fieldErrors: { tagLabel: [tagChoice.message] },
+    };
+  }
+  const tagLabel = tagChoice.label;
+  if (tagLabel) {
+    if (!can(viewer, "manage_tags")) {
+      return {
+        status: "error",
+        message: "You do not have permission to manage collar tags.",
+        fieldErrors: { tagLabel: ["Leave the collar tag empty"] },
+      };
+    }
+    const available = await listUnassignedTags();
+    if (!available.some((tag) => tag.label === tagLabel && tag.status === "active")) {
+      return {
+        status: "error",
+        message: "That tag is no longer in storage.",
+        fieldErrors: { tagLabel: ["Choose another tag, or leave it empty"] },
+      };
+    }
+  }
+
   // Field personnel capture drafts; staff who may amend verified records
   // submit straight to pending. Nothing is created `verified`.
   const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
@@ -95,6 +131,23 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
     };
   }
   const pet = created.value;
+
+  if (tagLabel) {
+    /*
+      Its own audited step. Should it lose a race — the tag linked elsewhere
+      between the check above and now — the animal is still registered, and its
+      record offers "Link a tag", which is the honest place to try again.
+    */
+    await assignTagToPet(tagLabel, pet.id, {
+      actor: actorFrom(viewer),
+      action: "tag.assigned",
+      changes: [
+        { field: "petId", before: null, after: pet.id },
+        { field: "label", before: tagLabel, after: tagLabel },
+      ],
+    });
+    revalidatePath("/tags");
+  }
 
   revalidatePath("/pets");
   revalidatePath(`/owners/${owner.id}`);

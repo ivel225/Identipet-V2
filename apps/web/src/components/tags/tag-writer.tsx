@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useNfcSupport } from "@/lib/nfc/support";
 
 /**
  * Write a freshly issued payload onto a blank NTAG215.
@@ -37,24 +38,18 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 type Phase =
   { kind: "idle" } | { kind: "writing" } | { kind: "written" } | { kind: "error"; message: string };
 
-type Support = "checking" | "supported" | "unsupported";
-
-/*
-  Availability is a browser fact that differs between server and device and
-  never changes once the page is running — the same reasoning, and the same
-  tool, as the scan panel's check.
-*/
-const NEVER_CHANGES = () => () => {};
-
-function useNfcSupport(): Support {
-  return useSyncExternalStore<Support>(
-    NEVER_CHANGES,
-    () => ("NDEFReader" in window ? "supported" : "unsupported"),
-    () => "checking",
-  );
-}
-
-export function TagWriter({ payload }: { payload: string }) {
+export function TagWriter({
+  payload,
+  allowOverwrite = false,
+}: {
+  payload: string;
+  /**
+   * Replace whatever the tag carries. Only for "Reuse this tag", where staff
+   * have just been told the tag's code is unknown to the register and chosen
+   * to rewrite it. Everywhere else a non-blank tag is refused.
+   */
+  allowOverwrite?: boolean;
+}) {
   const support = useNfcSupport();
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const abortRef = useRef<AbortController | null>(null);
@@ -82,7 +77,7 @@ export function TagWriter({ payload }: { payload: string }) {
       */
       await writer.write(
         { records: [{ recordType: "text", data: payload }] },
-        { overwrite: false, signal: controller.signal },
+        { overwrite: allowOverwrite, signal: controller.signal },
       );
 
       setPhase({ kind: "written" });
@@ -99,12 +94,21 @@ export function TagWriter({ payload }: { payload: string }) {
               : "The tag could not be written. Hold the phone flat against it and try again.",
       });
     }
-  }, [payload]);
+  }, [payload, allowOverwrite]);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();
     setPhase({ kind: "idle" });
   }, []);
+
+  if (support === "insecure") {
+    return (
+      <p className="text-text-subtle mt-2 text-xs">
+        This page is not on a secure connection, so the browser will not let it write tags. Open
+        IdentiPet over <code>https</code>, or write the payload above from a device that can.
+      </p>
+    );
+  }
 
   if (support === "unsupported") {
     return (

@@ -74,6 +74,11 @@ function cases() {
   for (const tagStatus of TAG_STATUSES) {
     result.push({ key: `${tagStatus}/live`, tagStatus, archived: false });
     result.push({ key: `${tagStatus}/archived`, tagStatus, archived: true });
+    /*
+      Stock (migration 036): the same status on a tag linked to no animal. The
+      branch both implementations must agree names nobody.
+    */
+    result.push({ key: `${tagStatus}/stock`, tagStatus, archived: false, stock: true });
   }
   return result;
 }
@@ -157,10 +162,12 @@ function databaseAnswers(list, name) {
 
       statements.push(
         `insert into public.nfc_tags (pet_id, token_hash, status, verified_at,
-                                      revoked_at, revoked_reason)
-           values ('${petId}', '${digest}', '${testCase.tagStatus}', ${verified},
+                                      revoked_at, revoked_reason, label)
+           values (${testCase.stock ? "null" : `'${petId}'`}, '${digest}',
+                   '${testCase.tagStatus}', ${verified},
                    ${retired ? "now()" : "null"},
-                   ${retired ? "'Retired for the parity comparison.'" : "null"});`,
+                   ${retired ? "'Retired for the parity comparison.'" : "null"},
+                   ${testCase.stock ? `'PARITY-${index}'` : "null"});`,
       );
     }
 
@@ -224,7 +231,9 @@ function databaseAnswers(list, name) {
  */
 function typescriptAnswer(testCase, petId, score) {
   const outcome = score({
-    tag: testCase.tagStatus ? { status: testCase.tagStatus, petId } : null,
+    tag: testCase.tagStatus
+      ? { status: testCase.tagStatus, petId: testCase.stock ? null : petId }
+      : null,
     petIsLive: !testCase.archived,
   });
   return { result: outcome.result, petId: outcome.petId };

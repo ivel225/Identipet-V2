@@ -26,7 +26,9 @@ import type {
   PetWriteInput,
   StaffAccountCreated,
   StaffAccountInput,
+  TagAssignResult,
   TagIssueInput,
+  TagRenameResult,
   VaccinationWriteInput,
   WriteOutcome,
 } from "./writes.types";
@@ -316,6 +318,25 @@ export async function correctVaccination(
   return { ok: true, value: replacement };
 }
 
+/**
+ * The next free tag ID, handed out the way `next_nfc_tag_label()` does it:
+ * `CDO-000001` upward, never a number already on a tag.
+ */
+function nextTagLabel(): string {
+  const tags = store().tags;
+  const taken = new Set(tags.map((tag) => tag.label));
+  let number = tags.reduce((highest, tag) => {
+    const match = /^CDO-(\d{6})$/.exec(tag.label ?? "");
+    return match ? Math.max(highest, Number(match[1])) : highest;
+  }, 0);
+  let label: string;
+  do {
+    number += 1;
+    label = `CDO-${String(number).padStart(6, "0")}`;
+  } while (taken.has(label));
+  return label;
+}
+
 export async function issueTag(
   input: TagIssueInput,
   audit: AuditSpec,
@@ -332,6 +353,8 @@ export async function issueTag(
     revokedAt: null,
     revokedReason: null,
     replacedTagId: null,
+    // Generated, never passed — see `nextTagLabel`.
+    label: nextTagLabel(),
   };
 
   store().tags.push(tag);
@@ -362,6 +385,71 @@ export async function markTagVerified(
     throw error;
   }
   return { ok: true, value: tag };
+}
+
+/**
+ * Link a verified stock tag, by its ID, to a live animal. Mirrors
+ * `assign_nfc_tag_audited`, answer for answer.
+ */
+export async function assignTagToPet(
+  label: string,
+  petId: string,
+  audit: AuditSpec,
+): Promise<TagAssignResult> {
+  const tags = store().tags;
+  const tag = tags.find((candidate) => candidate.label === label);
+
+  if (!tag) return "not_found";
+  if (tag.petId !== null) return "already_linked";
+  if (tag.status === "issued") return "not_verified";
+  if (tag.status !== "active") return "inactive";
+  if (!store().pets.some((pet) => pet.id === petId && !pet.archivedAt)) return "pet_not_found";
+  if (
+    tags.some(
+      (candidate) =>
+        candidate.petId === petId &&
+        (candidate.status === "issued" || candidate.status === "active"),
+    )
+  ) {
+    return "pet_has_tag";
+  }
+
+  tag.petId = petId;
+  try {
+    await audited("nfc_tags", tag.id, audit);
+  } catch (error) {
+    tag.petId = null;
+    throw error;
+  }
+  return "linked";
+}
+
+/**
+ * Change the printed ID of a tag still in service. Mirrors
+ * `rename_nfc_tag_label_audited`, including refusing an ID any other tag has.
+ */
+export async function renameTagLabel(
+  tagId: string,
+  label: string,
+  audit: AuditSpec,
+): Promise<TagRenameResult> {
+  const tags = store().tags;
+  const tag = tags.find((candidate) => candidate.id === tagId);
+
+  if (!tag) return "not_found";
+  if (tag.status !== "issued" && tag.status !== "active") return "inactive";
+  if (tag.label === label) return "unchanged";
+  if (tags.some((candidate) => candidate.id !== tagId && candidate.label === label)) return "taken";
+
+  const previous = tag.label;
+  tag.label = label;
+  try {
+    await audited("nfc_tags", tag.id, audit);
+  } catch (error) {
+    tag.label = previous;
+    throw error;
+  }
+  return "renamed";
 }
 
 /** Retire the old tag and issue its replacement. Both, or neither. */
@@ -399,6 +487,8 @@ export async function replaceTag(
     // Preserves the chain, so the history reads as a sequence rather than a
     // pile of unrelated tags.
     replacedTagId: old.id,
+    // A replacement is a different collar, so it gets its own ID.
+    label: nextTagLabel(),
   };
 
   tags.push(replacement);

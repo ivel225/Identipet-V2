@@ -27,17 +27,36 @@ const ROOT = join(import.meta.dirname, "../../../..");
 const MIGRATIONS = join(ROOT, "supabase/migrations");
 const DOMAIN = join(ROOT, "packages/domain/src");
 
-/** Every `create type public.x as enum (...)` across all migrations. */
+/**
+ * Every enum as the migrations leave it: each `create type public.x as enum`,
+ * plus every later `alter type public.x add value`, applied in migration order.
+ *
+ * The second half was missing until migration 036 added `unassigned` to
+ * `scan_result` that way, and this reported the enum and the union as having
+ * drifted when it was the parse that was a migration behind.
+ */
 function sqlEnums(): Map<string, string[]> {
   const found = new Map<string, string[]>();
 
-  for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql"))) {
+  // Sorted: the timestamp prefix is the order PostgreSQL applies them in.
+  const files = readdirSync(MIGRATIONS)
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+
+  for (const file of files) {
     const sql = readFileSync(join(MIGRATIONS, file), "utf8");
     for (const match of sql.matchAll(/create type public\.(\w+) as enum\s*\(([\s\S]*?)\)\s*;/g)) {
       // Strip `-- comments` first: several carry apostrophes and a quoted
       // example or two, which would otherwise be parsed as members.
       const body = match[2].replace(/--[^\n]*/g, "");
       const members = [...body.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+      found.set(match[1]!, members);
+    }
+    for (const match of sql.matchAll(
+      /alter type public\.(\w+)\s+add value\s+(?:if not exists\s+)?'([^']+)'/g,
+    )) {
+      const members = found.get(match[1]!) ?? [];
+      if (!members.includes(match[2]!)) members.push(match[2]!);
       found.set(match[1]!, members);
     }
   }

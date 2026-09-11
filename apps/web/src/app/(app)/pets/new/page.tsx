@@ -2,7 +2,7 @@ import { PetForm } from "@/components/forms/pet-form";
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { EmptyState, PermissionDeniedState } from "@/components/ui/states";
 import { ButtonLink } from "@/components/ui/primitives";
-import { listOwners } from "@/lib/data/repository";
+import { listOwners, listUnassignedTags } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 
@@ -34,6 +34,17 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
 
   const submitsAsDraft = !can(viewer, "edit_verified_records");
 
+  /*
+    Tags from storage that could go on this animal's collar right now: only
+    ones read back (so the chip is known to carry the code), and only offered
+    to somebody who manages tags. The action re-checks both.
+  */
+  const stockTagLabels = can(viewer, "manage_tags")
+    ? (await listUnassignedTags())
+        .filter((tag) => tag.status === "active" && tag.label)
+        .map((tag) => tag.label!)
+    : [];
+
   return (
     <>
       <PageHeader
@@ -45,7 +56,7 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
         }
       />
       <Card>
-        <PetForm owners={owners} defaultOwnerId={ownerId} />
+        <PetForm owners={owners} defaultOwnerId={ownerId} stockTagLabels={stockTagLabels} />
       </Card>
     </>
   );

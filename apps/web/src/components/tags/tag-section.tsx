@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { deactivateTag, issueTag, replaceTag, verifyTag } from "@/app/actions/tags";
+import { deactivateTag, issueTag, linkTagToPet, replaceTag, verifyTag } from "@/app/actions/tags";
 import type { TagActionResult } from "@/app/actions/tags";
 import { Card, TagBadge } from "@/components/ui/primitives";
 import { TagWriter } from "@/components/tags/tag-writer";
-import { pilotDateOf } from "@identipet/domain";
+import { pilotDateOf, TAG_LABEL_MAX } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
 /**
@@ -33,6 +33,8 @@ export function TagSection({
     null,
   );
   const [reason, setReason] = useState("");
+  // The ID printed on a stock tag, typed to link that tag to this pet.
+  const [linkId, setLinkId] = useState("");
   const [copyState, setCopyState] = useState<{ kind: "success" | "error"; message: string } | null>(
     null,
   );
@@ -48,6 +50,7 @@ export function TagSection({
         setReasonFor(null);
         setReason("");
         setScannedBack("");
+        setLinkId("");
       }
     });
   }
@@ -83,6 +86,40 @@ export function TagSection({
           </button>
         ) : null}
       </div>
+
+      {canManage && !live ? (
+        <div className="mb-3">
+          {/*
+            Linking stock: a tag numbered and written at a desk, matched to this
+            animal now it is here. Only a tag that has been scanned back can be
+            linked, so a number that never reached a chip cannot become a collar.
+          */}
+          <label htmlFor="tag-link-id" className="block text-sm font-medium">
+            Link a tag by its ID
+          </label>
+          <div className="mt-1 flex flex-wrap gap-2">
+            <input
+              id="tag-link-id"
+              value={linkId}
+              onChange={(event) => setLinkId(event.target.value)}
+              placeholder="CDO-000001"
+              maxLength={TAG_LABEL_MAX}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 font-mono text-sm uppercase sm:max-w-xs"
+            />
+            <button
+              type="button"
+              disabled={pending || !linkId.trim()}
+              onClick={() => run(() => linkTagToPet(petId, linkId))}
+              className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium disabled:opacity-60"
+            >
+              Link tag
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {/* The one-time payload. */}
       {result?.payload ? (
@@ -248,6 +285,11 @@ export function TagSection({
               <li key={tag.id} data-testid="tag-record" className="py-3 first:pt-0 last:pb-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <TagBadge status={tag.status} />
+                  {tag.label ? (
+                    <span data-testid="tag-label" className="font-mono text-xs font-semibold">
+                      {tag.label}
+                    </span>
+                  ) : null}
                   <time dateTime={tag.issuedAt} className="text-text-subtle text-xs tabular-nums">
                     Issued {pilotDateOf(tag.issuedAt) ?? tag.issuedAt}
                   </time>

@@ -24,10 +24,13 @@ export function PetForm({
   pet,
   owners,
   defaultOwnerId,
+  stockTagLabels = [],
 }: {
   pet?: Pet;
   owners: Owner[];
   defaultOwnerId?: string;
+  /** IDs of stock tags ready to link, offered when registering. Empty hides the field. */
+  stockTagLabels?: string[];
 }) {
   const isEdit = Boolean(pet);
   const action = pet ? updatePet.bind(null, pet.id, pet.version) : createPet;
@@ -139,11 +142,27 @@ export function PetForm({
           defaultValue={pet?.distinguishingMarks}
           errors={errors.distinguishingMarks}
         />
+
+        {/*
+          A tag from storage, straight onto the new animal. Registration only:
+          an existing animal links a tag from its own record, where its current
+          tag is visible.
+        */}
+        {!isEdit && stockTagLabels.length > 0 ? (
+          <SelectField
+            id="tagLabel"
+            name="tagLabel"
+            label="Collar tag (optional)"
+            placeholder="No tag yet"
+            options={stockTagLabels.map((label) => ({ value: label, label }))}
+            errors={errors.tagLabel}
+          />
+        ) : null}
       </fieldset>
 
       <p className="text-text-subtle text-xs">
-        Photo upload arrives with private storage in Chunk 7. Collar tags are issued from the pet
-        record after it exists.
+        Photo upload arrives with private storage in Chunk 7. A collar tag can also be linked or
+        issued from the pet&rsquo;s record after it exists.
       </p>
 
       <div className="flex flex-wrap gap-2">

@@ -16,6 +16,7 @@ const RESULT_TONE = {
   unauthorized: "danger",
   malformed: "danger",
   rate_limited: "danger",
+  unassigned: "neutral",
 } as const;
 
 const RESULT_LABEL: Record<ScanResult, string> = {
@@ -25,6 +26,7 @@ const RESULT_LABEL: Record<ScanResult, string> = {
   unauthorized: "Not permitted",
   malformed: "Unreadable",
   rate_limited: "Rate limited",
+  unassigned: "Unlinked stock tag",
 };
 
 const ACTION_LABEL: Record<AuditAction, string> = {
@@ -38,6 +40,8 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "tag.verified": "Tag verified",
   "tag.replaced": "Tag replaced",
   "tag.deactivated": "Tag deactivated",
+  "tag.assigned": "Tag linked to a pet",
+  "tag.label_changed": "Tag ID changed",
   "location.captured": "Location captured",
   "location.updated": "Location changed",
   "report.exported": "Report exported",

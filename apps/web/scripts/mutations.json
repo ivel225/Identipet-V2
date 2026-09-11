@@ -2182,5 +2182,35 @@
     ],
     "spec": "e2e/location.spec.ts",
     "grep": "draws the reading's accuracy on the map"
+  },
+  {
+    "id": "stock-link-requires-read-back",
+    "guard": "A stock tag cannot be linked to an animal until it has been scanned back",
+    "why": "A stock tag's ID is printed on plastic and can be copied onto a card, typed, or misread. Until the chip itself has been read back, nothing proves the code was ever written to it. Linking before that would put an animal's record behind a collar that may carry nothing, and the first person to find out would be a field officer holding a stray dog whose tag resolves to no one.",
+    "file": "src/lib/data/writes.fixtures.ts",
+    "edits": [
+      {
+        "find": "  if (tag.status === \"issued\") return \"not_verified\";",
+        "replace": "  /* MUTANT: an unconfirmed stock tag can be linked */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/tags.spec.ts",
+    "grep": "confirmed by reading it back"
+  },
+  {
+    "id": "tag-storage-needs-manage-tags",
+    "guard": "Tag storage refuses somebody who does not manage tags, by direct URL",
+    "why": "The navigation hides the link from field personnel, which is a courtesy and not a control. The page lists every unlinked tag and lets its ID be changed; reachable by URL, it would hand both to a role that holds no tag capability at all.",
+    "file": "src/app/(app)/tags/page.tsx",
+    "edits": [
+      {
+        "find": "  if (!allowed) return <PermissionDeniedState what=\"tag storage\" />;",
+        "replace": "  if (!allowed && Date.now() < 0) return <PermissionDeniedState what=\"tag storage\" />; /* MUTANT: anyone may open tag storage */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/tags.spec.ts",
+    "grep": "field personnel cannot open tag storage"
   }
 ]

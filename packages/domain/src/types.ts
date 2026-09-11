@@ -40,7 +40,14 @@ export type LocationSource = "device_gps" | "manual_pin" | "address_lookup";
 export type TagStatus = "issued" | "active" | "replaced" | "revoked";
 
 export type ScanResult =
-  "known" | "unknown" | "inactive" | "unauthorized" | "malformed" | "rate_limited";
+  | "known"
+  | "unknown"
+  | "inactive"
+  | "unauthorized"
+  | "malformed"
+  | "rate_limited"
+  /** A stock tag: issued or active, linked to no animal yet. Names no pet. */
+  | "unassigned";
 
 /**
  * Where a queued operation has got to.
@@ -144,7 +151,12 @@ export interface Pet {
 
 export interface NfcTag {
   id: string;
-  petId: string;
+  /**
+   * The animal this collar belongs to, or null for STOCK — a tag written and
+   * numbered at a desk before anybody decided which animal it is for. Stock
+   * always carries a `label`, which is how it is linked later.
+   */
+  petId: string | null;
   /**
    * SHA-256 hex of the tag's opaque token.
    *
@@ -160,6 +172,12 @@ export interface NfcTag {
   revokedAt: string | null;
   revokedReason: string | null;
   replacedTagId: string | null;
+  /**
+   * The readable label printed on the collar, e.g. `CDO-0042`, or null.
+   *
+   * Not on the chip, and never used to resolve a scan — see `tag-label.ts`.
+   */
+  label: string | null;
 }
 
 export interface VaccinationRecord {
@@ -227,6 +245,8 @@ export type AuditAction =
   | "tag.verified"
   | "tag.replaced"
   | "tag.deactivated"
+  | "tag.assigned"
+  | "tag.label_changed"
   | "location.captured"
   | "location.updated"
   | "report.exported"

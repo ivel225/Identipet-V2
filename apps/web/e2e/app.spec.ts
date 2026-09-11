@@ -172,6 +172,25 @@ test.describe("tag scanning", () => {
     await expect(page.getByText(/Chrome on Android/)).toBeVisible();
   });
 
+  test("blames an insecure connection, not the browser, when that is the reason", async ({
+    page,
+  }) => {
+    /*
+      The first physical tag test hit this: Chrome on an Android phone, on the
+      development server's plain-http LAN address, was told NFC "runs only in
+      Chrome on Android". Chrome hides NDEFReader from insecure pages, so the
+      browser looked unsupported when it was the connection that was not.
+    */
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "isSecureContext", { get: () => false });
+    });
+    await page.goto("/scan");
+
+    await expect(page.getByRole("button", { name: "Start NFC scan" })).toHaveCount(0);
+    await expect(page.getByText(/not on a secure connection/)).toBeVisible();
+    await expect(page.getByText(/runs only in Chrome on Android/)).toHaveCount(0);
+  });
+
   test("resolves a known tag code to a pet", async ({ page }) => {
     await page.goto("/scan");
     await page.getByLabel("Tag code").fill("a1b2c3d4e5f60718293a4b5c6d7e8f90");

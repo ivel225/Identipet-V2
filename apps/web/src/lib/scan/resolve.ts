@@ -130,6 +130,20 @@ export async function resolveScan(
 
   if (outcome.result === "unknown") return { result: "unknown" };
 
+  if (outcome.result === "unassigned") {
+    /*
+      Stock. One read for the ID printed on it and whether it still needs
+      scanning back — the backend already settled and recorded the outcome, and
+      neither fact names or leads to an animal.
+    */
+    const tag = await findTagByTokenHash(tokenHash);
+    return {
+      result: "unassigned",
+      label: tag?.label ?? null,
+      awaitingVerification: tag?.status === "issued",
+    };
+  }
+
   if (outcome.result === "inactive") {
     /*
       One extra read, on this branch only, purely for the sentence.

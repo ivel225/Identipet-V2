@@ -21,7 +21,9 @@ import type {
   PetWriteInput,
   StaffAccountCreated,
   StaffAccountInput,
+  TagAssignResult,
   TagIssueInput,
+  TagRenameResult,
   VaccinationWriteInput,
   WriteOutcome,
 } from "./writes.types";
@@ -118,6 +120,24 @@ export async function markTagVerified(
   audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   return backend().markTagVerified(tagId, audit);
+}
+
+/** Link a verified stock tag, by its ID, to a live animal with no live tag. */
+export async function assignTagToPet(
+  label: string,
+  petId: string,
+  audit: AuditSpec,
+): Promise<TagAssignResult> {
+  return backend().assignTagToPet(label, petId, audit);
+}
+
+/** Change the printed ID of a tag still in service, refusing one already taken. */
+export async function renameTagLabel(
+  tagId: string,
+  label: string,
+  audit: AuditSpec,
+): Promise<TagRenameResult> {
+  return backend().renameTagLabel(tagId, label, audit);
 }
 
 export async function replaceTag(

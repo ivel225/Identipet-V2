@@ -224,6 +224,11 @@ export async function listActiveTags(): Promise<NfcTag[]> {
   return backend().listActiveTags();
 }
 
+/** Stock: tags with an ID and no animal yet, issued or confirmed. */
+export async function listUnassignedTags(): Promise<NfcTag[]> {
+  return backend().listUnassignedTags();
+}
+
 /** The live pet whose photograph this is, if any. */
 export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
   return backend().getPetByPhotoPath(photoPath);

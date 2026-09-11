@@ -15,6 +15,7 @@ const SCAN_RESULT_LABEL: Record<ScanResult, string> = {
   unauthorized: "Not permitted",
   malformed: "Unreadable tag",
   rate_limited: "Rate limited",
+  unassigned: "Unlinked stock tag",
 };
 
 const SCAN_RESULT_TONE = {
@@ -24,6 +25,7 @@ const SCAN_RESULT_TONE = {
   unauthorized: "danger",
   malformed: "danger",
   rate_limited: "danger",
+  unassigned: "neutral",
 } as const;
 
 /**

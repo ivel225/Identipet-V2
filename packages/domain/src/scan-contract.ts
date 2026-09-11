@@ -43,7 +43,17 @@ export type ScanResolution =
   | { result: Extract<ScanResult, "inactive">; detail: string }
   | { result: Extract<ScanResult, "unauthorized"> }
   | { result: Extract<ScanResult, "malformed">; detail: string }
-  | { result: Extract<ScanResult, "rate_limited">; retryAfterSeconds: number };
+  | { result: Extract<ScanResult, "rate_limited">; retryAfterSeconds: number }
+  /**
+   * Stock: a numbered tag linked to no animal yet. Carries the ID printed on
+   * it and whether it still has to be scanned back — nothing about any pet,
+   * because there is none, and nothing a scanner could use to find one.
+   */
+  | {
+      result: Extract<ScanResult, "unassigned">;
+      label: string | null;
+      awaitingVerification: boolean;
+    };
 
 /** Header carrying the development role. Removed when real auth lands. */
 export const DEV_ROLE_HEADER = "x-identipet-dev-role";
@@ -68,7 +78,7 @@ export const SCAN_RESOLVE_PATH = "/api/scan/resolve";
  */
 export interface ScanSubject {
   /** The tag, if one carries the scanned digest. */
-  tag: { status: TagStatus; petId: string } | null;
+  tag: { status: TagStatus; petId: string | null } | null;
   /**
    * Whether the tag's animal is a live record.
    *
@@ -80,7 +90,7 @@ export interface ScanSubject {
 }
 
 export interface ScanOutcome {
-  result: Extract<ScanResult, "known" | "inactive" | "unknown">;
+  result: Extract<ScanResult, "known" | "inactive" | "unknown" | "unassigned">;
   /** The animal to name, or null. Null is part of the privacy rule, not a gap. */
   petId: string | null;
 }
@@ -89,6 +99,19 @@ export function resolveScanOutcome({ tag, petIsLive }: ScanSubject): ScanOutcome
   // No such tag. The caller records it, because a run of these from one device
   // is what a stack of cloned or counterfeit tags looks like from the server.
   if (!tag) return { result: "unknown", petId: null };
+
+  /*
+    Stock — a numbered tag linked to no animal. Still in service (issued or
+    active) it reads `unassigned`; retired it reads `inactive`. Neither names a
+    pet, because there is none, which also keeps both out of the entitlement
+    `can_view_exact_location` grants on `known` scans.
+  */
+  if (tag.petId === null) {
+    return {
+      result: tag.status === "issued" || tag.status === "active" ? "unassigned" : "inactive",
+      petId: null,
+    };
+  }
 
   /*
     Issued, revoked or replaced. The animal IS named: staff holding a retired

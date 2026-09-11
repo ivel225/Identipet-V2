@@ -1,20 +1,29 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getActiveTagForPet, getOwner, getTag, listPets } from "@/lib/data/repository";
 import {
+  findTagByTokenHash,
+  getActiveTagForPet,
+  getOwner,
+  getTag,
+  listPets,
+} from "@/lib/data/repository";
+import {
+  assignTagToPet,
+  renameTagLabel,
   deactivateTag as deactivateTagRecord,
   markTagVerified,
   replaceTag as replaceTagRecord,
 } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
-import { issueTagForActor } from "@/lib/tags/issue";
+import { issueStockTagForActor, issueTagForActor } from "@/lib/tags/issue";
 import { actorFrom } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
 import {
   can,
   generateTagToken,
   formatTagPayload,
+  parseTagLabel,
   parseTagPayload,
   toTagPayload,
   PARSE_FAILURE_MESSAGES,
@@ -47,6 +56,8 @@ export interface TagActionResult {
    */
   payload?: string;
   tagId?: string;
+  /** The printed label as stored, normalised, when one was given. */
+  label?: string | null;
 }
 
 async function guard(): Promise<TagActionResult | null> {
@@ -99,7 +110,174 @@ export async function issueTag(petId: string): Promise<TagActionResult> {
     message: outcome.message,
     payload: outcome.payload,
     tagId: outcome.tagId,
+    label: outcome.label ?? null,
   };
+}
+
+/**
+ * Number a blank tag as STOCK, straight from the scan screen.
+ *
+ * Nothing is asked for: the ID is generated and returned with the payload to
+ * write. The tag belongs to no animal until somebody links it from that
+ * animal's record.
+ */
+export async function issueStockTag(): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  const outcome = await issueStockTagForActor(actorFrom(await getExplicitViewer()));
+  if (!outcome.ok) return { status: "error", message: outcome.message };
+
+  return {
+    status: "success",
+    message: outcome.message,
+    payload: outcome.payload,
+    tagId: outcome.tagId,
+    label: outcome.label ?? null,
+  };
+}
+
+const LINK_MESSAGES: Record<string, string> = {
+  not_found: "No tag has that ID. Check the number printed on the tag.",
+  already_linked: "That tag is already linked to another pet.",
+  not_verified:
+    "That tag has not been scanned back yet, so it may never have been written. Scan it once on the Scan page, then link it.",
+  inactive: "That tag has been replaced or deactivated and cannot be linked.",
+  pet_not_found: "That pet record could not be found.",
+  pet_has_tag: "This pet already has a live tag. Replace or deactivate it first.",
+};
+
+/**
+ * Link a stock tag to this pet, by the ID printed on it.
+ *
+ * Both arguments are untrusted: this is a public endpoint whatever the form
+ * allowed. The ID is normalised by the same rule the database's format check
+ * enforces, so `cdo-000001` and `CDO-000001` are one tag.
+ */
+export async function linkTagToPet(petId: unknown, rawId: unknown): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  if (typeof petId !== "string" || petId.length === 0) {
+    return { status: "error", message: LINK_MESSAGES.pet_not_found! };
+  }
+
+  const parsed = parseTagLabel(rawId);
+  if (!parsed.ok) return { status: "error", message: parsed.message };
+  if (!parsed.label) {
+    return {
+      status: "error",
+      message: "Enter the ID printed on the tag, for example CDO-000001.",
+    };
+  }
+
+  const result = await assignTagToPet(parsed.label, petId, {
+    actor: actorFrom(await getExplicitViewer()),
+    action: "tag.assigned",
+    changes: [
+      { field: "petId", before: null, after: petId },
+      { field: "label", before: parsed.label, after: parsed.label },
+    ],
+  });
+
+  if (result !== "linked") {
+    return { status: "error", message: LINK_MESSAGES[result] ?? LINK_MESSAGES.not_found! };
+  }
+
+  revalidatePath(`/pets/${petId}`);
+  return { status: "success", message: `Tag ${parsed.label} linked.`, label: parsed.label };
+}
+
+/**
+ * Confirm a stock tag was really written, from a real read of it.
+ *
+ * Called by the scan screen with the payload it just read off the chip, so
+ * `active` still means written AND read back. Never from a typed code: typing
+ * the code proves somebody has it, not that a tag carries it.
+ */
+export async function confirmScannedStockTag(payload: unknown): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  if (typeof payload !== "string") {
+    return { status: "error", message: "That tag could not be read." };
+  }
+  const parsed = parseTagPayload(toTagPayload(payload));
+  if (!parsed.ok) return { status: "error", message: PARSE_FAILURE_MESSAGES[parsed.reason] };
+
+  const tag = await findTagByTokenHash(hashTagToken(parsed.token));
+  if (!tag || tag.petId !== null) {
+    return { status: "error", message: "That is not an unlinked tag." };
+  }
+  if (tag.status === "active") {
+    return { status: "success", message: "This tag is confirmed.", label: tag.label };
+  }
+  if (tag.status !== "issued") {
+    return { status: "error", message: "That tag has been replaced or deactivated." };
+  }
+
+  const verified = await markTagVerified(tag.id, {
+    actor: actorFrom(await getExplicitViewer()),
+    action: "tag.verified",
+    changes: [{ field: "status", before: "issued", after: "active" }],
+  });
+  if (!verified.ok) {
+    return { status: "error", message: "That tag could not be confirmed. Scan it again." };
+  }
+
+  return { status: "success", message: "Written and confirmed.", label: tag.label };
+}
+
+const RENAME_MESSAGES: Record<string, string> = {
+  taken: "Another tag already has that ID. Choose a different one.",
+  not_found: "That tag could not be found.",
+  inactive: "That tag has been replaced or deactivated, so its ID cannot be changed.",
+};
+
+/**
+ * Change a tag's ID by hand.
+ *
+ * For a collar that arrived pre-printed with another number, or a desk that
+ * numbers its own stock. The ID is only useful if it is the one on the
+ * plastic. The chip is not touched — the ID was never written to it — so a
+ * rename needs no rewrite and no fresh read-back.
+ *
+ * Both arguments are untrusted, as for every Server Action. The new ID is
+ * normalised by the same rule the database's format check enforces.
+ */
+export async function renameTag(tagId: unknown, rawLabel: unknown): Promise<TagActionResult> {
+  const refused = await guard();
+  if (refused) return refused;
+
+  if (typeof tagId !== "string" || tagId.length === 0) {
+    return { status: "error", message: RENAME_MESSAGES.not_found! };
+  }
+
+  const parsed = parseTagLabel(rawLabel);
+  if (!parsed.ok) return { status: "error", message: parsed.message };
+  if (!parsed.label) {
+    return { status: "error", message: "Enter the new ID, for example CDO-000042." };
+  }
+
+  const tag = await getTag(tagId);
+  if (!tag) return { status: "error", message: RENAME_MESSAGES.not_found! };
+
+  const result = await renameTagLabel(tagId, parsed.label, {
+    actor: actorFrom(await getExplicitViewer()),
+    action: "tag.label_changed",
+    changes: [{ field: "label", before: tag.label, after: parsed.label }],
+  });
+
+  if (result === "unchanged") {
+    return { status: "success", message: "The ID is unchanged.", label: parsed.label };
+  }
+  if (result !== "renamed") {
+    return { status: "error", message: RENAME_MESSAGES[result] ?? RENAME_MESSAGES.not_found! };
+  }
+
+  revalidatePath("/tags");
+  if (tag.petId) revalidatePath(`/pets/${tag.petId}`);
+  return { status: "success", message: `ID changed to ${parsed.label}.`, label: parsed.label };
 }
 
 /**
@@ -161,7 +339,7 @@ export async function verifyTag(tagId: string, scannedToken: string): Promise<Ta
     return { status: "error", message: "Only a newly issued tag can be verified." };
   }
 
-  revalidatePath(`/pets/${tag.petId}`);
+  if (tag.petId) revalidatePath(`/pets/${tag.petId}`);
 
   return { status: "success", message: "Tag verified and active." };
 }
@@ -212,7 +390,7 @@ export async function replaceTag(tagId: string, reason: string): Promise<TagActi
   }
   const replacement = replaced.value;
 
-  revalidatePath(`/pets/${old.petId}`);
+  if (old.petId) revalidatePath(`/pets/${old.petId}`);
 
   return {
     status: "success",
@@ -248,7 +426,7 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
   }
   const tag = deactivated.value;
 
-  revalidatePath(`/pets/${tag.petId}`);
+  if (tag.petId) revalidatePath(`/pets/${tag.petId}`);
 
   return {
     status: "success",

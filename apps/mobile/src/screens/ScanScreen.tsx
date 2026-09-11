@@ -318,6 +318,16 @@ function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
         </Banner>
       );
 
+    case "unassigned":
+      return (
+        <Banner tone="warn" title={r.label ? `${r.label} · Not assigned` : "Not assigned"}>
+          <Text style={styles.bodyText}>
+            This tag is not linked to a pet yet. Staff link it from the pet&apos;s record in
+            IdentiPet.
+          </Text>
+        </Banner>
+      );
+
     case "unauthorized":
       return (
         <Banner tone="bad" title="Not permitted">

@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
+import { confirmScannedStockTag } from "@/app/actions/tags";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
 import { BlankTagAssign } from "@/components/scan/blank-tag-assign";
+import { useNfcSupport } from "@/lib/nfc/support";
 import { formatTagPayload, toTagPayload } from "@identipet/domain";
-
-type NfcSupport = "checking" | "supported" | "unsupported";
 
 type ScanPhase =
   | { kind: "idle" }
@@ -16,7 +16,11 @@ type ScanPhase =
   | { kind: "resolving" }
   | { kind: "permission_denied" }
   | { kind: "read_error"; message: string }
-  | { kind: "resolved"; resolution: ScanResolution }
+  /**
+   * `source` says whether a chip was actually read. Only a read confirms that
+   * a stock tag was written; a typed code proves somebody has the code.
+   */
+  | { kind: "resolved"; resolution: ScanResolution; payload: string; source: "nfc" | "typed" }
   /**
    * The tag was read and carried no record at all.
    *
@@ -44,41 +48,35 @@ function readTextRecord(message: NDEFMessage): string | null {
   return null;
 }
 
-/**
- * Web NFC availability is a browser fact that differs between the server and
- * the device, and never changes once the page is running.
- *
- * `useSyncExternalStore` is the right tool rather than an effect: the server
- * snapshot renders "checking", the client resolves the real answer on its very
- * first render, and there is no cascading setState and no flash of the wrong
- * message. The subscribe function is intentionally inert — nothing can change
- * this value mid-session.
- */
-const NEVER_CHANGES = () => () => {};
-
-function useNfcSupport(): NfcSupport {
-  return useSyncExternalStore<NfcSupport>(
-    NEVER_CHANGES,
-    () => ("NDEFReader" in window ? "supported" : "unsupported"),
-    () => "checking",
-  );
-}
-
 export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }) {
   const support = useNfcSupport();
+  // Either way the code entry is the only way through; only the reason differs.
+  const noNfc = support === "unsupported" || support === "insecure";
   const [phase, setPhase] = useState<ScanPhase>({ kind: "idle" });
   const [manualToken, setManualToken] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  /*
+    Whether the next tag read is the one this press asked for.
+
+    The session is deliberately NOT closed when a tag is read. On a real phone
+    the collar is still against it when the result appears, and the moment
+    Chrome releases NFC, Android hands that same tag to its own "New tag
+    scanned — Empty tag" screen, which covers the result. The first physical
+    test hit exactly that. So the session stays open while the result is shown,
+    and this flag makes every read after the first one a no-op until somebody
+    presses scan again.
+  */
+  const acceptingRef = useRef(false);
 
   // Abort any in-flight scan when the screen goes away, so the NFC radio is
   // not left listening after the user navigates on.
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const resolve = useCallback(async (payload: string) => {
+  const resolve = useCallback(async (payload: string, source: "nfc" | "typed") => {
     setPhase({ kind: "resolving" });
     try {
       const resolution = await resolveTagPayload(payload);
-      setPhase({ kind: "resolved", resolution });
+      setPhase({ kind: "resolved", resolution, payload, source });
     } catch {
       setPhase({
         kind: "read_error",
@@ -121,6 +119,9 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       abortRef.current = controller;
 
       reader.addEventListener("readingerror", () => {
+        // A lingering collar misread after the result is shown is not news.
+        if (!acceptingRef.current) return;
+        acceptingRef.current = false;
         setPhase({
           kind: "read_error",
           message: "The tag could not be read. Reposition the phone over the collar and try again.",
@@ -128,17 +129,20 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       });
 
       reader.addEventListener("reading", (event) => {
+        // One tag per press. The session stays open — see `acceptingRef`.
+        if (!acceptingRef.current) return;
+        acceptingRef.current = false;
         const text = readTextRecord(event.message);
-        controller.abort();
 
         if (text === null) {
           void blank();
           return;
         }
 
-        void resolve(text);
+        void resolve(text, "nfc");
       });
 
+      acceptingRef.current = true;
       await reader.scan({ signal: controller.signal });
       setPhase({ kind: "listening" });
     } catch (error) {
@@ -161,12 +165,14 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       const trimmed = manualToken.trim();
       if (!trimmed) return;
       // Shared normaliser: accepts a bare typed code or a full scanned payload.
-      void resolve(toTagPayload(trimmed));
+      void resolve(toTagPayload(trimmed), "typed");
     },
     [manualToken, resolve],
   );
 
   const reset = useCallback(() => {
+    // "Scan another tag" and leaving the result both end the session here.
+    acceptingRef.current = false;
     abortRef.current?.abort();
     setPhase({ kind: "idle" });
     setManualToken("");
@@ -223,7 +229,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       <Card elevation="resting">
         <SectionLabel id="scan-code">Enter tag code</SectionLabel>
         <p className="text-text-muted text-sm leading-relaxed">
-          {support === "unsupported"
+          {noNfc
             ? "Scan the QR code printed on the tag, or type the code beneath it."
             : "Use this when NFC is unavailable, or scan the QR code printed on the tag — it carries the same code."}
         </p>
@@ -257,7 +263,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
               // With no NFC this is the only way through, so it takes the
               // primary weight instead of sitting as a secondary control
               // beside an action that cannot run.
-              support === "unsupported"
+              noNfc
                 ? "bg-primary text-primary-fg hover:bg-primary-hover shadow-resting"
                 : "border-border-strong hover:bg-surface-sunken border"
             }`}
@@ -270,6 +276,20 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
           <p className="border-border-base text-text-subtle mt-4 border-t pt-3 text-xs leading-relaxed">
             Tapping a tag needs Web NFC, which runs only in Chrome on Android. The code above
             resolves the same tag on any device.
+          </p>
+        ) : null}
+
+        {/*
+          Not the browser's fault, so not the browser's name. Chrome on Android
+          hides NFC from any page that is not on a secure connection, and the
+          sentence above would send somebody already holding Chrome to go and
+          find Chrome.
+        */}
+        {support === "insecure" ? (
+          <p className="border-border-base text-text-subtle mt-4 border-t pt-3 text-xs leading-relaxed">
+            Tag scanning is switched off for this page because it is not on a secure connection.
+            Chrome allows NFC only over <code>https</code> or on <code>localhost</code>. Open
+            IdentiPet over <code>https</code>, or use the code above.
           </p>
         ) : null}
       </Card>
@@ -395,15 +415,21 @@ function ScanOutcome({
       );
     }
 
+    case "unassigned":
+      return (
+        <StockTagOutcome
+          label={resolution.label}
+          awaitingVerification={resolution.awaitingVerification}
+          payload={phase.payload}
+          source={phase.source}
+          canManageTags={canManageTags}
+          onReset={onReset}
+        />
+      );
+
     case "unknown":
       return (
-        <Outcome tone="warning" title="Tag not recognised">
-          <p>
-            This tag is readable but is not registered in IdentiPet. If the animal is not yet
-            registered, you can start a new registration draft.
-          </p>
-          <ResetButton onReset={onReset} />
-        </Outcome>
+        <UnknownTagOutcome canReuse={canManageTags && phase.source === "nfc"} onReset={onReset} />
       );
 
     case "inactive":
@@ -439,6 +465,120 @@ function ScanOutcome({
         </Outcome>
       );
   }
+}
+
+/**
+ * A tag carrying an IdentiPet-format code the register does not know.
+ *
+ * The first physical test produced exactly this: a tag written and confirmed
+ * on a development server whose in-memory data was then reset. The chip kept
+ * its code; nothing anywhere points at it. The web write refuses a tag that
+ * already carries data, so without this the tag could only be erased with
+ * another app.
+ *
+ * "Reuse this tag" numbers it as fresh stock and rewrites it. Offered only to
+ * staff who manage tags, and only for a tag actually READ — a typed code says
+ * nothing about what is on a chip. A tag from another system reads
+ * "not issued by IdentiPet" (malformed), not unknown, and is never offered;
+ * nor is a blank tag, which has its own flow.
+ */
+function UnknownTagOutcome({ canReuse, onReset }: { canReuse: boolean; onReset: () => void }) {
+  const [reusing, setReusing] = useState(false);
+
+  return (
+    <div className="space-y-3">
+      <Outcome tone="warning" title="Tag not recognised">
+        <p>
+          This tag is readable but is not registered in IdentiPet. If the animal is not yet
+          registered, you can start a new registration draft.
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canReuse && !reusing ? (
+            <button
+              type="button"
+              onClick={() => setReusing(true)}
+              className="bg-primary text-primary-fg hover:bg-primary-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+            >
+              Reuse this tag
+            </button>
+          ) : null}
+          <ResetButton onReset={onReset} />
+        </div>
+      </Outcome>
+      {reusing ? <BlankTagAssign allowOverwrite /> : null}
+    </div>
+  );
+}
+
+/**
+ * A scanned stock tag: numbered, linked to no animal yet.
+ *
+ * When somebody who manages tags READS it — not types its code — and it is
+ * still waiting to be confirmed, that read is the confirmation: the chip
+ * really carries the code, so the tag becomes active and can be linked.
+ */
+function StockTagOutcome({
+  label,
+  awaitingVerification,
+  payload,
+  source,
+  canManageTags,
+  onReset,
+}: {
+  label: string | null;
+  awaitingVerification: boolean;
+  payload: string;
+  source: "nfc" | "typed";
+  canManageTags: boolean;
+  onReset: () => void;
+}) {
+  const [confirmation, setConfirmation] = useState<{ ok: boolean; message: string } | null>(null);
+  const started = useRef(false);
+  const confirms = canManageTags && source === "nfc" && awaitingVerification;
+
+  useEffect(() => {
+    // Once per read; React runs effects twice in development.
+    if (!confirms || started.current) return;
+    started.current = true;
+    void confirmScannedStockTag(payload).then((result) =>
+      setConfirmation({ ok: result.status === "success", message: result.message }),
+    );
+  }, [confirms, payload]);
+
+  return (
+    <Outcome tone="warning" title={label ? `Tag ${label}` : "Unlinked tag"}>
+      {/*
+        Said as a badge before anything else. A tag with an ID reads as a
+        registered collar at a glance, and the one fact that matters here is
+        that no animal is behind it yet.
+      */}
+      <div className="mb-2">
+        <Badge tone="warning">Not assigned</Badge>
+      </div>
+      <p>
+        This tag is not linked to a pet yet.
+        {canManageTags ? " Link it from the pet’s page, under Collar tag → Link a tag." : ""}
+      </p>
+      {confirms ? (
+        <p
+          role="status"
+          className={
+            confirmation
+              ? confirmation.ok
+                ? "text-success mt-2 font-medium"
+                : "text-danger mt-2"
+              : "mt-2"
+          }
+        >
+          {confirmation ? confirmation.message : "Confirming the tag…"}
+        </p>
+      ) : null}
+      {canManageTags && awaitingVerification && source === "typed" ? (
+        <p className="mt-2">Scan the tag itself to confirm it was written.</p>
+      ) : null}
+      <ResetButton onReset={onReset} label="Scan another tag" />
+    </Outcome>
+  );
 }
 
 function Outcome({

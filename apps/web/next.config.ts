@@ -7,6 +7,24 @@ const nextConfig: NextConfig = {
   // no build step to forget.
   transpilePackages: ["@identipet/domain"],
 
+  /*
+    Hosts other than localhost that may load the DEVELOPMENT server's scripts.
+
+    The physical NFC test (HANDOFF §8) is run from an Android phone, which
+    reaches this machine as `http://<lan-ip>:3000`. Next 16 refuses dev-only
+    assets to any origin but the one the server started on, so without this
+    the page renders from the server and never hydrates — every NFC button is
+    dead, with nothing on the phone to say why.
+
+    Read from the environment, as a comma-separated list of hostnames, so one
+    machine's LAN address is never committed. Unset means localhost only.
+    Development mode alone reads it; a production build ignores it.
+  */
+  allowedDevOrigins: (process.env.IDENTIPET_DEV_ORIGINS ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter(Boolean),
+
   experimental: {
     // Holds a failed navigation, prefetch or Server Action pending during a
     // connectivity drop and retries it on reconnect, and exposes the
