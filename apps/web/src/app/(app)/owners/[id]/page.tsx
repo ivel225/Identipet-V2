@@ -14,15 +14,27 @@ import { EmptyState } from "@/components/ui/states";
 import {
   findPossibleDuplicateOwners,
   getOwner,
+  listBarangayBoundaries,
+  listBarangays,
   listPetsForOwner,
   listVaccinationsForPet,
 } from "@/lib/data/repository";
-import { can } from "@identipet/domain";
+import { can, isAreaGeometry } from "@identipet/domain";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { LocationCapture } from "@/components/location/location-capture";
 import { getHouseholdLocation, locationAccessBasis } from "@/lib/location/access";
 import { getViewer } from "@/lib/session/viewer";
+
+/** A barangay's name and outline, by id, or null when either is missing. */
+async function barangayOutlineFor(barangayId: string) {
+  const [barangays, outlines] = await Promise.all([listBarangays(), listBarangayBoundaries()]);
+  const code = barangays.find((b) => b.id === barangayId)?.code;
+  const outline = outlines.find((o) => o.code === code);
+  return outline && isAreaGeometry(outline.geometry)
+    ? { name: outline.name, geometry: outline.geometry }
+    : null;
+}
 
 export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id]">) {
   const { id } = await params;
@@ -61,6 +73,15 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
     getHouseholdLocation(owner.id, locationViewer),
     locationAccessBasis(owner.id, locationViewer),
   ]);
+
+  /*
+    The outline of the barangay on the record, so the location form can say
+    when a point falls outside it. Only fetched for somebody who can capture a
+    location at all; the outline is public geography, but eighty of them is a
+    round trip nobody else on this page needs.
+  */
+  const householdBarangay =
+    accessBasis === "none" || !owner.barangayId ? null : await barangayOutlineFor(owner.barangayId);
 
   // Verified records need the amend capability; drafts and pending do not.
   const canAmend = owner.registrationStatus !== "verified" || can(viewer, "edit_verified_records");
@@ -183,6 +204,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
               ownerId={owner.id}
               existing={householdLocation}
               accessBasis={accessBasis}
+              barangay={householdBarangay}
             />
           </Card>
         </section>

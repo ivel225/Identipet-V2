@@ -120,9 +120,11 @@ function activeCodes(containerName) {
  * not a sanity bound. It now matches CITY_BOUNDS in
  * `apps/web/src/components/map/config.ts`, which is the envelope the maps
  * already refuse to pan outside — one description of how big the city is,
- * rather than two that disagree by a barangay.
+ * rather than two that disagree by a barangay. Both were tightened to the real
+ * city outline when migration 034 loaded the v03 release, whose southernmost
+ * vertex is at 8.1601°N; `tests/unit/city-envelope.test.ts` holds them equal.
  */
-const CITY_BOUNDS = { west: 124.35, east: 125.05, south: 8.15, north: 8.75 };
+const CITY_BOUNDS = { west: 124.43, east: 124.83, south: 8.13, north: 8.55 };
 
 function fail(message) {
   console.error(message);

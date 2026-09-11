@@ -24,16 +24,22 @@ export const PILOT_ZOOM = Number(process.env.NEXT_PUBLIC_PILOT_DEFAULT_ZOOM ?? 1
  * How far a map may be panned.
  *
  * Cagayan de Oro's envelope with a little slack. Without it a stray drag takes
- * a clerk into the Bohol Sea with no pins and no way to tell whether the
+ * a clerk into the Macajalar Bay with no pins and no way to tell whether the
  * register is empty or the map simply is not looking at the city any more —
  * and getting back means knowing where the city was.
  *
- * On the pin picker it does a second job: it is the difference between a
- * mis-drag being a nuisance and a household being recorded in the sea.
+ * Taken from the real city outline (`city-outline.json`, NAMRIA/PSA COD-AB
+ * admin 3), which spans 124.456–124.803 E and 8.160–8.521 N, plus about three
+ * kilometres. It used to be a guess nearly twice that size in each direction.
+ *
+ * A box cannot follow a coastline, so on the pin picker it only stops a pin
+ * leaving the map. Whether a point is actually inside the city is decided
+ * against the outline itself, and reported rather than refused — see
+ * `pinAdvice` in the domain package.
  */
 export const CITY_BOUNDS: [[number, number], [number, number]] = [
-  [124.35, 8.15],
-  [125.05, 8.75],
+  [124.43, 8.13],
+  [124.83, 8.55],
 ];
 
 /** Keeps a point inside the pilot envelope. */

@@ -601,7 +601,7 @@
       }
     ],
     "spec": "e2e-db/audit-trail.db.spec.ts",
-    "grep": "records an action, who did it, and the reason they gave"
+    "grep": "records an export as it happens"
   },
   {
     "id": "scan-db-seed-digest",
@@ -928,8 +928,8 @@
     "file": "src/components/location/location-capture.tsx",
     "edits": [
       {
-        "find": "  const placePin = useCallback((point: PickedPoint) => {\n    setPin(point);\n    setEdited(true);\n  }, []);",
-        "replace": "  const placePin = useCallback((point: PickedPoint) => {\n    setPin(point);\n    /* MUTANT: placing a pin no longer counts as editing the point */\n  }, []);",
+        "find": "  const placePin = useCallback((point: PickedPoint) => {\n    setPin(point);\n    setTyped(null);\n    setEdited(true);\n  }, []);",
+        "replace": "  const placePin = useCallback((point: PickedPoint) => {\n    setPin(point);\n    setTyped(null);\n    /* MUTANT: placing a pin no longer counts as editing the point */\n  }, []);",
         "occurrences": 1
       }
     ],
@@ -2122,5 +2122,65 @@
     ],
     "spec": "tests/unit/similarity.test.ts",
     "grep": "puts the identical name first"
+  },
+  {
+    "id": "pin-outside-barangay-is-reported",
+    "guard": "A household point outside the barangay on its record is reported",
+    "why": "A pin dropped one street over lands in the next barangay and is a perfectly valid pair of coordinates, so nothing else notices. The map is what vaccination rounds are planned from by barangay, so a household filed in the wrong one is missed by the round that should reach it. The check warns rather than refuses, which makes it easy to break silently: a warning that never appears looks exactly like a point that was fine.",
+    "file": "../../packages/domain/src/pin-check.ts",
+    "edits": [
+      {
+        "find": "    if (barangay.kind === \"outside\") {",
+        "replace": "    if (barangay.kind === \"outside\" && barangay.distanceM < 0) { /* MUTANT: the wrong barangay goes unreported */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/household-pin-check.test.ts",
+    "grep": "names the barangay on the record"
+  },
+  {
+    "id": "pin-margin-grows-with-accuracy",
+    "guard": "A coarse GPS reading earns a wider margin before a point is reported",
+    "why": "A fix good to 150 m cannot say which side of a line a house is on. Reporting it anyway is a false alarm, and a warning that is wrong often is a warning people learn to click past, including the times it is right.",
+    "file": "../../packages/domain/src/pin-check.ts",
+    "edits": [
+      {
+        "find": "accuracyM != null && Number.isFinite(accuracyM) ? accuracyM : 0",
+        "replace": "0 /* MUTANT: the reading's accuracy is ignored */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "tests/unit/household-pin-check.test.ts",
+    "grep": "widens the margin for a coarse reading"
+  },
+  {
+    "id": "pin-advice-reaches-the-form",
+    "guard": "The location form shows the pin check's warning, for a typed point and for a saved one",
+    "why": "The domain rule being right is not the same as anybody seeing it. The advice is computed in the form from typed fields, a pin, a fix or the saved point, and rendered conditionally; a condition that never holds leaves the unit tests green and the clerk uninformed.",
+    "file": "src/components/location/location-capture.tsx",
+    "edits": [
+      {
+        "find": "        {advice ? (",
+        "replace": "        {advice === \"MUTANT: never shown\" ? (",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "warns when it falls outside the household's barangay"
+  },
+  {
+    "id": "accuracy-circle-reaches-the-map",
+    "guard": "The accuracy circle is actually drawn on the pin picker, not only computed",
+    "why": "The circle's source exists only after the map style loads. Data applied before that is dropped for the life of the map with no error, which is the bug the household map shipped with. Only a readback from the rendered map can tell a drawn circle from a dropped one.",
+    "file": "src/components/map/location-picker.tsx",
+    "edits": [
+      {
+        "find": "      addPickerOverlays(instance, overlays.current);",
+        "replace": "      void addPickerOverlays; /* MUTANT: the overlays never reach the map */",
+        "occurrences": 1
+      }
+    ],
+    "spec": "e2e/location.spec.ts",
+    "grep": "draws the reading's accuracy on the map"
   }
 ]

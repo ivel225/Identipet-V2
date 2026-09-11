@@ -4,7 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // MapLibre 6 removed the default export; everything is a named import now.
 import { MapLibreMap, Marker, NavigationControl, type MapMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { classifyAccuracy, type AreaGeometry, type PolygonGeometry } from "@identipet/domain";
+import { accuracyCircle } from "./accuracy-circle";
+import cityOutline from "./city-outline.json";
 import { CITY_BOUNDS, clampToCity, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
+import {
+  ACCURACY_FILL_LAYER,
+  addPickerOverlays,
+  updatePickerOverlays,
+  type PickerOverlayData,
+} from "./picker-overlays";
 
 /**
  * Placing a household's pin by hand, on the map.
@@ -58,15 +67,46 @@ function nudgeDegrees(zoom: number): number {
 export function LocationPicker({
   value,
   onChange,
+  accuracyM = null,
+  barangayOutline = null,
 }: {
   value: PickedPoint | null;
   onChange: (point: PickedPoint) => void;
+  /** The measured accuracy of `value`, when it is a device reading. */
+  accuracyM?: number | null;
+  /** The outline of the barangay on the household's record, if known. */
+  barangayOutline?: AreaGeometry | null;
 }) {
   const container = useRef<HTMLDivElement | null>(null);
   const map = useRef<MapLibreMap | null>(null);
   const marker = useRef<Marker | null>(null);
   const [ready, setReady] = useState(false);
   const [basemapFailed, setBasemapFailed] = useState(false);
+
+  /*
+    What is drawn under the pin, held in a ref so the `load` handler — which
+    runs once, whenever the style arrives — applies the latest data rather
+    than whatever existed when the map was built. See `picker-overlays.ts`.
+  */
+  const overlays = useRef<PickerOverlayData>({
+    city: cityOutline as unknown as PolygonGeometry,
+    barangay: barangayOutline,
+    accuracy: null,
+    accuracyPoor: false,
+  });
+
+  /**
+   * Whether the accuracy circle is on the canvas, on the element.
+   *
+   * Read back from the map, for the reason `household-map.tsx` gives: a
+   * count taken off the data proves nothing about the screen.
+   */
+  const readBack = useCallback((instance: MapLibreMap) => {
+    instance.once("idle", () => {
+      const drawn = instance.queryRenderedFeatures({ layers: [ACCURACY_FILL_LAYER] });
+      container.current?.setAttribute("data-accuracy-circle", drawn.length > 0 ? "drawn" : "none");
+    });
+  }, []);
 
   /*
     The callback the map handlers see, without making them depend on it.
@@ -173,6 +213,11 @@ export function LocationPicker({
     */
     instance.on("error", () => setBasemapFailed(true));
 
+    instance.on("load", () => {
+      addPickerOverlays(instance, overlays.current);
+      readBack(instance);
+    });
+
     map.current = instance;
     marker.current = placed;
     setReady(true);
@@ -185,7 +230,31 @@ export function LocationPicker({
     // Built once. `value` seeds the initial view; later changes move the pin
     // through the effect below rather than rebuilding the map under the user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placeAt]);
+  }, [placeAt, readBack]);
+
+  /*
+    The circle follows the reading and the outline follows the record.
+
+    Keyed on the numbers rather than on `value`, which the form above rebuilds
+    on every render: redrawing on identity would repaint the overlays on every
+    keystroke for no change.
+  */
+  const longitude = value?.longitude;
+  const latitude = value?.latitude;
+  useEffect(() => {
+    overlays.current = {
+      city: cityOutline as unknown as PolygonGeometry,
+      barangay: barangayOutline,
+      accuracy:
+        longitude === undefined || latitude === undefined
+          ? null
+          : accuracyCircle(longitude, latitude, accuracyM),
+      accuracyPoor: classifyAccuracy(accuracyM) === "poor",
+    };
+    if (map.current && updatePickerOverlays(map.current, overlays.current)) {
+      readBack(map.current);
+    }
+  }, [longitude, latitude, accuracyM, barangayOutline, readBack]);
 
   /*
     Keeps the pin in step with a value that changed elsewhere — a device fix

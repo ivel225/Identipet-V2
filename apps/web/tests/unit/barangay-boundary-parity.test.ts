@@ -22,10 +22,10 @@ import fixtureBoundaries from "@/lib/data/barangay-boundaries.json";
  *
  * ## What this file does not claim
  *
- * Nothing here says the outlines are accurate. They are simplified — median
- * edge 230 m, longest 7.83 km — and migration 022 states at length what that
- * does and does not make them fit for. This test only says the two copies are
- * the same simplified thing.
+ * Nothing here says the outlines are accurate. Migration 034 replaced 022's
+ * simplified set with the current release, and says precisely how uneven it
+ * is: twelve barangays drawn to 20 m or better, thirteen still coarser than
+ * 100 m. This test only says the two copies are the same thing.
  */
 
 interface Feature {
@@ -78,8 +78,10 @@ describe("the outlines", () => {
     // The audit trail back to the source. Without it, checking this geometry
     // against a refreshed NAMRIA release means matching on names again, which
     // is what produced the Canitoan/Canito-an slip in the first place.
+    // Ten-digit region prefix, as the v03 release writes it (PH1004305001);
+    // the release behind migration 022 wrote PH104305001.
     for (const f of fixtures.features) {
-      expect(f.properties.psgc).toMatch(/^PH104305\d{3}$/);
+      expect(f.properties.psgc).toMatch(/^PH1004305\d{3}$/);
     }
     expect(new Set(fixtures.features.map((f) => f.properties.psgc)).size).toBe(80);
   });

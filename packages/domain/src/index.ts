@@ -32,3 +32,4 @@ export * from "./barangay-order";
 export * from "./option-filter";
 export * from "./pilot-time";
 export * from "./grant-expiry";
+export * from "./pin-check";

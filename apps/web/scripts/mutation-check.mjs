@@ -462,6 +462,73 @@ function runUnitSpec(mutation) {
     : { ...mutation, verdict: "SURVIVED", detail: "tests passed with the guard broken" };
 }
 
+/**
+ * Whether a mutation is to a migration the database suite runs against.
+ *
+ * Writing such a file changes nothing the tests can see. The database was
+ * migrated before the run began and nothing here migrates it again, so for as
+ * long as these entries existed a mutant in a migration reached disk and never
+ * reached PostgreSQL. Every one of them reported SURVIVED — three in one
+ * sweep, beside every TypeScript mutant in the same suite reporting KILLED —
+ * which reads as three guards with fake coverage when the truth was that none
+ * of the three had been tested at all.
+ */
+function mutatesDatabase(mutation) {
+  return mutation.suite === "db" && /supabase\/migrations\/[^/]+\.sql$/.test(mutation.file);
+}
+
+/** The running Supabase database container, or undefined. */
+function databaseContainer() {
+  try {
+    return execSync('docker ps --format "{{.Names}}"', { encoding: "utf8" })
+      .split("\n")
+      .map((name) => name.trim())
+      .find((name) => name.startsWith("supabase_db_"));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Runs a migration's SQL against the live database, in one transaction.
+ *
+ * One transaction so a file that fails halfway leaves nothing behind: the
+ * verdict is then BROKEN, and the database is exactly as it was.
+ */
+function applyToDatabase(sql) {
+  const container = databaseContainer();
+  if (!container) return { ok: false, error: "no supabase_db_* container is running" };
+  try {
+    execFileSync(
+      "docker",
+      [
+        "exec",
+        "-i",
+        container,
+        "psql",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-U",
+        "postgres",
+        "-d",
+        "postgres",
+        "-q",
+        "-1",
+        "-f",
+        "-",
+      ],
+      { input: sql, stdio: "pipe", encoding: "utf8" },
+    );
+    return { ok: true };
+  } catch (error) {
+    const message = String(error?.stderr ?? error).trim();
+    return {
+      ok: false,
+      error: message.split("\n").find((line) => line.includes("ERROR")) ?? message,
+    };
+  }
+}
+
 function run(mutation) {
   const file = join(root, mutation.file);
   const original = readFileSync(file, "utf8");
@@ -469,8 +536,40 @@ function run(mutation) {
   const mutated = apply(mutation, original.replace(/\r\n/g, "\n"));
   if (mutated.error) return { ...mutation, verdict: "STALE", detail: mutated.error };
 
+  /*
+    The original is applied BEFORE anything is mutated, to prove it can be
+    applied twice. Restoring the database afterwards means running it again, so
+    a migration that cannot be re-run would leave the mutant in PostgreSQL for
+    every later entry and every later test run. Better to refuse here, with the
+    database untouched.
+  */
+  const database = mutatesDatabase(mutation);
+  if (database) {
+    const baseline = applyToDatabase(original);
+    if (!baseline.ok) {
+      return {
+        ...mutation,
+        verdict: "BROKEN",
+        detail:
+          `${mutation.file} cannot be re-applied (${baseline.error}), so its mutant cannot be put in ` +
+          "front of the database. Make the migration re-runnable: create or replace, drop ... if exists.",
+      };
+    }
+  }
+
   try {
     writeFileSync(file, mutated.source);
+
+    if (database) {
+      const applied = applyToDatabase(mutated.source);
+      if (!applied.ok) {
+        return {
+          ...mutation,
+          verdict: "BROKEN",
+          detail: `the mutated migration does not apply (${applied.error}); a mutant PostgreSQL refuses proves nothing.`,
+        };
+      }
+    }
 
     /*
       A mutation that does not compile makes the tests fail for the wrong
@@ -614,6 +713,18 @@ function run(mutation) {
     }
   } finally {
     writeFileSync(file, original);
+
+    if (database) {
+      const restored = applyToDatabase(original);
+      if (!restored.ok) {
+        // Every later verdict would be measured against a mutated database.
+        console.error(
+          `\nFAILED to restore ${mutation.file} in the database (${restored.error}).\n` +
+            "PostgreSQL may still hold the mutant. Stopping; run `npx supabase db reset`.\n",
+        );
+        process.exit(4);
+      }
+    }
   }
 }
 

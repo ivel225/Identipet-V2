@@ -88,15 +88,16 @@ real ones: Carmen, Lapasan, Macasandig and Kauswagan. Cagayan de Oro has 80 bara
 the pilot scope, and adding the rest is an insert rather than a schema change. The **households** are
 invented; only the geography is real.
 
-Barangay boundary geometry **is** loaded now (migration 022, from the NAMRIA/PSA COD-AB dataset),
-so the map draws real districts under the pins. Pilot-area validation is still off: nothing calls
-`is_within_pilot_area()`, deliberately, because the loaded outlines are simplified — median edge
-230 m — and are fit for drawing districts, not for adjudicating whether a particular household is
-inside one. So a household can still be registered at coordinates outside the city with no
-complaint, and turning that check on needs survey-precision geometry plus a decision about what an
-out-of-area capture should do. See §10.11.
+Barangay boundary geometry **is** loaded (migration 034 replaced 022's simplified set with the
+current NAMRIA/PSA COD-AB release), so the map draws real districts under the pins, and the location
+form now **warns** when a household's point falls outside the barangay on its record or outside the
+city. It never refuses: the outlines are unevenly detailed — 12 of 80 drawn to 20 m or better, 13
+still coarser than 100 m — and are not a survey. `is_within_pilot_area()` is still called by
+nothing, and whether an out-of-area capture should ever be refused remains the office's decision.
+See §10.11.
 
-**Test counts as of this handoff:** 283 unit (258 web, 25 mobile), 479 end-to-end, and 29
+**Test counts as of this handoff (2026-09-11):** 1,401 unit (1,213 web, 188 mobile), 761
+end-to-end (687 against fixtures, 74 against PostgreSQL), 212 database-suite assertions, and 142
 mutation guards, every one of which has been shown to fail when the thing it guards is broken.
 
 Four specs run on one device project only, each for a stated reason:
@@ -134,7 +135,7 @@ IdentiPet/
 │   │   │   ├── check-contrast.mjs         WCAG contrast, both themes (pnpm check:contrast)
 │   │   │   ├── check-negative-assertions.mjs  assertions that cannot fail (pnpm check:assertions)
 │   │   │   ├── mutation-check.mjs         breaks each guard, runs its tests
-│   │   │   ├── mutations.json             the 113 guards and what breaks them, web and mobile
+│   │   │   ├── mutations.json             the 142 guards and what breaks them, web and mobile
 │   │   │   └── copy-maplibre-worker.mjs
 │   │   ├── src/
 │   │   │   ├── app/
@@ -2078,6 +2079,25 @@ and `duplicate-rule-excludes-middle-name` is in the mutation manifest.
   pan. The map is also bounded to the city now, so a stray drag cannot leave a clerk in the Bohol Sea
   wondering whether the register is empty.
 
+- **Sharper outlines, a pin check, a real city edge and the accuracy of a fix.** Migration 034
+  replaces 022's geometry with COD-AB release v03 (valid from 2025-02-13, CC BY-IGO), read straight
+  out of HDX's `phl_admin_boundaries.shp.zip` without GDAL; the zip is not in the repository. Measured
+  in PostGIS before loading: 80 of 80 valid, zero overlap, one polygon with no holes, and within
+  403 m² of the release's own city outline. Over all edges the median fell from 230 m to 5.4 m, but
+  that figure is vertex-weighted and flatters it: per barangay, 12 of 80 are drawn to 20 m or better,
+  55 to 20–100 m, and 13 (Tagpangi, Taglimao, Tuburan and other upland barangays, plus four small
+  poblacion blocks) are still coarser than 100 m. The migration's guard checks every outline's exact
+  vertex count, so a code that stops matching cannot leave one barangay on the old geometry. The
+  release writes PSGC codes with a ten-digit region prefix (`PH1004305001`), and the parity test now
+  expects that. The location form compares a point — typed, pinned, from a fix, or already saved —
+  with the barangay on the household's record and with the city (`pinAdvice` in the domain package),
+  and warns past a margin of 30 m or the fix's own accuracy, whichever is larger. It never refuses a
+  save. The pin picker draws the barangay, a dashed city edge and the fix's accuracy circle, amber
+  past 100 m, and a poor fix is now announced as a warning rather than in green. `CITY_BOUNDS` shrank
+  from a guessed envelope to the real outline plus about three kilometres, held equal between the map
+  config and the importer by `city-envelope.test.ts`. **Not done:** the mobile app's capture screen
+  does not run the pin check yet, and nothing server-side records whether a saved point was inside.
+
 - **Barangay boundary geometry is still not loaded, and the geometry is the missing half — not the
   code.** `is_within_pilot_area()` has existed since migration 002 and has never been able to answer
   anything: `boundary` is NULL on every row and the function returns FALSE when no active barangay
@@ -2126,7 +2146,7 @@ checked.**
 | Supabase Auth                               | ✅ Real sign-in confirmed for all four seeded accounts — see §12.0                                                                                                                              |
 | Private photo storage                       | ✅ Confirmed against the real private Storage bucket, both capability directions                                                                                                                |
 | Performance targets on the pilot network    | ⛔ Not measured — but the software floor is, see §9c                                                                                                                                            |
-| Barangay boundary geometry                  | ✅ Loaded from NAMRIA/PSA (migration 022) — 80 of 80, measured in PostGIS as zero-overlap and zero-gap; simplified, so fit for drawing and NOT for containment, see §10.11                      |
+| Barangay boundary geometry                  | ✅ NAMRIA/PSA release v03 (migration 034) — 80 of 80, zero-overlap and zero-gap; unevenly detailed, so used to WARN about a household's point and never to refuse one, see §10.11               |
 | Mobile screens                              | ✅ Rendered and driven for real in `expo start --web` — sign-in, scan lookup, offline capture, sync — see §12.1 item 6                                                                          |
 | Mobile capture on a real device             | 🟡 The Capture screen ran and synced for real in a browser; camera, gallery and GPS permission prompts are still only exercised through the simulator's own stubs, not a phone's                |
 | Session-refresh timing (idle tab, `/api/*`) | ✅ Measured directly — see §12.0 and §12.1 item 7                                                                                                                                               |
@@ -2142,8 +2162,9 @@ checked.**
    prompts as an operating system actually presents them. All four need an Android device and a
    custom dev build; Expo Go cannot reach NFC. See §12.0's closing paragraph and §12.1 item 6.
 2. **Survey-precision barangay geometry, and the decision that depends on it.** Real outlines are
-   loaded (§10.11) and the map draws them. They are not accurate enough to adjudicate a household:
-   measured over their 1,858 edges, the median is 230 m and the longest is a 7.83 km straight line,
+   loaded (§10.11), sharper since migration 034, and the location form warns when a point falls
+   outside its barangay or the city. They are still not accurate enough to adjudicate a household:
+   13 of 80 outlines have a median edge over 100 m, and the longest edge is a 7.86 km straight line
    where a real boundary follows a river or a ridge. So `is_within_pilot_area()` is still called by
    nothing. Turning it on needs boundaries from the city's own GIS office **and** a decision about
    what an out-of-area capture should do — a household near a boundary, or one whose fix is fifty
@@ -2460,6 +2481,20 @@ does not name which half of the credential failed; that a dated permission excep
 for the whole of the day it is dated; and that the interface stops offering a control when the
 exception behind it lapses.
 
+**Until 2026-09-11 a mutant in a MIGRATION was never tested at all.** The checker wrote the mutated
+`.sql` file to disk and ran the database suite against a database migrated before the run began, so
+the mutant never reached PostgreSQL. A full sweep showed the shape exactly: every database-suite
+entry mutating TypeScript KILLED, every one mutating a migration SURVIVED. Those three verdicts were
+not fake coverage; they were no test. The checker now re-applies the untouched migration first, to
+prove it can be run twice, applies the mutant in one transaction, and re-applies the original
+afterwards, stopping the whole run if that restore fails. Re-run with the fix,
+`sync-db-audit-redaction` and `stale-write-refused-by-postgres` KILLED. `sync-db-location-audited`
+still SURVIVED, which was a real gap: `sync.db.spec.ts` found the entry by household, reason and
+actor but never read its action, so a successful capture filed as `location.write_refused` passed.
+It now asserts the entry reads "Location captured". The same sweep found `audit-db-written`
+untested for a different reason: the permission change its spec relied on now writes its entry
+inside SQL, bypassing `record()`, so the spec now exports a report and checks that entry's time.
+
 **The device-facing API is covered as well.** The Expo app never renders a page
 of this application — it signs in for a bearer token and talks to
 `/api/auth/token`, `/api/scan/resolve` and `/api/pets/search`. Every screen test
@@ -2760,9 +2795,10 @@ it is not the right thing to ship.
 19. [ ] Build the field app as a custom development build and exercise capture, photographs,
         location and provisioning on a real device. Expo Go cannot reach NFC.
 20. [ ] Replace the drawn barangay geometry with survey-precision boundaries from the city's own
-        GIS office, and then decide what pilot-area validation should DO. Migration 022 loads the
-        NAMRIA/PSA outlines and the map draws them, but their median edge is 230 m, so they cannot
-        adjudicate a household near a line. `is_within_pilot_area()` is still called by nothing.
+        GIS office, and then decide what pilot-area validation should DO. Migration 034 loads the
+        NAMRIA/PSA v03 outlines and the form warns against them, but 13 of 80 still have a median
+        edge over 100 m, so they cannot adjudicate a household near a line.
+        `is_within_pilot_area()` is still called by nothing.
 21. [ ] Measure the acceptance targets on the real pilot network, not a laptop. The two-second
         scan-to-status budget is the one most likely to move.
 22. [x] **Make a write and its audit entry commit together.** The FOUR PERMISSION WRITES now do:

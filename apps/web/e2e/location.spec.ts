@@ -37,7 +37,11 @@ function uniqueLabel(testInfo: { testId: string }, prefix: string) {
     .slice(2, 7)}`;
 }
 
-async function createOwner(request: APIRequestContext, lastName: string): Promise<string> {
+async function createOwner(
+  request: APIRequestContext,
+  lastName: string,
+  barangayId = "",
+): Promise<string> {
   const created = await request.post("/api/sync", {
     headers: ADMIN,
     data: {
@@ -53,7 +57,7 @@ async function createOwner(request: APIRequestContext, lastName: string): Promis
             contactNumber: "",
             email: "",
             addressLine: "",
-            barangayId: "",
+            barangayId,
           },
         },
       ],
@@ -306,6 +310,28 @@ test.describe("a fix taken from the device", () => {
     await expect(page.getByText("Placed by hand")).toBeVisible();
   });
 
+  test("draws the reading's accuracy on the map", async ({ page, request }, testInfo) => {
+    /*
+      Read back from the map, not from the component's state: the circle's
+      source only exists after the style loads, and data applied before that
+      is dropped for the life of the map. `household-map.tsx` shipped exactly
+      that bug, and a check on the data could not see it.
+    */
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "GpsCircle"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+    await expect(page.getByText(/Fix obtained/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+    await expect(page.getByTestId("location-picker-map")).toHaveAttribute(
+      "data-accuracy-circle",
+      "drawn",
+      { timeout: 30_000 },
+    );
+  });
+
   test("says so plainly when the page is not on a secure origin", async ({
     page,
     request,
@@ -336,6 +362,77 @@ test.describe("a fix taken from the device", () => {
     await expect(page.getByText(/not on a secure origin/)).toBeVisible();
     // And the fallback it names is actually on screen, not behind a button.
     await expect(page.getByLabel("Longitude")).toBeVisible();
+  });
+});
+
+test.describe("a coarse fix", () => {
+  test.use({
+    permissions: ["geolocation"],
+    // Past POOR_FIX_ACCURACY_M: a reading taken under a roof.
+    geolocation: { longitude: 124.651234, latitude: 8.482345, accuracy: 250 },
+  });
+
+  test("is announced as a warning, not a success", async ({ page, request }, testInfo) => {
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "GpsCoarse"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Use current location" }).click();
+
+    const fix = page.getByRole("status").filter({ hasText: "Fix obtained" });
+    await expect(fix).toHaveAttribute("data-fix-quality", "poor");
+    await expect(fix).toContainText("Step outside");
+  });
+});
+
+test.describe("a point checked against the household's record", () => {
+  // Barangay Carmen, in the fixtures register.
+  const CARMEN = "b1000000-0000-4000-8000-000000000001";
+
+  test("warns when it falls outside the household's barangay, and still saves it", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "PinBrgy"), CARMEN);
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Enter coordinates" }).click();
+
+    // Inside Carmen: nothing to say.
+    await page.getByLabel("Longitude").fill("124.63");
+    await page.getByLabel("Latitude").fill("8.47");
+    await expect(page.getByTestId("pin-advice")).toHaveCount(0);
+
+    // Across the river in Lapasan, about two kilometres out.
+    await page.getByLabel("Longitude").fill("124.66");
+    await page.getByLabel("Latitude").fill("8.48");
+    await expect(page.getByTestId("pin-advice")).toContainText("outside Barangay Carmen");
+
+    /*
+      Advice, not a refusal. The outlines are the national dataset's, not a
+      survey, and a household on a boundary street must be recordable.
+    */
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Record location" }).click();
+    await expect(page.getByText(/needs verifying/)).toBeVisible();
+
+    // And the saved point keeps saying so to the next person who opens it.
+    await page.reload();
+    await expect(page.getByTestId("pin-advice")).toContainText("outside Barangay Carmen");
+  });
+
+  test("warns when it falls outside the city", async ({ page, request }, testInfo) => {
+    const ownerId = await createOwner(request, uniqueLabel(testInfo, "PinCity"));
+
+    await viewAs(page, "administrator");
+    await page.goto(`/owners/${ownerId}`);
+    await page.getByRole("button", { name: "Enter coordinates" }).click();
+
+    // Macajalar Bay, north of the coast.
+    await page.getByLabel("Longitude").fill("124.65");
+    await page.getByLabel("Latitude").fill("8.56");
+    await expect(page.getByTestId("pin-advice")).toContainText("outside Cagayan de Oro");
   });
 });
 

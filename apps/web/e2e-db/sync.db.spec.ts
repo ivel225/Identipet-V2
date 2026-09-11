@@ -26,8 +26,9 @@ import { ACCOUNTS, PASSWORD, statePath } from "./support/accounts";
  *     into `owners`, `pets` and `sync_operations` through the function;
  *   * whether the ledger's UNIQUE constraint is what makes a replay idempotent,
  *     rather than a JavaScript Map that a restart would empty;
- *   * whether the audit entry written AFTER the RPC returns is accepted by
- *     `record_audit`'s own policy for a field worker holding a token.
+ *   * whether the audit entry the function writes in the same transaction is
+ *     accepted by `record_audit`'s own policy for a field worker holding a
+ *     token, and names what actually happened.
  *
  * ## No cookies, deliberately
  *
@@ -399,12 +400,13 @@ test.describe("what the office sees the next morning", () => {
 /**
  * The synced location reaches the audit trail.
  *
- * This is the half that lives in TypeScript rather than in the RPC: `applyBatch`
- * calls `record()` after the function returns, so it is a SECOND request, on
- * the same bearer token, into `record_audit` — a different policy, evaluated
- * separately. A field worker who may capture a location but whose audit insert
- * is refused would leave the register holding a household point that the trail
- * says nobody ever recorded, and every screen would look correct.
+ * This used to be a second request: `applyBatch` called `record()` after the
+ * function returned. Since migration 033, `write_household_location` writes
+ * the entry itself, in the same transaction as the point, through
+ * `record_audit` — a policy of its own, evaluated for a field worker on a
+ * bearer token. A capture whose entry is refused, or whose entry names the
+ * wrong thing, leaves the register holding a household point the trail
+ * misdescribes, and every screen looks correct.
  *
  * Read back as an administrator through the browser, because `view_audit_log`
  * is what the trail is gated on and the device does not hold it.
@@ -470,6 +472,14 @@ test.describe("what the trail says about a synced capture", () => {
     const entry = page.locator(`[data-testid="audit-entry"][data-entity-id="${householdId}"]`);
 
     await expect(entry).toBeVisible();
+    /*
+      The ACTION, not only the reason and the actor. The mutation checker
+      reported this SURVIVED with the function filing a successful capture as
+      `location.write_refused`: the entry still existed, still carried the
+      reason, and still named the field worker. A household new to the
+      register has no earlier point, so this is a capture, not a change.
+    */
+    await expect(entry).toContainText("Location captured");
     await expect(entry).toContainText("synced from a device");
     await expect(entry).toContainText(ACCOUNTS.field_personnel.name);
 

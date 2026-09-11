@@ -1,13 +1,16 @@
 "use client";
 
-import { useActionState, useCallback, useState } from "react";
+import { useActionState, useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { captureHouseholdLocation } from "@/app/actions/location";
 import { FormMessage } from "@/components/forms/fields";
 import type { PickedPoint } from "@/components/map/location-picker";
 import {
   accuracyAdvice,
+  classifyAccuracy,
   IDLE_FORM_STATE,
+  pinAdvice,
+  type AreaGeometry,
   type FormState,
   type HouseholdLocation,
   type LocationSource,
@@ -107,10 +110,13 @@ export function LocationCapture({
   ownerId,
   existing,
   accessBasis,
+  barangay = null,
 }: {
   ownerId: string;
   existing: HouseholdLocation | null;
   accessBasis: "capability" | "recent_scan" | "none";
+  /** The barangay on the household's record and its outline, to check points against. */
+  barangay?: { name: string; geometry: AreaGeometry } | null;
 }) {
   const action = captureHouseholdLocation.bind(null, ownerId);
   const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
@@ -140,9 +146,38 @@ export function LocationCapture({
   const [pin, setPin] = useState<PickedPoint | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
 
+  /*
+    What has been typed into the coordinate fields, as a point, so it can be
+    checked like any other. The fields stay uncontrolled — they are remounted
+    whenever a fix or a pin replaces their value — so this is a reading of
+    them, cleared by the same events that replace them.
+  */
+  const [typed, setTyped] = useState<PickedPoint | null>(null);
+
+  /*
+    The city outline, fetched only once there is a point to check. Every owner
+    record renders this form, and most of those visits never place anything.
+  */
+  const [city, setCity] = useState<AreaGeometry | null>(null);
+
   const placePin = useCallback((point: PickedPoint) => {
     setPin(point);
+    setTyped(null);
     setEdited(true);
+  }, []);
+
+  const readTyped = useCallback((event: React.FormEvent<HTMLInputElement>) => {
+    setEdited(true);
+    const fields = event.currentTarget.form?.elements;
+    const read = (name: string) => {
+      const raw = (fields?.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? "";
+      return raw === "" ? Number.NaN : Number(raw);
+    };
+    const longitude = read("longitude");
+    const latitude = read("latitude");
+    setTyped(
+      Number.isFinite(longitude) && Number.isFinite(latitude) ? { longitude, latitude } : null,
+    );
   }, []);
 
   /*
@@ -192,6 +227,7 @@ export function LocationCapture({
           and the provenance describing the same place.
         */
         setPin(null);
+        setTyped(null);
         setEdited(false);
         setGeo({
           kind: "got",
@@ -259,6 +295,46 @@ export function LocationCapture({
   */
   const accuracyValue = pin ? "" : (captured?.accuracyM ?? existing?.accuracyM ?? "");
   const errors = state.fieldErrors ?? {};
+
+  /*
+    The accuracy the map draws around the point it shows: the reading's own,
+    or the saved point's, and never a pin's, which has none.
+  */
+  const shownAccuracy = pin ? null : captured ? captured.accuracyM : (existing?.accuracyM ?? null);
+
+  /*
+    The point the pin check looks at: what was typed if the fields have been
+    typed into, otherwise the point about to be submitted, otherwise the one
+    already on file — so a household saved in the wrong barangay says so the
+    next time anybody opens it, not only at the moment of capture.
+
+    Its margin is the reading's accuracy only while it is still the reading.
+    Typed numbers and a dropped pin measured nothing.
+  */
+  const checked: PickedPoint | null = manual && typed ? typed : shown;
+  const checkedAccuracy =
+    manual && typed ? null : chosen ? (fromDevice ? shownAccuracy : null) : shownAccuracy;
+
+  useEffect(() => {
+    if (!checked || city) return;
+    let live = true;
+    void import("@/components/map/city-outline.json").then((outline) => {
+      if (live) setCity(outline.default as unknown as AreaGeometry);
+    });
+    return () => {
+      live = false;
+    };
+  }, [checked, city]);
+
+  const advice = checked
+    ? pinAdvice({
+        longitude: checked.longitude,
+        latitude: checked.latitude,
+        accuracyM: checkedAccuracy,
+        city,
+        barangay,
+      })
+    : null;
 
   if (accessBasis === "none") {
     return (
@@ -349,7 +425,29 @@ export function LocationCapture({
           `hidden` attribute for the rest of the session. The pin survives in
           state, so reopening returns to it.
         */}
-        {mapOpen ? <LocationPicker value={shown} onChange={placePin} /> : null}
+        {mapOpen ? (
+          <LocationPicker
+            value={shown}
+            onChange={placePin}
+            accuracyM={shownAccuracy}
+            barangayOutline={barangay?.geometry ?? null}
+          />
+        ) : null}
+
+        {/*
+          Advice, never a refusal: the form still saves. The outlines are the
+          national dataset's, not a survey, and a household on a boundary
+          street must not be turned away by arithmetic. See `pinAdvice`.
+        */}
+        {advice ? (
+          <p
+            role="status"
+            data-testid="pin-advice"
+            className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
+          >
+            {advice}
+          </p>
+        ) : null}
 
         {geo.kind === "insecure" ? (
           <p
@@ -395,7 +493,17 @@ export function LocationCapture({
         {captured ? (
           <div
             role="status"
-            className="border-success/40 bg-success-soft text-success rounded-lg border p-3 text-xs"
+            data-fix-quality={classifyAccuracy(captured.accuracyM) ?? undefined}
+            className={
+              /*
+                A poor fix is not a success. It used to be announced in green
+                with the warning in bold underneath, which reads as "done, with
+                a footnote" to somebody glancing at a phone in the sun.
+              */
+              classifyAccuracy(captured.accuracyM) === "poor"
+                ? "border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
+                : "border-success/40 bg-success-soft text-success rounded-lg border p-3 text-xs"
+            }
           >
             Fix obtained, accurate to about {captured.accuracyM} m. Confirm below to record it.
             {accuracyAdvice(captured.accuracyM) ? (
@@ -416,7 +524,7 @@ export function LocationCapture({
               inputMode="decimal"
               defaultValue={chosen?.longitude ?? existing?.longitude ?? ""}
               key={`lon-${chosen?.longitude ?? "none"}`}
-              onInput={() => setEdited(true)}
+              onInput={readTyped}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
             {errors.longitude ? (
@@ -433,7 +541,7 @@ export function LocationCapture({
               inputMode="decimal"
               defaultValue={chosen?.latitude ?? existing?.latitude ?? ""}
               key={`lat-${chosen?.latitude ?? "none"}`}
-              onInput={() => setEdited(true)}
+              onInput={readTyped}
               className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
             />
             {errors.latitude ? (
