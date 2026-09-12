@@ -165,7 +165,13 @@ export function TagIdCombo({
               setOpen((value) => !value);
               inputRef.current?.focus();
             }}
-            className="text-text-subtle hover:text-text absolute inset-y-0 right-0 flex w-11 items-center justify-center"
+            /*
+            Pinned to the INPUT's height, not to the box. The list is
+            absolutely positioned inside this same box so it can hang under
+            the field, and `inset-y-0` therefore stretched the chevron down
+            the side of the open list — it floated beside the second row.
+          */
+            className="text-text-subtle hover:text-text absolute top-0 right-0 flex h-11 w-11 items-center justify-center"
           >
             <svg viewBox="0 0 24 24" aria-hidden="true" className="size-4" fill="none">
               <path
@@ -177,57 +183,71 @@ export function TagIdCombo({
               />
             </svg>
           </button>
+
+          {open ? (
+            <ul
+              id={listId}
+              role="listbox"
+              aria-label="Tags in storage"
+              /*
+            Under the field and IN the page's flow, which is the arrangement
+            that survived a phone.
+
+            Floating over the page put the list across the card below it, and
+            anchoring it beneath the whole control left it hanging under the
+            button, detached from the field it belongs to — it read as a
+            panel belonging to nothing. In flow it sits where a list should,
+            and pushes the button down rather than covering it.
+
+            A list in flow is only safe because closing is not tied to
+            pointers or focus: it closes on the chevron, on Escape, and on
+            choosing. Anything that collapsed it mid-press moved the button
+            out from under the release — see the note on `onFocusOut`.
+          */
+              /*
+              Floats under the field, like the pet chooser on the scan screen:
+              the same lifted surface, the same measured height, the same flip
+              upwards when the foot of the screen is nearer than the top. One
+              kind of dropdown in one application.
+
+              Floating is also what makes closing on focus-out safe. An earlier
+              version put the list in the page's flow, where closing it moved
+              everything below back up — including the button being pressed,
+              out from under the release. Nothing moves now.
+            */
+              style={{ maxHeight: drop.maxHeight }}
+              className={`border-border-base bg-surface-raised shadow-lifted absolute inset-x-0 z-30 overflow-y-auto overscroll-contain rounded-lg border py-1 ${
+                drop.up ? "bottom-full mb-1" : "top-full mt-1"
+              }`}
+            >
+              {shown.length === 0 ? (
+                <li role="presentation" className="text-text-muted px-3 py-2 text-sm">
+                  {options.length === 0
+                    ? "No tags are ready in storage. Scan a blank tag first, or type the ID printed on a confirmed one."
+                    : "No tag in storage matches that. Type the full ID to use a tag anyway."}
+                </li>
+              ) : (
+                shown.map((option, index) => (
+                  <li
+                    key={option}
+                    id={`${listId}-${option}`}
+                    role="option"
+                    aria-selected={option === value.trim().toUpperCase()}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => choose(option)}
+                    onMouseEnter={() => setActive(index)}
+                    className={`flex min-h-11 cursor-pointer items-center px-3 font-mono text-sm ${
+                      index === active ? "bg-surface-sunken" : ""
+                    }`}
+                  >
+                    {option}
+                  </li>
+                ))
+              )}
+            </ul>
+          ) : null}
         </div>
 
-        {open ? (
-          <ul
-            id={listId}
-            role="listbox"
-            aria-label="Tags in storage"
-            /*
-              Under the field and IN the page's flow, which is the arrangement
-              that survived a phone.
-
-              Floating over the page put the list across the card below it, and
-              anchoring it beneath the whole control left it hanging under the
-              button, detached from the field it belongs to — it read as a
-              panel belonging to nothing. In flow it sits where a list should,
-              and pushes the button down rather than covering it.
-
-              A list in flow is only safe because closing is not tied to
-              pointers or focus: it closes on the chevron, on Escape, and on
-              choosing. Anything that collapsed it mid-press moved the button
-              out from under the release — see the note on `onFocusOut`.
-            */
-            style={{ maxHeight: drop.maxHeight }}
-            className="border-border-base bg-surface-raised mt-1 w-full overflow-y-auto overscroll-contain rounded-lg border py-1"
-          >
-            {shown.length === 0 ? (
-              <li role="presentation" className="text-text-muted px-3 py-2 text-sm">
-                {options.length === 0
-                  ? "No tags are ready in storage. Scan a blank tag first, or type the ID printed on a confirmed one."
-                  : "No tag in storage matches that. Type the full ID to use a tag anyway."}
-              </li>
-            ) : (
-              shown.map((option, index) => (
-                <li
-                  key={option}
-                  id={`${listId}-${option}`}
-                  role="option"
-                  aria-selected={option === value.trim().toUpperCase()}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => choose(option)}
-                  onMouseEnter={() => setActive(index)}
-                  className={`flex min-h-11 cursor-pointer items-center px-3 font-mono text-sm ${
-                    index === active ? "bg-surface-sunken" : ""
-                  }`}
-                >
-                  {option}
-                </li>
-              ))
-            )}
-          </ul>
-        ) : null}
         {action ? <div className="mt-2">{action}</div> : null}
       </div>
 
