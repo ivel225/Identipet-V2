@@ -34,7 +34,19 @@ const packageJson = require.resolve("maplibre-gl/package.json");
 const distDir = join(dirname(packageJson), "dist");
 
 const OUT_DIR = new URL("../public/maplibre/", import.meta.url);
-const FILES = ["maplibre-gl-worker.mjs", "maplibre-gl-shared.mjs"];
+/*
+  The main bundle and stylesheet are copied too, for the FIELD APP's map. It
+  runs MapLibre inside an Android WebView, which refuses to start a worker from
+  another origin — loading the library from a CDN drew the zoom buttons over a
+  blank map. Served from here, the page, library and worker share this origin,
+  and they are guaranteed to be the same build.
+*/
+const FILES = [
+  "maplibre-gl-worker.mjs",
+  "maplibre-gl-shared.mjs",
+  "maplibre-gl.mjs",
+  "maplibre-gl.css",
+];
 
 await mkdir(OUT_DIR, { recursive: true });
 

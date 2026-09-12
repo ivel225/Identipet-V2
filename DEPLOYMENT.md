@@ -213,9 +213,24 @@ the profile row is missing or `active` is false; if sign-in refuses, the auth us
 - [~] **The physical NFC checklist (§8) on the pilot hardware.** The WEB app's scan path is done —
   permission prompt, denial, a registered tag opening the right pet, an unregistered one
   reporting unknown, all on a real phone against a real NTAG215 on 2026-09-12. What remains is
-  the FIELD app's own NFC, which is a different library and additionally WRITES tags. Install
-  `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk` — it carries
-  `android.permission.NFC` — and work through the rows marked FIELD APP.
+  the FIELD app's own NFC, which is a different library and additionally WRITES tags. Install a
+  signed release APK that talks to the live server, and work through the rows marked FIELD APP.
+
+  **Building the field app with EAS** (Expo project `@imelmar1/identipet-field`). From
+  `apps/mobile`, logged in with `npx eas-cli login`:
+  - `npx eas-cli build -p android --profile preview` — an installable APK for staff phones.
+  - `npx eas-cli build -p android --profile production` — an app bundle (`.aab`) for the Play Store.
+
+  Both profiles set `EXPO_PUBLIC_API_URL=https://identipet-two.vercel.app` in `eas.json` and sign
+  with the city's key through `credentialsSource: "local"`. That reads a gitignored
+  `apps/mobile/credentials.json`, regenerated from `~/.gradle/gradle.properties` and never
+  committed. The keystore is sent to Expo's build worker for each build and is not stored in Expo's
+  credential service. The root `.easignore` keeps secrets, env files and `artifacts/` out of the
+  uploaded archive; it replaces every `.gitignore` for EAS, so add new secret patterns to both.
+
+  A local build gives the same signed APK without Expo: `gradlew assembleRelease` in
+  `apps/mobile/android`, which reads the server address from `apps/mobile/.env.production`.
+
 - [ ] **Survey-precision barangay boundaries** from the city's own GIS. The current outlines are
       drawn approximations, fine for a pin's neighbourhood and not for a boundary dispute.
 - [ ] **Measure the acceptance targets on the pilot network**, not a laptop. The two-second budget

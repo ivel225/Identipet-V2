@@ -31,6 +31,7 @@ import { ScanScreen } from "./src/screens/ScanScreen";
 import { DEFAULT_API_URL } from "./src/api";
 import { STATUS_TEXT, useOutbox } from "./src/useOutbox";
 import { ThemeProvider, useTheme, useThemeChoice } from "./src/use-theme";
+import { greetingName, ROLE_SHORT } from "./src/greeting-name";
 import { SessionProvider, useSession } from "./src/use-session";
 import { SignInCard } from "./src/components/sign-in";
 import type { Theme } from "./src/theme";
@@ -190,9 +191,14 @@ function FieldApp() {
   */
   const showMap = tab === "map" && overlay === null && record === null;
 
+  /*
+    The console's phone pill: a short role badge ("Admin") over the first name,
+    in capitals — not the full role and full name, which crowded the header.
+  */
   const identity = {
-    role: ROLE_LABELS[session?.role ?? role],
-    name: session?.displayName ?? "Not signed in",
+    role: ROLE_SHORT[session?.role ?? role],
+    fullRole: ROLE_LABELS[session?.role ?? role],
+    name: session ? greetingName(session.displayName) : "Not signed in",
     initial: (session?.displayName ?? "?").trim().charAt(0).toUpperCase() || "?",
   };
 
@@ -267,11 +273,13 @@ function FieldApp() {
             <Text style={styles.avatarLetter}>{identity.initial}</Text>
           </View>
           <View style={styles.identityText}>
-            <Text style={styles.identityRole} numberOfLines={1}>
-              {identity.role}
-            </Text>
+            <View style={styles.identityBadge} accessibilityLabel={identity.fullRole}>
+              <Text style={styles.identityRole} numberOfLines={1}>
+                {identity.role.toUpperCase()}
+              </Text>
+            </View>
             <Text style={styles.identityName} numberOfLines={1}>
-              {identity.name}
+              {identity.name.toUpperCase()}
             </Text>
           </View>
         </Pressable>
@@ -392,7 +400,11 @@ function FieldApp() {
             />
           ) : null}
           {overlay === null && record === null && tab === "scan" ? (
-            <ScanScreen baseUrl={baseUrl} role={role} />
+            <ScanScreen
+              baseUrl={baseUrl}
+              role={role}
+              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+            />
           ) : null}
           {overlay === null && record === null && tab === "pets" ? (
             <PetsScreen
@@ -626,9 +638,21 @@ function makeAppStyles(theme: Theme) {
     },
     avatarLetter: { color: theme.color.primaryFg, fontSize: 13, fontWeight: "700" },
     identityPressed: { backgroundColor: theme.color.surfaceSunken },
-    identityText: { flexShrink: 1 },
-    identityRole: { ...theme.label, color: theme.color.textSubtle },
-    identityName: { color: theme.color.text, fontSize: 12, fontWeight: "700" },
+    identityText: { flexShrink: 1, alignItems: "flex-start", gap: 2 },
+    identityBadge: {
+      borderWidth: 1,
+      borderColor: theme.color.borderStrong,
+      borderRadius: 4,
+      paddingHorizontal: 4,
+      paddingVertical: 1,
+    },
+    identityRole: {
+      fontSize: 10,
+      fontWeight: "700",
+      letterSpacing: 0.8,
+      color: theme.color.textMuted,
+    },
+    identityName: { color: theme.color.text, fontSize: 12, fontWeight: "700", letterSpacing: 0.5 },
 
     statusBar: {
       flexDirection: "row",

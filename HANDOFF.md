@@ -495,10 +495,18 @@ the built-in value.
 the office — and stays the first thing checked. It used to default to `http://localhost:3000`,
 which on a phone means the phone itself.
 
-Use the **HTTP door on 3001**, not the HTTPS one:
+**Release builds read it from `apps/mobile/.env.production`** (local Gradle) or from the `base`
+profile in `apps/mobile/eas.json` (EAS), both set to `https://identipet-two.vercel.app`. Do not put
+it in `apps/mobile/.env.local`: Expo ranks `.env.local` above `.env.production`, so a LAN address
+there is baked into the release APK. That happened on 2026-09-13 — the first signed release APK
+pointed at `http://192.168.1.4:3001` and would have failed sign-in on every field phone. Check a
+built APK with
+`unzip -p app-release.apk assets/index.android.bundle | grep -aoE "https?://[a-z0-9.:-]+vercel\.app|http://192\.168[0-9.:]+"`.
+
+Only if a development build cannot use Metro's address, point it at the laptop's **HTTP door on
+3001**, not the HTTPS one, in `apps/mobile/.env.development.local`:
 
 ```
-apps/mobile/.env
 EXPO_PUBLIC_API_URL=http://<lan-ip>:3001
 ```
 

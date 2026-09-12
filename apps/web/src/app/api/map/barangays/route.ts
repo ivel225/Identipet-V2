@@ -1,4 +1,4 @@
-import { listBarangayBoundaries } from "@/lib/data/repository";
+import { listBarangayBoundaries, listBarangays } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
 import { can } from "@identipet/domain";
 import type { NextRequest } from "next/server";
@@ -57,10 +57,24 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const features = (await listBarangayBoundaries()).map((barangay) => ({
+  const [boundaries, barangays] = await Promise.all([listBarangayBoundaries(), listBarangays()]);
+
+  /*
+    `id` is carried as well as `code`, because the households endpoint filters
+    by `barangayId`. The field app builds its Barangay filter from this one
+    response rather than asking for a second list; without the id it could draw
+    the districts but not filter by one.
+  */
+  const idByCode = new Map(barangays.map((b) => [b.code, b.id]));
+
+  const features = boundaries.map((barangay) => ({
     type: "Feature" as const,
     geometry: barangay.geometry,
-    properties: { code: barangay.code, name: barangay.name },
+    properties: {
+      id: idByCode.get(barangay.code) ?? null,
+      code: barangay.code,
+      name: barangay.name,
+    },
   }));
 
   return Response.json(

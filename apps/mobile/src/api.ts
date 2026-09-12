@@ -429,13 +429,22 @@ export async function fetchStockTags(
  * every household's coordinates. A second door onto the same data would have
  * to re-implement all three correctly, forever.
  */
+export interface HouseholdFilters {
+  barangayId?: string;
+  species?: string;
+  status?: string;
+  vaccination?: string;
+}
+
 export async function fetchHouseholds(
   bounds: { west: number; south: number; east: number; north: number },
   options: RequestIdentity,
+  filters: HouseholdFilters = {},
 ): Promise<BrowseResult<{ type: string; features: unknown[] }>> {
   return readJson(
     "/api/map/households",
-    bounds,
+    // The same four the console's map sends; empty values are dropped by readJson.
+    { ...bounds, ...filters },
     options,
     "You do not have access to the household map.",
   );

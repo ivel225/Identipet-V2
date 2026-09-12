@@ -39,3 +39,6 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# EAS signing credentials: generated locally from ~/.gradle/gradle.properties, never committed.
+credentials.json

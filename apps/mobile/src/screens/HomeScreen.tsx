@@ -1,5 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
+import { greetingName } from "../greeting-name";
 import { Banner, Button, Card, CardTitle, Hint, List, ListRow, useStyles } from "../components/ui";
 import { fetchSummary } from "../api";
 import { Icon, type Glyph } from "../components/icons";
@@ -49,7 +50,7 @@ export function HomeScreen({
     "Good day, Ana Marie Dela Cruz" reads as a mail merge; the register knows
     the full name and the greeting does not need it.
   */
-  const firstName = (session?.displayName ?? "").trim().split(/\s+/)[0];
+  const firstName = session ? greetingName(session.displayName) : "";
 
   return (
     <View style={{ gap: 16 }}>

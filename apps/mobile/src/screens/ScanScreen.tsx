@@ -26,7 +26,16 @@ import { useTheme } from "../use-theme";
  */
 const NFC_PROMPT = "Hold the top of your phone against the collar tag.";
 
-export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
+export function ScanScreen({
+  baseUrl,
+  role,
+  onOpenPet,
+}: {
+  baseUrl: string;
+  role: UserRole;
+  /** Opens the pet's record over this tab — what the console does after a tap. */
+  onOpenPet: (petId: string) => void;
+}) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ScanRequestOutcome | null>(null);
@@ -82,22 +91,38 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
   }, []);
 
   const look = useCallback(
-    async (payload: string) => {
+    async (payload: string, source: "nfc" | "code") => {
       setBusy(true);
       setOutcome(null);
       try {
         const accessToken = await token(baseUrl);
-        setOutcome(await resolveTag(payload, { baseUrl, role, accessToken }));
+        const result = await resolveTag(payload, { baseUrl, role, accessToken });
+        setOutcome(result);
+
+        /*
+          A tapped collar goes straight to the animal's profile, as the
+          console's scan page does (`router.push` to the pet on an NFC "known").
+          The person is standing in front of the animal; the profile is what
+          they tapped for. A TYPED code stays on the result, with a button to
+          open it, again matching the console.
+        */
+        if (
+          source === "nfc" &&
+          result.kind === "resolved" &&
+          result.resolution.result === "known"
+        ) {
+          onOpenPet(result.resolution.pet.petId);
+        }
       } finally {
         setBusy(false);
       }
     },
-    [baseUrl, role, token],
+    [baseUrl, role, token, onOpenPet],
   );
 
   async function lookUp() {
     if (!code.trim() || busy) return;
-    await look(code);
+    await look(code, "code");
   }
 
   async function scan() {
@@ -118,7 +143,7 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
           client that pre-judged it would either refuse a tag the server would
           have accepted or quietly rewrite one into something else.
         */
-        await look(result.payload);
+        await look(result.payload, "nfc");
         return;
       }
 
@@ -236,7 +261,7 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
           disabled={!code.trim() || scanning}
         />
 
-        <Outcome outcome={outcome} />
+        <Outcome outcome={outcome} onOpenPet={onOpenPet} />
       </Card>
 
       {/*
@@ -250,7 +275,13 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
   );
 }
 
-function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
+function Outcome({
+  outcome,
+  onOpenPet,
+}: {
+  outcome: ScanRequestOutcome | null;
+  onOpenPet: (petId: string) => void;
+}) {
   const styles = useStyles();
   const theme = useTheme();
   if (!outcome) return null;
@@ -318,6 +349,10 @@ function Outcome({ outcome }: { outcome: ScanRequestOutcome | null }) {
               Owner contact details are not included for your role.
             </Text>
           )}
+
+          <View style={{ marginTop: 12 }}>
+            <Button label="Open pet profile" onPress={() => onOpenPet(r.pet.petId)} />
+          </View>
         </Banner>
       );
 

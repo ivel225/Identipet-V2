@@ -1,0 +1,71 @@
+# What EAS Build uploads from this monorepo.
+#
+# When this file exists EAS reads it INSTEAD of every .gitignore, so it repeats
+# their rules (root, apps/mobile, apps/web, supabase) as well as adding its own.
+# Keep the secret-bearing lines — env files, keystores, credentials.json — here.
+
+# --- EAS-only: untracked local material that is not needed to build the app
+artifacts/
+.claude/
+graphify-out/
+
+# --- dependencies, anywhere
+node_modules/
+.pnp
+.pnp.*
+.pnpm-store/
+
+# --- secrets: never leave this machine inside a project archive
+.env*
+!.env.example
+credentials.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+apps/web/certificates/
+apps/web/e2e-db/.auth/
+supabase/.env.keys
+
+# --- generated native projects (EAS runs prebuild itself)
+/android
+/ios
+apps/mobile/android/
+apps/mobile/ios/
+.kotlin/
+
+# --- build and tool output
+.next/
+out/
+next-env.d.ts
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.metro-health-check*
+*.orig.*
+*.tsbuildinfo
+.vercel
+.logs/
+apps/web/public/maplibre/
+coverage/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+supabase/.temp/
+supabase/.branches/
+.claude-flow/
+.swarm/
+claude-flow.config.json
+data/memory/
+.codex-tmp/
+debug.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.pnpm-debug.log*
+.DS_Store
