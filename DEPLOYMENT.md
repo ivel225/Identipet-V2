@@ -69,8 +69,8 @@ These block the pilot, not the build. §12.3 has the detail.
       a secure origin, so on plain HTTP the scan page silently does nothing. Vercel serves HTTPS on
       every deployment, so this came for free; a custom domain inherits it.
 - [x] **Security headers.** Declared in `next.config.ts` and served by the Next.js server, which
-      Vercel runs — confirmed intact against the live origin on 2026-09-13 by `pnpm
-  check:deployment`, which is the only way to know a proxy has not stripped them.
+      Vercel runs. Confirmed intact against the live origin on 2026-09-13 by the probe below, which
+      is the only way to know a proxy has not stripped them.
 - [ ] **Run `pnpm check:bundle` in the deployment environment**, with the real variables set. Its
       strongest rule matches the _values_ of the secrets actually present, so on a machine with an
       empty environment it silently proves less — it says so in its own output.
