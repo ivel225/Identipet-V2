@@ -54,11 +54,13 @@ These block the pilot, not the build. §12.3 has the detail.
 
 - [x] **A Supabase project**, and every migration in `supabase/migrations/` applied to it in order.
       **Done 2026-09-12**: project `identipet` (`vsnusxvqqvdzdcgosazf`, ap-northeast-1, PostgreSQL
-      17.6), all forty-three applied by `supabase db push` against an empty database.
-
-      `seed.sql` was NOT applied, and must not be — it holds invented households, and a register
-              that opens with five fictional families in it is one nobody can trust the shape of. The
-              migrations carry reference data only: the vaccine catalogue and the barangay geometry.
+      17.6), all forty-three applied by `supabase db push` against an empty database. `seed.sql` was
+      NOT applied and must not be — it holds invented households, and a register that opens with
+      five fictional families in it is one nobody can trust the shape of. The migrations carry
+      reference data only: the vaccine catalogue and the barangay geometry. Verified afterwards with
+      `supabase db diff --linked`, which reports only a `citext` rendering artefact on
+      `owners_email_check` — do not apply it, since casting that column to `text` would make the
+      address pattern case-sensitive.
 
 - [ ] **Secrets in the host's secret store**, from `.env.production.example`. Never in a file in the
       repository: `.env.local` is gitignored, `.env.production` is not, and a key committed once is
