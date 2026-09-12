@@ -94,6 +94,64 @@ async function postBatch(
 test.describe("a device draining its outbox", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
+  /**
+   * A round in airplane mode, drained in one go.
+   *
+   * HANDOFF §9 asks somebody to capture five households with the radio off,
+   * reconnect, and confirm five arrive. This is the half of that which does
+   * not need a phone: five captures reaching a real database through the real
+   * endpoint, in order, followed by the replay a flaky connection produces.
+   *
+   * It does NOT tick that box. What a device adds is whether the queue
+   * survived the radio being off and the app being closed, which is storage
+   * and operating-system behaviour, not contract behaviour. This narrows the
+   * manual check to exactly that.
+   */
+  test("drains a whole round of five households, and a replay adds none", async ({ request }) => {
+    const token = await signIn(request, "field_personnel");
+
+    const round = `Round${Date.now()}`;
+    const captures = Array.from({ length: 5 }, (_, index) => ({
+      clientOperationId: randomUUID(),
+      entity: "owner_draft" as const,
+      // Captured over an hour of walking, which is the order they must keep.
+      capturedAt: Date.now() - (60 - index * 10) * 60 * 1000,
+      payload: {
+        firstName: `House${index + 1}`,
+        middleName: "",
+        lastName: round,
+        contactNumber: "09171234567",
+        email: "",
+        addressLine: `${index + 1} Sitio Bagong Buhay`,
+        barangayId: "",
+      },
+    }));
+
+    const first = await postBatch(request, token, captures);
+    expect(first).toHaveLength(5);
+    expect(
+      first.every((outcome) => outcome.status === "applied"),
+      `not every capture was applied: ${JSON.stringify(first)}`,
+    ).toBe(true);
+
+    // Five distinct households, not one household five times.
+    const ids = new Set(first.map((outcome) => outcome.entityId));
+    expect(ids.size, "the five captures collapsed into fewer records").toBe(5);
+
+    /*
+      And the replay. A device that loses signal while the response is coming
+      back has no way to know the batch landed, so it sends the same five
+      again — with the same operation ids, which is what makes the second send
+      a no-op rather than five more households.
+    */
+    const replay = await postBatch(request, token, captures);
+    expect(replay.every((outcome) => outcome.status === "duplicate")).toBe(true);
+    expect(
+      replay.map((outcome) => outcome.entityId),
+      "a replay pointed at different records",
+    ).toEqual(first.map((outcome) => outcome.entityId));
+  });
+
   test("registers a household, its animal and its location in one batch", async ({ request }) => {
     const token = await signIn(request, "field_personnel");
 

@@ -703,9 +703,20 @@ approving a build.
 - [x] Banner appears on disconnect and clears on reconnect — _automated_
 - [x] Replaying a queued operation creates no second record — _automated_
 - [x] Ten concurrent replays produce exactly one record — _automated_
-- [ ] Capture five households in airplane mode, reconnect, confirm five arrive — **manual**
-- [ ] Kill the app mid-queue, reopen, confirm the queue survived — **manual**
-- [ ] Queued work syncs within 60 seconds of stable reconnection — **manual**
+- [ ] Capture five households in airplane mode, reconnect, confirm five arrive — **manual**.
+      The half that does not need a phone is automated: five captures reach a real database
+      through the real endpoint, in order, and the replay a flaky connection produces adds
+      none (`e2e-db/sync.db.spec.ts`). What the device adds is whether the queue survived the
+      radio being off.
+- [ ] Kill the app mid-queue, reopen, confirm the queue survived — **manual**. Automated at the
+      level this project can reach: the outbox module is torn down and imported again against
+      the same storage, and both the queue and the operation ids it minted are still there
+      (`apps/mobile/tests/outbox.test.ts`). On a phone that storage is the operating system's,
+      and whether Android flushed a write before the process died is what remains untested.
+- [ ] Queued work syncs within 60 seconds of stable reconnection — **manual**. Not automated:
+      the drain-on-reconnect lives in a React effect watching `isInternetReachable`, and this
+      project has no hook-testing library. Adding one for a single test was judged the wrong
+      trade.
 
 ---
 

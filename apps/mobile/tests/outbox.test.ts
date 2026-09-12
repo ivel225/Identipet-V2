@@ -291,6 +291,65 @@ async function untilRequestStarted(started: { yes: boolean }) {
   for (let i = 0; i < 50 && !started.yes; i += 1) await Promise.resolve();
 }
 
+/**
+ * The queue outliving the app itself.
+ *
+ * HANDOFF §9 asks somebody to kill the app mid-queue, reopen it and confirm
+ * nothing was lost. This is that, at the level this project can actually
+ * reach: the module is torn down and imported again against the SAME storage,
+ * which is what a cold start looks like from the outbox's point of view.
+ *
+ * What it does NOT prove, and the manual check therefore stays open: that the
+ * device's storage behaves this way. Here AsyncStorage is a Map; on a phone it
+ * is the operating system's, and whether Android flushed a write before the
+ * process died is exactly the kind of thing a double cannot answer.
+ */
+describe("a queue that outlives the app", () => {
+  it("is still on disk after a cold start, and drains what was left", async () => {
+    await enqueue(ownerCapture());
+    await enqueue(ownerCapture());
+    expect(storage.has("identipet.outbox.v1"), "nothing was written to storage").toBe(true);
+
+    // The app dies. Storage survives; every module does not.
+    vi.resetModules();
+    const restarted = await import("../src/outbox");
+
+    const waiting = await restarted.snapshot();
+    expect(waiting.items, "the queue did not survive the restart").toHaveLength(2);
+    expect(waiting.pending).toBe(2);
+
+    vi.stubGlobal(
+      "fetch",
+      respondWith([
+        { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
+        { clientOperationId: "op-2", status: "applied", entityId: "server-2" },
+      ]),
+    );
+
+    const result = await restarted.drain(OPTIONS);
+    expect(result.applied).toBe(2);
+  });
+
+  it("keeps the operation ids it minted, so a restart cannot duplicate a household", async () => {
+    await enqueue(ownerCapture());
+
+    /*
+      The point of the whole design. A restart that re-minted ids would send
+      the same doorstep visit under a new name, and the server — which dedupes
+      on the id it was given — would create a second household nobody noticed.
+    */
+    const before = (await snapshot()).items.map((item) => item.operation.clientOperationId);
+
+    vi.resetModules();
+    const restarted = await import("../src/outbox");
+    const after = (await restarted.snapshot()).items.map(
+      (item: { operation: { clientOperationId: string } }) => item.operation.clientOperationId,
+    );
+
+    expect(after).toEqual(before);
+  });
+});
+
 describe("a household captured while the queue is syncing", () => {
   /*
     This is the failure this whole module exists to prevent, arriving by the
