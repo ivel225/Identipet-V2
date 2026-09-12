@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { deactivateTag, linkTagToPet, replaceTagFromStorage, verifyTag } from "@/app/actions/tags";
 import type { TagActionResult } from "@/app/actions/tags";
 import { Card, TagBadge } from "@/components/ui/primitives";
+import { CopyButton } from "@/components/ui/copy-button";
 import { TagIdCombo } from "./tag-id-combo";
 import { pilotDateOf } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
@@ -226,9 +227,19 @@ export function TagSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <TagBadge status={tag.status} />
                   {tag.label ? (
-                    <span data-testid="tag-label" className="font-mono text-xs font-semibold">
-                      {tag.label}
-                    </span>
+                    <>
+                      <span data-testid="tag-label" className="font-mono text-xs font-semibold">
+                        {tag.label}
+                      </span>
+                      {/*
+                        The one value in this application that is routinely read
+                        off a chip and typed somewhere else — into a form, into
+                        a message about the animal wearing it. A dropped digit
+                        in an ID that happens to exist points at the wrong
+                        animal, which is worse than one that does not.
+                      */}
+                      <CopyButton value={tag.label} label={`tag ID ${tag.label}`} />
+                    </>
                   ) : null}
                   <time dateTime={tag.issuedAt} className="text-text-subtle text-xs tabular-nums">
                     Issued {pilotDateOf(tag.issuedAt) ?? tag.issuedAt}

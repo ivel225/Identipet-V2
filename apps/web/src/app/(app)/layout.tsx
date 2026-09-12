@@ -6,8 +6,9 @@ import { DevRoleSwitcher } from "@/components/shell/dev-role-switcher";
 import { Icon } from "@/components/shell/icons";
 import { NAV_ITEMS } from "@/components/shell/navigation";
 import { NavigationProgress } from "@/components/shell/navigation-progress";
+import { BackToTop } from "@/components/shell/back-to-top";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
-import { can, ROLE_LABELS, type UserRole } from "@identipet/domain";
+import { can, pilotToday, ROLE_LABELS, type UserRole } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { greetingName } from "@/lib/session/greeting-name";
 import { deviceState } from "@/lib/session/device";
@@ -59,6 +60,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // Destinations the five-slot bottom bar has no room for, surfaced in the
   // phone's account menu so they are not unreachable on a phone.
   const secondaryItems = visibleItems.filter((item) => !item.primary);
+
+  // The pilot's calendar year, not the browser's: this is stamped where the
+  // register is used, and UTC is a different year for eight hours of it.
+  const year = pilotToday().slice(0, 4);
 
   const name = viewer.profile.displayName;
   const person: ShellPerson = {
@@ -120,8 +125,31 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <OfflineBanner />
           {children}
         </div>
+
+        {/*
+          Who this belongs to and what it is, at the foot of every page.
+
+          Small, and not decoration: a register holding household addresses
+          should say whose register it is on the screen somebody is looking at,
+          and the pilot label is a standing reminder that this is not the
+          city's system of record yet. The year comes from the pilot's own
+          calendar rather than the browser's — see `pilotToday`.
+
+          A sibling of the content rather than a child of it. A `<footer>`
+          nested inside `<main>` is scoped to that region and carries no
+          `contentinfo` landmark at all, so a screen-reader user cannot jump to
+          it — which is most of the point of having one.
+        */}
       </main>
 
+      <footer className="border-border-base text-text-subtle mt-4 border-t px-4 pt-4 pb-24 text-xs lg:mt-0 lg:border-0 lg:px-8 lg:pb-4">
+        <p className="mx-auto max-w-6xl">
+          City Veterinary Office of Cagayan de Oro · IdentiPet pilot ·{" "}
+          <time dateTime={year}>{year}</time>
+        </p>
+      </footer>
+
+      <BackToTop />
       <BottomNav items={visibleItems} />
     </div>
   );
