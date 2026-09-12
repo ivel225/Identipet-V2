@@ -240,6 +240,10 @@ Custom only. No shadcn, no component library.
   under a field measures the screen through these; see the rule above
 - `shell/paw-mark.tsx` — the mark on its own, shared by the shell's `Brand` and the sign-in page,
   so the drawing cannot drift between them
+- `shell/back-to-top.tsx` — appears after about a screen of scrolling, clears the bottom bar and
+  the home-indicator inset, and honours `prefers-reduced-motion`
+- `ui/copy-button.tsx` — for values read off hardware and typed elsewhere; says "Copied" only
+  after the write resolved
 
 **Micro-label treatment** (`SectionLabel`, `Field` labels, strip labels) is one voice:
 `text-[0.6875rem] font-semibold tracking-[0.12em] uppercase text-text-subtle`.
@@ -363,6 +367,14 @@ Three checks, plus one audit that has to be run by hand.
 exclude it from the proxy matcher.
 
 ## Last updated
+
+2026-09-12 — A second pass driven by screenshots from a real phone, which caught three things no
+test here could see: a `<datalist>` that Chrome for Android draws with no affordance at all, so the
+tag-from-storage fields are comboboxes now; a map popup rendering white text on MapLibre's white
+panel in the dark theme; and a footer that became a third COLUMN on a desktop, because the shell's
+root is a row. Added the small things a long register needs — back to the top, a copyable tag ID,
+and a footer naming the office and the pilot — and one search box across households, animals and
+tags.
 
 2026-09-12 — Sized every dropdown to the screen and gave every sub-page a way up. Added the two
 rules above and `ui/drop-placement.ts` behind them. The sign-in page became the same panel the rest
