@@ -45,7 +45,7 @@
       [
         "react-native-nfc-manager",
         {
-          "nfcPermission": "IdentiPet reads the code on a pet's collar tag to identify the animal. A tag holds only that code — never a name, address or contact number — and this app never writes to a tag."
+          "nfcPermission": "IdentiPet reads the code on a pet's collar tag to identify the animal, and writes that code to a new tag when staff issue one. A tag holds only that code — never a name, address, contact number or medical detail."
         }
       ],
       "expo-secure-store"

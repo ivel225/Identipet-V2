@@ -455,6 +455,84 @@ Android to go and find Chrome on Android.
 - [ ] Time from tap to visible pet status is under 2 seconds on the pilot network
 - [ ] Desktop and iOS show the unsupported message with the code-entry fallback
 
+### Building the field app for a phone, which is the only way to reach NFC
+
+Expo Go cannot use NFC: the radio needs native code that is not in it, so
+`expo start` — however convenient — can never perform the checks above for the
+FIELD APP. `expo start --web` reaches every screen and none of the hardware.
+What follows produces a development build that does.
+
+This is written out because it is the step that has blocked those checks since
+the project began, and because two of its details are not obvious and cost an
+afternoon each if guessed.
+
+**What has to be on the machine first**
+
+1. **Android Studio**, for the SDK and platform tools. The IDE itself is never
+   opened after installation; `expo run:android` drives the toolchain.
+2. **A JDK 17**. Android Studio ships one; `java -version` should report 17.
+3. **`ANDROID_HOME`** pointing at the SDK, and `platform-tools` on `PATH`, so
+   `adb devices` answers.
+4. **The phone**, with Developer options on, USB debugging on, and plugged in.
+   `adb devices` must list it as `device` rather than `unauthorized` — the
+   latter means the prompt on the phone was never accepted.
+
+**Pointing the app at this machine, which is where both details live**
+
+`EXPO_PUBLIC_API_URL` decides which server the app talks to. It defaults to
+`http://localhost:3000`, which on a phone means the phone itself.
+
+Use the **HTTP door on 3001**, not the HTTPS one:
+
+```
+apps/mobile/.env
+EXPO_PUBLIC_API_URL=http://<lan-ip>:3001
+```
+
+- The certificate on 3000 is self-signed. A browser offers to accept it once;
+  a native app does not — the TLS handshake simply fails, and the error
+  surfaces as an unhelpful network failure rather than anything about
+  certificates.
+- Cleartext HTTP is blocked by default on Android, but a DEBUG build sets
+  `usesCleartextTraffic`, which is exactly what this is. A release build
+  would need the real certificate; that belongs with deployment, not here.
+- The field app does not need a secure origin the way the web app does. Web
+  NFC is a browser API with that rule; `react-native-nfc-manager` talks to
+  the radio directly.
+
+**Building and running it**
+
+```powershell
+cd apps\mobile
+npx expo run:android
+```
+
+The first build fetches Gradle and the Android dependencies and takes a while;
+later ones are quick. It generates the native project, installs the app, and
+starts Metro. Leave that terminal open — it is the bundler, and closing it
+leaves an app that cannot reload.
+
+The dev-https server on this machine must be running for the app to reach
+anything, and `npx supabase start` before that.
+
+**Signing in**
+
+Field personnel is the role the app is for: `jonas.uy@cdo.local`, password from
+`e2e-db/support/accounts.ts`. An administrator can sign in too, but the
+capability rules the app exists to respect are the field worker's.
+
+**What only this build can answer**
+
+Everything in §8 that touches the radio, plus the three the browser cannot
+stand in for: `expo-secure-store` writing to the real Keychain/Keystore rather
+than a `localStorage` shim, the camera and gallery permission prompts as
+Android actually presents them, and a location prompt from the operating
+system rather than from a simulator.
+
+It also puts the OTHER half of the tag flow on hardware. The field app reads
+tags AND writes them — `writeTagPayload`, with an optional lock — which is a
+separate code path from the web app's writer and has never touched a chip.
+
 ### The field app against the same database
 
 The field app has no database of its own: it signs in and reads through the web server's API. It
