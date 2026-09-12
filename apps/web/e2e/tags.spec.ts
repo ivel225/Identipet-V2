@@ -592,8 +592,28 @@ test.describe("assigning a blank tag", () => {
     await expect(idText).toHaveText(chosen);
 
     await page.goto("/tags");
-    await expect(page.getByTestId("stock-tag").filter({ hasText: chosen })).toBeVisible();
-    await expect(page.getByTestId("stock-tag").filter({ hasText: generated })).toHaveCount(0);
+    const renamed = page.getByTestId("stock-tag").filter({ hasText: chosen });
+    // Exactly one: a rename that ADDED a tag rather than relabelling one would
+    // leave two rows carrying this ID.
+    await expect(renamed).toHaveCount(1);
+    /*
+      And that row no longer carries the number it was issued with.
+
+      Asserted ON THE ROW rather than across the page, which is what this test
+      used to do — `stock-tag` filtered by `generated`, expected to be empty —
+      and why it was this suite's one reliably flaky test.
+
+      `nextTagLabel()` hands out the LOWEST free number, deliberately, so the
+      register has no gaps. The moment this test renames CDO-000007 that
+      number is free again, and `fullyParallel` means a neighbouring spec
+      scanning its own blank tag is handed exactly it, a second or two later,
+      into the same in-memory store. The old assertion then fails on a row that
+      belongs to another test and is completely correct.
+
+      No test can own a claim about the global set of tags here. This one can
+      own its own tag, which is the property that was actually being tested.
+    */
+    await expect(renamed).not.toContainText(generated);
 
     // A second blank tag cannot take the ID the first one now carries.
     await page.goto("/scan");

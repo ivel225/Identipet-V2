@@ -29,11 +29,20 @@ export type NavIcon =
   | "archive"
   | "reports"
   | "users"
-  | "audit";
+  | "audit"
+  | "search";
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Dashboard", shortLabel: "Home", icon: "dashboard", primary: true },
   { href: "/scan", label: "Scan Tag", shortLabel: "Scan", icon: "scan", primary: true },
+  /*
+    One box across the whole register.
+
+    Not in the bottom bar: that holds five, and every one of them is
+    somewhere people go all day. Search is what you reach for when you know a
+    name and not which list it is in — a sidebar and account-menu errand.
+  */
+  { href: "/search", label: "Search", shortLabel: "Search", icon: "search" },
   { href: "/pets", label: "Pets", shortLabel: "Pets", icon: "pets", primary: true },
   { href: "/owners", label: "Owners", shortLabel: "Owners", icon: "owners", primary: true },
   {

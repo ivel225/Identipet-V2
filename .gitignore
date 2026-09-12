@@ -3,6 +3,9 @@ node_modules/
 .pnp
 .pnp.*
 
+# the server-error log — an operator's diagnostic, never committed
+.logs/
+
 # next.js
 .next/
 out/

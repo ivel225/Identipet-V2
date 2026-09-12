@@ -76,6 +76,7 @@ const PATHS: Record<Glyph, string[]> = {
     circle(16, 16, 2.8),
     "m18.1 18.1 2.4 2.4",
   ],
+  search: [circle(10.8, 10.8, 6.3), "m15.4 15.4 4.6 4.6"],
   download: ["M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"],
   "arrow-up-right": ["M7 17 17 7M9 7h8v8"],
   "chevron-right": ["m9 6 6 6-6 6"],

@@ -41,18 +41,21 @@ application decides who may create staff.
   `expo start --web`, where a browser substitutes `localStorage` and its own permission model.
 - **Password recovery a staff member can start themselves.** There is no email in this deployment,
   so recovery is an administrator reset handed over in person. `HANDOFF.md` §10.8.
-- **Device revocation.** `trusted_devices` exists in the schema with a policy and no code behind it;
-  do not read the schema as evidence the feature is there. `HANDOFF.md` §10.9.
+- **What revocation means on a phone that is switched off.** Device revocation itself is built and
+  covered: an administrator cuts a device off, its next request is refused, and its cached pages are
+  emptied when it lands on the sign-in page. What is NOT claimed is that a handset sitting in a
+  drawer is wiped — nothing runs there, and a localhost pilot has no push channel. `HANDOFF.md`
+  §10.9.
 
 ### Why this is stated so carefully
 
-Running the application against a real database found **six defects that every static check and all
-587 end-to-end tests had missed**, because those tests run on fixtures, which have no policies. The
+Running the application against a real database found **six defects that every static check and
+every end-to-end test had missed**, because those tests run on fixtures, which have no policies. The
 worst: field personnel could never capture a location for a _verified_ household however validly
 they had scanned it — invisible to an administrator or veterinary-staff account, because both
-satisfy the policy on their own and mask the missing branch. `HANDOFF.md` §12.0 has all four.
+satisfy the policy on their own and mask the missing branch. `HANDOFF.md` §12.0 has all six.
 
-One of the five was found by that new suite rather than by a person: permission exceptions — the
+One of the six was found by that new suite rather than by a person: permission exceptions — the
 brief's mechanism for granting a capability outside a role — had never recorded a single row against
 PostgreSQL, because a `not null` column was never supplied. The screen said so plainly and nobody had
 ever seen it, since every test of that feature runs on fixtures where the column does not exist.
@@ -94,7 +97,7 @@ pnpm verify
 ```
 
 Format, lint, typecheck, unit tests, a production build, a scan of the built client bundle for
-secrets, and eight static checks that each guard a seam the compiler cannot see:
+secrets, and the static checks that each guard a seam the compiler cannot see:
 
 | Check                   | Refuses                                                                                 |
 | ----------------------- | --------------------------------------------------------------------------------------- |
@@ -134,9 +137,9 @@ The end-to-end suite, against a production build on port 3200. Port 3000 stays y
 pnpm --filter @identipet/web test:e2e:db
 ```
 
-The same idea against PostgreSQL. The 587 tests above run on fixtures, which have no policies, no
+The same idea against PostgreSQL. The suite above runs on fixtures, which have no policies, no
 CHECK constraints and no Row Level Security — so a whole class of defect is invisible to every one
-of them at once, which is how four real ones reached a human instead of a test. This suite signs in
+of them at once, which is how six real ones reached a human instead of a test. This suite signs in
 as real seeded accounts through the real form, so every policy evaluates against a real
 `auth.uid()`. It is deliberately small: the point is the handful of paths whose ANSWER DIFFERS
 between the two backends, not a second copy of the suite. Needs Docker and `npx supabase start`,
