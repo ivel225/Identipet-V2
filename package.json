@@ -33,7 +33,8 @@
     "check:rate-limit-parity": "node supabase/check-rate-limit-parity.mjs --self-test",
     "check:capability-parity": "node supabase/check-capability-parity.mjs --self-test",
     "check:grants": "node apps/web/scripts/check-grants.mjs --self-test && node apps/web/scripts/check-grants.mjs",
-    "check:deploy-env": "node apps/web/scripts/check-deploy-env.mjs --self-test && node apps/web/scripts/check-deploy-env.mjs"
+    "check:deploy-env": "node apps/web/scripts/check-deploy-env.mjs --self-test && node apps/web/scripts/check-deploy-env.mjs",
+    "check:deployment": "node apps/web/scripts/check-deployment.mjs"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

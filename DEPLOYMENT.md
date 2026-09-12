@@ -57,8 +57,8 @@ These block the pilot, not the build. §12.3 has the detail.
       17.6), all forty-three applied by `supabase db push` against an empty database.
 
       `seed.sql` was NOT applied, and must not be — it holds invented households, and a register
-          that opens with five fictional families in it is one nobody can trust the shape of. The
-          migrations carry reference data only: the vaccine catalogue and the barangay geometry.
+              that opens with five fictional families in it is one nobody can trust the shape of. The
+              migrations carry reference data only: the vaccine catalogue and the barangay geometry.
 
 - [ ] **Secrets in the host's secret store**, from `.env.production.example`. Never in a file in the
       repository: `.env.local` is gitignored, `.env.production` is not, and a key committed once is
@@ -120,6 +120,29 @@ the profile row is missing or `active` is false; if sign-in refuses, the auth us
       drawn approximations, fine for a pin's neighbourhood and not for a boundary dispute.
 - [ ] **Measure the acceptance targets on the pilot network**, not a laptop. The two-second budget
       was measured over loopback and again under a throttled profile; neither is a field connection.
+
+---
+
+## Before you give anybody the URL
+
+```bash
+pnpm check:deployment https://your-deployment
+```
+
+It probes the live origin **with no credentials**, as a stranger would, and exits non-zero if
+anything is wrong. Ten endpoints that return register data must refuse; a refusal that still
+mentions `ownerName` or `coordinates` in its body counts as a failure, because
+`/api/map/households` once answered 200 with every household's position to an anonymous request. It
+also sends a forged `x-identipet-dev-role: administrator` header, which must be ignored, checks the
+security headers survived whatever proxy sits in front, and looks at the sign-in page for the tells
+of a server accidentally running on fixtures.
+
+None of that can be established locally. The code is identical whether a proxy strips the headers,
+an environment variable is missing, or somebody set `IDENTIPET_E2E` to get a build out — only the
+live origin can be asked.
+
+What it does NOT prove: that a signed-in field officer sees the right subset. That is `pnpm
+check:db`, against the database's own policies.
 
 ---
 
