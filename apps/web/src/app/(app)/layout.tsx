@@ -104,29 +104,38 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
       <Sidebar items={visibleItems} person={person} />
 
-      <main
-        id="main"
-        className="min-w-0 flex-1 px-4 pt-5 pb-28 sm:px-6 lg:min-h-[calc(100dvh-2rem)] lg:rounded-[1.25rem] lg:border lg:border-[var(--border)] lg:bg-[color-mix(in_srgb,var(--surface-raised)_55%,var(--surface))] lg:px-8 lg:pt-7 lg:pb-8"
-      >
-        <div className="mx-auto max-w-6xl">
-          {viewer.isDevSession ? (
-            <div className="border-warning/40 bg-warning-soft mb-5 flex flex-col gap-3 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:py-2.5">
-              <p
-                role="status"
-                className="text-warning flex min-w-0 flex-1 items-start gap-2.5 text-sm font-medium sm:items-center"
-              >
-                <Icon name="alert" className="mt-0.5 size-4.5 shrink-0 sm:mt-0" />
-                Local development session — not real authentication. Data shown is fixture data.
-              </p>
-              <DevRoleSwitcher current={viewer.role} />
-            </div>
-          ) : null}
+      {/*
+        The content and the footer, in a COLUMN.
 
-          <OfflineBanner />
-          {children}
-        </div>
+        The shell's root is a row on a desktop — sidebar beside content — so a
+        footer added as a sibling of `main` became a third column and sat in
+        the empty space to the right of the panel, level with its top. This
+        wrapper is the row item; what is inside it stacks.
+      */}
+      <div className="flex min-w-0 flex-1 flex-col gap-2 lg:min-h-[calc(100dvh-2rem)]">
+        <main
+          id="main"
+          className="flex-1 px-4 pt-5 pb-6 sm:px-6 lg:rounded-[1.25rem] lg:border lg:border-[var(--border)] lg:bg-[color-mix(in_srgb,var(--surface-raised)_55%,var(--surface))] lg:px-8 lg:pt-7 lg:pb-8"
+        >
+          <div className="mx-auto max-w-6xl">
+            {viewer.isDevSession ? (
+              <div className="border-warning/40 bg-warning-soft mb-5 flex flex-col gap-3 rounded-2xl border px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:py-2.5">
+                <p
+                  role="status"
+                  className="text-warning flex min-w-0 flex-1 items-start gap-2.5 text-sm font-medium sm:items-center"
+                >
+                  <Icon name="alert" className="mt-0.5 size-4.5 shrink-0 sm:mt-0" />
+                  Local development session — not real authentication. Data shown is fixture data.
+                </p>
+                <DevRoleSwitcher current={viewer.role} />
+              </div>
+            ) : null}
 
-        {/*
+            <OfflineBanner />
+            {children}
+          </div>
+
+          {/*
           Who this belongs to and what it is, at the foot of every page.
 
           Small, and not decoration: a register holding household addresses
@@ -140,14 +149,21 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           `contentinfo` landmark at all, so a screen-reader user cannot jump to
           it — which is most of the point of having one.
         */}
-      </main>
+        </main>
 
-      <footer className="border-border-base text-text-subtle mt-4 border-t px-4 pt-4 pb-24 text-xs lg:mt-0 lg:border-0 lg:px-8 lg:pb-4">
-        <p className="mx-auto max-w-6xl">
-          City Veterinary Office of Cagayan de Oro · IdentiPet pilot ·{" "}
-          <time dateTime={year}>{year}</time>
-        </p>
-      </footer>
+        {/*
+          Under the panel, and outside `main` — a `<footer>` nested inside it is
+          scoped to that region and carries no `contentinfo` landmark at all.
+          The bottom padding clears the phone's fixed bottom bar, which is what
+          `main` used to carry before the footer existed.
+        */}
+        <footer className="text-text-subtle px-4 pb-28 text-xs sm:px-6 lg:px-8 lg:pb-2">
+          <p className="mx-auto max-w-6xl">
+            City Veterinary Office of Cagayan de Oro · IdentiPet pilot ·{" "}
+            <time dateTime={year}>{year}</time>
+          </p>
+        </footer>
+      </div>
 
       <BackToTop />
       <BottomNav items={visibleItems} />
