@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
-import {
-  Platform,
-  Pressable,
-  SafeAreaView,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+/*
+  Insets from the platform, rather than guessed.
+
+  react-native's own SafeAreaView is deprecated AND applies insets on iOS only
+  — on Android it renders as a plain View, which is why the header sat on top
+  of the clock and the signal icons on a real phone. This package reports the
+  real insets on both, including the gesture bar at the foot of the screen that
+  the tab bar was ignoring.
+*/
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 
 import { Card, CardTitle, Chip, Field, Hint, SectionLabel } from "./src/components/ui";
@@ -110,7 +111,7 @@ function FieldApp() {
   const queueCount = outbox.snapshot.pending + outbox.snapshot.failed + outbox.snapshot.rejected;
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={["top", "bottom", "left", "right"]}>
       {/*
         The status bar follows the header it sits against, not the app's mood.
         In dark mode the header's teal is light enough that white icons on it
@@ -228,15 +229,6 @@ function makeAppStyles(theme: Theme) {
       backgroundColor: theme.color.primary,
       paddingHorizontal: theme.space(4),
       paddingVertical: theme.space(3),
-      /*
-        Clear of the status bar, by hand, because nothing else does it here.
-
-        `SafeAreaView` from react-native applies insets on iOS ONLY — on
-        Android it renders as a plain View and the header slid under the clock
-        and the signal icons, which is what a phone showed. `currentHeight` is
-        Android's own status-bar height and is undefined everywhere else.
-      */
-      paddingTop: theme.space(3) + (Platform.OS === "android" ? (StatusBar.currentHeight ?? 0) : 0),
     },
     headerTitle: { color: theme.color.primaryFg, fontSize: 18, fontWeight: "700" },
     headerSub: { color: theme.color.primarySoft, fontSize: 12, marginTop: 2 },
@@ -289,10 +281,16 @@ function makeAppStyles(theme: Theme) {
  */
 export default function App() {
   return (
-    <ThemeProvider>
-      <SessionProvider>
-        <FieldApp />
-      </SessionProvider>
-    </ThemeProvider>
+    /*
+      Above the theme, because the insets it measures are a property of the
+      window rather than of the palette, and everything below needs both.
+    */
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <SessionProvider>
+          <FieldApp />
+        </SessionProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }

@@ -68,6 +68,9 @@ importers:
       react-native-nfc-manager:
         specifier: 4.0.0-beta.7
         version: 4.0.0-beta.7(@expo/config-plugins@57.0.9(supports-color@8.1.1)(typescript@6.0.3))
+      react-native-safe-area-context:
+        specifier: 5.6.0
+        version: 5.6.0(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3)
       react-native-web:
         specifier: ^0.21.2
         version: 0.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
@@ -3856,6 +3859,12 @@ packages:
     peerDependenciesMeta:
       '@expo/config-plugins':
         optional: true
+
+  react-native-safe-area-context@5.6.0:
+    resolution: {integrity: sha512-tJas3YOdsuCg3kepCTGF3LWZp9onMbb9Agju2xfs2kRX8d/5TMUPmupBpjerk/B7Tv/zeJnk+qp5neA96Y0otQ==}
+    peerDependencies:
+      react: '*'
+      react-native: '*'
 
   react-native-web@0.21.2:
     resolution: {integrity: sha512-SO2t9/17zM4iEnFvlu2DA9jqNbzNhoUP+AItkoCOyFmDMOhUnBBznBDCYN92fGdfAkfQlWzPoez6+zLxFNsZEg==}
@@ -8732,6 +8741,11 @@ snapshots:
   react-native-nfc-manager@4.0.0-beta.7(@expo/config-plugins@57.0.9(supports-color@8.1.1)(typescript@6.0.3)):
     optionalDependencies:
       '@expo/config-plugins': 57.0.9(supports-color@8.1.1)(typescript@6.0.3)
+
+  react-native-safe-area-context@5.6.0(react-native@0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1))(react@19.2.3):
+    dependencies:
+      react: 19.2.3
+      react-native: 0.86.3(@babel/core@7.29.7(supports-color@8.1.1))(@types/react@19.2.18)(react@19.2.3)(supports-color@8.1.1)
 
   react-native-web@0.21.2(react-dom@19.2.3(react@19.2.3))(react@19.2.3):
     dependencies:
