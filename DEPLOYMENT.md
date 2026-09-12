@@ -115,6 +115,21 @@ Worth knowing before it costs an afternoon: the build log says `Build Completed`
 the error, so it reads like a flake worth retrying rather than a setting worth changing. It was
 retried four times here.
 
+**The build cache must be off.** The second production deployment failed with 74 copies of
+
+    Module not found: Can't resolve '@identipet/domain'
+
+on code that had built cleanly an hour earlier. The difference was one line of the log: `Restored
+build cache from previous deployment`, followed by `pnpm install` reporting "Already up to date" in
+1.3 seconds. The restored `node_modules` did not carry the link to the workspace package, and pnpm,
+seeing its own bookkeeping intact, did not recreate it. The first deployment had worked only because
+it had no cache to restore.
+
+`VERCEL_FORCE_NO_BUILD_CACHE=1` is therefore set on Production. Every build now logs `skipping build
+cache step` and installs for real, about twenty seconds longer. A one-off `vercel deploy --force`
+also works, but only once — the next plain deploy restores the same cache and fails the same way,
+which is exactly how this was found.
+
 **Project settings in the Vercel dashboard**
 
 - **Root Directory: `apps/web`.** This is a pnpm workspace; Vercel detects that and installs from
