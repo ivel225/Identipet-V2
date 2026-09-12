@@ -52,8 +52,14 @@ These block the pilot, not the build. §12.3 has the detail.
 
 ### 2. Infrastructure
 
-- [ ] **A Supabase project**, and every migration in `supabase/migrations/` applied to it in order.
-      Forty-three of them, verified clean locally by `pnpm check:sql`.
+- [x] **A Supabase project**, and every migration in `supabase/migrations/` applied to it in order.
+      **Done 2026-09-12**: project `identipet` (`vsnusxvqqvdzdcgosazf`, ap-northeast-1, PostgreSQL
+      17.6), all forty-three applied by `supabase db push` against an empty database.
+
+      `seed.sql` was NOT applied, and must not be — it holds invented households, and a register
+          that opens with five fictional families in it is one nobody can trust the shape of. The
+          migrations carry reference data only: the vaccine catalogue and the barangay geometry.
+
 - [ ] **Secrets in the host's secret store**, from `.env.production.example`. Never in a file in the
       repository: `.env.local` is gitignored, `.env.production` is not, and a key committed once is
       a key that must be rotated.
@@ -66,6 +72,41 @@ These block the pilot, not the build. §12.3 has the detail.
       strongest rule matches the _values_ of the secrets actually present, so on a machine with an
       empty environment it silently proves less — it says so in its own output.
 - [ ] **A backup and restore procedure, rehearsed.** See below.
+
+### 2b. The first administrator
+
+A freshly migrated project has **no accounts at all**, and it cannot create one for itself. The
+policy that guards `public.profiles` is `profiles_admin_insert`, which requires
+`has_capability('manage_users')` — a capability that comes from being an active administrator. With
+zero profiles, nobody holds it, so the ordinary staff-creation screen has nothing to let anybody in
+through. That is the correct design and it means the first account is a bootstrap.
+
+It is deliberately two steps, and the split matters: the password never passes through anything but
+the person choosing it.
+
+**1. Create the auth user.** Dashboard → Authentication → Users → Add user. Use the real address
+the office will sign in with, set the password there, and tick "Auto Confirm User" — without
+confirmation the account exists and cannot sign in.
+
+**2. Give it a profile, in the SQL editor.** Substitute the address and the name:
+
+```sql
+insert into public.profiles (id, display_name, role, active)
+select id, 'Ana Reyes', 'administrator', true
+from auth.users
+where email = 'ana.reyes@cagayandeoro.gov.ph'
+on conflict (id) do update set role = 'administrator', active = true;
+```
+
+It looks the id up by address rather than asking you to copy a UUID, and it is safe to run twice.
+
+**Then stop using the SQL editor.** Every subsequent member of staff is created through User
+Management in the application, which writes an audit entry naming who created them and shows a
+one-time password once. A profile inserted by hand has no such entry, so the register's own history
+would begin with an account nobody can account for.
+
+**Verify it worked** by signing in as that account and opening User Management. If the page refuses,
+the profile row is missing or `active` is false; if sign-in refuses, the auth user was not confirmed.
 
 ### 3. Hardware and data
 
