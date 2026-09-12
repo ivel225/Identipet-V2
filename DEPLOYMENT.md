@@ -65,11 +65,12 @@ These block the pilot, not the build. §12.3 has the detail.
 - [ ] **Secrets in the host's secret store**, from `.env.production.example`. Never in a file in the
       repository: `.env.local` is gitignored, `.env.production` is not, and a key committed once is
       a key that must be rotated.
-- [ ] **HTTPS.** Not optional — Web NFC, geolocation, the camera and the service worker all require
-      a secure origin, so on plain HTTP the scan page silently does nothing.
-- [ ] **Security headers.** They are declared in `next.config.ts` and served by the Next.js server.
-      If a CDN or reverse proxy terminates TLS, confirm it does not strip them, or restate them
-      there (§12.4 item 16).
+- [x] **HTTPS.** Not optional — Web NFC, geolocation, the camera and the service worker all require
+      a secure origin, so on plain HTTP the scan page silently does nothing. Vercel serves HTTPS on
+      every deployment, so this came for free; a custom domain inherits it.
+- [x] **Security headers.** Declared in `next.config.ts` and served by the Next.js server, which
+      Vercel runs — confirmed intact against the live origin on 2026-09-13 by `pnpm
+    check:deployment`, which is the only way to know a proxy has not stripped them.
 - [ ] **Run `pnpm check:bundle` in the deployment environment**, with the real variables set. Its
       strongest rule matches the _values_ of the secrets actually present, so on a machine with an
       empty environment it silently proves less — it says so in its own output.
@@ -95,16 +96,24 @@ pays that round trip on every request — and the pilot has a two-second budget 
 connection. Put the compute next to the data. On a Hobby plan only one region is available; check
 that it took effect rather than assuming.
 
-**One toggle must be turned off by hand.** With the Vercel Toolbar's comments enabled, every
-deployment — preview and production alike — builds successfully and then fails while uploading:
+**Deployment comments must be off.** With the Vercel Toolbar's comments enabled, every deployment —
+preview and production alike — builds successfully and then fails while uploading:
 
     Cannot patch preview comments when immutable static file upload is enabled.
     Upgrade to next@v16.3.0-canary.32 or newer to resolve this.
 
-The advice in that message is stale: this project is on Next 16.3.3, well past the canary it names,
-and the failure persists. Turn comments off in **Project Settings → Vercel Toolbar** and deploy
-again. Worth knowing before it costs an afternoon, because the build log says `Build Completed` and
-the error appears afterwards, which reads like a flake.
+The advice there is stale: this project is on Next 16.3.3, well past the canary it names, and the
+failure persists regardless. It is a project setting, and on a fresh project both flags are `null`,
+meaning "inherit the team default" — which is on. Turn them off in **Project Settings → Vercel
+Toolbar**, or set them directly:
+
+```bash
+curl -X PATCH "https://api.vercel.com/v9/projects/<project-id>"   -H "Authorization: Bearer $VERCEL_TOKEN" -H "Content-Type: application/json"   -d '{"enablePreviewFeedback": false, "enableProductionFeedback": false}'
+```
+
+Worth knowing before it costs an afternoon: the build log says `Build Completed` immediately before
+the error, so it reads like a flake worth retrying rather than a setting worth changing. It was
+retried four times here.
 
 **Project settings in the Vercel dashboard**
 
@@ -139,6 +148,15 @@ with the probe below; that is what it is for.
 
 **A custom domain** gives HTTPS automatically, which Web NFC, geolocation, the camera and the
 service worker all require. The `.vercel.app` domain is also HTTPS and fine for testing.
+
+**Deployed 2026-09-13.** Project `identipet1/identipet`, production at
+`https://identipet-two.vercel.app`. `pnpm check:deployment` against that origin passes every rule:
+ten register endpoints refuse an anonymous caller with 401, none leaks a row in its refusal body, a
+forged `x-identipet-dev-role: administrator` header is ignored, and the security headers survived.
+
+`/sign-in` answering 200 is itself evidence the deployment is on the real database: that page exists
+only in Supabase mode and redirects away under fixtures. The preflight gate let the server start,
+which means all four variables are present and correct.
 
 ### 2b. The first administrator
 
