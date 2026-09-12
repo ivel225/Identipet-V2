@@ -48,13 +48,24 @@ export function Wrapper({
         )}
       </label>
 
+      {children}
+
+      {/*
+        The hint goes BELOW the control, not between the label and it.
+
+        Above, it pushed the input down by a line wherever a field had one, so
+        in any row of fields — Contact number beside Email, Breed beside Sex and
+        Colour — the boxes stopped lining up with their neighbours. Label on
+        top, control directly under it, then the supporting text: every control
+        in a row now starts at the same height whatever its hint says. It stays
+        wired through aria-describedby, so a screen reader still hears it with
+        the field.
+      */}
       {hint ? (
-        <p id={hintId} className="text-text-subtle mb-1 text-xs">
+        <p id={hintId} className="text-text-subtle mt-1 text-xs">
           {hint}
         </p>
       ) : null}
-
-      {children}
 
       {errors?.length ? (
         <p id={errorId} className="text-danger mt-1 text-xs">

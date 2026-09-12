@@ -160,8 +160,7 @@ export function PetForm({
       </fieldset>
 
       <p className="text-text-subtle text-xs">
-        Photo upload arrives with private storage in Chunk 7. A collar tag can also be linked or
-        issued from the pet&rsquo;s record after it exists.
+        A collar tag can also be linked or issued from the pet&rsquo;s record after it exists.
       </p>
 
       <div className="flex flex-wrap gap-2">
