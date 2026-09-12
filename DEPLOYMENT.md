@@ -77,13 +77,34 @@ These block the pilot, not the build. §12.3 has the detail.
 
 ### 2a. Hosting on Vercel
 
-`apps/web/vercel.json` pins the two things that are not defaults: the framework, and the region.
+`vercel.json` lives at the **repository root**, not in `apps/web`, and that is the whole trick.
+
+Linking the project from inside `apps/web` looks right and fails: Vercel then uploads only that
+directory, never sees `pnpm-workspace.yaml`, falls back to `npm install`, and npm cannot resolve
+`workspace:*` —
+
+    npm error Unsupported URL Type "workspace:": workspace:*
+
+So the project is linked at the root, with `installCommand` and `buildCommand` naming the workspace
+explicitly and `outputDirectory` pointing into `apps/web/.next`. That way the whole monorepo is
+uploaded, pnpm installs from the root, and `@identipet/domain` resolves.
 
 **Region.** `hnd1` (Tokyo), because the database is in `ap-northeast-1`. Every page in this
 application is server-rendered and talks to PostgreSQL, so a server on the other side of the world
 pays that round trip on every request — and the pilot has a two-second budget to meet on a field
 connection. Put the compute next to the data. On a Hobby plan only one region is available; check
 that it took effect rather than assuming.
+
+**One toggle must be turned off by hand.** With the Vercel Toolbar's comments enabled, every
+deployment — preview and production alike — builds successfully and then fails while uploading:
+
+    Cannot patch preview comments when immutable static file upload is enabled.
+    Upgrade to next@v16.3.0-canary.32 or newer to resolve this.
+
+The advice in that message is stale: this project is on Next 16.3.3, well past the canary it names,
+and the failure persists. Turn comments off in **Project Settings → Vercel Toolbar** and deploy
+again. Worth knowing before it costs an afternoon, because the build log says `Build Completed` and
+the error appears afterwards, which reads like a flake.
 
 **Project settings in the Vercel dashboard**
 
