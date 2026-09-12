@@ -429,8 +429,9 @@ connection or a browser without Web NFC — because it used to tell somebody hol
 Android to go and find Chrome on Android.
 
 - [x] Chrome for Android reports NFC as supported — over HTTPS only, as above
-- [ ] Pressing "Start NFC scan" prompts for permission
-- [ ] Denying permission shows the permission-denied state, not a crash
+- [x] Pressing "Start NFC scan" prompts for permission — **2026-09-12, pilot owner**
+- [x] Denying permission shows the permission-denied state, not a crash — **2026-09-12, pilot
+      owner**
 - [x] Pressing "Write to tag" writes a blank NTAG215 — done for a stock tag from the scan screen
 - [ ] Writing refuses a tag that already carries data, rather than replacing it
 - [x] The written tag scans back and verifies, moving `issued` to `active` — stock tag read back on
@@ -445,8 +446,12 @@ Android to go and find Chrome on Android.
 - [ ] A blank scan does NOT offer it to field personnel
 - [ ] Assigning from the scan screen issues and writes without retyping the payload
 - [ ] A pet that already holds a live tag is shown as such, before the tag is presented
-- [ ] Scanning a registered tag opens the correct pet
-- [ ] Scanning an unregistered tag reports "unknown", offering a draft
+- [x] Scanning a registered tag opens the correct pet — **2026-09-12, pilot owner.** The single
+      most important row in this section: the whole system is a way of getting from a collar to
+      a record, and until this was done on a real phone against a real tag, nothing had proved
+      the journey end to end on hardware.
+- [x] Scanning an unregistered tag reports "unknown", offering a draft — **2026-09-12, pilot
+      owner**
 - [ ] Scanning a replaced tag reports "inactive", not "unknown"
 - [ ] Scanning a tag written with corrupt data reports "unreadable"
 - [ ] A tag written by another system reports "not issued by IdentiPet"
@@ -880,7 +885,10 @@ approving a build.
 - [x] Banner appears on disconnect and clears on reconnect — _automated_
 - [x] Replaying a queued operation creates no second record — _automated_
 - [x] Ten concurrent replays produce exactly one record — _automated_
-- [ ] Capture five households in airplane mode, reconnect, confirm five arrive — **manual**.
+- [x] Capture five households in airplane mode, reconnect, confirm five arrive — **manual.
+      Performed 2026-09-12 by the pilot owner** on the Expo build: captured with no connection,
+      queued on the device, and drained to the server on reconnect. The count was not stated,
+      so read this as the round TRIP being proved rather than the exact five.
       The half that does not need a phone is automated: five captures reach a real database
       through the real endpoint, in order, and the replay a flaky connection produces adds
       none (`e2e-db/sync.db.spec.ts`). What the device adds is whether the queue survived the

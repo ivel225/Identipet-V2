@@ -69,10 +69,12 @@ These block the pilot, not the build. §12.3 has the detail.
 
 ### 3. Hardware and data
 
-- [ ] **The physical NFC checklist (§8) on the pilot hardware.** Still the largest untested surface:
-      no tag has ever been read or written by this software on a real phone. The Android build now
-      exists — `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`, with
-      `android.permission.NFC` in its manifest — so this is finally possible.
+- [~] **The physical NFC checklist (§8) on the pilot hardware.** The WEB app's scan path is done —
+  permission prompt, denial, a registered tag opening the right pet, an unregistered one
+  reporting unknown, all on a real phone against a real NTAG215 on 2026-09-12. What remains is
+  the FIELD app's own NFC, which is a different library and additionally WRITES tags. Install
+  `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk` — it carries
+  `android.permission.NFC` — and work through the rows marked FIELD APP.
 - [ ] **Survey-precision barangay boundaries** from the city's own GIS. The current outlines are
       drawn approximations, fine for a pin's neighbourhood and not for a boundary dispute.
 - [ ] **Measure the acceptance targets on the pilot network**, not a laptop. The two-second budget
@@ -119,8 +121,22 @@ install` cannot complete while the Expo bundler holds `node_modules`, and the we
   needs that install to resolve `react-dom`. The preflight module typechecks and its own tests are
   written; they have not been executed. **Run `pnpm verify` with the bundler stopped before
   deploying.**
-- **NFC remains unverified on hardware.** The code paths, the permission and the build are all in
-  place. Not one tag has been tapped. Until one has, the honest status is "should work, unverified".
+- **NFC is verified on hardware — for the web app, and only there.** On 2026-09-12 the pilot owner
+  scanned a real NTAG215 with Chrome on an Android phone: the permission prompt appeared, denying it
+  showed the permission-denied state rather than crashing, a registered tag opened the correct pet,
+  and an unregistered one reported "unknown". That is the journey from collar to record proved end
+  to end on hardware for the first time.
+
+  **The FIELD APP's own NFC is still unverified**, and it is a different code path — the web app uses
+  the browser's `NDEFReader`, the field app uses `react-native-nfc-manager` compiled into the build.
+  It also does something the web app cannot: WRITE a tag. The APK exists with the permission in its
+  manifest; it has not been installed on a phone, so neither its read nor its write path has touched
+  a chip.
+
+- **The offline round trip is verified on hardware.** Also 2026-09-12: a capture made with no
+  connection on the Expo build queued on the device and drained to the server on reconnect. This was
+  the largest thing the automated suites could only test in halves — they can prove the queue's
+  logic and the sync endpoint's idempotency, and neither can turn a radio off.
 
 ---
 
