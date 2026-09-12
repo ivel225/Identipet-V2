@@ -179,25 +179,28 @@ export function TagIdCombo({
           </button>
         </div>
 
-        {action ? <div className="mt-2">{action}</div> : null}
-
         {open ? (
           <ul
             id={listId}
             role="listbox"
             aria-label="Tags in storage"
             /*
-              Anchored below the WHOLE control, the action button included, so
-              an open list never covers the thing it exists to fill. That is
-              not hypothetical: with the list between the field and the button,
-              "Link tag" could not be pressed while the list was open — the
-              press either landed on the list or collapsed it and moved the
-              button out from under the release.
+              Under the field and IN the page's flow, which is the arrangement
+              that survived a phone.
+
+              Floating over the page put the list across the card below it, and
+              anchoring it beneath the whole control left it hanging under the
+              button, detached from the field it belongs to — it read as a
+              panel belonging to nothing. In flow it sits where a list should,
+              and pushes the button down rather than covering it.
+
+              A list in flow is only safe because closing is not tied to
+              pointers or focus: it closes on the chevron, on Escape, and on
+              choosing. Anything that collapsed it mid-press moved the button
+              out from under the release — see the note on `onFocusOut`.
             */
             style={{ maxHeight: drop.maxHeight }}
-            className={`border-border-base bg-surface-raised shadow-lifted absolute inset-x-0 z-30 overflow-y-auto overscroll-contain rounded-lg border py-1 ${
-              drop.up ? "bottom-full mb-1" : "top-full mt-1"
-            }`}
+            className="border-border-base bg-surface-raised mt-1 w-full overflow-y-auto overscroll-contain rounded-lg border py-1"
           >
             {shown.length === 0 ? (
               <li role="presentation" className="text-text-muted px-3 py-2 text-sm">
@@ -225,6 +228,7 @@ export function TagIdCombo({
             )}
           </ul>
         ) : null}
+        {action ? <div className="mt-2">{action}</div> : null}
       </div>
 
       {hint ? <p className="text-text-subtle mt-1 text-xs">{hint}</p> : null}
