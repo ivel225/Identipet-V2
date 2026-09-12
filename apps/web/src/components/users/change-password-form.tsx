@@ -1,10 +1,10 @@
 "use client";
 
-import { useActionState } from "react";
 import { changePassword } from "@/app/actions/account";
 import { FormMessage, PasswordField } from "@/components/forms/fields";
 import { Card } from "@/components/ui/primitives";
-import { IDLE_FORM_STATE, MIN_PASSWORD_LENGTH, type FormState } from "@identipet/domain";
+import { MIN_PASSWORD_LENGTH } from "@identipet/domain";
+import { useKeptFormAction } from "@/components/forms/use-kept-form-action";
 
 /**
  * Change your own password.
@@ -20,10 +20,7 @@ import { IDLE_FORM_STATE, MIN_PASSWORD_LENGTH, type FormState } from "@identipet
  * would be a second, weaker check in front of one that already holds.
  */
 export function ChangePasswordForm() {
-  const [state, action, pending] = useActionState<FormState, FormData>(
-    changePassword,
-    IDLE_FORM_STATE,
-  );
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(changePassword);
 
   return (
     <Card>
@@ -33,7 +30,12 @@ export function ChangePasswordForm() {
         saw it can sign in as you.
       </p>
 
-      <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+      <form
+        ref={formRef}
+        action={formAction}
+        onSubmit={onSubmit}
+        className="border-border-base mt-3 space-y-3 border-t pt-3"
+      >
         <FormMessage status={state.status} message={state.message} />
 
         <PasswordField

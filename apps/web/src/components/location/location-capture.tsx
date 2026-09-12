@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useKeptFormAction } from "@/components/forms/use-kept-form-action";
 import dynamic from "next/dynamic";
 import { captureHouseholdLocation } from "@/app/actions/location";
 import { requestDeviceFix, type DeviceFix } from "./device-fix";
@@ -9,10 +10,8 @@ import type { PickedPoint } from "@/components/map/location-picker";
 import {
   accuracyAdvice,
   classifyAccuracy,
-  IDLE_FORM_STATE,
   pinAdvice,
   type AreaGeometry,
-  type FormState,
   type HouseholdLocation,
   type LocationSource,
 } from "@identipet/domain";
@@ -91,7 +90,7 @@ export function LocationCapture({
   barangay?: { name: string; geometry: AreaGeometry } | null;
 }) {
   const action = captureHouseholdLocation.bind(null, ownerId);
-  const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
 
   const [geo, setGeo] = useState<GeoState>({ kind: "idle" });
   const [manual, setManual] = useState(false);
@@ -324,7 +323,7 @@ export function LocationCapture({
         <p className="text-text-muted text-sm">No household location has been captured yet.</p>
       )}
 
-      <form action={formAction} className="space-y-3">
+      <form ref={formRef} action={formAction} onSubmit={onSubmit} className="space-y-3">
         <FormMessage status={state.status} message={state.message} />
 
         <div className="flex flex-wrap gap-2">

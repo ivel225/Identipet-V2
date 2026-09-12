@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
+import { useKeptFormAction } from "@/components/forms/use-kept-form-action";
 import {
   changeRole,
   clearCapability,
@@ -16,12 +17,10 @@ import { Icon } from "@/components/shell/icons";
 import {
   capabilitiesFor,
   grantExpiryDate,
-  IDLE_FORM_STATE,
   ROLE_LABELS,
   type Capability,
   type CapabilityGrant,
   type TrustedDevice,
-  type FormState,
   type Profile,
   type UserRole,
   pilotDateOf,
@@ -352,13 +351,15 @@ function DeviceRow({ device, hidden }: { device: TrustedDevice; hidden: boolean 
  * leaves the device live, so this stays mounted to say why.
  */
 function RevokeDeviceForm({ deviceId }: { deviceId: string }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(
-    revokeTrustedDevice,
-    IDLE_FORM_STATE,
-  );
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(revokeTrustedDevice);
 
   return (
-    <form action={action} className="mt-1 flex flex-wrap items-center gap-2">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={onSubmit}
+      className="mt-1 flex flex-wrap items-center gap-2"
+    >
       <input type="hidden" name="deviceId" value={deviceId} />
       <label htmlFor={`revoke-reason-${deviceId}`} className="sr-only">
         Why this device is being revoked (optional)
@@ -393,13 +394,10 @@ function ClearExceptionForm({
   profileId: string;
   capability: Capability;
 }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(
-    clearCapability,
-    IDLE_FORM_STATE,
-  );
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(clearCapability);
 
   return (
-    <form action={action}>
+    <form ref={formRef} action={formAction} onSubmit={onSubmit}>
       <input type="hidden" name="profileId" value={profileId} />
       <input type="hidden" name="capability" value={capability} />
       <button
@@ -475,10 +473,15 @@ function SubmitButton({ pending, label }: { pending: boolean; label: string }) {
 }
 
 function RoleForm({ profile, isSelf }: { profile: Profile; isSelf: boolean }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(changeRole, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(changeRole);
 
   return (
-    <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={onSubmit}
+      className="border-border-base mt-3 space-y-3 border-t pt-3"
+    >
       <input type="hidden" name="profileId" value={profile.id} />
       <FormMessage status={state.status} message={state.message} />
 
@@ -514,10 +517,15 @@ function RoleForm({ profile, isSelf }: { profile: Profile; isSelf: boolean }) {
 }
 
 function ActivationForm({ profile, isSelf }: { profile: Profile; isSelf: boolean }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(setActive, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(setActive);
 
   return (
-    <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={onSubmit}
+      className="border-border-base mt-3 space-y-3 border-t pt-3"
+    >
       <input type="hidden" name="profileId" value={profile.id} />
       <input type="hidden" name="active" value={profile.active ? "false" : "true"} />
       <FormMessage status={state.status} message={state.message} />
@@ -541,13 +549,15 @@ function ActivationForm({ profile, isSelf }: { profile: Profile; isSelf: boolean
 }
 
 function CapabilityForm({ profile }: { profile: Profile }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(
-    setCapability,
-    IDLE_FORM_STATE,
-  );
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(setCapability);
 
   return (
-    <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={onSubmit}
+      className="border-border-base mt-3 space-y-3 border-t pt-3"
+    >
       <input type="hidden" name="profileId" value={profile.id} />
       <FormMessage status={state.status} message={state.message} />
 
@@ -662,10 +672,7 @@ function OneTimeSecret({ label, value }: { label: string; value: string }) {
  */
 export function CreateAccountForm() {
   const [open, setOpen] = useState(false);
-  const [state, action, pending] = useActionState<FormState, FormData>(
-    createAccount,
-    IDLE_FORM_STATE,
-  );
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(createAccount);
 
   /*
     Clear the fields once an account exists, but not the panel.
@@ -674,15 +681,13 @@ export function CreateAccountForm() {
     leaving the last one's name and address in the boxes means that attempt
     starts from the one state guaranteed to be refused as a duplicate. On a
     refusal the values stay, because then they are the ones being corrected.
+    useKeptFormAction is what makes that sentence true: React 19 resets a
+    form after its action whatever the outcome, and this comment described
+    behaviour the page did not have until submission moved to onSubmit.
 
     The panel itself stays open and the one-time password renders outside the
     form, so nothing that was just issued disappears.
   */
-  const formRef = useRef<HTMLFormElement>(null);
-
-  useEffect(() => {
-    if (state.status === "success") formRef.current?.reset();
-  }, [state]);
 
   return (
     <Card className="mb-3">
@@ -703,7 +708,8 @@ export function CreateAccountForm() {
       {open ? (
         <form
           ref={formRef}
-          action={action}
+          action={formAction}
+          onSubmit={onSubmit}
           className="border-border-base mt-3 space-y-3 border-t pt-3"
         >
           <FormMessage status={state.status} message={state.message} />
@@ -789,13 +795,15 @@ export function CreateAccountForm() {
  * know it will also end that colleague's session on the phone in their pocket.
  */
 function PasswordResetForm({ profile }: { profile: Profile }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(
-    resetPassword,
-    IDLE_FORM_STATE,
-  );
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(resetPassword);
 
   return (
-    <form action={action} className="border-border-base mt-3 space-y-3 border-t pt-3">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={onSubmit}
+      className="border-border-base mt-3 space-y-3 border-t pt-3"
+    >
       <input type="hidden" name="profileId" value={profile.id} />
       <FormMessage status={state.status} message={state.message} />
 

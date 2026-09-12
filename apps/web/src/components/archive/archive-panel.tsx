@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
+import { useKeptFormAction } from "@/components/forms/use-kept-form-action";
 import { archiveOwner, archivePet, restoreOwner, restorePet } from "@/app/actions/archive";
 import { FormMessage } from "@/components/forms/fields";
 import { Card } from "@/components/ui/primitives";
@@ -34,7 +35,7 @@ export function ArchivePanel({
   const [restoreState, setRestoreState] = useState<FormState>(IDLE_FORM_STATE);
 
   const action = kind === "owner" ? archiveOwner.bind(null, id) : archivePet.bind(null, id);
-  const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
 
   if (archivedAt) {
     return (
@@ -111,7 +112,7 @@ export function ArchivePanel({
             {kind === "pet" ? " Any live collar tag is deactivated at the same time." : ""}
           </p>
 
-          <form action={formAction} className="mt-3 space-y-3">
+          <form ref={formRef} action={formAction} onSubmit={onSubmit} className="mt-3 space-y-3">
             <FormMessage status={state.status} message={state.message} />
 
             <div>

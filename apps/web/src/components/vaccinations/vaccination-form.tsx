@@ -1,15 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useKeptFormAction } from "@/components/forms/use-kept-form-action";
 import { createVaccination, correctVaccination } from "@/app/actions/vaccinations";
 import { FormMessage, TextAreaField, TextField } from "@/components/forms/fields";
 import {
-  IDLE_FORM_STATE,
   OTHER_VACCINE,
   proposeNextDueDate,
   vaccineByName,
   vaccinesFor,
-  type FormState,
   type PetSpecies,
   type VaccinationRecord,
 } from "@identipet/domain";
@@ -75,7 +74,7 @@ export function VaccinationForm({
 
   const action = correcting ? correctVaccination.bind(null, correcting.id) : createVaccination;
 
-  const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
 
   const errors = state.fieldErrors ?? {};
 
@@ -92,7 +91,7 @@ export function VaccinationForm({
   }, [state.status, onDone]);
 
   return (
-    <form action={formAction} className="space-y-4" noValidate>
+    <form ref={formRef} action={formAction} onSubmit={onSubmit} className="space-y-4" noValidate>
       <input type="hidden" name="petId" value={petId} />
 
       <FormMessage status={state.status} message={state.message} />

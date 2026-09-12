@@ -64,6 +64,62 @@ test.describe("owner registration", () => {
     await expect(page).toHaveURL(/\/owners\/new$/);
   });
 
+  /*
+    A refusal must not cost somebody what they typed.
+
+    React 19 resets a form after its Server Action finishes, whatever the
+    result, so every refused submission used to hand back an empty form —
+    reported as "when there is an error all the input will be gone". The
+    refusal above proves the error is shown; these prove the work survives it.
+  */
+  test("keeps what was typed when a submission is refused", async ({ page }) => {
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Rosario");
+    await page.getByLabel("Middle name").fill("Dela");
+    await page.getByLabel("Contact number").fill("+63 917 555 0199");
+    await page.getByLabel("Street address").fill("12 Max Suniel Street");
+    // Last name deliberately blank, so the server refuses.
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page.getByText("Last name is required")).toBeVisible();
+
+    await expect(page.getByLabel("First name")).toHaveValue("Rosario");
+    await expect(page.getByLabel("Middle name")).toHaveValue("Dela");
+    await expect(page.getByLabel("Contact number")).toHaveValue("+63 917 555 0199");
+    await expect(page.getByLabel("Street address")).toHaveValue("12 Max Suniel Street");
+
+    // And correcting the one field is enough to save — nothing to retype.
+    await page.getByLabel("Last name").fill("Kept");
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+  });
+
+  test("an edit that is refused keeps the edit instead of restoring the record", async ({
+    page,
+  }, testInfo) => {
+    /*
+      The worse half of the bug. On an edit the reset did not clear the form —
+      it put the STORED values back, so a correction to one field silently
+      disappeared when another field was rejected.
+    */
+    const last = unique("Keepedit", testInfo);
+
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Original");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+
+    await page.goto(`${page.url()}/edit`);
+    await page.getByLabel("First name").fill("Corrected");
+    await page.getByLabel("Email").fill("not-an-email");
+    await page.getByRole("button", { name: "Save changes" }).click();
+
+    await expect(page.getByText("Enter a valid email address")).toBeVisible();
+    await expect(page.getByLabel("First name")).toHaveValue("Corrected");
+    await expect(page.getByLabel("Email")).toHaveValue("not-an-email");
+  });
+
   test("rejects a malformed contact number and email", async ({ page }) => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Rosario");

@@ -1,9 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useKeptFormAction } from "@/components/forms/use-kept-form-action";
 import { signIn } from "@/app/actions/auth";
 import { FormMessage, PasswordField, TextField } from "@/components/forms/fields";
-import { IDLE_FORM_STATE } from "@identipet/domain";
 
 /**
  * The sign-in form.
@@ -19,10 +18,10 @@ import { IDLE_FORM_STATE } from "@identipet/domain";
  * system that holds household addresses.
  */
 export function SignInForm() {
-  const [state, action, pending] = useActionState(signIn, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(signIn);
 
   return (
-    <form action={action} className="space-y-4">
+    <form ref={formRef} action={formAction} onSubmit={onSubmit} className="space-y-4">
       <FormMessage status={state.status} message={state.message} />
 
       <fieldset className="space-y-4" disabled={pending}>

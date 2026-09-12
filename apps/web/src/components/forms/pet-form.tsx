@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
 import { createPet, updatePet } from "@/app/actions/pets";
 import { FormMessage, SelectField, TextAreaField, TextField } from "./fields";
 import { ComboField } from "./combo-field";
-import { IDLE_FORM_STATE, type FormState } from "@identipet/domain";
+import { useKeptFormAction } from "./use-kept-form-action";
 import type { Owner, Pet } from "@identipet/domain";
 
 const SPECIES = [
@@ -35,12 +34,12 @@ export function PetForm({
   const isEdit = Boolean(pet);
   const action = pet ? updatePet.bind(null, pet.id, pet.version) : createPet;
 
-  const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
 
   const errors = state.fieldErrors ?? {};
 
   return (
-    <form action={formAction} className="space-y-4" noValidate>
+    <form ref={formRef} action={formAction} onSubmit={onSubmit} className="space-y-4" noValidate>
       <FormMessage status={state.status} message={state.message} />
 
       {state.conflict ? (
