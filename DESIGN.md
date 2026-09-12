@@ -30,8 +30,8 @@ The test for any change: does it help someone find a record faster, or does it d
 
 ## Rules the interface follows
 
-Two decisions that are not about tokens, and so are not in the colour rules further down. They are
-also the two most easily undone by someone tidying up, which is why the reasoning is here rather
+Four decisions that are not about tokens, and so are not in the colour rules further down. They are
+also the ones most easily undone by someone tidying up, which is why the reasoning is here rather
 than only in a code comment.
 
 ### A slow page shows its shape, not the previous page
@@ -70,6 +70,35 @@ changes the badge's own text content, and the suite locates these with
 `getByText(label, { exact: true })` — four end-to-end tests failed the first time it went in.
 `tests/unit/status-badges.test.tsx` holds the whole contract, and both halves are
 mutation-tested.
+
+### A dropdown is sized to the screen it opens on
+
+No panel that opens under a field may assume it opens downwards, or that a fixed height of it will
+be visible. The bottom bar is `fixed` over the foot of the viewport, so a list that dropped a flat
+`max-h-64` from a field low on a form ended up underneath it: the last options were unreachable, and
+the list read as cut off rather than as scrollable. Eighty barangays behind that bar was the worst
+case, and it shipped.
+
+`ui/drop-placement.ts` measures the gap between the field and the bar's own top edge — the
+viewport's foot where the bar is hidden, as it is on a desktop — and returns a height and a
+direction. Opening upwards happens only when downwards cannot hold a couple of options AND there is
+genuinely more room the other way; a panel that flips about while somebody types is worse than a
+short one. The pet chooser, the barangay/owner combobox and the account menu all go through it, and
+anything new that drops a panel must too.
+
+### Every page that is not a destination says what it sits under
+
+The shell lists top-level destinations and nothing else: a sidebar on a desktop, five slots on a
+phone. From a record, an edit form or the account page the only way out was the browser's own back
+gesture — which works, and is invisible.
+
+So `PageHeader` takes a `parent`, and every page that is not in the navigation passes one. It is a
+LINK UPWARDS, never a button that calls history back. The two look identical and differ exactly
+where it matters here: a form that submitted and redirected leaves a stale form one step back, and a
+resolved scan leaves a flow that is finished. The parent always exists and always says what it is.
+
+A top-level page passes nothing. A control that appears on every screen stops being read on any of
+them.
 
 ## Type stack
 
@@ -206,7 +235,11 @@ Custom only. No shadcn, no component library.
 - `ui/states.tsx` — `EmptyState`, `NoResultsState`, `PermissionDeniedState`, `ErrorState`,
   `OfflineState`. Every list and detail screen must handle all of them; a blank screen is never an
   acceptable answer to "there is nothing here".
-- `ui/icons.tsx` — seven hand-drawn glyphs, 24×24, stroke 1.5, `currentColor`, `aria-hidden`
+- `ui/icons.tsx` — hand-drawn glyphs, 24×24, stroke 1.5, `currentColor`, `aria-hidden`
+- `ui/drop-placement.ts` — `useDropPlacement`, `useActiveOptionInView`. Every panel that opens
+  under a field measures the screen through these; see the rule above
+- `shell/paw-mark.tsx` — the mark on its own, shared by the shell's `Brand` and the sign-in page,
+  so the drawing cannot drift between them
 
 **Micro-label treatment** (`SectionLabel`, `Field` labels, strip labels) is one voice:
 `text-[0.6875rem] font-semibold tracking-[0.12em] uppercase text-text-subtle`.
@@ -330,6 +363,18 @@ Three checks, plus one audit that has to be run by hand.
 exclude it from the proxy matcher.
 
 ## Last updated
+
+2026-09-12 — Sized every dropdown to the screen and gave every sub-page a way up. Added the two
+rules above and `ui/drop-placement.ts` behind them. The sign-in page became the same panel the rest
+of the application is built from: it was the only screen with no card, no mark and no edge, so the
+first thing anybody saw of IdentiPet looked like a different product. The household map now shows
+one bubble per barangay below street level — count inside, district name under it — and merges
+neighbouring districts as the view widens, which is a visual answer to "how many households in
+WHICH barangay" that a screen of overlapping pins could not give. Registration gained an optional
+household location with the same three ways in as the capture panel. The device list on a staff
+account shows the newest device and collapses the rest, with the number of revoked ones still
+reported in the toggle, because a phone that WAS cut off must not become invisible behind a
+collapse.
 
 2026-09-12 — Redesigned both platforms in navy and electric blue from the supplied mockups: floating
 sidebar and content panels on a desktop, a top bar with an account menu and a pill bottom bar on a
