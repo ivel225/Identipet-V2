@@ -520,6 +520,7 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByText(/Written\./)).toBeVisible();
 
     await page.goto(`/pets/${petId}`);
+
     await page.getByLabel("Link a tag from storage").fill(id);
     await page.getByRole("button", { name: "Link tag" }).click();
     await expect(page.getByText(/has not been scanned back yet/)).toBeVisible();
@@ -802,9 +803,25 @@ test.describe("assigning a blank tag", () => {
     const replacementId = await confirmedStockTag(page);
 
     await page.goto(`/pets/${petId}`);
-    // Offered as a suggestion; typed below in lower case all the same.
-    await expect(page.locator(`#stock-tag-ids option[value="${replacementId}"]`)).toHaveCount(1);
     await page.getByRole("button", { name: "Replace" }).click();
+
+    /*
+      Chosen from the list, which is the point of this control.
+
+      It was a `<datalist>`, and this test asserted the `<option>` existed in
+      the DOM — true, and no use to anybody: Chrome for Android draws a
+      datalist with no affordance at all, so a clerk over a box of confirmed
+      tags saw a plain text box and had to read the ID off the chip. Reported
+      from a physical phone, which is the only place it shows. Asserted now
+      through the control a person actually touches.
+    */
+    await page.getByRole("button", { name: "Show tags in storage" }).click();
+    const storage = page.getByRole("listbox", { name: "Tags in storage" });
+    await expect(storage.getByRole("option", { name: replacementId })).toBeVisible();
+    await storage.getByRole("option", { name: replacementId }).click();
+    await expect(page.getByLabel("Replacement tag from storage")).toHaveValue(replacementId);
+
+    // Typed in lower case all the same: the ID normalises either way in.
     await page.getByLabel("Replacement tag from storage").fill(replacementId.toLowerCase());
     await page.getByLabel(/Why\?/).fill("Tag physically damaged and unreadable.");
     await page.getByRole("button", { name: "Replace tag" }).click();

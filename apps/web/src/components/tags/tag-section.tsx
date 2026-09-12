@@ -4,7 +4,8 @@ import { useState, useTransition } from "react";
 import { deactivateTag, linkTagToPet, replaceTagFromStorage, verifyTag } from "@/app/actions/tags";
 import type { TagActionResult } from "@/app/actions/tags";
 import { Card, TagBadge } from "@/components/ui/primitives";
-import { pilotDateOf, TAG_LABEL_MAX } from "@identipet/domain";
+import { TagIdCombo } from "./tag-id-combo";
+import { pilotDateOf } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
 /**
@@ -71,41 +72,26 @@ export function TagSection({
         Collar tag
       </h2>
 
-      {/* One shared list, so both ID fields suggest the same ready tags. */}
-      <datalist id="stock-tag-ids">
-        {stockTagLabels.map((id) => (
-          <option key={id} value={id} />
-        ))}
-      </datalist>
-
       {canManage && !live ? (
         <div className="mb-3">
-          <label htmlFor="tag-link-id" className="block text-sm font-medium">
-            Link a tag from storage
-          </label>
-          <div className="mt-1 flex flex-wrap gap-2">
-            <input
-              id="tag-link-id"
-              list="stock-tag-ids"
-              value={linkId}
-              onChange={(event) => setLinkId(event.target.value)}
-              placeholder="Choose or type an ID"
-              maxLength={TAG_LABEL_MAX}
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 font-mono text-sm uppercase sm:max-w-xs"
-            />
-            <button
-              type="button"
-              disabled={pending || !linkId.trim()}
-              onClick={() => run(() => linkTagToPet(petId, linkId))}
-              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
-            >
-              Link tag
-            </button>
-          </div>
-          <p className="text-text-subtle mt-1 text-xs">{storageHint}</p>
+          <TagIdCombo
+            id="tag-link-id"
+            label="Link a tag from storage"
+            value={linkId}
+            onChange={setLinkId}
+            options={stockTagLabels}
+            hint={storageHint}
+            action={
+              <button
+                type="button"
+                disabled={pending || !linkId.trim()}
+                onClick={() => run(() => linkTagToPet(petId, linkId))}
+                className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
+              >
+                Link tag
+              </button>
+            }
+          />
         </div>
       ) : null}
 
@@ -176,24 +162,14 @@ export function TagSection({
 
           {reasonFor.kind === "replace" ? (
             <div className="mt-2">
-              <label htmlFor="tag-replacement-id" className="block text-sm font-medium">
-                Replacement tag from storage
-              </label>
-              <input
+              <TagIdCombo
                 id="tag-replacement-id"
-                list="stock-tag-ids"
+                label="Replacement tag from storage"
                 value={replacementId}
-                onChange={(event) => setReplacementId(event.target.value)}
-                placeholder="Choose or type an ID"
-                maxLength={TAG_LABEL_MAX}
-                autoComplete="off"
-                autoCapitalize="characters"
-                spellCheck={false}
-                className="border-border-strong bg-surface-raised mt-1 min-h-11 w-full rounded-lg border px-3 font-mono text-sm uppercase sm:max-w-xs"
+                onChange={setReplacementId}
+                options={stockTagLabels}
+                hint={`The current tag is retired and cannot go back into storage. ${storageHint}`}
               />
-              <p className="text-text-subtle mt-1 text-xs">
-                The current tag is retired and cannot go back into storage. {storageHint}
-              </p>
             </div>
           ) : null}
 
