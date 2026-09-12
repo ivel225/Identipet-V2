@@ -25,14 +25,15 @@
     "check:root-credential": "node apps/web/scripts/check-root-credential.mjs --self-test && node apps/web/scripts/check-root-credential.mjs",
     "check:mutations": "node apps/web/scripts/mutation-check.mjs --manifest --self-test",
     "check:boundaries": "node supabase/import-barangay-boundaries.mjs --self-test",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:columns && pnpm check:rpcs && pnpm check:root-credential && pnpm check:field-lengths && pnpm check:sync-payload && pnpm check:assertions && pnpm check:contrast && pnpm check:mutations && pnpm check:boundaries && pnpm check:rate-limit-parity && pnpm check:capability-parity && pnpm test && pnpm build && pnpm check:bundle",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm check:sql && pnpm check:columns && pnpm check:rpcs && pnpm check:root-credential && pnpm check:field-lengths && pnpm check:sync-payload && pnpm check:assertions && pnpm check:contrast && pnpm check:mutations && pnpm check:boundaries && pnpm check:rate-limit-parity && pnpm check:capability-parity && pnpm check:deploy-env && pnpm test && pnpm build && pnpm check:bundle",
     "check:trigram-parity": "node supabase/check-trigram-parity.mjs --self-test",
     "check:scan-parity": "node supabase/check-scan-parity.mjs --self-test",
     "check:duplicate-parity": "node supabase/check-duplicate-parity.mjs --self-test",
     "check:db": "node supabase/run-db-tests.mjs && node supabase/check-capability-parity.mjs && pnpm check:trigram-parity && pnpm check:scan-parity && pnpm check:duplicate-parity && node supabase/check-rate-limit-parity.mjs && pnpm check:grants",
     "check:rate-limit-parity": "node supabase/check-rate-limit-parity.mjs --self-test",
     "check:capability-parity": "node supabase/check-capability-parity.mjs --self-test",
-    "check:grants": "node apps/web/scripts/check-grants.mjs --self-test && node apps/web/scripts/check-grants.mjs"
+    "check:grants": "node apps/web/scripts/check-grants.mjs --self-test && node apps/web/scripts/check-grants.mjs",
+    "check:deploy-env": "node apps/web/scripts/check-deploy-env.mjs --self-test && node apps/web/scripts/check-deploy-env.mjs"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

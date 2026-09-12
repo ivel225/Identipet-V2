@@ -28,7 +28,9 @@ It reports **every** fault at once, not the first, so a misconfigured deployment
 attempt rather than one restart per mistake.
 
 `apps/web/.env.production.example` names every variable, which are public by design, and which must
-never be.
+never be. `pnpm check:deploy-env` holds the two together: it fails if the gate can refuse to start
+over a variable the template does not mention. The template was written first with a sentence the
+gate did not honour, which is the drift that check exists for.
 
 ---
 
