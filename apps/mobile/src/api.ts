@@ -1,11 +1,25 @@
+import Constants from "expo-constants";
 import {
   DEV_ROLE_HEADER,
+  OWNERS_SEARCH_PATH,
+  OWNER_DETAIL_PATH,
+  PETS_LIST_PATH,
+  PET_DETAIL_PATH,
   PETS_SEARCH_PATH,
   SCAN_RESOLVE_PATH,
+  SUMMARY_PATH,
+  TAGS_STOCK_PATH,
   TAGS_ISSUE_PATH,
   parseTagPayload,
   toTagPayload,
+  type DeviceBrowsePage,
+  type DeviceOwnerDetail,
+  type DeviceOwnerSummary,
+  type DevicePetDetail,
+  type DevicePetSummary,
+  type DeviceRegisterCounts,
   type DeviceTagIssued,
+  type DeviceTagSummary,
   type DeviceTaggablePet,
   type ScanResolution,
   type UserRole,
@@ -14,13 +28,62 @@ import {
 /**
  * Client for the web app's HTTP API.
  *
- * The base URL is configurable at runtime rather than baked in, because a
- * physical phone cannot reach the laptop on `localhost` — it needs the
- * machine's LAN address, which changes between networks. Hard-coding it is the
- * single most common reason "it works in the simulator but not on my phone".
+ * The base URL is BUILT IN rather than typed. A phone cannot reach the office
+ * machine on `localhost` — that is the phone itself — so it needs the
+ * machine's address on this network, and asking a field officer to type one
+ * before they can sign in is asking them to know something the app already
+ * does.
+ *
+ * It is still overridable from Settings, because the built-in answer can be
+ * wrong: a laptop's address changes when its lease does.
  */
 
-export const DEFAULT_API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
+/**
+ * The HTTP door. Not 3000, which is HTTPS with a self-signed certificate.
+ *
+ * A browser offers to accept that certificate once; a native app does not —
+ * the handshake fails and surfaces as a network error that says nothing about
+ * certificates. `dev-https.mjs` opens this plain door for exactly this caller.
+ */
+const API_PORT = 3001;
+
+/**
+ * Where this app talks to, decided at build time in three steps.
+ *
+ *   1. `EXPO_PUBLIC_API_URL`, if the build sets one. An installed app for the
+ *      office would be built with this, and then never asks anything else.
+ *   2. The host that served this bundle. Metro tells the app its own address
+ *      — `hostUri` is something like `192.168.1.4:8081` — and the server is
+ *      the same machine on another port. So a development build follows the
+ *      laptop automatically, including after its address changes, which the
+ *      hand-typed value could not.
+ *   3. `localhost`, which is right only in a simulator on the same machine.
+ *
+ * Step 2 is what makes this "built in" rather than "configured". It was found
+ * by asking why a sign-in screen had a server field on it at all: the answer
+ * was that nothing had ever asked the bundler where it came from.
+ */
+function builtInApiUrl(): string {
+  const explicit = process.env.EXPO_PUBLIC_API_URL;
+  if (explicit && explicit.trim() !== "") return explicit.trim();
+
+  /*
+    `hostUri` carries a port and may carry a path. Only the host is wanted,
+    and an IPv6 literal keeps its brackets — hence a lastIndexOf on the colon
+    rather than a split.
+  */
+  const hostUri = Constants.expoConfig?.hostUri;
+  if (hostUri) {
+    const authority = hostUri.split("/")[0];
+    const colon = authority.lastIndexOf(":");
+    const host = colon > authority.lastIndexOf("]") ? authority.slice(0, colon) : authority;
+    if (host) return `http://${host}:${API_PORT}`;
+  }
+
+  return "http://localhost:3000";
+}
+
+export const DEFAULT_API_URL = builtInApiUrl();
 
 /**
  * What a 401 says to the person holding the phone.
@@ -242,6 +305,149 @@ export async function issueTagForPet(
 }
 
 /** The server's own message when it sent one, else a caller-supplied fallback. */
+/**
+ * What a read of the register can come back as.
+ *
+ * Three outcomes, not two, and `offline` is the one that earns its place: a
+ * field app spends real time with no connection, and a screen that renders
+ * "could not load" identically for "you are in a dead spot" and "the server
+ * refused you" sends somebody to the Settings tab to re-enter a password that
+ * was never the problem.
+ */
+export type BrowseResult<T> =
+  | { kind: "ok"; data: T }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string };
+
+/**
+ * One GET against the register, with the identity and timeout every read
+ * shares.
+ *
+ * The four browse endpoints differ only in their path and their query, so they
+ * share this rather than each repeating the abort wiring — the version of this
+ * file before the browse tabs had that wiring written out three times, and the
+ * third copy had already drifted to a different timeout.
+ */
+async function readJson<T>(
+  path: string,
+  query: Record<string, string | number | undefined>,
+  options: RequestIdentity,
+  refusalFallback: string,
+): Promise<BrowseResult<T>> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+
+  try {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== "") search.set(key, String(value));
+    }
+
+    const qs = search.toString();
+    const url = `${options.baseUrl.replace(/\/$/, "")}${path}${qs ? `?${qs}` : ""}`;
+
+    const response = await fetch(url, {
+      headers: identityHeaders(options),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return { kind: "refused", message: await problemMessage(response, refusalFallback) };
+    }
+
+    return { kind: "ok", data: (await response.json()) as T };
+  } catch {
+    return { kind: "offline", message: "Could not reach the server." };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** The dashboard's five numbers. */
+export async function fetchSummary(
+  options: RequestIdentity,
+): Promise<BrowseResult<DeviceRegisterCounts>> {
+  return readJson(SUMMARY_PATH, {}, options, "The register summary was refused.");
+}
+
+/** One page of households. */
+export async function fetchOwners(
+  query: { q?: string; status?: string; page?: number },
+  options: RequestIdentity,
+): Promise<BrowseResult<DeviceBrowsePage<DeviceOwnerSummary>>> {
+  return readJson(OWNERS_SEARCH_PATH, query, options, "That list was refused.");
+}
+
+/** One page of animals. */
+export async function fetchPets(
+  query: { q?: string; species?: string; status?: string; page?: number },
+  options: RequestIdentity,
+): Promise<BrowseResult<DeviceBrowsePage<DevicePetSummary>>> {
+  return readJson(PETS_LIST_PATH, query, options, "That list was refused.");
+}
+
+/** One animal's record, as its row opens it. */
+export async function fetchPet(
+  id: string,
+  options: RequestIdentity,
+): Promise<BrowseResult<DevicePetDetail>> {
+  return readJson(
+    `${PET_DETAIL_PATH}/${encodeURIComponent(id)}`,
+    {},
+    options,
+    "That record was refused.",
+  );
+}
+
+/** One household's record, with its animals. */
+export async function fetchOwner(
+  id: string,
+  options: RequestIdentity,
+): Promise<BrowseResult<DeviceOwnerDetail>> {
+  return readJson(
+    `${OWNER_DETAIL_PATH}/${encodeURIComponent(id)}`,
+    {},
+    options,
+    "That record was refused.",
+  );
+}
+
+/** Blank tags waiting to be linked. Needs `manage_tags`, checked by the server. */
+export async function fetchStockTags(
+  options: RequestIdentity,
+): Promise<BrowseResult<{ rows: DeviceTagSummary[] }>> {
+  return readJson(TAGS_STOCK_PATH, {}, options, "Tag storage was refused.");
+}
+
+/**
+ * Household points inside a viewport, for the map.
+ *
+ * This calls the SAME endpoint the web map does — bounds and all — rather than
+ * a device-shaped copy of it. That endpoint checks `view_aggregate_map` and
+ * `view_exact_location` separately and refuses an unbounded request, and those
+ * three properties are the only thing standing between a signed-in phone and
+ * every household's coordinates. A second door onto the same data would have
+ * to re-implement all three correctly, forever.
+ */
+export async function fetchHouseholds(
+  bounds: { west: number; south: number; east: number; north: number },
+  options: RequestIdentity,
+): Promise<BrowseResult<{ type: string; features: unknown[] }>> {
+  return readJson(
+    "/api/map/households",
+    bounds,
+    options,
+    "You do not have access to the household map.",
+  );
+}
+
+/** The pilot's barangay outlines. Shapes only — no household data. */
+export async function fetchBarangays(
+  options: RequestIdentity,
+): Promise<BrowseResult<{ type: string; features: unknown[] }>> {
+  return readJson("/api/map/barangays", {}, options, "The barangay outlines were refused.");
+}
+
 async function problemMessage(response: Response, fallback: string): Promise<string> {
   /*
     A lapsed session gets the shared sentence rather than the server's.

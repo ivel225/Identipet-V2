@@ -76,7 +76,7 @@ export function CaptureScreen({ onCaptured }: { onCaptured: () => void }) {
   if (household) {
     return (
       <PetCaptureScreen
-        ownerClientOperationId={household.ref}
+        owner={{ kind: "draft", clientOperationId: household.ref }}
         householdName={household.name}
         onDone={() => {
           setHousehold(null);

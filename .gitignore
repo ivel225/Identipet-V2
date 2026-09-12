@@ -77,3 +77,13 @@ debug.log
 
 # Self-signed development certificate for the phone NFC test (HANDOFF section 8). Never committed.
 apps/web/certificates/
+
+# Generated native projects.
+#
+# `expo prebuild` writes these, and writes them RELATIVE TO THE WORKING
+# DIRECTORY — so running it from the repository root instead of `apps/mobile`
+# leaves a second, stale copy here, carrying the default application id rather
+# than the one `app.json` sets. `apps/mobile/.gitignore` already ignores its
+# own; this stops the root's from being committed by an `add -A`.
+/android
+/ios

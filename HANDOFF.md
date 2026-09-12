@@ -479,8 +479,16 @@ afternoon each if guessed.
 
 **Pointing the app at this machine, which is where both details live**
 
-`EXPO_PUBLIC_API_URL` decides which server the app talks to. It defaults to
-`http://localhost:3000`, which on a phone means the phone itself.
+The app now works this out for itself. `builtInApiUrl()` in `apps/mobile/src/api.ts` takes
+`EXPO_PUBLIC_API_URL` if the build sets one, and otherwise derives the address from the host that
+served the bundle — Metro reports it as `Constants.expoConfig.hostUri`, e.g. `192.168.1.4:8081`,
+and the server is the same machine on port 3001. So a development build follows the laptop, and
+follows it again when its address changes. Settings can still override it, and offers a reset to
+the built-in value.
+
+`EXPO_PUBLIC_API_URL` therefore matters for a build that has no Metro to ask — a release build for
+the office — and stays the first thing checked. It used to default to `http://localhost:3000`,
+which on a phone means the phone itself.
 
 Use the **HTTP door on 3001**, not the HTTPS one:
 
@@ -558,6 +566,96 @@ In the field app: Settings → Server address `http://192.168.1.4:3001`, then si
 account (§7). On the database the role chips are ignored; the account's own role applies. If the
 phone cannot reach port 3001, Windows Firewall may be blocking it for Node — allowing it is a
 system setting for the machine's owner to change.
+
+### The field app carries the console's five destinations
+
+The phone app used to have four tabs of its own — Scan, Capture, Queue, Settings — and looked like
+a different product from the console it talks to. It now carries the same five the web app's phone
+layout does, in the same order:
+
+| Tab        | What it reads             | Who may use it                                     |
+| ---------- | ------------------------- | -------------------------------------------------- |
+| **Home**   | `GET /api/summary`        | Any active account                                 |
+| **Scan**   | `POST /api/scan/resolve`  | Any active account (contact details redacted)      |
+| **Pets**   | `GET /api/pets/list`      | Any active account                                 |
+| **Owners** | `GET /api/owners/search`  | Any active account                                 |
+| **Map**    | `GET /api/map/households` | `view_aggregate_map` **and** `view_exact_location` |
+
+Capture, Queue and Settings did not disappear — five is the ceiling for a one-handed bottom bar,
+and those three are not destinations in the same sense. Capture is an action started from Home,
+Queue is opened by tapping the connection strip that already reports it, and Settings hangs off the
+account pill in the header, which is exactly where the console keeps it. Each opens over the
+current tab with a back row naming the tab it returns to.
+
+**The three new endpoints.** `/api/summary`, `/api/owners/search` and `/api/pets/list` exist
+because a page rendered on the server is not something a phone can ask for. Each mirrors exactly
+one web page and is no wider than it. None is rate limited, for the reason the map routes are not:
+they write nothing, and the limiters in this codebase guard the paths that leave a trace or mint a
+secret.
+
+What the owners list deliberately does not carry is worth stating: no contact number, no email, and
+no coordinates. The first two because no screen in the app renders them, and sending a device data
+it does not display is how a lost phone ends up holding more than anyone intended. The coordinates
+because they are not in that shape at all — they come from `get_household_location`, which
+re-checks entitlement on every call. `api-device.db.spec.ts` asserts the response body against
+this, since nothing in TypeScript fails when a route sends a field nobody asked for.
+
+**The rest of the console's surface, and what is honestly not on the phone.** The register rows
+now open records: `GET /api/pets/:id` and `GET /api/owners/:id` are what the chevrons had been
+promising since the redesign, read-only, with the household record carrying the contact details its
+list deliberately omits. `GET /api/tags/stock` is Tag Storage. The account pill opens the console's
+own account menu, gated by the same capabilities the web navigation uses — Search and Tag Storage
+open screens; Reports, Archive, the Scan & Audit log and User Management are listed, greyed and say
+"in the console", because an export is a file, restoring a record needs the reasons and trail that
+go with it, and creating a member of staff should not happen at a doorstep. Listing them greyed
+rather than hiding them is the same lesson tap-to-scan taught: a hidden function reads as a missing
+one.
+
+**Tap-to-scan is now always on the Scan screen**, in one of four states — checking, unsupported,
+switched off, or ready. It used to render only where NFC could work, which in Expo Go meant not at
+all: the screen simply had no tap-to-scan on it beside a web app that did. The unsupported state
+now says why and that the installed build can do it.
+
+**Shared drawings, copied not imported.** `apps/mobile/src/components/icons.tsx` and
+`sparkline.tsx` carry the same path data and the same geometry as
+`apps/web/src/components/shell/icons.tsx` and `components/dashboard/sparkline.tsx`. They cannot be
+imported — those are React DOM components and these render `react-native-svg` — so they are copies,
+and a glyph edited on one side is a glyph that no longer matches the other. `react-native-svg` and
+`react-native-webview` are both bundled in Expo Go, so neither costs a development build.
+
+**Two things that testing the app found, and neither suite could.** The map was blank on the
+phone: MapLibre 6 ships only `dist/maplibre-gl.mjs`, so the `<script src=".../maplibre-gl.js">` the
+page carried returned 404 and the `maplibregl` global was never defined — a failure with no error
+anywhere the app can see. The page now imports the module and reports a failed import back to the
+app, which says so instead of showing an empty frame. `tests/map-page.test.ts` guards both that and
+the backtick that would end the HTML literal early, because the screen itself cannot be rendered in
+a test: `react-native-web` has no WebView.
+
+The second was navigation. Tapping a bottom tab while Capture, Queue or Settings was open switched
+the tab underneath and left the overlay on screen, so the app looked stuck on a screen the user had
+just navigated away from. Choosing a destination now closes what is over it.
+
+**Registering from the register.** The Owners tab's `Register owner` opens capture, which works
+with no connection. The Pets tab's `Register pet` does not: an animal needs a household, and the
+common case is one already registered, so it opens a chooser first. That step needs a connection —
+an existing household is named by its server id — and says so, pointing at capture as the offline
+path. `OwnerRef` in `src/owner-ref.ts` carries the distinction, because `syncOperationSchema` wants
+a pet's owner id inside its payload and a location's beside it.
+
+**The map is a WebView.** `react-native-maps` draws Google's map on Android, which needs an API
+key — a cloud resource this project may not create — and would put a visibly different map in
+front of the same data. A native MapLibre binding is not in Expo Go, so nobody could open the
+screen without a development build. MapLibre GL JS inside a WebView needs no key and renders the
+identical OpenFreeMap style the console uses.
+
+The credential stays on the React Native side. The WebView holds no token: it posts the bounds it
+is looking at, and the app performs the authenticated fetch and posts GeoJSON back. It also needs
+the network for the map library and the tiles, so it is the one tab with nothing useful to say
+offline — every other tab keeps the last rows it loaded on screen.
+
+Field personnel hold neither map entitlement in the default matrix, so for them the Map tab is a
+refusal drawn as a message rather than an empty map. That is the honest rendering of "you may not
+see this", and it is checked in the database suite rather than assumed.
 
 ### Stock tags, tag IDs and tag storage
 
@@ -2443,10 +2541,20 @@ upload. Precaching the app shell was considered and deliberately declined — se
 
 ---
 
-## 12. Deployment checklist — **DO NOT RUN UNTIL APPROVED**
+## 12. Deployment checklist — **APPROVED 2026-09-12**
 
-**Nothing here has been executed. Do not execute any of it without written approval from the pilot
-owner.**
+**Approval was given on 2026-09-12.** `DEPLOYMENT.md` at the repository root is the runbook that
+follows from this section: the order to do things in, what only the pilot owner can decide, and what
+the system now refuses to let a deployment get wrong. This section remains the REASONING — why each
+item matters, and what was found when it was first attempted. Read it before executing the runbook.
+
+**One thing changed in the code on approval.** A production server now refuses to start on an unsafe
+deployment rather than serving pages that look correct: `src/lib/deploy/preflight.ts`, called from
+`instrumentation.ts`, which Next.js awaits before the server accepts a request. It stops the process
+on a backend that is not Supabase, an enabled development session, a missing database URL or
+service-role key, a `NEXT_PUBLIC_` variable that looks like a secret by name or by its decoded
+`role` claim, or `IDENTIPET_E2E=1` against a real database. Several of the items below were checks
+somebody had to remember to perform; they are now conditions the server enforces on itself.
 
 The reason this is not deployable has changed again, and the change is worth stating precisely
 rather than leaving as a mood. The application now reads and writes through PostgreSQL, real

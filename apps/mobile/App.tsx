@@ -12,9 +12,20 @@ import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from "react-
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 
-import { Card, CardTitle, Chip, Field, Hint, SectionLabel } from "./src/components/ui";
+import { Button, Card, CardTitle, Chip, Field, Hint, SectionLabel } from "./src/components/ui";
+import { BrandMark, Icon, type Glyph } from "./src/components/icons";
 import { THEME_CHOICES } from "./src/theme-choice";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
+import { HomeScreen } from "./src/screens/HomeScreen";
+import { MapScreen } from "./src/screens/MapScreen";
+import { OwnersScreen } from "./src/screens/OwnersScreen";
+import { PetForHouseholdScreen } from "./src/screens/PetForHouseholdScreen";
+import { PetsScreen } from "./src/screens/PetsScreen";
+import { OwnerRecordScreen, PetRecordScreen } from "./src/screens/RecordScreens";
+import { SearchScreen } from "./src/screens/SearchScreen";
+import { SignInScreen } from "./src/screens/SignInScreen";
+import { TagStorageScreen } from "./src/screens/TagStorageScreen";
+import { AccountMenu } from "./src/components/account-menu";
 import { QueueScreen } from "./src/screens/QueueScreen";
 import { ScanScreen } from "./src/screens/ScanScreen";
 import { DEFAULT_API_URL } from "./src/api";
@@ -26,14 +37,57 @@ import type { Theme } from "./src/theme";
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
 
-type Tab = "scan" | "capture" | "queue" | "settings";
+/**
+ * The five the bottom bar carries, and the three it does not.
+ *
+ * The console's phone layout has exactly these five, in this order, and the
+ * field app now matches it — somebody who has used one should not have to
+ * learn where things are in the other.
+ *
+ * Capture, Queue and Settings are not among them, and that is not an
+ * oversight. Five is the ceiling for a bottom bar that stays tappable
+ * one-handed, and the three left out are not destinations in the same sense:
+ * Capture is an action started from Home, Queue is a state the status strip
+ * already reports and links to, and Settings hangs off the account pill, which
+ * is precisely where the web app keeps it. Each opens over the current tab and
+ * returns to it, so nothing became unreachable.
+ */
+type Tab = "home" | "scan" | "pets" | "owners" | "map";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "scan", label: "Scan" },
-  { id: "capture", label: "Capture" },
-  { id: "queue", label: "Queue" },
-  { id: "settings", label: "Settings" },
+/** Opened over a tab, and closed back to it. */
+type Overlay = "capture" | "pet" | "queue" | "search" | "settings" | "tags";
+
+/**
+ * A record opened from a list, and the ones opened from it.
+ *
+ * Named `OpenRecord` because `Record` is TypeScript's own utility type, which
+ * `OVERLAY_TITLE` above uses — a local type of that name compiles until the
+ * moment something else in the file wants the real one.
+ *
+ * A stack rather than a single value, because the two records point at each
+ * other: an animal names its household and a household lists its animals. One
+ * value would make "back" from the second record land on the list rather than
+ * on the first, which is the sort of navigation people describe as the app
+ * losing their place.
+ */
+type OpenRecord = { kind: "pet" | "owner"; id: string };
+
+const TABS: { id: Tab; label: string; icon: Glyph }[] = [
+  { id: "home", label: "Home", icon: "dashboard" },
+  { id: "scan", label: "Scan", icon: "scan" },
+  { id: "pets", label: "Pets", icon: "pets" },
+  { id: "owners", label: "Owners", icon: "owners" },
+  { id: "map", label: "Map", icon: "map" },
 ];
+
+const OVERLAY_TITLE: Record<Overlay, string> = {
+  capture: "Capture a household",
+  pet: "Register a pet",
+  search: "Search",
+  tags: "Tag Storage",
+  queue: "Queue",
+  settings: "Settings",
+};
 
 /**
  * Light / Dark / System.
@@ -92,11 +146,26 @@ function FieldApp() {
   */
   const styles = useMemo(() => makeAppStyles(theme), [theme.scheme]);
 
-  const [tab, setTab] = useState<Tab>("scan");
+  const [tab, setTab] = useState<Tab>("home");
+  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [records, setRecords] = useState<OpenRecord[]>([]);
+  const [menu, setMenu] = useState(false);
+
+  /*
+    Whether somebody has chosen to work without an account this launch.
+
+    Deliberately not persisted. A phone that remembered the choice would open
+    straight past the sign-in screen forever, which is how a shared device ends
+    up attributing a day's captures to nobody.
+  */
+  const [guest, setGuest] = useState(false);
+
+  const openRecord = (record: OpenRecord) => setRecords((stack) => [...stack, record]);
+  const record = records[records.length - 1] ?? null;
   const [baseUrl, setBaseUrl] = useState(DEFAULT_API_URL);
   const [role, setRole] = useState<UserRole>("field_personnel");
 
-  const { session, token } = useSession();
+  const { session, loading: sessionLoading, token } = useSession();
   const outbox = useOutbox({ baseUrl, role, getToken: token });
 
   const statusTone =
@@ -110,22 +179,102 @@ function FieldApp() {
 
   const queueCount = outbox.snapshot.pending + outbox.snapshot.failed + outbox.snapshot.rejected;
 
+  /*
+    Signed in, this is the person. Signed out, it is still the role the device
+    is acting as, which is the honest thing to show: the header is not a
+    greeting, it is a statement of what this device may currently do.
+  */
+  /*
+    The map takes the whole body only when it is actually the thing on screen.
+    An overlay opened from the Map tab has to scroll like every other one.
+  */
+  const showMap = tab === "map" && overlay === null && record === null;
+
+  const identity = {
+    role: ROLE_LABELS[session?.role ?? role],
+    name: session?.displayName ?? "Not signed in",
+    initial: (session?.displayName ?? "?").trim().charAt(0).toUpperCase() || "?",
+  };
+
+  /*
+    Signed out, the app is the sign-in screen — as the console is. It waits for
+    the stored session to be read first, so a signed-in phone does not flash a
+    login form on every launch.
+  */
+  if (!sessionLoading && !session && !guest) {
+    return (
+      <SafeAreaView style={styles.screen} edges={["top", "bottom", "left", "right"]}>
+        <StatusBar
+          barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"}
+          backgroundColor={theme.color.surface}
+        />
+        <SignInScreen baseUrl={baseUrl} onSkip={() => setGuest(true)} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.screen} edges={["top", "bottom", "left", "right"]}>
       {/*
-        The status bar follows the header it sits against, not the app's mood.
-        In dark mode the header's teal is light enough that white icons on it
-        disappear, so the bar takes dark content there and light content in the
-        light theme -- the opposite pairing to the one you would guess.
+        The status bar follows the surface behind it, which is the app's own
+        rather than a block of accent colour. That makes the pairing the
+        obvious one: dark scheme, light icons.
+
+        It used to be inverted, and the comment here explained why — the header
+        was a solid band of primary, light enough in dark mode that white icons
+        on it vanished. The band is gone, and so is the exception.
       */}
       <StatusBar
-        barStyle={theme.scheme === "dark" ? "dark-content" : "light-content"}
-        backgroundColor={theme.color.primary}
+        barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"}
+        backgroundColor={theme.color.surface}
       />
 
+      {/*
+        The same bar the web app carries on a phone: the mark and wordmark on
+        the left, who you are on the right. The mark is the launcher icon file
+        rather than a redrawing of it — this app has no SVG renderer, and a paw
+        approximated out of Views would be one more place for the drawing to
+        drift away from the other four.
+
+        Signed out, the identity still shows a role, because the role is real
+        either way: it is the development switch below, and it decides what the
+        server will let this device do.
+      */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>IdentiPet Field</Text>
-        <Text style={styles.headerSub}>City Veterinary Office</Text>
+        <View style={styles.brand}>
+          <View style={styles.brandMark}>
+            <BrandMark size={22} />
+          </View>
+          <Text style={styles.brandWord}>IdentiPet</Text>
+        </View>
+
+        {/*
+          The account control, which opens Settings — the same thing the web
+          app's account pill does, rather than a decoration that happens to
+          show a name.
+        */}
+        <Pressable
+          onPress={() => setMenu(true)}
+          accessibilityRole="button"
+          accessibilityLabel={
+            session
+              ? `Signed in as ${identity.name}. Open the account menu.`
+              : "Not signed in. Open the account menu."
+          }
+          style={({ pressed }) => [styles.identity, pressed && styles.identityPressed]}
+        >
+          <View style={styles.avatar}>
+            <Text style={styles.avatarLetter}>{identity.initial}</Text>
+          </View>
+          <View style={styles.identityText}>
+            <Text style={styles.identityRole} numberOfLines={1}>
+              {identity.role}
+            </Text>
+            <Text style={styles.identityName} numberOfLines={1}>
+              {identity.name}
+            </Text>
+          </View>
+        </Pressable>
       </View>
 
       {/*
@@ -133,38 +282,191 @@ function FieldApp() {
         capturing households needs to know at a glance whether their work has
         left the device — finding out at the end of the day is too late.
       */}
-      <View style={[styles.statusBar, { borderBottomColor: statusTone }]}>
+      <Pressable
+        onPress={() => setOverlay("queue")}
+        accessibilityRole="button"
+        accessibilityLabel={`${STATUS_TEXT[outbox.status]}. ${queueCount} waiting to send. Open the queue.`}
+        style={({ pressed }) => [
+          styles.statusBar,
+          { borderBottomColor: statusTone },
+          pressed && styles.statusBarPressed,
+        ]}
+      >
         <View style={[styles.statusDot, { backgroundColor: statusTone }]} />
         <Text style={styles.statusText}>{STATUS_TEXT[outbox.status]}</Text>
         {queueCount > 0 ? <Text style={styles.statusCount}>{queueCount} queued</Text> : null}
-      </View>
+      </Pressable>
 
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {tab === "scan" ? <ScanScreen baseUrl={baseUrl} role={role} /> : null}
-        {tab === "capture" ? <CaptureScreen onCaptured={outbox.refresh} /> : null}
-        {tab === "queue" ? <QueueScreen outbox={outbox} /> : null}
-        {tab === "settings" ? (
-          <View style={{ gap: 16 }}>
-            <AppearanceCard />
+      {/*
+        The map is rendered OUTSIDE the ScrollView, and every other tab inside
+        it. A WebView that pans, sitting in a view that scrolls, spends every
+        drag deciding which of the two owns the gesture — and the map loses
+        about half of them.
+      */}
+      {showMap ? (
+        <View style={styles.mapBody}>
+          <MapScreen baseUrl={baseUrl} role={role} />
+        </View>
+      ) : (
+        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          {/*
+            The way back, on every overlay.
 
-            <Card>
-              <CardTitle>Server</CardTitle>
-              <Hint>
-                A phone cannot reach your laptop on localhost. Use its address on this Wi-Fi
-                network, e.g. http://192.168.1.4:3000
-              </Hint>
-              <Field
-                label="Server address"
-                value={baseUrl}
-                onChangeText={setBaseUrl}
-                keyboardType="url"
-                autoCapitalize="none"
-              />
-            </Card>
+            An overlay with no visible exit is one a user escapes by guessing.
+            It names the tab it returns to rather than saying "Back", for the
+            reason the web app's parent links do: where you will land is more
+            useful than which direction you are going.
+          */}
+          {record ? (
+            <View style={{ gap: 12, marginBottom: 4 }}>
+              <Pressable
+                onPress={() => setRecords((stack) => stack.slice(0, -1))}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
+              >
+                <Icon name="chevron-left" size={18} color={theme.color.primary} />
+                <Text style={styles.backLabel}>
+                  {/*
+                    Names what it returns to, which is the record underneath
+                    when there is one and the list otherwise.
+                  */}
+                  {records.length > 1
+                    ? records[records.length - 2].kind === "pet"
+                      ? "Pet"
+                      : "Household"
+                    : (TABS.find((t) => t.id === tab)?.label ?? "Back")}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
 
-            <SignInCard baseUrl={baseUrl} />
+          {record?.kind === "pet" ? (
+            <PetRecordScreen
+              id={record.id}
+              baseUrl={baseUrl}
+              role={role}
+              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+            />
+          ) : null}
+          {record?.kind === "owner" ? (
+            <OwnerRecordScreen
+              id={record.id}
+              baseUrl={baseUrl}
+              role={role}
+              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+            />
+          ) : null}
 
-            {/*
+          {overlay && record === null ? (
+            <View style={{ gap: 12, marginBottom: 4 }}>
+              <Pressable
+                onPress={() => setOverlay(null)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
+              >
+                <Icon name="chevron-left" size={18} color={theme.color.primary} />
+                <Text style={styles.backLabel}>{TABS.find((t) => t.id === tab)?.label}</Text>
+              </Pressable>
+              <Text style={styles.overlayTitle}>{OVERLAY_TITLE[overlay]}</Text>
+            </View>
+          ) : null}
+
+          {overlay === null && record === null && tab === "home" ? (
+            <HomeScreen
+              baseUrl={baseUrl}
+              role={role}
+              /*
+                A quick action goes to a TAB where the console has a tab, and
+                opens an overlay where it does not. Sending everything to an
+                overlay would leave the bottom bar showing Home while the
+                screen showed Pets.
+              */
+              onGo={(destination) => {
+                if (TABS.some((t) => t.id === destination)) {
+                  setOverlay(null);
+                  setTab(destination as Tab);
+                } else {
+                  setOverlay(destination as Overlay);
+                }
+              }}
+            />
+          ) : null}
+          {overlay === null && record === null && tab === "scan" ? (
+            <ScanScreen baseUrl={baseUrl} role={role} />
+          ) : null}
+          {overlay === null && record === null && tab === "pets" ? (
+            <PetsScreen
+              baseUrl={baseUrl}
+              role={role}
+              onRegister={() => setOverlay("pet")}
+              onOpen={(petId) => openRecord({ kind: "pet", id: petId })}
+            />
+          ) : null}
+          {overlay === null && record === null && tab === "owners" ? (
+            <OwnersScreen
+              baseUrl={baseUrl}
+              role={role}
+              onRegister={() => setOverlay("capture")}
+              onOpen={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+            />
+          ) : null}
+
+          {overlay === "capture" && record === null ? (
+            <CaptureScreen onCaptured={outbox.refresh} />
+          ) : null}
+          {overlay === "pet" && record === null ? (
+            <PetForHouseholdScreen
+              baseUrl={baseUrl}
+              role={role}
+              onDone={() => {
+                outbox.refresh();
+                setOverlay(null);
+              }}
+            />
+          ) : null}
+          {overlay === "queue" && record === null ? <QueueScreen outbox={outbox} /> : null}
+          {overlay === "search" && record === null ? (
+            <SearchScreen
+              baseUrl={baseUrl}
+              role={role}
+              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+            />
+          ) : null}
+          {overlay === "tags" && record === null ? (
+            <TagStorageScreen baseUrl={baseUrl} role={role} />
+          ) : null}
+          {overlay === "settings" && record === null ? (
+            <View style={{ gap: 16 }}>
+              <AppearanceCard />
+
+              <Card>
+                <CardTitle>Server</CardTitle>
+                <Hint>
+                  The app works this out for itself — it is the machine that served this build, on
+                  its plain-HTTP port. Change it only when that answer is wrong.
+                </Hint>
+                <Field
+                  label="Server address"
+                  value={baseUrl}
+                  onChangeText={setBaseUrl}
+                  keyboardType="url"
+                  autoCapitalize="none"
+                />
+                {baseUrl === DEFAULT_API_URL ? (
+                  <Hint>This is the built-in address.</Hint>
+                ) : (
+                  <Button
+                    label="Use the built-in address"
+                    variant="secondary"
+                    onPress={() => setBaseUrl(DEFAULT_API_URL)}
+                  />
+                )}
+              </Card>
+
+              <SignInCard baseUrl={baseUrl} />
+
+              {/*
               The role switcher survives, and only while nobody is signed in.
 
               It selects which seeded person a request is attributed to on a
@@ -174,45 +476,98 @@ function FieldApp() {
               tapping a chip, which is the opposite of what the capability
               matrix is for.
             */}
-            {session ? null : (
-              <Card>
-                <CardTitle>Development role</CardTitle>
-                <Hint>
-                  Used only against a server running fixture data. Sign in above to work against
-                  real records — a real server ignores this entirely.
-                </Hint>
-                <View style={styles.roleRow}>
-                  {ROLES.map((r) => (
-                    <Chip
-                      key={r}
-                      label={ROLE_LABELS[r]}
-                      active={r === role}
-                      onPress={() => setRole(r)}
-                    />
-                  ))}
-                </View>
-              </Card>
-            )}
-          </View>
-        ) : null}
-      </ScrollView>
+              {session ? null : (
+                <Card>
+                  <CardTitle>Development role</CardTitle>
+                  <Hint>
+                    Used only against a server running fixture data. Sign in above to work against
+                    real records — a real server ignores this entirely.
+                  </Hint>
+                  <View style={styles.roleRow}>
+                    {ROLES.map((r) => (
+                      <Chip
+                        key={r}
+                        label={ROLE_LABELS[r]}
+                        active={r === role}
+                        onPress={() => setRole(r)}
+                      />
+                    ))}
+                  </View>
+                </Card>
+              )}
+            </View>
+          ) : null}
+        </ScrollView>
+      )}
+
+      {/*
+        The console's account menu. Every entry it shows is gated by the same
+        capability the web navigation gates it with, and the four that are
+        console work say so rather than being hidden — hiding a function is
+        what made tap-to-scan look missing.
+      */}
+      <AccountMenu
+        open={menu}
+        onClose={() => setMenu(false)}
+        onAction={(action) => {
+          if (action === "signin") {
+            // Back to the form. The shell renders it whenever there is no
+            // session and nobody has chosen to work without one.
+            setGuest(false);
+            return;
+          }
+
+          if (action === "signout") {
+            // The menu performs the sign-out itself; this puts the shell back
+            // to the form rather than leaving the tabs up with no account.
+            setGuest(false);
+            return;
+          }
+          if (action.startsWith("console-")) return;
+
+          setRecords([]);
+          setOverlay(action as Overlay);
+        }}
+      />
 
       <View style={styles.tabBar}>
         {TABS.map((t) => {
           const active = t.id === tab;
-          const badge = t.id === "queue" && queueCount > 0 ? queueCount : null;
           return (
             <Pressable
               key={t.id}
-              onPress={() => setTab(t.id)}
+              /*
+                Choosing a destination closes whatever is open over the current
+                one. Without this, tapping Owners while the capture form is up
+                switches the tab underneath and leaves the form on screen — the
+                app looks stuck on a screen the user has just navigated away
+                from, and the only way out is the back row they were trying not
+                to use.
+              */
+              onPress={() => {
+                setOverlay(null);
+                setRecords([]);
+                setTab(t.id);
+              }}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
-              style={styles.tab}
+              style={[styles.tab, active && styles.tabActive]}
             >
-              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
-                {t.label}
-                {badge ? ` (${badge})` : ""}
-              </Text>
+              {/*
+                No queue count here any more.
+
+                It used to hang off a Queue tab that the console has no
+                equivalent of. The count has not gone anywhere — the status
+                strip above states it continuously and opens the queue when
+                tapped, which is a better place for it: it is a fact about
+                this device's connection, not a fifth destination.
+              */}
+              <Icon
+                name={t.icon}
+                size={20}
+                color={active ? theme.color.primary : theme.color.textSubtle}
+              />
+              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{t.label}</Text>
             </Pressable>
           );
         })}
@@ -226,12 +581,54 @@ function makeAppStyles(theme: Theme) {
     screen: { flex: 1, backgroundColor: theme.color.surface },
 
     header: {
-      backgroundColor: theme.color.primary,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: theme.space(3),
+      backgroundColor: theme.color.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.color.border,
       paddingHorizontal: theme.space(4),
-      paddingVertical: theme.space(3),
+      paddingVertical: theme.space(2),
     },
-    headerTitle: { color: theme.color.primaryFg, fontSize: 18, fontWeight: "700" },
-    headerSub: { color: theme.color.primarySoft, fontSize: 12, marginTop: 2 },
+
+    brand: { flexDirection: "row", alignItems: "center", gap: theme.space(2.5) },
+    brandMark: {
+      width: 34,
+      height: 34,
+      borderRadius: theme.radius.md,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.color.primary,
+    },
+    brandWord: { color: theme.color.text, fontSize: 18, fontWeight: "700" },
+
+    identity: {
+      flexShrink: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.space(2),
+      paddingLeft: theme.space(1),
+      paddingRight: theme.space(3),
+      paddingVertical: theme.space(1),
+      borderWidth: 1,
+      borderColor: theme.color.border,
+      // A pill, which is what `rounded-full` gives the web's account control.
+      borderRadius: 999,
+    },
+    avatar: {
+      width: 30,
+      height: 30,
+      borderRadius: 15,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.color.primary,
+    },
+    avatarLetter: { color: theme.color.primaryFg, fontSize: 13, fontWeight: "700" },
+    identityPressed: { backgroundColor: theme.color.surfaceSunken },
+    identityText: { flexShrink: 1 },
+    identityRole: { ...theme.label, color: theme.color.textSubtle },
+    identityName: { color: theme.color.text, fontSize: 12, fontWeight: "700" },
 
     statusBar: {
       flexDirection: "row",
@@ -242,11 +639,27 @@ function makeAppStyles(theme: Theme) {
       backgroundColor: theme.color.surfaceRaised,
       borderBottomWidth: 2,
     },
+    statusBarPressed: { backgroundColor: theme.color.surfaceSunken },
     statusDot: { width: 8, height: 8, borderRadius: 4 },
     statusText: { fontSize: 12, color: theme.color.text, flex: 1 },
     statusCount: { fontSize: 12, fontWeight: "600", color: theme.color.textMuted },
 
     body: { padding: theme.space(4), paddingBottom: theme.space(10) },
+    /* The map gets the space rather than being given a guessed height. */
+    mapBody: { flex: 1, padding: theme.space(4), paddingBottom: theme.space(2) },
+
+    backRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      gap: theme.space(1),
+      minHeight: theme.touchTarget,
+      paddingRight: theme.space(3),
+    },
+    backRowPressed: { opacity: 0.6 },
+    backChevron: { fontSize: 24, lineHeight: 26, color: theme.color.primary },
+    backLabel: { fontSize: 15, fontWeight: "600", color: theme.color.primary },
+    overlayTitle: { fontSize: 24, fontWeight: "700", color: theme.color.text },
 
     roleRow: {
       flexDirection: "row",
@@ -257,16 +670,23 @@ function makeAppStyles(theme: Theme) {
 
     tabBar: {
       flexDirection: "row",
+      gap: theme.space(1),
+      padding: theme.space(1.5),
       borderTopWidth: 1,
       borderTopColor: theme.color.border,
       backgroundColor: theme.color.surfaceRaised,
     },
     tab: {
       flex: 1,
-      minHeight: theme.touchTarget + 8,
+      gap: 3,
+      minHeight: theme.touchTarget,
+      paddingVertical: theme.space(1),
       alignItems: "center",
       justifyContent: "center",
+      borderRadius: theme.radius.md,
     },
+    // The filled chip the web app puts behind the tab you are on.
+    tabActive: { backgroundColor: theme.color.primarySoft },
     tabLabel: { fontSize: 12, color: theme.color.textSubtle },
     tabLabelActive: { color: theme.color.primary, fontWeight: "700" },
   });

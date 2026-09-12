@@ -6,10 +6,12 @@ import { forgetSignInBudget } from "./support/sql";
  * The device-facing API, against PostgreSQL, with no browser in it.
  *
  * The Expo app never renders a page of this application. It signs in against
- * GoTrue for a bearer token and then talks to three JSON endpoints:
- * `/api/auth/token`, `/api/scan/resolve` and `/api/pets/search`. Every screen
- * test in this suite goes through a cookie session instead, so none of them
- * says anything about that path.
+ * GoTrue for a bearer token and then talks to JSON endpoints: `/api/auth/token`,
+ * `/api/scan/resolve` and `/api/pets/search`, and — since the field app grew
+ * the console's own five destinations — `/api/summary`, `/api/owners/search`,
+ * `/api/pets/list` and the two map routes it shares with the browser. Every
+ * screen test in this suite goes through a cookie session instead, so none of
+ * them says anything about that path.
  *
  * The half that was never exercised is the interesting one. Against fixtures,
  * `/api/auth/token` returns 501 — there is no auth service to ask, so the
@@ -281,5 +283,354 @@ test.describe("searching for a pet to tag", () => {
       put it against the collar.
     */
     expect(bantay!.hasLiveTag).toBe(true);
+  });
+});
+test.describe("browsing the register from a device", () => {
+  /*
+    These four are the endpoints behind the field app's Home, Pets, Owners and
+    Map tabs. What is being checked is not that they return rows — the unit
+    tests cover the shaping — but the three properties that make a device safe
+    to hand to somebody:
+
+      1. A caller with no credential gets nothing.
+      2. A caller with a credential gets only what their entitlements allow.
+      3. What comes back carries no field the screen does not render.
+
+    The third is the one with no other home. Nothing in TypeScript fails when
+    a route sends a phone number it was not asked for; only a test that reads
+    the response body notices.
+  */
+
+  const DEVICE_BROWSE_PATHS = [
+    "/api/summary",
+    "/api/owners/search",
+    "/api/pets/list",
+    "/api/map/barangays",
+  ];
+
+  for (const path of DEVICE_BROWSE_PATHS) {
+    test(`${path} answers nothing to a caller with no credential`, async ({ request }) => {
+      const response = await request.get(path);
+
+      expect(response.status()).toBe(401);
+
+      /*
+        And the refusal is empty of register data, not a 401 with the rows
+        attached. `/api/map/households` returned 200 and every household's
+        coordinates to an anonymous request once; the shape of that bug is
+        why this asserts on the body rather than only on the status.
+      */
+      const text = await response.text();
+      expect(text).not.toContain("Aquino");
+      expect(text).not.toContain("Bantay");
+    });
+  }
+
+  test("the summary is counts, and only counts", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+
+    const response = await request.get("/api/summary", {
+      headers: { Authorization: `Bearer ${field.accessToken}` },
+    });
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+
+    expect(Object.keys(body).sort()).toEqual([
+      "activeTags",
+      "owners",
+      "pendingVerification",
+      "pets",
+      "scansThisWeek",
+      "scansToday",
+    ]);
+
+    const { scansThisWeek, ...numbers } = body as { scansThisWeek: unknown };
+    for (const value of Object.values(numbers)) {
+      expect(typeof value).toBe("number");
+    }
+
+    /*
+      Seven integers and nothing else. The sparkline is the one field here
+      that could carry records if somebody sent the scans themselves, so its
+      shape is asserted rather than assumed.
+    */
+    expect(Array.isArray(scansThisWeek)).toBe(true);
+    expect((scansThisWeek as unknown[]).length).toBe(7);
+    for (const day of scansThisWeek as unknown[]) {
+      expect(Number.isInteger(day)).toBe(true);
+    }
+  });
+
+  test("the owners list carries the address but never the contact details", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+
+    const response = await request.get("/api/owners/search?q=Aquino", {
+      headers: { Authorization: `Bearer ${field.accessToken}` },
+    });
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as {
+      rows: Record<string, unknown>[];
+      total: number;
+    };
+
+    const carmela = body.rows.find((row) => String(row.name).includes("Aquino"));
+    expect(carmela, `no Aquino in ${JSON.stringify(body.rows)}`).toBeTruthy();
+
+    // What the screen shows.
+    expect(carmela!.address).toBeTruthy();
+    expect(carmela!.registrationStatus).toBeTruthy();
+
+    /*
+      And what it does not. A field officer reads this list at a doorstep; the
+      number and the email belong to the household's own record behind a
+      capability check, and `hasHouseholdLocation` is deliberately a BOOLEAN —
+      that a pin exists is safe, where it is is not.
+    */
+    expect(Object.keys(carmela!).sort()).toEqual([
+      "address",
+      "hasHouseholdLocation",
+      "id",
+      "name",
+      "registrationStatus",
+    ]);
+    expect(typeof carmela!.hasHouseholdLocation).toBe("boolean");
+
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("@");
+    expect(text).not.toMatch(/09\d{9}/);
+    expect(text).not.toContain("latitude");
+    expect(text).not.toContain("longitude");
+  });
+
+  test("the pets list is readable by field personnel, unlike the tagging search", async ({
+    request,
+  }) => {
+    const field = await signIn(request, "field_personnel");
+    const headers = { Authorization: `Bearer ${field.accessToken}` };
+
+    /*
+      The pair that makes the distinction concrete. The two routes are one
+      directory apart and answer the same person differently, on purpose:
+      browsing the register is ordinary staff work, assigning a collar is not.
+    */
+    const browse = await request.get("/api/pets/list?q=Bantay", { headers });
+    const tagging = await request.get("/api/pets/search?q=Bantay", { headers });
+
+    expect(browse.status()).toBe(200);
+    expect(tagging.status()).toBe(403);
+
+    const body = (await browse.json()) as { rows: Record<string, unknown>[] };
+    const bantay = body.rows.find((row) => row.name === "Bantay");
+    expect(bantay, `no Bantay in ${JSON.stringify(body.rows)}`).toBeTruthy();
+
+    // Age arrives formatted, so both apps say it in the same words.
+    expect(typeof bantay!.age).toBe("string");
+    expect(bantay!.vaccination).toBeTruthy();
+  });
+
+  test("the map refuses a device whose holder may not see exact locations", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+
+    /*
+      Field personnel hold neither `view_aggregate_map` nor
+      `view_exact_location` in the default matrix, so the Map tab is a
+      refusal for them — drawn as a message rather than as an empty map,
+      which is the honest rendering of "you may not see this".
+    */
+    const response = await request.get(
+      "/api/map/households?west=124.4&south=8.1&east=124.9&north=8.6",
+      { headers: { Authorization: `Bearer ${field.accessToken}` } },
+    );
+
+    expect(response.status()).toBe(403);
+    expect(await response.text()).not.toContain("Aquino");
+  });
+
+  test("and answers an administrator, who holds both", async ({ request }) => {
+    const admin = await signIn(request, "administrator");
+
+    const response = await request.get(
+      "/api/map/households?west=124.4&south=8.1&east=124.9&north=8.6",
+      { headers: { Authorization: `Bearer ${admin.accessToken}` } },
+    );
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as { features: unknown[] };
+    expect(Array.isArray(body.features)).toBe(true);
+  });
+
+  test("an unbounded map request is refused however good the credential", async ({ request }) => {
+    const admin = await signIn(request, "administrator");
+
+    const response = await request.get("/api/map/households", {
+      headers: { Authorization: `Bearer ${admin.accessToken}` },
+    });
+
+    /*
+      Bounds are not a performance nicety. Without them the endpoint is a bulk
+      export of every registered household's coordinates behind one request,
+      and a phone is exactly the thing that gets lost with a live session on
+      it.
+    */
+    expect(response.status()).toBe(400);
+  });
+});
+test.describe("opening a record from a device", () => {
+  /*
+    The register lists carried a chevron on every row and nothing behind it.
+    These are what the row opens, and what is checked here is the same three
+    properties the browse endpoints are held to — no credential gets nothing,
+    a credential gets what its entitlements allow, and the body carries no
+    field the screen does not render.
+  */
+
+  async function firstPet(request: APIRequestContext, token: string) {
+    const response = await request.get("/api/pets/list?q=Bantay", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as { rows: { id: string; name: string }[] };
+    const pet = body.rows.find((row) => row.name === "Bantay");
+    expect(pet, `no Bantay in ${JSON.stringify(body.rows)}`).toBeTruthy();
+    return pet!;
+  }
+
+  test("a record is refused to a caller with no credential", async ({ request }) => {
+    /*
+      Probed BEFORE anything signs in, and with an id rather than one looked
+      up first.
+
+      `/api/auth/token` signs in through the SSR client, which persists the
+      session into this context's cookie jar — so a sign-in anywhere earlier in
+      the same test makes every later request authenticated, and an assertion
+      about "no credential" quietly stops being about that. The first version
+      of this test fetched a real id first and got a 200, which looked like a
+      hole in the route and was a hole in the test.
+    */
+    const response = await request.get("/api/pets/00000000-0000-4000-8000-000000000000");
+
+    expect(response.status()).toBe(401);
+  });
+
+  test("an animal's record carries its history and its collars, never a token", async ({
+    request,
+  }) => {
+    const field = await signIn(request, "field_personnel");
+    const pet = await firstPet(request, field.accessToken);
+
+    const response = await request.get(`/api/pets/${pet.id}`, {
+      headers: { Authorization: `Bearer ${field.accessToken}` },
+    });
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as {
+      name: string;
+      ownerName: string;
+      vaccinations: unknown[];
+      tags: { label: string }[];
+    };
+
+    expect(body.name).toBe("Bantay");
+    expect(body.ownerName).toContain("Aquino");
+    expect(Array.isArray(body.vaccinations)).toBe(true);
+    expect(body.tags.length).toBeGreaterThan(0);
+
+    /*
+      A tag's token lives on the chip and as a SHA-256 digest in the database.
+      No read path hands one back, and a record page is the likeliest place
+      for one to be included by accident — it is the screen that shows
+      everything else about the collar.
+    */
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("tokenHash");
+    expect(text).not.toContain("identipet:v1:");
+    expect(text).not.toMatch(/[0-9a-f]{64}/);
+  });
+
+  test("a household's record carries contact details, which its list does not", async ({
+    request,
+  }) => {
+    const staff = await signIn(request, "veterinary_staff");
+
+    const list = await request.get("/api/owners/search?q=Aquino", {
+      headers: { Authorization: `Bearer ${staff.accessToken}` },
+    });
+    const rows = ((await list.json()) as { rows: { id: string; name: string }[] }).rows;
+    const carmela = rows.find((row) => row.name.includes("Aquino"));
+    expect(carmela, `no Aquino in ${JSON.stringify(rows)}`).toBeTruthy();
+
+    const response = await request.get(`/api/owners/${carmela!.id}`, {
+      headers: { Authorization: `Bearer ${staff.accessToken}` },
+    });
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+
+    // The record shows what the browser's record page shows.
+    expect(Object.keys(body).sort()).toEqual([
+      "address",
+      "barangayName",
+      "contactNumber",
+      "email",
+      "hasHouseholdLocation",
+      "id",
+      "name",
+      "pets",
+      "registrationStatus",
+    ]);
+
+    /*
+      And still no coordinates. `Owner` has none by construction — they come
+      from `get_household_location`, which re-checks entitlement per call — so
+      this is a guard against somebody widening the shape later, not against
+      the code as written.
+    */
+    const text = JSON.stringify(body);
+    expect(text).not.toContain("latitude");
+    expect(text).not.toContain("longitude");
+    expect(typeof body.hasHouseholdLocation).toBe("boolean");
+  });
+
+  test("a record that does not exist and one you may not read answer the same", async ({
+    request,
+  }) => {
+    const field = await signIn(request, "field_personnel");
+
+    const response = await request.get("/api/pets/00000000-0000-4000-8000-000000000000", {
+      headers: { Authorization: `Bearer ${field.accessToken}` },
+    });
+
+    /*
+      404, not 403. Distinguishing "no such id" from "not yours" turns the
+      endpoint into a way of asking whether a given id is in the register.
+    */
+    expect(response.status()).toBe(404);
+  });
+
+  test("tag storage is refused to somebody who may not manage tags", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+
+    const response = await request.get("/api/tags/stock", {
+      headers: { Authorization: `Bearer ${field.accessToken}` },
+    });
+
+    expect(response.status()).toBe(403);
+  });
+
+  test("and lists blank tags, by label, to somebody who may", async ({ request }) => {
+    const staff = await signIn(request, "veterinary_staff");
+
+    const response = await request.get("/api/tags/stock", {
+      headers: { Authorization: `Bearer ${staff.accessToken}` },
+    });
+
+    expect(response.status()).toBe(200);
+    const body = (await response.json()) as { rows: { label: string }[] };
+
+    expect(Array.isArray(body.rows)).toBe(true);
+    // Labels and statuses only — the same rule the pet record is held to.
+    expect(JSON.stringify(body)).not.toMatch(/[0-9a-f]{64}/);
   });
 });

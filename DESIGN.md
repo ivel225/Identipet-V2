@@ -285,11 +285,29 @@ outdoors in Cagayan de Oro daylight, where a dark screen is the harder one to re
 - **The micro-label voice.** 11px, semibold, 1.3 letter-spacing, uppercase, `textSubtle`. The
   single most recognisable thing about either screen, and so the one treatment that must match
   exactly.
-- **The radius scale.** 4 / 6 / 10 / 14, with 10 the working default.
+- **The radius scale.** 4 / 6 / 10 / 14, with 10 the working default and 16 for a card — the
+  web's `rounded-2xl`.
+- **The shell.** The header is a surface-coloured bar carrying the mark, the wordmark and an
+  account pill, and the bottom bar holds the same five destinations in the same order, the current
+  one in a filled chip. The phone app used to have a solid blue header and four tabs of its own,
+  which is the version of "matching the web" that matches the colours and nothing else.
+- **The two register badges.** Same wording, same tones, and the same filled-dot-versus-hollow-ring
+  distinction — which exists so the two badges sitting side by side in one colour are still
+  distinguishable to somebody who cannot tell green from amber.
 - **Press feedback as a scale**, not an opacity fade. A control that dims under the thumb reads as
   disabled, which on a phone in daylight is the one thing it must not.
 
 ### What they deliberately do NOT share
+
+**What is behind the account pill.** The web app's menu holds sign-out and staff management; the
+phone's holds the server address, appearance and sign-in. Same corner, same gesture, different
+contents, because the two devices are configured for different things.
+
+**The Map tab's renderer.** The console draws MapLibre directly; the phone draws the same MapLibre
+style inside a WebView, because the native alternatives need either an API key this project may not
+create or a development build nobody has. It looks identical and is built differently, which is the
+right way round — the reverse, a native map with Google's tiles, would have looked wrong while
+being technically neater.
 
 **The minimum touch target.** The web's 44px is WCAG's rule. Android's is 48dp, and Android is the
 only real deployment target — Web NFC and the NFC dev build both require it. Copying one
@@ -367,6 +385,57 @@ Three checks, plus one audit that has to be run by hand.
 exclude it from the proxy matcher.
 
 ## Last updated
+
+2026-09-12 — Built the server address into the app instead of asking for it. The sign-in screen
+had a field for it, which was solving the problem in the wrong place: Metro already tells the app
+which machine served the bundle, so the address is derived from that and the screen merely states
+which server it will use. Settings keeps the override, with a reset to the built-in value, because
+a laptop's address changes. The unconditional escape past the login went at the same time — the
+fixture-data path is now offered only after the server itself answers 501.
+
+2026-09-12 — Gave the field app the console's sign-in page. The form existed, buried in Settings
+three taps from the screen the app opens on, so a phone started signed out, said so in the corner
+and gave no indication of where to fix it. It is now the first screen, with the same lock-up,
+sentence and footnote the browser's page carries, plus the server address a phone needs and a
+browser does not. The fixture-data path is offered only when the server itself
+answers 501 — it has no accounts — because an unconditional `Continue without signing in` gave
+pilot staff an app in which every read comes back 401. Fields gained Android
+autofill hints, which they never had — without them a password manager has nothing to match on, and
+a shared office phone gets a memorable password instead.
+
+2026-09-12 — Closed the last of the console's surface. Register rows open records — a chevron that
+promised a record and did nothing was worse than no chevron — and the two records link to each
+other through a back stack that returns to the record underneath rather than to the list. The
+account pill now opens the console's account menu with its capability gates intact, including the
+four entries that are console work and say so. Home's quick actions are the console's own list.
+Pressable rows announce as buttons, which they did not: the chevron spoke to everybody who could
+see it and to nobody who could not.
+
+2026-09-12 — Closed the rest of the gap between the two apps. The field app had no icons at all,
+which was the largest remaining difference: the tab bar was five words, register rows had nothing
+saying they lead anywhere, and the dashboard tiles were numbers under labels. It now draws the
+console's own glyphs from the same path data through `react-native-svg`, including the paw mark in
+its blue square — the header had been showing the launcher PNG, which cannot take the app's colour.
+Added the page title and one-line description every console page opens with, the sparkline (its
+week now travels with the summary), tile glyphs, leading glyphs and a chevron on rows, a quick
+actions card with its heading inside the box, an inline register button per register page, and
+filter dropdowns with a Search beside them in place of a wrapping row of chips.
+
+2026-09-12 — Drove the field app in a browser and fixed what that found: the bottom tabs did not
+close an open overlay, Home had no primary action where the console has its one big button, and the
+Owners and Pets tabs had no register button at all. The map was blank for a reason no test could
+see — MapLibre 6 is ESM-only and the page was asking for a UMD build that 404s — so it now imports
+the module, reports a failed import rather than showing an empty frame, and says plainly that the
+browser build has no WebView instead of printing the library's own sentence about platforms.
+
+2026-09-12 — Gave the field app the console's shell and its five destinations. The header lost its
+solid blue band for a surface bar with the mark, the wordmark and an account pill that opens
+Settings; the tab bar became Home / Scan / Pets / Owners / Map with the current tab in a filled
+chip; cards moved to the web's 16px corner; and the register badges were carried over wording,
+tone and mark. Capture and Queue are reached from Home and from the connection strip rather than
+from tabs of their own — five is the ceiling for a one-handed bottom bar, and neither is a
+destination in the same sense. Three read-only endpoints were added for the new tabs, each
+mirroring exactly one web page and carrying no field its screen does not render.
 
 2026-09-12 — A second pass driven by screenshots from a real phone, which caught three things no
 test here could see: a `<datalist>` that Chrome for Android draws with no affordance at all, so the

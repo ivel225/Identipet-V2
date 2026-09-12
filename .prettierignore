@@ -11,3 +11,15 @@ next-env.d.ts
 # MapLibre worker bundle, copied out of node_modules by
 # apps/web/scripts/copy-maplibre-worker.mjs. A build artefact, not source.
 apps/web/public/maplibre/
+
+# Generated native projects. `expo prebuild` writes these and Gradle fills them
+# with build output — a debug build alone leaves about a hundred JSON files
+# under android/app/build. None of it is source, and formatting it would mean
+# re-formatting it after every build.
+apps/mobile/android/
+apps/mobile/ios/
+/android/
+/ios/
+
+# The pilot owner's own working folder. Not this project's to reformat.
+artifacts/

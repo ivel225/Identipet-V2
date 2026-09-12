@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { STANDING_LABELS, type UserRole } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
+import {
+  Banner,
+  Button,
+  Card,
+  CardTitle,
+  Field,
+  Hint,
+  PageHeader,
+  useStyles,
+} from "../components/ui";
 import { resolveTag, type ScanRequestOutcome } from "../api";
 import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../nfc";
 import { sessionCan } from "../auth";
@@ -134,65 +143,82 @@ export function ScanScreen({ baseUrl, role }: { baseUrl: string; role: UserRole 
 
   return (
     <View style={{ gap: 16 }}>
+      <PageHeader title="Scan a collar tag">
+        Identify a registered pet by tapping its NTAG215 collar tag, or by entering the tag code.
+      </PageHeader>
+
       {/*
-        Where the phone can scan, this card LEADS, because tapping a collar is
-        the primary action and typing 32 characters one-handed is the fallback.
-        Where it cannot, the card is not rendered at all and the code entry
-        stands on its own — the same call the web app makes, for the same
-        reason: a permanent notice explaining a limitation, sitting above the
-        control that actually works, makes the ordinary case look like a fault.
+        The card is ALWAYS here, in one of four states.
+
+        It used to render only where NFC could work, on the argument that a
+        permanent notice about a limitation, sitting above the control that
+        does work, makes the ordinary case look like a fault. That argument
+        holds on the web, where the browser either supports Web NFC or does
+        not and the user can do nothing about either.
+
+        It does not hold here. In Expo Go the radio is unreachable because the
+        native module is not in that host — a fact about how the app was
+        launched, not about the phone, and one the person holding it can
+        change by installing the built app. Rendering nothing told them the
+        feature did not exist; the screen simply had no tap-to-scan on it
+        beside a web app that did, which is how it was reported.
       */}
-      {nfc === "ready" || nfc === "disabled" ? (
-        <Card>
-          <CardTitle>Tap the collar tag</CardTitle>
+      <Card>
+        <CardTitle>Tap the collar tag</CardTitle>
 
-          {nfc === "disabled" ? (
-            <>
-              <Hint>
-                NFC is switched off. Turn it on in your phone&apos;s settings, then come back to
-                this screen.
-              </Hint>
-              {/*
-                Deliberately no button. Android cannot be asked to enable NFC
-                from inside an app, so a control here could only ever fail —
-                and a button that never works is worse than no button.
-              */}
-            </>
-          ) : (
-            <>
-              <Hint>
-                Hold the top of the phone flat against the tag. It reads the tag&apos;s code only —
-                no name, address or contact number is stored on a collar.
-              </Hint>
+        {nfc === null ? (
+          <Hint>Checking whether this phone can read collar tags…</Hint>
+        ) : nfc === "unsupported" ? (
+          <>
+            <Hint>
+              This build cannot reach the NFC radio. Expo Go does not include the module that talks
+              to it, and some phones have no NFC hardware at all — the installed field app on an
+              NFC-capable phone can tap a collar directly.
+            </Hint>
+            <Hint>Until then, the tag code below identifies the same animal.</Hint>
+          </>
+        ) : nfc === "disabled" ? (
+          <Hint>
+            NFC is switched off. Turn it on in your phone&apos;s settings, then come back to this
+            screen.
+            {/*
+              Deliberately no button. Android cannot be asked to enable NFC
+              from inside an app, so a control here could only ever fail — and
+              a button that never works is worse than no button.
+            */}
+          </Hint>
+        ) : (
+          <>
+            <Hint>
+              Hold the top of the phone flat against the tag. It reads the tag&apos;s code only — no
+              name, address or contact number is stored on a collar.
+            </Hint>
 
-              {scanning ? (
-                <>
-                  <Banner tone="info" title="Waiting for a tag">
-                    <Text style={{ fontSize: 13, lineHeight: 19 }}>{NFC_PROMPT}</Text>
-                  </Banner>
-                  <Button label="Cancel" variant="secondary" onPress={() => void cancelRead()} />
-                </>
-              ) : (
-                <Button label="Scan a tag" onPress={() => void scan()} disabled={busy} />
-              )}
-            </>
-          )}
+            {scanning ? (
+              <>
+                <Banner tone="info" title="Waiting for a tag">
+                  <Text style={{ fontSize: 13, lineHeight: 19 }}>{NFC_PROMPT}</Text>
+                </Banner>
+                <Button label="Cancel" variant="secondary" onPress={() => void cancelRead()} />
+              </>
+            ) : (
+              <Button label="Scan a tag" icon="nfc" onPress={() => void scan()} disabled={busy} />
+            )}
+          </>
+        )}
 
-          {nfcNote ? (
-            <Banner tone="warn" title="Nothing was read">
-              <Text style={{ fontSize: 13, lineHeight: 19 }}>{nfcNote}</Text>
-            </Banner>
-          ) : null}
-        </Card>
-      ) : null}
+        {nfcNote ? (
+          <Banner tone="warn" title="Nothing was read">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>{nfcNote}</Text>
+          </Banner>
+        ) : null}
+      </Card>
 
       <Card>
-        <CardTitle>{nfc === "ready" ? "Or enter the code" : "Identify a pet"}</CardTitle>
+        <CardTitle>{nfc === "ready" ? "Or enter the code" : "Enter the tag code"}</CardTitle>
         <Hint>
-          Type the code printed on the collar tag.
-          {nfc === "unsupported"
-            ? " This phone cannot tap-to-scan — it needs NFC hardware and a build that includes it."
-            : ""}
+          Type the code printed on the collar tag, or read it from the QR code printed beside it —
+          it carries the same code.
         </Hint>
 
         <Field

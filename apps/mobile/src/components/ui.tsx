@@ -1,5 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import type { RegistrationStatus, VaccinationStanding } from "@identipet/domain";
+import { Icon, type Glyph } from "./icons";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
 
@@ -23,7 +25,8 @@ export function makeStyles(t: Theme) {
       backgroundColor: t.color.surfaceRaised,
       borderColor: t.color.border,
       borderWidth: 1,
-      borderRadius: t.radius.lg,
+      // The web's `rounded-2xl`, which is what a card is over there now.
+      borderRadius: t.radius.xl,
       padding: t.space(4),
     },
     cardTitle: { fontSize: 15, fontWeight: "700", color: t.color.text },
@@ -63,6 +66,8 @@ export function makeStyles(t: Theme) {
     error: { color: t.color.danger, fontSize: 12, marginTop: 4 },
 
     button: {
+      flexDirection: "row",
+      gap: t.space(2),
       backgroundColor: t.color.primary,
       borderRadius: t.radius.md,
       minHeight: t.touchTarget,
@@ -71,6 +76,8 @@ export function makeStyles(t: Theme) {
       paddingHorizontal: t.space(4),
       marginTop: t.space(3),
     },
+    buttonInline: { alignSelf: "flex-start" },
+    buttonCompact: { marginTop: 0, paddingHorizontal: t.space(3) },
     buttonSecondary: {
       backgroundColor: "transparent",
       borderWidth: 1,
@@ -117,6 +124,70 @@ export function makeStyles(t: Theme) {
     bannerTitle: { fontWeight: "700", color: t.color.text },
 
     bodyText: { fontSize: 13, lineHeight: 19, color: t.color.textMuted },
+
+    /*
+      The badge, and the mark inside it.
+
+      The web draws two kinds — a filled dot for registration, a hollow ring
+      for vaccination — so that the two badges sitting side by side in the same
+      colour are still distinguishable to somebody who cannot tell green from
+      amber. That distinction is the reason for the second mark style, and it
+      is worth carrying over rather than simplifying away.
+    */
+    badge: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      borderRadius: 999,
+      borderWidth: 1,
+      paddingHorizontal: t.space(2),
+      paddingVertical: 3,
+    },
+    badgeLabel: { fontSize: 11, fontWeight: "600" },
+    badgeMark: { width: 6, height: 6, borderRadius: 3 },
+    badgeMarkRing: { backgroundColor: "transparent", borderWidth: 1.5 },
+
+    /*
+      One list, rules between records — the treatment the web register uses.
+
+      Not a card per row: fifty bordered boxes down a phone screen reads as
+      fifty unrelated things, and the register is one thing with rows in it.
+    */
+    list: {
+      backgroundColor: t.color.surfaceRaised,
+      borderColor: t.color.border,
+      borderWidth: 1,
+      borderRadius: t.radius.xl,
+      overflow: "hidden",
+    },
+    listTitle: {
+      fontSize: 15,
+      fontWeight: "700",
+      color: t.color.text,
+      paddingHorizontal: t.space(4),
+      paddingTop: t.space(3.5),
+      paddingBottom: t.space(1),
+    },
+    listRow: {
+      paddingHorizontal: t.space(4),
+      paddingVertical: t.space(3),
+      gap: 4,
+    },
+    listRowPressed: { backgroundColor: t.color.surfaceSunken },
+    listRowDivider: { borderTopWidth: 1, borderTopColor: t.color.border },
+    listRowBody: { flex: 1, minWidth: 0, gap: 4 },
+    listRowLead: { flexDirection: "row", alignItems: "center", gap: t.space(3) },
+    listRowTitle: { fontSize: 15, fontWeight: "600", color: t.color.text },
+    listRowMeta: { fontSize: 13, color: t.color.textMuted },
+    listRowBadges: { flexDirection: "row", flexWrap: "wrap", gap: t.space(1.5), marginTop: 2 },
+
+    pageTitle: { fontSize: 26, fontWeight: "700", color: t.color.text },
+    pageSub: { fontSize: 14, color: t.color.textMuted, lineHeight: 20 },
+
+    /* The empty state, which every list needs and only one of them had. */
+    empty: { padding: t.space(6), alignItems: "center", gap: 6 },
+    emptyTitle: { fontSize: 15, fontWeight: "600", color: t.color.text, textAlign: "center" },
+    emptyBody: { fontSize: 13, color: t.color.textMuted, textAlign: "center", lineHeight: 19 },
   });
 }
 
@@ -159,12 +230,28 @@ export function Button({
   disabled,
   busy,
   variant = "primary",
+  icon,
+  inline,
+  compact,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
   busy?: boolean;
   variant?: "primary" | "secondary";
+  /** A glyph before the label, as the console's primary buttons carry. */
+  icon?: Glyph;
+  /** No top margin, for a button sitting in a row rather than under one. */
+  compact?: boolean;
+  /**
+   * Sized to its label rather than the screen.
+   *
+   * The console's page actions — Register owner, Register pet — sit at the top
+   * left at their own width, and only the one main action per screen goes full
+   * width. A screen where every button is full width has no primary action,
+   * because they all look like one.
+   */
+  inline?: boolean;
 }) {
   const styles = useStyles();
   const t = useTheme();
@@ -179,6 +266,8 @@ export function Button({
       style={({ pressed }) => [
         styles.button,
         variant === "secondary" && styles.buttonSecondary,
+        inline && styles.buttonInline,
+        compact && styles.buttonCompact,
         isDisabled && styles.buttonDisabled,
         pressed && (variant === "secondary" ? styles.buttonPressedSecondary : styles.buttonPressed),
       ]}
@@ -186,9 +275,20 @@ export function Button({
       {busy ? (
         <ActivityIndicator color={variant === "primary" ? t.color.primaryFg : t.color.text} />
       ) : (
-        <Text style={[styles.buttonLabel, variant === "secondary" && styles.buttonLabelSecondary]}>
-          {label}
-        </Text>
+        <>
+          {icon ? (
+            <Icon
+              name={icon}
+              size={18}
+              color={variant === "secondary" ? t.color.text : t.color.primaryFg}
+            />
+          ) : null}
+          <Text
+            style={[styles.buttonLabel, variant === "secondary" && styles.buttonLabelSecondary]}
+          >
+            {label}
+          </Text>
+        </>
       )}
     </Pressable>
   );
@@ -213,6 +313,9 @@ export function Field({
   autoCapitalize = "sentences",
   multiline,
   secureTextEntry,
+  autoComplete,
+  returnKeyType,
+  onSubmitEditing,
 }: {
   label: string;
   value: string;
@@ -225,6 +328,17 @@ export function Field({
   multiline?: boolean;
   /** Masks the value and asks the keyboard not to learn it. Passwords only. */
   secureTextEntry?: boolean;
+  /*
+    What Android's autofill should offer here.
+
+    `textContentType` below is the iOS half and was already set; this is the
+    Android one, and without it a password manager has nothing to match on —
+    which on a shared office phone means people type a password by hand every
+    shift, or pick a memorable one.
+  */
+  autoComplete?: "email" | "username" | "password" | "off";
+  returnKeyType?: "next" | "go" | "done";
+  onSubmitEditing?: () => void;
 }) {
   const styles = useStyles();
   const t = useTheme();
@@ -244,6 +358,9 @@ export function Field({
           `autoCorrect` is already false for every field below.
         */
         textContentType={secureTextEntry ? "password" : undefined}
+        autoComplete={autoComplete}
+        returnKeyType={returnKeyType}
+        onSubmitEditing={onSubmitEditing}
         placeholder={placeholder}
         placeholderTextColor={t.color.textSubtle}
         keyboardType={keyboardType}
@@ -277,6 +394,215 @@ export function Chip({
     >
       <Text style={[styles.chipLabel, active && styles.chipLabelActive]}>{label}</Text>
     </Pressable>
+  );
+}
+
+type Tone = "neutral" | "success" | "warning" | "danger" | "info";
+
+function toneColors(t: Theme, tone: Tone): { fg: string; bg: string; border: string } {
+  switch (tone) {
+    case "success":
+      return { fg: t.color.success, bg: t.color.successSoft, border: t.color.success };
+    case "warning":
+      return { fg: t.color.warning, bg: t.color.warningSoft, border: t.color.warning };
+    case "danger":
+      return { fg: t.color.danger, bg: t.color.dangerSoft, border: t.color.danger };
+    case "info":
+      return { fg: t.color.info, bg: t.color.infoSoft, border: t.color.info };
+    default:
+      return { fg: t.color.textMuted, bg: t.color.surfaceSunken, border: t.color.border };
+  }
+}
+
+export function Badge({
+  tone,
+  mark,
+  children,
+}: {
+  tone: Tone;
+  mark: "dot" | "ring";
+  children: string;
+}) {
+  const t = useTheme();
+  const styles = useStyles();
+  const c = toneColors(t, tone);
+
+  return (
+    <View style={[styles.badge, { backgroundColor: c.bg, borderColor: c.border }]}>
+      <View
+        style={[
+          styles.badgeMark,
+          mark === "ring"
+            ? [styles.badgeMarkRing, { borderColor: c.fg }]
+            : { backgroundColor: c.fg },
+        ]}
+      />
+      <Text style={[styles.badgeLabel, { color: c.fg }]}>{children}</Text>
+    </View>
+  );
+}
+
+const REGISTRATION: Record<RegistrationStatus, { tone: Tone; label: string }> = {
+  draft: { tone: "neutral", label: "Draft" },
+  pending: { tone: "warning", label: "Pending" },
+  verified: { tone: "success", label: "Verified" },
+  rejected: { tone: "danger", label: "Rejected" },
+};
+
+const STANDING: Record<VaccinationStanding, { tone: Tone; label: string }> = {
+  current: { tone: "success", label: "Up to date" },
+  due_soon: { tone: "warning", label: "Due soon" },
+  overdue: { tone: "danger", label: "Overdue" },
+  none: { tone: "neutral", label: "No records" },
+};
+
+/**
+ * The two badges the register lists with, wording and tone taken from the web.
+ *
+ * They name their axis out loud — "Registration: Verified" — for the same
+ * reason the web hides that phrase in a screen-reader-only span: "Verified"
+ * beside "Up to date" in the same colour is ambiguous the moment you cannot
+ * see which position each badge sits in.
+ */
+export function RegistrationBadge({ status }: { status: RegistrationStatus }) {
+  const { tone, label } = REGISTRATION[status];
+  return (
+    <View accessibilityLabel={`Registration: ${label}`}>
+      <Badge tone={tone} mark="dot">
+        {label}
+      </Badge>
+    </View>
+  );
+}
+
+export function VaccinationBadge({ standing }: { standing: VaccinationStanding }) {
+  const { tone, label } = STANDING[standing];
+  return (
+    <View accessibilityLabel={`Vaccination: ${label}`}>
+      <Badge tone={tone} mark="ring">
+        {label}
+      </Badge>
+    </View>
+  );
+}
+
+/*
+  A row's `meta` may hold a line break — the pets list puts the owner on its
+  own line. Spoken aloud that break is nothing, so it becomes a full stop in
+  the accessible name instead.
+*/
+const NEWLINE = "\n";
+
+/**
+ * A register list, and one record in it.
+ *
+ * `title` puts the heading INSIDE the bordered box, which is where the
+ * console's quick-actions card puts it. A heading floating above a bordered
+ * list reads as a label for the page; a heading inside it reads as the name of
+ * that list, which is what it is.
+ */
+export function List({ title, children }: { title?: string; children: ReactNode }) {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.list}>
+      {title ? (
+        <Text accessibilityRole="header" style={styles.listTitle}>
+          {title}
+        </Text>
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+export function ListRow({
+  title,
+  meta,
+  badges,
+  first,
+  icon,
+  onPress,
+}: {
+  title: string;
+  meta?: string | null;
+  badges?: ReactNode;
+  first?: boolean;
+  /** A glyph at the head of the row, as the console's quick actions carry. */
+  icon?: Glyph;
+  onPress?: () => void;
+}) {
+  const styles = useStyles();
+
+  const body = (
+    <View style={styles.listRowBody}>
+      <Text style={styles.listRowTitle}>{title}</Text>
+      {badges ? <View style={styles.listRowBadges}>{badges}</View> : null}
+      {meta ? <Text style={styles.listRowMeta}>{meta}</Text> : null}
+    </View>
+  );
+
+  if (!onPress) {
+    return <View style={[styles.listRow, !first && styles.listRowDivider]}>{body}</View>;
+  }
+
+  return (
+    <Pressable
+      onPress={onPress}
+      /*
+        Announced as a button, which it was not.
+
+        A Pressable with no role is a plain view to a screen reader: the
+        chevron says "this goes somewhere" to anybody who can see it and to
+        nobody who cannot. The console's rows are links and carry that meaning
+        for free.
+      */
+      accessibilityRole="button"
+      accessibilityLabel={meta ? `${title}. ${meta.split(NEWLINE).join(". ")}` : title}
+      style={({ pressed }) => [
+        styles.listRow,
+        styles.listRowLead,
+        !first && styles.listRowDivider,
+        pressed && styles.listRowPressed,
+      ]}
+    >
+      {icon ? <Icon name={icon} size={20} /> : null}
+      {body}
+      {/*
+        The affordance that says this line goes somewhere, which the console's
+        rows have and these did not. Without it a row that opens a record and
+        a row that is merely a record look identical.
+      */}
+      <Icon name="chevron-right" size={18} />
+    </Pressable>
+  );
+}
+
+/** What a list says when it has nothing to list. */
+export function EmptyState({ title, children }: { title: string; children?: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.empty}>
+      <Text style={styles.emptyTitle}>{title}</Text>
+      {children ? <Text style={styles.emptyBody}>{children}</Text> : null}
+    </View>
+  );
+}
+
+/**
+ * The title and one sentence under it that every console page opens with.
+ *
+ * The phone's screens went straight into a control, which reads as an app that
+ * assumes you already know where you are. One line of orientation is what the
+ * web app spends on the same problem.
+ */
+export function PageHeader({ title, children }: { title: string; children?: string }) {
+  const styles = useStyles();
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={styles.pageTitle}>{title}</Text>
+      {children ? <Text style={styles.pageSub}>{children}</Text> : null}
+    </View>
   );
 }
 

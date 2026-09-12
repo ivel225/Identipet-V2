@@ -5,6 +5,7 @@ import { accuracyAdvice, pinAdvice } from "@identipet/domain";
 import { CITY_OUTLINE } from "@identipet/domain/city-outline";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
+import { locationOwnerFields, type OwnerRef } from "../owner-ref";
 import { useTheme } from "../use-theme";
 
 /**
@@ -30,11 +31,11 @@ import { useTheme } from "../use-theme";
  * has no server id yet — the same mechanism the animals use.
  */
 export function LocationCaptureScreen({
-  ownerClientOperationId,
+  owner,
   householdName,
   onDone,
 }: {
-  ownerClientOperationId: string;
+  owner: OwnerRef;
   householdName: string;
   onDone: () => void;
 }) {
@@ -91,7 +92,8 @@ export function LocationCaptureScreen({
     try {
       await enqueue({
         entity: "household_location",
-        ownerClientOperationId,
+        // Both references sit on the operation for a location, unlike a pet.
+        ...locationOwnerFields(owner),
         payload: {
           longitude: reading.longitude,
           latitude: reading.latitude,

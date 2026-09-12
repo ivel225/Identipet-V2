@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { fieldErrorsFrom, petInputSchema } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
+import { petOwnerFields, type OwnerRef } from "../owner-ref";
 import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
 import { LocationCaptureScreen } from "./LocationCaptureScreen";
 
@@ -65,12 +66,15 @@ const SEX = [
 const petFieldsSchema = petInputSchema.omit({ ownerId: true });
 
 export function PetCaptureScreen({
-  ownerClientOperationId,
+  owner,
   householdName,
   onDone,
 }: {
-  /** The operation that creates the household this animal belongs to. */
-  ownerClientOperationId: string;
+  /**
+   * The household this animal belongs to — either one captured moments ago
+   * and not yet sent, or one already in the register. See `OwnerRef`.
+   */
+  owner: OwnerRef;
   householdName: string;
   onDone: () => void;
 }) {
@@ -124,10 +128,18 @@ export function PetCaptureScreen({
     setErrors({});
     setBusy(true);
     try {
+      /*
+        The owner reference is spread rather than named, because where it goes
+        depends on which kind it is: an id belongs inside the payload and an
+        operation reference beside it. `syncOperationSchema` refuses an
+        operation carrying both, or neither.
+      */
+      const { ownerId, ownerClientOperationId } = petOwnerFields(owner);
+
       const petRef = await enqueue({
         entity: "pet_draft",
-        ownerClientOperationId,
-        payload: parsed.data,
+        ...(ownerClientOperationId ? { ownerClientOperationId } : {}),
+        payload: ownerId ? { ...parsed.data, ownerId } : parsed.data,
       });
 
       // The picture is keyed to the operation that creates the animal. It
@@ -151,13 +163,7 @@ export function PetCaptureScreen({
   }
 
   if (atLocation) {
-    return (
-      <LocationCaptureScreen
-        ownerClientOperationId={ownerClientOperationId}
-        householdName={householdName}
-        onDone={onDone}
-      />
-    );
+    return <LocationCaptureScreen owner={owner} householdName={householdName} onDone={onDone} />;
   }
 
   return (

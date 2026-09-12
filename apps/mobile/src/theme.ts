@@ -20,8 +20,12 @@ export type { Palette, Scheme };
 export const tokens = {
   space: (n: number) => n * 4,
 
-  /** Matches the web's 4 / 6 / 10 / 14 scale. 10 is the working default. */
-  radius: { xs: 4, sm: 6, md: 10, lg: 14 },
+  /**
+   * Matches the web's 4 / 6 / 10 / 14 scale, plus `xl`, which is the corner the
+   * web redesign gave a card (`rounded-2xl`). 10 is still the working default
+   * for controls.
+   */
+  radius: { xs: 4, sm: 6, md: 10, lg: 14, xl: 16 },
 
   /**
    * The micro-label voice, shared with the web.

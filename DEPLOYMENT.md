@@ -1,0 +1,136 @@
+# Deploying IdentiPet
+
+The order to do things in, what only the pilot owner can decide, and what the system now refuses to
+let you get wrong.
+
+`HANDOFF.md` §12 is the reasoning behind each item — why it matters, and what was found when it was
+first tried. This file is the runbook. Where they disagree, §12 is the argument and this is the
+sequence.
+
+---
+
+## What changed when the go-ahead was given
+
+The server now **refuses to start** on a deployment that is unsafe, rather than serving pages that
+look correct. `src/lib/deploy/preflight.ts` runs from `instrumentation.ts`, which Next.js calls once
+per server instance and awaits before any request is handled. In production it stops the process if:
+
+| Fault                                          | Why it would otherwise go unnoticed                                                                                                                                                                                                       |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IDENTIPET_DATA_SOURCE` is not `supabase`      | It defaults to fixtures. The app boots and serves a register of **invented households** that staff would read as real.                                                                                                                    |
+| The development session is enabled             | It grants a role to whoever sends a header.                                                                                                                                                                                               |
+| `NEXT_PUBLIC_SUPABASE_URL` is unset            | No database to read.                                                                                                                                                                                                                      |
+| `SUPABASE_SERVICE_ROLE_KEY` is unset           | Audited corrections and staff account creation fail later, at the worst moment.                                                                                                                                                           |
+| A `NEXT_PUBLIC_*` variable looks like a secret | Every `NEXT_PUBLIC_` value is compiled into the JavaScript every visitor downloads. Checked by name **and** by decoding the token's `role` claim, because `NEXT_PUBLIC_SUPABASE_KEY` holding a service-role key sounds entirely innocent. |
+| `IDENTIPET_E2E=1` against a real database      | That flag reopens the role switcher inside a production build. It belongs only to the test harness, which runs on fixtures.                                                                                                               |
+
+It reports **every** fault at once, not the first, so a misconfigured deployment is fixed in one
+attempt rather than one restart per mistake.
+
+`apps/web/.env.production.example` names every variable, which are public by design, and which must
+never be.
+
+---
+
+## The sequence
+
+### 1. Decisions that are not the code's to make
+
+These block the pilot, not the build. §12.3 has the detail.
+
+- [ ] **Lock tags, or not.** A locked NTAG215 is permanently read-only: a collar recovered from a
+      deregistered animal becomes scrap rather than stock. The field app defaults to off.
+- [ ] **Accept or replace `react-native-nfc-manager@4.0.0-beta.7`.** It is a pre-release, and the
+      only version that loads on Expo SDK 57.
+- [ ] **Agree a data-retention and deletion policy** before any real owner data is entered.
+      Photographs need their own answer — replacing one deletes the previous bytes outright, the
+      only hard delete in the system.
+- [ ] **Written sign-off that the consent language meets local requirements.** Three consents
+      exist: household location, photographs, and registration itself.
+
+### 2. Infrastructure
+
+- [ ] **A Supabase project**, and every migration in `supabase/migrations/` applied to it in order.
+      Forty-three of them, verified clean locally by `pnpm check:sql`.
+- [ ] **Secrets in the host's secret store**, from `.env.production.example`. Never in a file in the
+      repository: `.env.local` is gitignored, `.env.production` is not, and a key committed once is
+      a key that must be rotated.
+- [ ] **HTTPS.** Not optional — Web NFC, geolocation, the camera and the service worker all require
+      a secure origin, so on plain HTTP the scan page silently does nothing.
+- [ ] **Security headers.** They are declared in `next.config.ts` and served by the Next.js server.
+      If a CDN or reverse proxy terminates TLS, confirm it does not strip them, or restate them
+      there (§12.4 item 16).
+- [ ] **Run `pnpm check:bundle` in the deployment environment**, with the real variables set. Its
+      strongest rule matches the _values_ of the secrets actually present, so on a machine with an
+      empty environment it silently proves less — it says so in its own output.
+- [ ] **A backup and restore procedure, rehearsed.** See below.
+
+### 3. Hardware and data
+
+- [ ] **The physical NFC checklist (§8) on the pilot hardware.** Still the largest untested surface:
+      no tag has ever been read or written by this software on a real phone. The Android build now
+      exists — `apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk`, with
+      `android.permission.NFC` in its manifest — so this is finally possible.
+- [ ] **Survey-precision barangay boundaries** from the city's own GIS. The current outlines are
+      drawn approximations, fine for a pin's neighbourhood and not for a boundary dispute.
+- [ ] **Measure the acceptance targets on the pilot network**, not a laptop. The two-second budget
+      was measured over loopback and again under a throttled profile; neither is a field connection.
+
+---
+
+## Backup and restore
+
+Nothing in this system is deleted — archives are soft, corrections supersede rather than overwrite —
+so the thing a backup protects is the whole history, not just the current rows.
+
+**What must be backed up**
+
+1. **The database.** Supabase's own scheduled backups, plus a `pg_dump` written somewhere the
+   database's own failure cannot reach.
+2. **The photograph bucket.** Separate from the database, and not covered by a `pg_dump`. A restored
+   database with no photographs leaves every animal's record pointing at bytes that no longer exist.
+3. **The migrations**, which are in the repository and are how an empty database becomes this one.
+
+**Restoring**
+
+```bash
+# Into an EMPTY project. Restoring over a live one merges rather than replaces.
+supabase db reset --db-url "$TARGET"     # applies every migration in order
+psql "$TARGET" < backup.sql              # then the data
+```
+
+**Rehearse it before going live, not after.** Restore into a scratch project and check three things:
+a household's location still resolves for somebody entitled to see it, a seeded tag still scans, and
+the audit log still holds the entries that were there before. An untested backup is a belief.
+
+---
+
+## Verification status, honestly
+
+Run before the go-ahead, all green: **1298 web unit tests, 225 mobile, 96 database end-to-end, 761
+fixtures end-to-end, 140/140 mutants killed, 12 static checks, production build.**
+
+Two caveats as of this writing, neither a defect in the application:
+
+- **The full suite has not been re-run since the deployment-preflight code was added.** `pnpm
+install` cannot complete while the Expo bundler holds `node_modules`, and the web test runner
+  needs that install to resolve `react-dom`. The preflight module typechecks and its own tests are
+  written; they have not been executed. **Run `pnpm verify` with the bundler stopped before
+  deploying.**
+- **NFC remains unverified on hardware.** The code paths, the permission and the build are all in
+  place. Not one tag has been tapped. Until one has, the honest status is "should work, unverified".
+
+---
+
+## Not in this release
+
+Deliberate, and each is a decision rather than an omission — see `HANDOFF.md` §10 and §11.
+
+- The development role switcher still exists in fixtures mode. §12.2 item 7 explains why deleting it
+  is a decision about how this project is tested, not a tidy-up: fixtures mode has no authentication
+  at all, so removing the switcher removes the 675-test fixtures suite with it. It cannot reach a
+  real database — `tests/unit/fixtures-cannot-reach-postgres.test.ts` enforces that by discovering
+  the PostgreSQL-backed modules rather than trusting a list — and the production build now refuses to
+  start if it is ever enabled.
+- Editing records, restoring from the archive, CSV export, the audit log and user management are
+  console work. The field app does not carry them.

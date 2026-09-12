@@ -14,6 +14,16 @@ import { defineConfig } from "vitest/config";
  * gap recorded in HANDOFF.md.
  */
 export default defineConfig({
+  resolve: {
+    alias: {
+      /*
+        `expo-constants` imports `react-native`, whose source is Flow and which
+        this runner cannot parse. The stub keeps `src/api.ts` importable here —
+        without it the failure is a parse error in a file no test names.
+      */
+      "expo-constants": new URL("./tests/stubs/expo-constants.ts", import.meta.url).pathname,
+    },
+  },
   test: {
     environment: "node",
     globals: true,
