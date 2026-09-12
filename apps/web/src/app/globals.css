@@ -393,6 +393,85 @@ code,
   }
 }
 
+/* ---------------------------------------------------------------------------
+   The map's popup.
+
+   MapLibre ships its own popup chrome: a white panel, a white tip, and no
+   colour on the text inside it. The text therefore inherits the PAGE's colour
+   — which on the dark theme is very nearly white — and a household's name,
+   barangay and vaccination standing were being drawn white on white. The panel
+   looked empty; the information was there the whole time.
+
+   So the popup is dressed as what it is: a lifted surface belonging to this
+   application. Tokens rather than fixed colours, so it follows the theme the
+   same way every other panel does, and the tip is coloured to match or it
+   reads as a white shard hanging off a dark card.
+
+   The RAW tokens (`--surface-raised`), not the `--color-*` names beside them.
+   Those live in `@theme inline`, and `inline` means Tailwind resolves them
+   into the utilities it generates rather than emitting them as custom
+   properties — so `var(--color-surface-raised)` resolves to nothing here and
+   the rule silently does not apply. Which is exactly what happened on the
+   first attempt at this fix: the light theme looked right, because MapLibre's
+   own white panel happens to suit dark text, and the dark theme stayed
+   unreadable.
+
+   Every selector also carries `.maplibregl-popup`, which is an ancestor of all
+   of them and buys one point of specificity. `maplibre-gl.css` is imported
+   from a client component, so Next injects it AFTER this file: at equal
+   specificity the library's white wins, and these rules did nothing at all.
+   --------------------------------------------------------------------------- */
+.maplibregl-popup .maplibregl-popup-content {
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lifted);
+  padding: 0.75rem 0.875rem;
+}
+
+.maplibregl-popup .maplibregl-popup-content a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The close button inherits MapLibre's own dark-on-white, which disappears the
+   moment the panel behind it is dark. */
+.maplibregl-popup .maplibregl-popup-close-button {
+  color: var(--text-muted);
+  font-size: 1.125rem;
+  /* 44px, like every other control in this application: the default is a
+     14px glyph in a 20px box, which is not a target on a phone. */
+  width: 2.75rem;
+  height: 2.75rem;
+}
+
+.maplibregl-popup .maplibregl-popup-close-button:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.maplibregl-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip,
+.maplibregl-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.maplibregl-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip {
+  border-bottom-color: var(--surface-raised);
+}
+
+.maplibregl-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip,
+.maplibregl-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.maplibregl-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  border-top-color: var(--surface-raised);
+}
+
+.maplibregl-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-right-color: var(--surface-raised);
+}
+
+.maplibregl-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-left-color: var(--surface-raised);
+}
+
 /* ===========================================================================
    Print
 
