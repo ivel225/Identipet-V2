@@ -3,6 +3,7 @@ import { DATA_SOURCE } from "@/lib/data/source";
 import { getViewer } from "@/lib/session/viewer";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { PurgeOnRevocation } from "@/components/auth/purge-on-revocation";
+import { PawMark } from "@/components/shell/paw-mark";
 
 export const metadata = { title: "Sign in" };
 
@@ -45,24 +46,50 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
   const revoked = (await searchParams).revoked === "1";
 
   return (
+    /*
+      One panel, centred, on the page's own ground — the same object the rest
+      of the application is built from, rather than a column of text floating
+      on a dark field. This page used to be the only screen in IdentiPet with
+      no card, no mark and no edge, so the first thing anybody saw of the
+      system looked like a different, unfinished product.
+
+      `min-h-[100dvh]`, not `h-screen`: on a phone browser the visual viewport
+      shrinks as the address bar appears and a screen-height box is then taller
+      than the screen, which pushes the button under the chrome.
+    */
     <main className="mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-4 py-12">
       {revoked ? <PurgeOnRevocation /> : null}
 
-      <div className="mb-8">
-        <p className="text-text-subtle mb-1.5 text-[0.6875rem] font-semibold tracking-[0.14em] uppercase">
-          City Veterinary Office
-        </p>
-        <h1 className="text-2xl leading-[1.15] font-semibold tracking-tight sm:text-[1.75rem]">
-          IdentiPet
-        </h1>
-        <p className="text-text-muted mt-1.5 text-sm leading-relaxed">
+      <div className="border-border-base bg-surface-raised shadow-resting rounded-2xl border p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="bg-primary-solid text-primary-fg grid size-11 shrink-0 place-items-center rounded-xl">
+            <PawMark className="size-6" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-text-subtle text-[0.6875rem] font-semibold tracking-[0.14em] uppercase">
+              City Veterinary Office
+            </p>
+            {/*
+              The h1 is the product, not the task. "Sign in" is what the button
+              says and what the tab title says; a heading repeating it would
+              leave the page with no name on it.
+            */}
+            <h1 className="text-xl leading-tight font-semibold tracking-tight sm:text-2xl">
+              IdentiPet
+            </h1>
+          </div>
+        </div>
+
+        <p className="text-text-muted mt-4 text-sm leading-relaxed">
           Sign in with the account the office issued you.
         </p>
+
+        <div className="mt-6">
+          <SignInForm />
+        </div>
       </div>
 
-      <SignInForm />
-
-      <p className="text-text-subtle mt-6 text-xs leading-relaxed">
+      <p className="text-text-subtle mt-5 px-1 text-xs leading-relaxed">
         Accounts are created by an administrator. There is no self-registration: this register holds
         household addresses, and who may open it is a decision the office makes.
       </p>

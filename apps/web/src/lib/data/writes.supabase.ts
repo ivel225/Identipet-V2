@@ -696,7 +696,7 @@ export async function replaceTag(
 
 export async function deactivateTag(
   tagId: string,
-  reason: string,
+  reason: string | null,
   audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   const supabase = await createClient();
@@ -1146,7 +1146,10 @@ export async function removeCapabilityGrant(
  * deliberately one answer — whether a device id exists is not something a
  * caller who cannot see it is entitled to learn.
  */
-export async function revokeDevice(deviceId: string, reason: string): Promise<WriteOutcome<null>> {
+export async function revokeDevice(
+  deviceId: string,
+  reason: string | null,
+): Promise<WriteOutcome<null>> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("revoke_device", {
     p_device: deviceId,

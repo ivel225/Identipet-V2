@@ -96,8 +96,20 @@ on conflict (id) do nothing;
 -- ---------------------------------------------------------------------------
 -- Households
 -- ---------------------------------------------------------------------------
--- Two with a recorded point, one deliberately without, so the "No household
--- location" state on the owners list has something to render.
+-- Five households, and every field on every one of them filled: a contact
+-- number, an email address, a street, the barangay that street actually runs
+-- through, and a consented household point that falls inside that barangay's
+-- outline.
+--
+-- The points were taken from inside each barangay's polygon in the NAMRIA/PSA
+-- boundary set the database already carries, so the location form's "outside
+-- its barangay" warning stays quiet on seeded data. Anything it does flag is
+-- then a real mismatch rather than noise the seed put there.
+--
+-- Every household is invented, as the brief requires — no real person's name,
+-- number, address or coordinates appear here. The STREETS are real Cagayan de
+-- Oro thoroughfares, because a register full of "123 Test Street" hides the
+-- problems a pilot needs to surface.
 
 insert into public.owners (
   id, first_name, middle_name, last_name, contact_number, email, address_line,
@@ -106,27 +118,44 @@ insert into public.owners (
   created_by, updated_by
 ) values
   ('c0000000-0000-4000-8000-000000000001', 'Carmela', 'B.', 'Aquino',
-   '+63 917 555 0101', 'carmela.aquino@example.test', '12 Corrales Avenue',
+   '+63 917 555 0101', 'carmela.aquino@example.test', '12 Max Suniel Street',
    'b1000000-0000-4000-8000-000000000001', 'verified',
-   public.make_household_point(124.6412, 8.4761), 8, 'device_gps', now(),
+   public.make_household_point(124.608134, 8.458243), 8, 'device_gps', now(),
    'a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001'),
 
-  ('c0000000-0000-4000-8000-000000000002', 'Imelda', NULL, 'Ocampo',
-   '+63 918 555 0142', NULL, '4 Velez Street',
-   'b1000000-0000-4000-8000-000000000002', 'pending',
-   public.make_household_point(124.6500, 8.4800), 12, 'manual_pin', now(),
+  ('c0000000-0000-4000-8000-000000000002', 'Imelda', 'D.', 'Ocampo',
+   '+63 918 555 0142', 'imelda.ocampo@example.test', 'Zone 2, Kauswagan National Highway',
+   'b1000000-0000-4000-8000-000000000004', 'pending',
+   public.make_household_point(124.625153, 8.504846), 12, 'manual_pin', now(),
    'a0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000003'),
 
   ('c0000000-0000-4000-8000-000000000003', 'Teodoro', 'M.', 'Bautista',
-   '+63 906 555 0177', NULL, '88 Hayes Street',
-   'b1000000-0000-4000-8000-000000000003', 'draft',
-   NULL, NULL, NULL, NULL,
-   'a0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000003')
+   '+63 906 555 0177', 'teodoro.bautista@example.test', '88 Masterson Avenue',
+   'b1000000-0000-4000-8000-000000000003', 'verified',
+   public.make_household_point(124.633114, 8.450535), 10, 'device_gps', now(),
+   'a0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000001'),
+
+  ('c0000000-0000-4000-8000-000000000004', 'Marivic', 'P.', 'Dagondon',
+   '+63 921 555 0188', 'marivic.dagondon@example.test', 'Zone 3, Lapasan National Highway',
+   'b1000000-0000-4000-8000-000000000002', 'verified',
+   public.make_household_point(124.655050, 8.486215), 9, 'device_gps', now(),
+   'a0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000002'),
+
+  ('c0000000-0000-4000-8000-000000000005', 'Rogelio', 'D.', 'Tagarda',
+   '+63 935 555 0164', 'rogelio.tagarda@example.test', 'Zone 4, Claro M. Recto Avenue',
+   'b1000000-0000-4000-8000-000000000021', 'verified',
+   public.make_household_point(124.668584, 8.467988), 14, 'manual_pin', now(),
+   'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002')
 on conflict (id) do nothing;
 
 -- ---------------------------------------------------------------------------
 -- Animals
 -- ---------------------------------------------------------------------------
+-- One animal per household, and nothing left blank: breed, sex, colour, date
+-- of birth and a distinguishing mark on every one of them. The mark is the
+-- field that matters most when a tag has failed and an animal has to be
+-- identified by description alone, so a register that leaves it empty is not
+-- exercising the thing it exists for.
 
 insert into public.pets (
   id, owner_id, name, species, breed, sex, color, birth_date,
@@ -139,12 +168,22 @@ insert into public.pets (
 
   ('d0000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000002',
    'Bruno', 'dog', 'Aspin', 'male', 'Tan', '2024-03-02',
-   NULL, 'draft',
+   'White blaze on the chest', 'pending',
    'a0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000003'),
 
   ('d0000000-0000-4000-8000-000000000003', 'c0000000-0000-4000-8000-000000000003',
    'Kitty', 'cat', 'Persian', 'female', 'White', '2018-01-20',
-   NULL, 'verified',
+   'Grey patch over the left eye', 'verified',
+   'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002'),
+
+  ('d0000000-0000-4000-8000-000000000004', 'c0000000-0000-4000-8000-000000000004',
+   'Maya', 'cat', 'Puspin', 'female', 'Orange tabby', '2022-07-09',
+   'White socks on both forepaws', 'verified',
+   'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002'),
+
+  ('d0000000-0000-4000-8000-000000000005', 'c0000000-0000-4000-8000-000000000005',
+   'Tisoy', 'dog', 'Shih Tzu', 'male', 'Cream', '2020-11-23',
+   'Black spot above the right hind paw', 'verified',
    'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002')
 on conflict (id) do nothing;
 
@@ -182,6 +221,11 @@ on conflict (id) do nothing;
 -- ---------------------------------------------------------------------------
 -- Clinical history
 -- ---------------------------------------------------------------------------
+-- One Anti-Rabies record per animal, deliberately spread across the four
+-- standings the interface can show: Bantay and Bruno current, Maya current
+-- with months to run, Tisoy due soon, Kitty overdue. A register where every
+-- animal is up to date proves nothing about the screens that exist to find
+-- the ones that are not.
 
 insert into public.vaccination_records (
   id, pet_id, vaccine_name, date_administered, next_due_date,
@@ -194,6 +238,21 @@ insert into public.vaccination_records (
 
   ('f0000000-0000-4000-8000-000000000002', 'd0000000-0000-4000-8000-000000000003',
    'Anti-Rabies', current_date - interval '400 days', current_date - interval '35 days',
+   'Dr. Lito Santos', 'City Veterinary Office',
+   'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002'),
+
+  ('f0000000-0000-4000-8000-000000000003', 'd0000000-0000-4000-8000-000000000002',
+   'Anti-Rabies', current_date - interval '30 days', current_date + interval '335 days',
+   'Dr. Lito Santos', 'City Veterinary Office',
+   'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002'),
+
+  ('f0000000-0000-4000-8000-000000000004', 'd0000000-0000-4000-8000-000000000004',
+   'Anti-Rabies', current_date - interval '200 days', current_date + interval '165 days',
+   'Dr. Lito Santos', 'City Veterinary Office',
+   'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002'),
+
+  ('f0000000-0000-4000-8000-000000000005', 'd0000000-0000-4000-8000-000000000005',
+   'Anti-Rabies', current_date - interval '340 days', current_date + interval '25 days',
    'Dr. Lito Santos', 'City Veterinary Office',
    'a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000002')
 on conflict (id) do nothing;

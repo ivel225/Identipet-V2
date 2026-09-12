@@ -288,9 +288,12 @@ export async function clearCapability(_prev: FormState, formData: FormData): Pro
  * somebody opens it. That is the difference between "revoked" and "wiped", and
  * it is worth saying out loud to whoever is told this feature exists.
  *
- * A reason is required. "Which phone was cut off" is answerable from the row;
- * "why" is only answerable if somebody was made to write it down, and a
- * revocation with no reason is the one an auditor will ask about.
+ * The reason is OPTIONAL, and used to be required. "Which phone was cut off"
+ * is answerable from the row; "why" only if somebody wrote it down — but a
+ * three-character minimum bought "xxx" rather than an explanation, and an
+ * administrator cutting off a handset in a hurry should not be blocked by a
+ * field. Given one, it goes on the audit entry; left empty, the entry records
+ * the revocation with no reason rather than a made-up one.
  */
 export async function revokeTrustedDevice(
   _prev: FormState,
@@ -300,17 +303,9 @@ export async function revokeTrustedDevice(
   if (!allowed.ok) return allowed.state;
 
   const deviceId = String(formData.get("deviceId") ?? "");
-  const reason = String(formData.get("reason") ?? "").trim();
+  const typed = String(formData.get("reason") ?? "").trim();
 
-  if (reason.length < 3) {
-    return {
-      status: "error",
-      message: "Say why this device is being cut off.",
-      fieldErrors: { reason: ["Give a reason of at least three characters"] },
-    };
-  }
-
-  const outcome = await revokeDevice(deviceId, reason);
+  const outcome = await revokeDevice(deviceId, typed === "" ? null : typed);
   if (!outcome.ok) {
     /*
       One message for every failure, matching `revoke_device`'s own reasoning:

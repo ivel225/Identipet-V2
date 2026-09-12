@@ -199,10 +199,17 @@ export async function archivePet(
   const liveTag = await getActiveTagForPet(petId);
   let tagDeactivated = false;
   if (liveTag) {
-    const tagOutcome = await deactivateTag(liveTag.id, `Pet archived: ${parsed.data.reason}`, {
+    /*
+      "Pet archived" IS the reason the tag went inactive, so it is recorded
+      whether or not somebody explained the archive itself. What is not done
+      is inventing one: with no reason given the entry says "Pet archived" and
+      stops there, rather than "Pet archived: null".
+    */
+    const tagReason = parsed.data.reason ? `Pet archived: ${parsed.data.reason}` : "Pet archived";
+    const tagOutcome = await deactivateTag(liveTag.id, tagReason, {
       actor: actorFrom(allowed.viewer),
       action: "tag.deactivated",
-      reason: `Pet archived: ${parsed.data.reason}`,
+      reason: tagReason,
       changes: [{ field: "status", before: "active", after: "revoked" }],
     });
     tagDeactivated = tagOutcome.ok;

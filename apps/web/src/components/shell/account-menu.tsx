@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { greetingName } from "@/lib/session/greeting-name";
+import { useDropPlacement } from "@/components/ui/drop-placement";
 import { Icon } from "./icons";
 import type { NavItem } from "./navigation";
 import { ThemeToggle } from "./theme-toggle";
@@ -70,8 +72,16 @@ export function AccountMenu({
     };
   }, [open]);
 
+  /*
+    The panel is sized to the screen like every other dropdown here. On a short
+    phone in landscape the chip menu carries the theme control, the account
+    link, every overflow destination and sign out — more than fits between the
+    top bar and the bottom one. See components/ui/drop-placement.ts.
+  */
+  const drop = useDropPlacement(open, rootRef, items.length);
+
   const initial = name.trim().charAt(0).toUpperCase() || "?";
-  const firstName = name.trim().split(/\s+/)[0] ?? name;
+  const firstName = greetingName(name);
 
   return (
     <div ref={rootRef} className="relative">
@@ -114,7 +124,15 @@ export function AccountMenu({
       {open ? (
         <div
           id={menuId}
-          className="border-border-base bg-surface-raised shadow-lifted absolute top-full right-0 z-50 mt-2 w-64 rounded-2xl border p-2"
+          /*
+            Opens under its trigger, right-aligned, and narrower in the sidebar:
+            the chevron sits near the sidebar's right edge, and a 16rem panel
+            anchored there ran off the left edge of the screen.
+          */
+          style={{ maxHeight: drop.maxHeight }}
+          className={`border-border-base bg-surface-raised shadow-lifted absolute right-0 z-50 overflow-y-auto overscroll-contain rounded-2xl border p-2 ${
+            drop.up ? "bottom-full mb-2" : "top-full mt-2"
+          } ${variant === "sidebar" ? "w-52" : "w-64"}`}
         >
           {variant === "chip" ? (
             <div className="px-1 pt-1 pb-2">

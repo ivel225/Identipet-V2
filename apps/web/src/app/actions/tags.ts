@@ -606,10 +606,17 @@ export async function removeStockTag(tagId: unknown, reason: unknown): Promise<T
     };
   }
 
+  /*
+    No reason is stored as NULL, not as a sentence saying there was none.
+
+    This used to write "Removed from tag storage; no reason given." because the
+    database refused a deactivated tag without one. Migration 041 dropped that
+    constraint, so the absence can now be recorded as an absence — which is
+    what a reader of the trail can actually distinguish from a clerk who typed
+    the words.
+  */
   const typed = typeof reason === "string" ? reason.trim() : "";
-  const recorded = typed
-    ? `Removed from tag storage: ${typed}`
-    : "Removed from tag storage; no reason given.";
+  const recorded = typed ? `Removed from tag storage: ${typed}` : null;
 
   const deactivated = await deactivateTagRecord(tagId, recorded, {
     actor: actorFrom(await getExplicitViewer()),

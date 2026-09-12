@@ -5,16 +5,30 @@ import { useActionState } from "react";
 import { createOwner, updateOwner } from "@/app/actions/owners";
 import { FormMessage, TextField } from "./fields";
 import { ComboField } from "./combo-field";
+import { OwnerLocationField } from "./owner-location-field";
 import { IDLE_FORM_STATE, type FormState } from "@identipet/domain";
 import type { Barangay, Owner } from "@identipet/domain";
 
 export function OwnerForm({
   owner,
   barangays,
+  canCaptureLocation = false,
 }: {
   /** Absent when creating. */
   owner?: Owner;
   barangays: Barangay[];
+  /*
+    Whether to offer a pin while registering.
+
+    Only on creation, and only for somebody entitled to exact locations. An
+    edit has the record's own capture panel, which does more than this does —
+    a device fix, typed coordinates, and the barangay outline to check against.
+    And field personnel earn that entitlement per household through a scan, so
+    for a household that does not exist yet there is nothing to earn it on: the
+    write would be refused by the database after the form had promised
+    otherwise.
+  */
+  canCaptureLocation?: boolean;
 }) {
   const isEdit = Boolean(owner);
 
@@ -122,10 +136,14 @@ export function OwnerForm({
         />
       </fieldset>
 
-      <p className="text-text-subtle text-xs">
-        Household location is captured separately, on the owner record, so that consent and accuracy
-        can be recorded with it.
-      </p>
+      {canCaptureLocation ? (
+        <OwnerLocationField errors={errors} />
+      ) : (
+        <p className="text-text-subtle text-xs">
+          Household location is captured separately, on the owner record, so that consent and
+          accuracy can be recorded with it.
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <button

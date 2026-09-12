@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 import {
   changeRole,
   clearCapability,
@@ -12,6 +12,7 @@ import {
 } from "@/app/actions/users";
 import { FormMessage } from "@/components/forms/fields";
 import { Badge, Card } from "@/components/ui/primitives";
+import { Icon } from "@/components/shell/icons";
 import {
   capabilitiesFor,
   grantExpiryDate,
@@ -95,6 +96,21 @@ function UserCard({
   const [panel, setPanel] = useState<"none" | "role" | "activation" | "capability" | "password">(
     "none",
   );
+
+  /*
+    Only the newest device is shown; the rest are a click away.
+
+    Somebody who signs in from the same browser twice has two rows saying the
+    same thing, and the account's actual controls were pushed below a list
+    that grows by one every time a session is registered. The newest row is
+    the one an administrator acts on — "is that lost handset still live" is
+    asked about the phone in use — so it stays, and the history stays
+    reachable rather than gone.
+  */
+  const [showOlderDevices, setShowOlderDevices] = useState(false);
+  const olderDevicesId = useId();
+  const olderDevices = devices.slice(1);
+  const revokedCount = olderDevices.filter((device) => device.revokedAt).length;
 
   const effective = new Set(
     capabilitiesFor({
@@ -185,40 +201,53 @@ function UserCard({
       {devices.length > 0 ? (
         <div className="border-border-base mt-3 border-t pt-3">
           <p className="text-text-subtle text-xs font-medium tracking-wide uppercase">Devices</p>
-          <ul className="mt-1.5 space-y-1.5">
-            {devices.map((device) => (
-              <li
-                key={device.id}
-                className="text-sm"
-                data-testid="trusted-device"
-                /*
-                  The status as an attribute as well as words, matching
-                  `data-registration-status` and `data-tag-status` elsewhere.
 
-                  Not decoration: the row's own text contains the phrase "Why
-                  this device is being revoked" — the reason field's label — so
-                  a test filtering rows by the word "revoked" matches every
-                  live one too. That cost a round of confusing failures, and an
-                  attribute is the thing to assert on.
-                */
-                data-device-status={device.revokedAt ? "revoked" : "in-use"}
-              >
-                <span className="font-medium">{device.label}</span>
-                {device.revokedAt ? (
-                  <span className="text-danger"> · revoked</span>
-                ) : (
-                  <span className="text-success"> · in use</span>
-                )}
-                <span className="text-text-subtle">
-                  {" "}
-                  · registered {pilotDateOf(device.registeredAt) ?? device.registeredAt}
-                  {device.lastSeenAt ? ` · last seen ${pilotDateOf(device.lastSeenAt)}` : ""}
-                  {device.revokedByName ? ` · by ${device.revokedByName}` : ""}
-                </span>
-                {device.revokedAt ? null : <RevokeDeviceForm deviceId={device.id} />}
-              </li>
+          {/*
+            The newest device, and then the older ones inside the same list.
+
+            One list rather than two, because a screen reader announcing "list
+            of 1" followed by "list of 3" describes a split that does not
+            exist. The older rows stay in the document and are hidden, so the
+            order never changes — the row an administrator just revoked cannot
+            move somewhere else while they are looking at it.
+          */}
+          <ul id={olderDevicesId} className="mt-1.5 space-y-1.5">
+            {devices.map((device, index) => (
+              <DeviceRow key={device.id} device={device} hidden={index > 0 && !showOlderDevices} />
             ))}
           </ul>
+
+          {devices.length > 1 ? (
+            <button
+              type="button"
+              aria-expanded={showOlderDevices}
+              aria-controls={olderDevicesId}
+              onClick={() => setShowOlderDevices((open) => !open)}
+              className="text-primary hover:text-primary-strong mt-2 inline-flex min-h-11 items-center gap-1 text-sm font-medium"
+            >
+              {showOlderDevices
+                ? "Hide older devices"
+                : /*
+                    The revoked count is in the label, not just in the hidden
+                    rows.
+
+                    Collapsing the list would otherwise undo the reason this
+                    list shows revoked devices at all: one more sign-in pushes
+                    a phone that WAS cut off out of sight, and "was that lost
+                    handset dealt with" goes back to being unanswerable
+                    without clicking. The count answers it from the closed
+                    state.
+                  */
+                  `Show ${olderDevices.length} older device${olderDevices.length === 1 ? "" : "s"}` +
+                  (revokedCount > 0 ? ` · ${revokedCount} revoked` : "")}
+              <Icon
+                name="chevron-down"
+                className={`size-4 transition-transform duration-150 ${
+                  showOlderDevices ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -260,6 +289,49 @@ function UserCard({
  * action, so a refusal is shown rather than silently doing nothing.
  */
 /**
+ * One registered device.
+ *
+ * `hidden` rather than not rendered: the rows an administrator has not asked
+ * to see are still in the document, so revoking the newest device cannot
+ * renumber the list underneath them, and nothing that was on screen a moment
+ * ago disappears because a status changed.
+ */
+function DeviceRow({ device, hidden }: { device: TrustedDevice; hidden: boolean }) {
+  return (
+    <li
+      className="text-sm"
+      hidden={hidden}
+      data-testid="trusted-device"
+      /*
+        The status as an attribute as well as words, matching
+        `data-registration-status` and `data-tag-status` elsewhere.
+
+        Not decoration: the row's own text contains the phrase "Why this
+        device is being revoked" — the reason field's label — so a test
+        filtering rows by the word "revoked" matches every live one too. That
+        cost a round of confusing failures, and an attribute is the thing to
+        assert on.
+      */
+      data-device-status={device.revokedAt ? "revoked" : "in-use"}
+    >
+      <span className="font-medium">{device.label}</span>
+      {device.revokedAt ? (
+        <span className="text-danger"> · revoked</span>
+      ) : (
+        <span className="text-success"> · in use</span>
+      )}
+      <span className="text-text-subtle">
+        {" "}
+        · registered {pilotDateOf(device.registeredAt) ?? device.registeredAt}
+        {device.lastSeenAt ? ` · last seen ${pilotDateOf(device.lastSeenAt)}` : ""}
+        {device.revokedByName ? ` · by ${device.revokedByName}` : ""}
+      </span>
+      {device.revokedAt ? null : <RevokeDeviceForm deviceId={device.id} />}
+    </li>
+  );
+}
+
+/**
  * Cutting a device off, with a reason.
  *
  * The reason is required and it is the only field: which phone was revoked is
@@ -289,15 +361,13 @@ function RevokeDeviceForm({ deviceId }: { deviceId: string }) {
     <form action={action} className="mt-1 flex flex-wrap items-center gap-2">
       <input type="hidden" name="deviceId" value={deviceId} />
       <label htmlFor={`revoke-reason-${deviceId}`} className="sr-only">
-        Why this device is being revoked
+        Why this device is being revoked (optional)
       </label>
       <input
         id={`revoke-reason-${deviceId}`}
         name="reason"
         type="text"
-        required
-        minLength={3}
-        placeholder="Reason — lost, reassigned, sold…"
+        placeholder="Reason (optional) — lost, reassigned, sold…"
         className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-2 text-xs"
       />
       <button

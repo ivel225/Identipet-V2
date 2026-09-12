@@ -112,6 +112,40 @@ export async function deviceIsTrusted(): Promise<boolean> {
 }
 
 /**
+ * WHICH state this browser's device row is in, for what the interface may say.
+ *
+ * Not a gate, and not a second opinion on one: trust is decided by
+ * `deviceIsTrusted` above, which collapses every untrusted reason into one
+ * answer on purpose. This exists because the SENTENCE on the sign-in page was
+ * being chosen from evidence that could not support it — the mere presence of
+ * a device cookie was read as "an administrator revoked this device", so a
+ * lapsed session, a cookie from another environment, and a local database
+ * reset out from under a signed-in browser all accused an administrator of
+ * something nobody had done.
+ *
+ * Answers only about the caller's own devices; anything else reads as
+ * `unknown`. See migration 042.
+ */
+export type DeviceState = "trusted" | "revoked" | "expired" | "unknown";
+
+export async function deviceState(): Promise<DeviceState> {
+  const deviceId = await currentDeviceId();
+  if (!deviceId) return "unknown";
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("device_state", { p_device: deviceId });
+
+  /*
+    An error reads as `unknown`, which is the cautious direction for a claim:
+    the gate has already decided whether this request is allowed, and all that
+    is left to decide is whether to accuse somebody of a revocation. Saying
+    nothing is the safe way to be wrong.
+  */
+  if (error || typeof data !== "string") return "unknown";
+  return data === "revoked" || data === "expired" || data === "trusted" ? data : "unknown";
+}
+
+/**
  * A readable name for a device, from what the browser says about itself.
  *
  * A user agent string is not identity and is not treated as any: it is a label

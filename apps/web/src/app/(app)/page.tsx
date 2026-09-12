@@ -8,6 +8,7 @@ import { getDashboardCounts, listRecentScans } from "@/lib/data/repository";
 import { can, pilotDateOf, pilotTimestampOf, pilotToday, ROLE_LABELS } from "@identipet/domain";
 import type { ScanResult } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
+import { greetingName } from "@/lib/session/greeting-name";
 
 export const metadata = { title: "Dashboard" };
 
@@ -190,7 +191,7 @@ export default async function DashboardPage() {
   const recent = scans.slice(0, 5);
   const week = scansPerDay(scans, 7);
   const name = viewer.profile.displayName;
-  const firstName = name.trim().split(/\s+/)[0] ?? name;
+  const firstName = greetingName(name);
   const pending = counts.pendingVerification;
 
   const isField = viewer.role === "field_personnel";

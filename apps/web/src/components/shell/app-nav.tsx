@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AccountMenu } from "./account-menu";
 import { Icon } from "./icons";
+import { PawMark } from "./paw-mark";
 import type { NavItem } from "./navigation";
 import { ThemeToggle } from "./theme-toggle";
 
@@ -29,20 +30,7 @@ export function Brand() {
       className="flex items-center gap-2.5 rounded-lg text-[0.9375rem] font-semibold tracking-tight"
     >
       <span className="bg-primary-solid text-primary-fg grid size-9 place-items-center rounded-[0.625rem]">
-        {/* Filled, not outlined: at this size an outline paw reads as a beetle. */}
-        <svg
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          focusable="false"
-          className="size-5"
-          fill="currentColor"
-        >
-          <ellipse cx="5.4" cy="10.4" rx="2.1" ry="2.6" transform="rotate(-20 5.4 10.4)" />
-          <ellipse cx="9.3" cy="5.4" rx="2.2" ry="2.8" transform="rotate(-6 9.3 5.4)" />
-          <ellipse cx="14.7" cy="5.4" rx="2.2" ry="2.8" transform="rotate(6 14.7 5.4)" />
-          <ellipse cx="18.6" cy="10.4" rx="2.1" ry="2.6" transform="rotate(20 18.6 10.4)" />
-          <path d="M12 11.4c-3.4 0-6.1 2.9-6.1 5.8 0 1.9 1.4 3.1 3.2 3.1 1.3 0 1.9-.7 2.9-.7s1.6.7 2.9.7c1.8 0 3.2-1.2 3.2-3.1 0-2.9-2.7-5.8-6.1-5.8Z" />
-        </svg>
+        <PawMark />
       </span>
       IdentiPet
     </Link>
@@ -83,7 +71,9 @@ export function Sidebar({ items, person }: { items: NavItem[]; person: ShellPers
               {initial}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium">{person.name}</p>
+              <p className="line-clamp-2 text-sm leading-snug font-medium break-words">
+                {person.name}
+              </p>
               <p className="text-text-subtle truncate text-xs">{person.roleLabel}</p>
             </div>
             <AccountMenu
@@ -149,6 +139,12 @@ export function BottomNav({ items }: { items: NavItem[] }) {
   return (
     <nav
       aria-label="Main"
+      /*
+        Marked so a dropdown can find it. It is fixed over the bottom of the
+        viewport, so `window.innerHeight` is not where the usable screen ends
+        — see the placement measurement in pet-chooser.tsx.
+      */
+      data-bottom-nav=""
       data-print="hide"
       className="border-border-base bg-surface-raised fixed inset-x-0 bottom-0 z-40 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
     >

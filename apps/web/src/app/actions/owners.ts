@@ -4,7 +4,13 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { can } from "@identipet/domain";
-import { fieldErrorsFrom, ownerInputSchema, type FormState } from "@identipet/domain";
+import {
+  fieldErrorsFrom,
+  optionalPinSchema,
+  ownerInputSchema,
+  type FormState,
+} from "@identipet/domain";
+import { setHouseholdLocation } from "@/lib/location/access";
 import { actorFrom, diffFields } from "@/lib/audit/record";
 import {
   createOwner as createOwnerRecord,
@@ -45,6 +51,13 @@ const OWNER_AUDIT_FIELDS = [
   "barangayId",
 ] as const;
 
+/** A form field that is either a number or absent. Blank, missing and unparseable all read as null. */
+function numberOrNull(value: FormDataEntryValue | null): number | null {
+  if (typeof value !== "string" || value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 export async function createOwner(_prevState: FormState, formData: FormData): Promise<FormState> {
   /*
     getExplicitViewer, not getViewer.
@@ -74,6 +87,51 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
 
   const input = parsed.data;
 
+  /*
+    The optional pin, validated BEFORE the household is created.
+
+    The registration form may now carry a location. Checking it first means a
+    missing consent tick cannot leave a household registered and a clerk
+    staring at an error about a field they can no longer reach — the record
+    would already exist, and resubmitting would create a second one.
+
+    A viewer without `view_exact_location` is not offered the section at all
+    (see OwnerForm), and anything they post anyway is ignored rather than
+    refused: the household is the point of the form, and the database would
+    turn the write down regardless.
+  */
+  const rawSource = formData.get("locationSource");
+  const pin = optionalPinSchema.safeParse({
+    longitude: numberOrNull(formData.get("longitude")),
+    latitude: numberOrNull(formData.get("latitude")),
+    source: rawSource === "device_gps" || rawSource === "manual_pin" ? rawSource : null,
+    accuracyM: numberOrNull(formData.get("accuracyM")),
+    consentGiven: formData.get("locationConsent") === "on",
+  });
+
+  if (!pin.success) {
+    return {
+      status: "error",
+      message: "Check the highlighted fields.",
+      fieldErrors: fieldErrorsFrom(pin.error),
+    };
+  }
+
+  const point =
+    can(viewer, "view_exact_location") &&
+    pin.data.longitude !== null &&
+    pin.data.latitude !== null &&
+    pin.data.source !== null
+      ? {
+          longitude: pin.data.longitude,
+          latitude: pin.data.latitude,
+          source: pin.data.source,
+          // Only a device reading carries one; a pin or a typed pair does not,
+          // and a plausible number beside a guess is worse than a blank.
+          accuracyM: pin.data.source === "device_gps" ? pin.data.accuracyM : null,
+        }
+      : null;
+
   // Field personnel capture drafts. Staff who may amend verified records can
   // submit straight to pending. Nothing is created as `verified` — that is a
   // deliberate second step by a human.
@@ -97,6 +155,40 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
     };
   }
   const owner = created.value;
+
+  /*
+    The point, written through the same audited path the capture panel uses —
+    `write_household_location`, which stamps consent, records the entry in the
+    same transaction, and redacts the coordinates out of it.
+
+    A failure here does NOT fail the registration. The household is real and
+    saved; losing the pin is a thing somebody can fix from the record in a few
+    seconds, and throwing the whole form away would cost them every field they
+    typed. It is reported rather than swallowed, which is why this returns
+    instead of redirecting.
+  */
+  if (point) {
+    const written = await setHouseholdLocation(
+      owner.id,
+      {
+        longitude: point.longitude,
+        latitude: point.latitude,
+        accuracyM: point.accuracyM,
+        source: point.source,
+      },
+      actorFrom(viewer),
+    );
+
+    if (!written.ok) {
+      revalidatePath("/owners");
+      revalidatePath("/");
+      return {
+        status: "error",
+        message:
+          "The household was registered, but its location could not be saved. Open the record and place the pin again.",
+      };
+    }
+  }
 
   revalidatePath("/owners");
   revalidatePath("/");

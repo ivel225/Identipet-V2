@@ -171,7 +171,7 @@ export async function replaceTag(
 
 export async function deactivateTag(
   tagId: string,
-  reason: string,
+  reason: string | null,
   audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   return backend().deactivateTag(tagId, reason, audit);
@@ -290,8 +290,11 @@ export async function removeCapabilityGrant(
   return backend().removeCapabilityGrant(profileId, capability, audit);
 }
 
-/** Cut a device off, with a reason, audited in the same transaction. */
-export async function revokeDevice(deviceId: string, reason: string): Promise<WriteOutcome<null>> {
+/** Cut a device off, audited in the same transaction. The reason is optional. */
+export async function revokeDevice(
+  deviceId: string,
+  reason: string | null,
+): Promise<WriteOutcome<null>> {
   return backend().revokeDevice(deviceId, reason);
 }
 

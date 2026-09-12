@@ -345,17 +345,30 @@ select 'names', 'the name a real middle produces', 'Ana B. Reyes',
 -- Soft archive and soft deactivation, coherently
 -- ---------------------------------------------------------------------------
 -- The brief asks for archive rather than deletion. A half-archived row — a
--- timestamp with no reason, or a deactivated account with no record of when —
--- is how an archive becomes unauditable.
+-- reason with no archive date, or a deactivated account with no record of when
+-- — is how an archive becomes unauditable.
+--
+-- The reason itself stopped being compulsory in migration 041: a required
+-- field bought "duplicate" typed to get past it rather than an explanation,
+-- and the pilot owner decides office practice. What is still refused is the
+-- INCOHERENT row — an explanation for an archive that never happened.
 
 insert into results (area, what, expected, actual) values
   -- The CHILDLESS household, so this is measuring coherence and not the
   -- live-animal rule the probes at the end of this file cover.
-  ('archive', 'archiving without a reason', 'REJECTED', pg_temp.accepted(
+  -- Was REJECTED until migration 041. Flipped deliberately, not relaxed by
+  -- accident: the office may still insist on a reason, the database no longer
+  -- does.
+  ('archive', 'archiving without a reason', 'ACCEPTED', pg_temp.accepted(
      $q$update public.owners set archived_at = now()
          where id = 'bbbbbbbb-0000-4000-8000-000000000002'$q$)),
   ('archive', 'archiving with a reason', 'ACCEPTED', pg_temp.accepted(
      $q$update public.owners set archived_at = now(), archive_reason = 'Household moved away'
+         where id = 'bbbbbbbb-0000-4000-8000-000000000002'$q$)),
+  -- The half-written row is still refused, which is the half of this rule
+  -- that was always doing the work.
+  ('archive', 'a reason for an archive that did not happen', 'REJECTED', pg_temp.accepted(
+     $q$update public.owners set archived_at = null, archive_reason = 'Household moved away'
          where id = 'bbbbbbbb-0000-4000-8000-000000000002'$q$)),
   ('archive', 'a deactivated account with no deactivation time', 'REJECTED', pg_temp.accepted(
      $q$update public.profiles set active = false

@@ -233,13 +233,18 @@ export type CapabilityGrantInput = z.infer<typeof capabilityGrantSchema>;
  * all reference these rows; removing one would leave a trail pointing at
  * nothing, which is worse than keeping a row nobody searches for.
  *
- * The reason is mandatory for the same purpose it is on a correction: the
- * question later is not "was this archived" but "why".
+ * The reason is OPTIONAL, unlike a correction's. It was mandatory, with a
+ * ten-character minimum, and the minimum is what changed the outcome: a clerk
+ * told to write something to get past the form writes "duplicate" whether or
+ * not it is one, and a trail full of that is less honest than one that says
+ * nobody gave a reason. Left empty it is stored as NULL — not as an invented
+ * phrase — and the audit entry still records who archived what, and when.
+ *
+ * A correction still demands one. Replacing a clinical record is a claim that
+ * the original was wrong, and the reason is the only thing that says how.
  */
 export const archiveSchema = z.object({
-  reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {
-    message: "Explain why this is being archived, in at least 10 characters",
-  }),
+  reason: optionalText(500),
 });
 
 export type ArchiveInput = z.infer<typeof archiveSchema>;
@@ -375,6 +380,63 @@ export const householdLocationSchema = z.object({
 });
 
 export type HouseholdLocationInput = z.infer<typeof householdLocationSchema>;
+
+/**
+ * A pin dropped while REGISTERING a household, which is optional.
+ *
+ * Registration must not depend on being able to point at a roof. A clerk at a
+ * counter often has an address and nothing more, and the household's location
+ * can be captured later from the record — by somebody standing at the gate,
+ * which is where a good one comes from anyway. So an empty section submits
+ * nothing and the registration goes through.
+ *
+ * What is NOT optional is consent, once a point exists. The database refuses a
+ * household_location with no `location_consent_at`, and this schema refuses it
+ * one layer earlier so the person sees a sentence rather than a failed write.
+ * Both coordinates are required together for the same reason: half a point is
+ * not a location.
+ */
+export const optionalPinSchema = z
+  .object({
+    longitude: z
+      .number()
+      .min(-180, "Longitude must be between -180 and 180")
+      .max(180, "Longitude must be between -180 and 180")
+      .nullable(),
+    latitude: z
+      .number()
+      .min(-90, "Latitude must be between -90 and 90")
+      .max(90, "Latitude must be between -90 and 90")
+      .nullable(),
+    /**
+     * How the point was obtained, which the register must never guess at.
+     *
+     * A device reading and a pin somebody dropped are different claims about
+     * the same field, and only one of them says a satellite saw the house.
+     */
+    source: z.enum(["device_gps", "manual_pin"]).nullable(),
+    /** Metres, and only ever from a device. A dropped pin has none. */
+    accuracyM: z
+      .number()
+      .nonnegative("Accuracy cannot be negative")
+      .max(100_000, "That accuracy reading is implausible")
+      .nullable(),
+    consentGiven: z.boolean(),
+  })
+  .refine((v) => (v.longitude === null) === (v.latitude === null), {
+    message: "A location needs both a longitude and a latitude",
+    path: ["longitude"],
+  })
+  .refine((v) => v.longitude === null || v.source !== null, {
+    message: "A location must record how it was captured",
+    path: ["longitude"],
+  })
+  .refine((v) => v.longitude === null || v.consentGiven, {
+    message: "The household must agree before their location is recorded",
+    path: ["consentGiven"],
+  });
+
+export type OptionalPinInput = z.infer<typeof optionalPinSchema>;
 
 /**
  * Shape returned by every Server Action to its form.

@@ -573,7 +573,7 @@ export async function replaceTag(
 
 export async function deactivateTag(
   tagId: string,
-  reason: string,
+  reason: string | null,
   audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   const tag = store().tags.find((t) => t.id === tagId);
@@ -809,7 +809,10 @@ export async function upsertCapabilityGrant(
  * state, and this exists so both backends satisfy the same contract rather than
  * the screen branching on which is running.
  */
-export async function revokeDevice(deviceId: string, _reason: string): Promise<WriteOutcome<null>> {
+export async function revokeDevice(
+  deviceId: string,
+  _reason: string | null,
+): Promise<WriteOutcome<null>> {
   const devices = store().trustedDevices;
   const device = devices.find((d) => d.id === deviceId && d.revokedAt === null);
   if (!device) return { ok: false, reason: "not_found" };

@@ -24,6 +24,7 @@ export default async function EditPetPage({ params }: PageProps<"/pets/[id]/edit
   return (
     <>
       <PageHeader
+        parent={{ href: `/pets/${pet.id}`, label: pet.name }}
         title={`Edit ${pet.name}`}
         description={`Version ${pet.version}. Changes are rejected if someone else saves first.`}
       />

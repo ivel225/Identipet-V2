@@ -21,7 +21,11 @@ export default async function AccountPage() {
 
   return (
     <>
-      <PageHeader title="Your account" description="Who you are signed in as, and your password." />
+      <PageHeader
+        parent={{ href: "/", label: "Dashboard" }}
+        title="Your account"
+        description="Who you are signed in as, and your password."
+      />
 
       <dl className="border-border-base bg-surface-raised shadow-resting mb-3 grid gap-x-6 gap-y-2 rounded-md border p-4 text-sm sm:grid-cols-2 sm:p-5">
         <div>

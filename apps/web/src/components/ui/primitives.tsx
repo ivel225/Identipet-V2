@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronLeftMark } from "./icons";
 import type { HTMLAttributes, ReactNode } from "react";
 import {
   pilotDateOf,
@@ -61,6 +62,7 @@ export function PageHeader({
   description,
   actions,
   updatedAt,
+  parent,
 }: {
   eyebrow?: string;
   title: string;
@@ -68,10 +70,41 @@ export function PageHeader({
   actions?: ReactNode;
   /** Optional record timestamp, shown on detail pages as operational context. */
   updatedAt?: string | null;
+  /**
+   * The page this one sits under, on every screen that is not a destination in
+   * the navigation itself.
+   *
+   * A LINK UPWARDS, deliberately, rather than a button that calls history
+   * back. The two look identical and behave differently in exactly the moments
+   * that matter here: a form that submitted and redirected leaves a stale form
+   * one step back, and a finished tag flow leaves a scan that has already been
+   * resolved. "Back" would return somebody to a page that no longer describes
+   * the register; the parent always exists and always says what it is.
+   *
+   * The browser's own back is untouched and still works — this is the way up,
+   * not a replacement for the way back.
+   */
+  parent?: { href: string; label: string };
 }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-0">
+        {parent ? (
+          /*
+            `-ml-2` so the chevron hangs in the margin and the label lines up
+            with the title beneath it; the padding is there to make the target
+            44px without the text appearing indented.
+          */
+          <Link
+            href={parent.href}
+            data-testid="page-parent"
+            data-print="hide"
+            className="text-text-muted hover:text-text mb-1 -ml-2 inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm transition-colors"
+          >
+            <ChevronLeftMark size={16} className="shrink-0" />
+            {parent.label}
+          </Link>
+        ) : null}
         {eyebrow ? (
           <p className="text-text-subtle mb-1.5 text-[0.6875rem] font-semibold tracking-[0.14em] uppercase">
             {eyebrow}

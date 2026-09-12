@@ -71,6 +71,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
   return (
     <>
       <PageHeader
+        parent={{ href: "/pets", label: "Pets" }}
         title={pet.name}
         description={owner ? `Owned by ${owner.fullName}` : "Owner record unavailable"}
         updatedAt={pet.updatedAt}

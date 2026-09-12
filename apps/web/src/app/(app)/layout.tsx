@@ -9,7 +9,8 @@ import { NavigationProgress } from "@/components/shell/navigation-progress";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { can, ROLE_LABELS, type UserRole } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
-import { currentDeviceId } from "@/lib/session/device";
+import { greetingName } from "@/lib/session/greeting-name";
+import { deviceState } from "@/lib/session/device";
 
 /** The role, short enough for the phone's account chip. */
 const ROLE_SHORT: Record<UserRole, string> = {
@@ -40,9 +41,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       A REVOKED device is told why, because being signed out with no
       explanation reads as a bug. The flag also gives the sign-in page the one
       chance it has to empty that phone's cached pages.
+
+      ASKED, rather than assumed from the presence of a device cookie. That
+      assumption said "an administrator revoked it" to every signed-out browser
+      carrying one — including a lapsed session and a local database reset out
+      from under somebody — which accuses a person of an act nobody performed
+      and sends the reader looking for them. Only a device the register says
+      was revoked gets the sentence.
     */
-    const revoked = (await currentDeviceId()) !== null;
-    redirect(revoked ? "/sign-in?revoked=1" : "/sign-in");
+    redirect((await deviceState()) === "revoked" ? "/sign-in?revoked=1" : "/sign-in");
   }
 
   // Visibility filter only — every route re-checks entitlement server-side and
@@ -56,7 +63,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const name = viewer.profile.displayName;
   const person: ShellPerson = {
     name,
-    firstName: name.trim().split(/\s+/)[0] ?? name,
+    firstName: greetingName(name),
     roleLabel: ROLE_LABELS[viewer.role],
     roleShort: ROLE_SHORT[viewer.role],
     showSignOut: !viewer.isDevSession,

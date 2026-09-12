@@ -152,13 +152,38 @@ test.describe("an administrator revoking somebody's device", () => {
       this device is being revoked" — the reason field's label — so filtering
       on "revoked" matches every device on the card.
     */
+    /*
+      Opened first. The card shows the NEWEST device and collapses the rest, so
+      after a second sign-in the revoked row is one of the hidden ones. The
+      closed state still reports it — the toggle reads "1 revoked" — and that
+      is asserted here too, because a count that stops being rendered is how
+      this collapse could quietly hide a cut-off handset.
+    */
+    const toggle = after.getByRole("button", { name: /older device/ });
+    /*
+      A count, not THE count. This suite leaves residue on purpose, so a second
+      run starts with more devices than the first — see the header of
+      playwright.db.config.ts. What matters is that the closed state still
+      reports revoked devices at all.
+    */
+    await expect(toggle).toContainText(/\d+ revoked/);
+    await toggle.click();
+
     const revoked = after.locator('[data-device-status="revoked"]').first();
     await expect(revoked).toBeVisible();
     await expect(revoked).toContainText(ACCOUNTS.administrator.name);
   });
 
-  /** A revocation with no reason is refused, because "why" is the whole record. */
-  test("will not revoke without a reason", async ({ page, browser }) => {
+  /**
+   * A revocation with no reason goes through, and used to be refused.
+   *
+   * The reason was mandatory, in the form and in `revoke_device` itself.
+   * Migration 041 dropped both: a three-character minimum bought "xxx" rather
+   * than an explanation, and an administrator cutting off a lost handset
+   * should not be held up by a field. What is asserted here is the whole point
+   * of that change — an empty box still revokes the device.
+   */
+  test("revokes without a reason, and records the revocation anyway", async ({ page, browser }) => {
     const held = await signInFresh(browser);
     await held.context.close();
 
@@ -166,16 +191,50 @@ test.describe("an administrator revoking somebody's device", () => {
     const card = page.getByRole("listitem").filter({ hasText: FIELD.name }).first();
     const live = card.getByTestId("trusted-device").first();
 
-    await live.getByLabel("Why this device is being revoked").fill("x");
+    await expect(live).toHaveAttribute("data-device-status", "in-use");
     await live.getByRole("button", { name: "Revoke device" }).click();
 
+    await expect(live).toHaveAttribute("data-device-status", "revoked");
+    // Still attributed, which is the half that was never optional.
+    await expect(live).toContainText(ACCOUNTS.administrator.name);
+  });
+});
+
+/**
+ * What the sign-in page is allowed to SAY about a sign-out.
+ *
+ * The shell used to read the mere presence of a device cookie as "an
+ * administrator revoked this device", which is a claim about a person's
+ * actions made on evidence that cannot support it. A lapsed session, a cookie
+ * from another environment, or a local database reset out from under a
+ * signed-in browser all produced the accusation — and the reader goes looking
+ * for an administrator who did not exist.
+ */
+test.describe("a device the register has never heard of", () => {
+  test.use({ storageState: statePath("administrator") });
+
+  test("is signed out without accusing anybody of revoking it", async ({ page, context }) => {
     /*
-      The browser's own `minLength` stops the submit, so the device is still in
-      use afterwards — which is the property worth asserting. The server checks
-      it too, and that half is covered by `revoke_device`'s own reason guard in
-      the schema-invariant suite.
+      A device id that was never issued. Nothing else about the session is
+      touched: the cookies that authenticate are exactly as they were, so the
+      only reason this request is refused is the device — which is the
+      situation a database reset leaves a browser in.
     */
-    await expect(live).toHaveAttribute("data-device-status", "in-use");
+    await context.addCookies([
+      {
+        name: "identipet_device",
+        value: "00000000-0000-4000-8000-0000000000ff",
+        url: DB_ORIGIN,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
+
+    await page.goto("/owners");
+
+    await expect(page).toHaveURL(/\/sign-in$/);
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByText(/an administrator revoked it/)).toHaveCount(0);
   });
 });
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { optionMatches } from "@identipet/domain";
+import { useActiveOptionInView, useDropPlacement } from "@/components/ui/drop-placement";
 import { CONTROL, describedBy, Wrapper } from "./fields";
 
 /**
@@ -90,6 +91,16 @@ export function ComboField({
   const chosenLabel = options.find((o) => o.value === chosen)?.label ?? "";
 
   /*
+    Where this list fits, and which way it opens.
+
+    Eighty barangays dropping downwards from a field near the foot of a long
+    form was the worst instance of the bug this measures away: the bottom bar
+    is fixed over the viewport, so the last two thirds of the list were behind
+    it. See components/ui/drop-placement.ts.
+  */
+  const drop = useDropPlacement(open, box, options.length);
+
+  /*
     Typing filters; a name already chosen does not.
 
     Once something is picked the box holds its full label, and treating that as
@@ -99,6 +110,13 @@ export function ComboField({
   */
   const query = text === chosenLabel ? "" : text;
   const shown = options.filter((o) => optionMatches(o.label, query));
+
+  /*
+    Placed after `shown` and before the non-enhanced branch's early return: it
+    needs the filtered list, and a hook may not be called after a conditional
+    return.
+  */
+  useActiveOptionInView(open, shown[active] ? `${id}-opt-${shown[active].value}` : undefined);
 
   const choose = useCallback((option: { value: string; label: string }) => {
     setChosen(option.value);
@@ -232,7 +250,10 @@ export function ComboField({
               with `aria-controls`, and is what the reader is in; the list needs
               no second name of its own.
             */
-            className="border-border-strong bg-surface-raised absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border shadow-lg"
+            style={{ maxHeight: drop.maxHeight }}
+            className={`border-border-strong bg-surface-raised absolute z-30 w-full overflow-auto overscroll-contain rounded-lg border shadow-lg ${
+              drop.up ? "bottom-full mb-1" : "top-full mt-1"
+            }`}
           >
             {shown.length === 0 ? (
               <li className="text-text-muted px-3 py-2 text-sm">

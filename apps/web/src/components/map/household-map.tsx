@@ -11,6 +11,7 @@ import {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { Barangay } from "@identipet/domain";
+import { barangayPlaces, groupByBarangay, type BarangayPlace } from "./barangay-groups";
 import { CITY_BOUNDS, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
 
 /**
@@ -31,6 +32,22 @@ import { CITY_BOUNDS, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
 
 const SOURCE = "households";
 const BOUNDARY_SOURCE = "barangays";
+const GROUP_SOURCE = "barangay-groups";
+
+/**
+ * Where households stop being pins and become barangays.
+ *
+ * Below this zoom the pins are replaced by one bubble per barangay carrying a
+ * count, and MapLibre merges neighbouring barangays into larger bubbles as the
+ * view widens. A city-wide screen of overlapping pins cannot answer how many
+ * households are in WHICH barangay, which is the question a vaccination round
+ * is planned from; a count per district can.
+ *
+ * The two states crossfade over FADE of a zoom level rather than switching at
+ * a line, so the change reads as the same data resolving.
+ */
+const PIN_ZOOM = 14;
+const FADE = 0.5;
 
 export interface MapFilters {
   barangayId: string;
@@ -80,6 +97,20 @@ export function HouseholdMap({
   // rendering, where a render can be discarded and replayed.
   const filtersRef = useRef(filters);
 
+  /*
+    The two halves of a barangay group, either of which can arrive first: the
+    outlines' centres, fetched once, and the households, refetched on every
+    pan. The groups are rebuilt from both whenever one of them lands.
+  */
+  const placesRef = useRef<ReadonlyMap<string, BarangayPlace>>(new Map());
+  const householdsRef = useRef<Parameters<typeof groupByBarangay>[0]>([]);
+
+  /** Rebuilds the barangay groups from whatever is currently known. */
+  const regroup = useCallback(async (m: MapLibreMap) => {
+    const source = m.getSource(GROUP_SOURCE) as GeoJSONSource | undefined;
+    await source?.setData(groupByBarangay(householdsRef.current, placesRef.current));
+  }, []);
+
   /**
    * Fetches the households in view.
    *
@@ -90,53 +121,61 @@ export function HouseholdMap({
    * this as `void refresh(m)`, so a throw before the fetch would otherwise
    * leave the component in `idle` for ever with nothing in the console.
    */
-  const refresh = useCallback(async (target?: MapLibreMap) => {
-    const m = target ?? map.current;
-    if (!m) return;
+  const refresh = useCallback(
+    async (target?: MapLibreMap) => {
+      const m = target ?? map.current;
+      if (!m) return;
 
-    setLoad({ kind: "loading" });
+      setLoad({ kind: "loading" });
 
-    try {
-      const b = m.getBounds();
-      const query = new URLSearchParams({
-        west: String(b.getWest()),
-        south: String(b.getSouth()),
-        east: String(b.getEast()),
-        north: String(b.getNorth()),
-      });
-
-      const f = filtersRef.current;
-      if (f.barangayId) query.set("barangayId", f.barangayId);
-      if (f.species) query.set("species", f.species);
-      if (f.status) query.set("status", f.status);
-      if (f.vaccination) query.set("vaccination", f.vaccination);
-
-      const response = await fetch(`/api/map/households?${query}`);
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { message?: string } | null;
-        setLoad({
-          kind: "error",
-          message: body?.message ?? `The map data could not be loaded (${response.status}).`,
+      try {
+        const b = m.getBounds();
+        const query = new URLSearchParams({
+          west: String(b.getWest()),
+          south: String(b.getSouth()),
+          east: String(b.getEast()),
+          north: String(b.getNorth()),
         });
-        return;
-      }
 
-      const collection = await response.json();
-      const source = m.getSource(SOURCE) as GeoJSONSource | undefined;
+        const f = filtersRef.current;
+        if (f.barangayId) query.set("barangayId", f.barangayId);
+        if (f.species) query.set("species", f.species);
+        if (f.status) query.set("status", f.status);
+        if (f.vaccination) query.set("vaccination", f.vaccination);
 
-      /*
+        const response = await fetch(`/api/map/households?${query}`);
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as { message?: string } | null;
+          setLoad({
+            kind: "error",
+            message: body?.message ?? `The map data could not be loaded (${response.status}).`,
+          });
+          return;
+        }
+
+        const collection = await response.json();
+        const source = m.getSource(SOURCE) as GeoJSONSource | undefined;
+
+        /*
         Awaited. `setData` returns a promise in this version of MapLibre, and
         without this the panel announced "N households" before the source had
         actually taken the data — a ready state describing a map that was still
         empty. Caught by no-floating-promises, not by anything visible on a
         fast local connection.
       */
-      await source?.setData(collection);
-      setLoad({ kind: "ready", count: collection.features.length });
-    } catch {
-      setLoad({ kind: "error", message: "The map data could not be loaded." });
-    }
-  }, []);
+        await source?.setData(collection);
+
+        // The same households, gathered by barangay for the zoomed-out view.
+        householdsRef.current = collection.features;
+        await regroup(m);
+
+        setLoad({ kind: "ready", count: collection.features.length });
+      } catch {
+        setLoad({ kind: "error", message: "The map data could not be loaded." });
+      }
+    },
+    [regroup],
+  );
 
   useEffect(() => {
     if (!container.current || map.current) return;
@@ -199,7 +238,7 @@ export function HouseholdMap({
           // Barely there. The fill exists to separate one district from the
           // next, not to compete with the pins for attention — and a saturated
           // wash under coloured dots would change how those colours read.
-          "fill-color": "#0f766e",
+          "fill-color": "#295fd4",
           "fill-opacity": 0.06,
         },
       });
@@ -209,7 +248,7 @@ export function HouseholdMap({
         type: "line",
         source: BOUNDARY_SOURCE,
         paint: {
-          "line-color": "#0f766e",
+          "line-color": "#295fd4",
           "line-opacity": 0.45,
           // Thinner when zoomed out, where eighty outlines at a uniform width
           // read as a single dark mesh rather than as districts.
@@ -221,16 +260,21 @@ export function HouseholdMap({
         id: "barangay-label",
         type: "symbol",
         source: BOUNDARY_SOURCE,
-        // Only once a district is big enough on screen for its name to sit
-        // inside it; below that the labels collide into unreadable clutter.
-        minzoom: 12.5,
+        // Only alongside the pins. Below this the group bubbles carry the
+        // barangay names themselves, and two labels for one district is
+        // clutter rather than redundancy.
+        minzoom: PIN_ZOOM,
         layout: {
           "text-field": ["get", "name"],
+          // Named, because the default fontstack is one this style's glyph
+          // server does not have: it answers 404 and MapLibre falls back to
+          // rendering each glyph locally.
+          "text-font": ["Noto Sans Regular"],
           "text-size": 11,
           "text-allow-overlap": false,
         },
         paint: {
-          "text-color": "#0f766e",
+          "text-color": "#295fd4",
           // A halo, because the label sits over a basemap whose colour this
           // does not control.
           "text-halo-color": "#ffffff",
@@ -244,6 +288,15 @@ export function HouseholdMap({
           { setData: (data: unknown) => void } | undefined;
         if (!source) return;
         source.setData(collection);
+
+        /*
+          The outlines are also where the barangay groups are placed. Their
+          centres come from the polygons rather than from an average of the
+          households in view, which would slide about as panning loaded a
+          different subset of the same district.
+        */
+        placesRef.current = barangayPlaces(collection.features ?? []);
+        void regroup(m);
 
         /*
           Whether the districts are actually on the canvas, on the element.
@@ -269,8 +322,11 @@ export function HouseholdMap({
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
         cluster: true,
-        clusterRadius: 50,
-        clusterMaxZoom: 15,
+        // Tighter than it was, and now only ever seen at pin zooms: pins that
+        // land on top of one another still need merging, but the wide view
+        // belongs to the barangay groups below.
+        clusterRadius: 28,
+        clusterMaxZoom: 16,
       });
 
       m.addLayer({
@@ -278,9 +334,18 @@ export function HouseholdMap({
         type: "circle",
         source: SOURCE,
         filter: ["has", "point_count"],
+        minzoom: PIN_ZOOM - FADE,
         paint: {
-          "circle-color": "#0f766e",
-          "circle-opacity": 0.85,
+          "circle-color": "#295fd4",
+          "circle-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            PIN_ZOOM - FADE,
+            0,
+            PIN_ZOOM,
+            0.85,
+          ],
           // Size by count so density is readable without counting dots.
           "circle-radius": ["step", ["get", "point_count"], 16, 10, 22, 50, 30],
         },
@@ -291,8 +356,16 @@ export function HouseholdMap({
         type: "symbol",
         source: SOURCE,
         filter: ["has", "point_count"],
-        layout: { "text-field": "{point_count_abbreviated}", "text-size": 12 },
-        paint: { "text-color": "#ffffff" },
+        minzoom: PIN_ZOOM - FADE,
+        layout: {
+          "text-field": "{point_count_abbreviated}",
+          "text-font": ["Noto Sans Bold"],
+          "text-size": 12,
+        },
+        paint: {
+          "text-color": "#ffffff",
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], PIN_ZOOM - FADE, 0, PIN_ZOOM, 1],
+        },
       });
 
       m.addLayer({
@@ -300,6 +373,7 @@ export function HouseholdMap({
         type: "circle",
         source: SOURCE,
         filter: ["!", ["has", "point_count"]],
+        minzoom: PIN_ZOOM - FADE,
         paint: {
           // Colour carries vaccination risk, but every popup also states it in
           // words — colour is never the only carrier of meaning.
@@ -317,10 +391,186 @@ export function HouseholdMap({
           "circle-radius": 8,
           "circle-stroke-width": 2,
           "circle-stroke-color": "#ffffff",
+          // Faded in as the groups fade out, so a household separating from
+          // its barangay's count reads as a zoom rather than as a redraw.
+          "circle-opacity": ["interpolate", ["linear"], ["zoom"], PIN_ZOOM - FADE, 0, PIN_ZOOM, 1],
+          "circle-stroke-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            PIN_ZOOM - FADE,
+            0,
+            PIN_ZOOM,
+            1,
+          ],
         },
       });
 
+      /*
+        The same households, one bubble per barangay, at every zoom below the
+        pins.
+
+        Clustered in turn, so widening the view merges neighbouring districts
+        into "4 barangays" rather than stacking eighty bubbles on top of one
+        another. The count inside a merged bubble is still households, not
+        districts — the sum is what a planner is reading.
+      */
+      m.addSource(GROUP_SOURCE, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+        cluster: true,
+        // Wide enough that two district bubbles never sit on each other's
+        // label: in the poblacion, where eighty-odd barangays are a few
+        // hundred metres across, a tighter radius left names unreadable.
+        clusterRadius: 56,
+        clusterMaxZoom: PIN_ZOOM - 1,
+        clusterProperties: { households: ["+", ["get", "households"]] },
+      });
+
+      m.addLayer({
+        id: "barangay-group",
+        type: "circle",
+        source: GROUP_SOURCE,
+        maxzoom: PIN_ZOOM,
+        paint: {
+          "circle-color": "#295fd4",
+          "circle-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            PIN_ZOOM - FADE,
+            0.9,
+            PIN_ZOOM,
+            0,
+          ],
+          // A white ring, which the pin-level clusters do not have: at a
+          // glance it is what separates "a district" from "some households
+          // close together".
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2,
+          "circle-stroke-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            PIN_ZOOM - FADE,
+            0.9,
+            PIN_ZOOM,
+            0,
+          ],
+          // Sized by households, so density is readable without reading.
+          "circle-radius": ["step", ["get", "households"], 16, 10, 21, 50, 27, 200, 33],
+        },
+      });
+
+      m.addLayer({
+        id: "barangay-group-count",
+        type: "symbol",
+        source: GROUP_SOURCE,
+        maxzoom: PIN_ZOOM,
+        layout: {
+          "text-field": ["to-string", ["get", "households"]],
+          "text-font": ["Noto Sans Bold"],
+          "text-size": 12,
+          // The count is the point of the bubble; it may not be dropped for
+          // want of room the way a name may.
+          "text-allow-overlap": true,
+        },
+        paint: {
+          "text-color": "#ffffff",
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], PIN_ZOOM - FADE, 1, PIN_ZOOM, 0],
+        },
+      });
+
+      m.addLayer({
+        id: "barangay-group-name",
+        type: "symbol",
+        source: GROUP_SOURCE,
+        maxzoom: PIN_ZOOM,
+        layout: {
+          // A merged bubble says how many districts it swallowed; a single one
+          // says which district it is. "Barangay" is dropped from the name —
+          // all eighty of them start with it.
+          "text-field": [
+            "case",
+            ["has", "point_count"],
+            ["concat", ["to-string", ["get", "point_count"]], " barangays"],
+            ["get", "label"],
+          ],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 11,
+          "text-anchor": "top",
+          // Below the bubble, and clear of it at every size it takes.
+          "text-offset": [
+            "step",
+            ["get", "households"],
+            ["literal", [0, 1.5]],
+            10,
+            ["literal", [0, 1.9]],
+            50,
+            ["literal", [0, 2.4]],
+            200,
+            ["literal", [0, 2.9]],
+          ],
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#295fd4",
+          "text-halo-color": "#ffffff",
+          "text-halo-width": 1.2,
+          "text-opacity": ["interpolate", ["linear"], ["zoom"], PIN_ZOOM - FADE, 1, PIN_ZOOM, 0],
+        },
+      });
+
+      /*
+        Which of the two states the eye is actually on.
+
+        Inside the crossfade both are drawn and both are clickable, so without
+        this a tap in that band would open a popup AND fly somewhere else. The
+        half that is more opaque takes the click.
+      */
+      const pinsLead = () => m.getZoom() >= PIN_ZOOM - FADE / 2;
+
+      /*
+        A tap on a group goes into it: a merged bubble splits into the
+        barangays it holds, and a single barangay opens at its own outline,
+        where the households inside it are pins.
+      */
+      m.on("click", "barangay-group", (event: MapLayerMouseEvent) => {
+        if (pinsLead()) return;
+        const feature = event.features?.[0];
+        if (!feature) return;
+
+        const clusterId = feature.properties.cluster_id as number | undefined;
+        if (typeof clusterId === "number") {
+          const source = m.getSource(GROUP_SOURCE) as GeoJSONSource;
+          void source.getClusterExpansionZoom(clusterId).then((zoom) => {
+            m.easeTo({ center: pointCoordinates(feature.geometry), zoom });
+          });
+          return;
+        }
+
+        const p = feature.properties as Record<string, number>;
+        const camera = m.cameraForBounds(
+          [
+            [p.west, p.south],
+            [p.east, p.north],
+          ],
+          { padding: 48 },
+        );
+
+        m.easeTo({
+          center: camera?.center ?? pointCoordinates(feature.geometry),
+          /*
+            Never short of the pins. Fitting a large barangay can land at a
+            zoom that still shows the bubble that was just tapped, which is a
+            tap that appears to have done nothing.
+          */
+          zoom: Math.max(typeof camera?.zoom === "number" ? camera.zoom : PIN_ZOOM, PIN_ZOOM),
+        });
+      });
+
       m.on("click", "clusters", (event: MapLayerMouseEvent) => {
+        if (!pinsLead()) return;
         const feature = event.features?.[0];
         if (!feature) return;
         const source = m.getSource(SOURCE) as GeoJSONSource;
@@ -335,6 +585,7 @@ export function HouseholdMap({
       });
 
       m.on("click", "household", (event: MapLayerMouseEvent) => {
+        if (!pinsLead()) return;
         const feature = event.features?.[0];
         if (!feature) return;
 
@@ -370,7 +621,7 @@ export function HouseholdMap({
           .addTo(m);
       });
 
-      for (const layer of ["clusters", "household"]) {
+      for (const layer of ["clusters", "household", "barangay-group"]) {
         m.on("mouseenter", layer, () => {
           m.getCanvas().style.cursor = "pointer";
         });
@@ -510,7 +761,9 @@ export function HouseholdMap({
 
       <p className="text-text-subtle text-xs">
         Points are registered household locations, not pets&rsquo; live positions. Only households
-        inside the current view are loaded — the map never returns the whole register at once.
+        inside the current view are loaded — the map never returns the whole register at once. Zoom
+        out and the pins gather into the barangay they belong to, then into groups of neighbouring
+        barangays.
       </p>
     </div>
   );

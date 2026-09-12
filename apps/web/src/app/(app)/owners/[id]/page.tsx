@@ -109,6 +109,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
   return (
     <>
       <PageHeader
+        parent={{ href: "/owners", label: "Owners" }}
         title={owner.fullName}
         description="Owner and household record"
         updatedAt={owner.updatedAt}

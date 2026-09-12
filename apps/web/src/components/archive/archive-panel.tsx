@@ -116,7 +116,7 @@ export function ArchivePanel({
 
             <div>
               <label htmlFor={`archive-reason-${id}`} className="mb-1 block text-sm font-medium">
-                Reason
+                Reason <span className="text-text-subtle font-normal">(optional)</span>
               </label>
               <textarea
                 id={`archive-reason-${id}`}

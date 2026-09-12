@@ -10,6 +10,7 @@ import {
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
 import { getOwner, listPetsPage, listVaccinationsForPet } from "@/lib/data/repository";
+import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
@@ -160,6 +161,9 @@ async function PetResults({
 }
 
 export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
+  // Nobody signed in: let the layout's redirect answer. See owners/page.tsx.
+  if (!(await getViewer())) return null;
+
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q : undefined;
   const species = asSpecies(params.species);
@@ -175,7 +179,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         actions={<ButtonLink href="/pets/new">Register pet</ButtonLink>}
       />
 
-      <form role="search" className="mb-4 flex flex-wrap gap-2">
+      {/* A row of its own for the search box on a phone. See owners/page.tsx. */}
+      <form role="search" className="mb-4 flex flex-wrap gap-2 sm:flex-nowrap">
         <label htmlFor="pet-search" className="sr-only">
           Search pets by name, breed, colour or distinguishing marks
         </label>
@@ -185,7 +190,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
           type="search"
           defaultValue={query ?? ""}
           placeholder="Search by name, breed or markings"
-          className="border-border-strong bg-surface-raised min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm"
+          className="border-border-strong bg-surface-raised min-h-11 min-w-0 basis-full rounded-lg border px-3 py-2 text-sm sm:flex-1 sm:basis-auto"
         />
 
         <label htmlFor="pet-species" className="sr-only">
@@ -195,7 +200,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
           id="pet-species"
           name="species"
           defaultValue={species ?? ""}
-          className="border-border-strong bg-surface-raised rounded-lg border px-3 py-2 text-sm"
+          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:flex-none"
         >
           {SPECIES_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -211,7 +216,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
           id="pet-status"
           name="status"
           defaultValue={status ?? ""}
-          className="border-border-strong bg-surface-raised rounded-lg border px-3 py-2 text-sm"
+          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:flex-none"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -222,7 +227,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
 
         <button
           type="submit"
-          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
         >
           Search
         </button>

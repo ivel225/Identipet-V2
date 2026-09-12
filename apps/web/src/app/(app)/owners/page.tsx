@@ -4,6 +4,7 @@ import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
 import { listOwnersPage } from "@/lib/data/repository";
+import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
 import type { RegistrationStatus } from "@identipet/domain";
@@ -128,6 +129,14 @@ async function OwnerResults({
 }
 
 export default async function OwnersPage({ searchParams }: PageProps<"/owners">) {
+  /*
+    Nobody signed in: render nothing and let the layout's redirect answer.
+    Next renders a page alongside its layout, not after it, so without this the
+    list below still queried the register for a signed-out request — refused by
+    RLS, and logged as a server error on every such visit.
+  */
+  if (!(await getViewer())) return null;
+
   const params = await searchParams;
   const rawQuery = params.q;
   const query = typeof rawQuery === "string" ? rawQuery : undefined;
@@ -143,7 +152,12 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         actions={<ButtonLink href="/owners/new">Register owner</ButtonLink>}
       />
 
-      <form role="search" className="mb-4 flex gap-2">
+      {/*
+        On a phone the search box takes a row of its own and the filter and
+        button share the next one. Side by side at 390px the box shrank to
+        "Search by name," and could not show what was typed in it.
+      */}
+      <form role="search" className="mb-4 flex flex-wrap gap-2 sm:flex-nowrap">
         <label htmlFor="owner-search" className="sr-only">
           Search owners by name, contact number or address
         </label>
@@ -153,7 +167,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
           type="search"
           defaultValue={query ?? ""}
           placeholder="Search by name, number or address"
-          className="border-border-strong bg-surface-raised min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm"
+          className="border-border-strong bg-surface-raised min-h-11 min-w-0 basis-full rounded-lg border px-3 py-2 text-sm sm:flex-1 sm:basis-auto"
         />
         <label htmlFor="owner-status" className="sr-only">
           Filter by registration status
@@ -162,7 +176,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
           id="owner-status"
           name="status"
           defaultValue={status ?? ""}
-          className="border-border-strong bg-surface-raised rounded-lg border px-3 py-2 text-sm"
+          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:flex-none"
         >
           {STATUS_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -173,7 +187,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
 
         <button
           type="submit"
-          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
         >
           Search
         </button>

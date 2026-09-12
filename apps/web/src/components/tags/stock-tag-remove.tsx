@@ -14,9 +14,11 @@ import { removeStockTag } from "@/app/actions/tags";
  * of it". So removal deactivates the tag, the audit trail keeps it, and it can
  * never be linked to an animal afterwards.
  *
- * The reason is optional. Left empty, the record says "no reason given" — the
- * database will not accept a deactivated tag with no reason at all, and a
- * blank would read as a gap rather than a choice.
+ * The reason is optional, and is now genuinely absent when it is left empty.
+ * It used to be stored as the sentence "no reason given", because the database
+ * refused a deactivated tag without one; migration 041 dropped that, so the
+ * trail records nothing rather than a phrase indistinguishable from one a
+ * clerk typed.
  */
 export function StockTagRemove({ tagId, label }: { tagId: string; label: string | null }) {
   const router = useRouter();

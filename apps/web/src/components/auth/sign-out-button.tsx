@@ -2,6 +2,7 @@
 
 import { signOut } from "@/app/actions/auth";
 import { purgeOfflineCaches } from "@/components/pwa/service-worker";
+import { Icon } from "@/components/shell/icons";
 
 /**
  * Sign out.
@@ -66,10 +67,11 @@ export function SignOutButton({ inMenu = false }: { inMenu?: boolean } = {}) {
         type="submit"
         className={
           inMenu
-            ? "hover:bg-surface-sunken flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+            ? "hover:bg-surface-sunken text-text flex min-h-11 w-full items-center gap-2.5 rounded-lg px-3 text-left font-sans text-sm font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
             : "border-border-strong hover:bg-surface-sunken flex min-h-11 items-center rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
         }
       >
+        {inMenu ? <Icon name="logout" className="text-text-subtle size-4.5" /> : null}
         Sign out
       </button>
     </form>

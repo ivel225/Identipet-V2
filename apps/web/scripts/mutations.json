@@ -879,11 +879,11 @@
     "id": "location-insecure-origin-named",
     "guard": "An insecure origin is reported as such, not as a refused permission",
     "why": "Chrome refuses geolocation outright on an insecure origin and reports it as PERMISSION_DENIED with no prompt ever shown, which is indistinguishable from somebody having blocked the site. Told to allow it for this site, the reader goes looking for a switch that does not exist. This is the ordinary case on a phone: the NFC step of this pilot has to be run from a physical Android handset, which reaches a dev server over the LAN as plain http. This mutation stops the origin being checked, so the call is left to fail and be misdiagnosed.",
-    "file": "src/components/location/location-capture.tsx",
+    "file": "src/components/location/device-fix.ts",
     "edits": [
       {
-        "find": "    if (typeof window !== \"undefined\" && !window.isSecureContext) {",
-        "replace": "    if (typeof window === \"undefined\") { /* MUTANT: the secure-origin guard never fires */",
+        "find": "  if (typeof window !== \"undefined\" && !window.isSecureContext) {",
+        "replace": "  if (typeof window === \"undefined\") { /* MUTANT: the secure-origin guard never fires */",
         "occurrences": 1
       }
     ],

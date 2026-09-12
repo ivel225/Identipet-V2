@@ -25,7 +25,12 @@ export default async function EditOwnerPage({ params }: PageProps<"/owners/[id]/
 
   return (
     <>
+      {/*
+        Up to the record being edited, not to the list: that is where Cancel
+        goes and where the edit was opened from.
+      */}
       <PageHeader
+        parent={{ href: `/owners/${owner.id}`, label: owner.fullName }}
         title={`Edit ${owner.fullName}`}
         description={`Version ${owner.version}. Changes are rejected if someone else saves first.`}
       />

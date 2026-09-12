@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { searchPetsForTagging, type TaggablePet } from "@/app/actions/tags";
+import { useActiveOptionInView, useDropPlacement } from "@/components/ui/drop-placement";
 
 /** Wait this long after the last keystroke before searching. */
 const SEARCH_DELAY_MS = 250;
@@ -31,6 +32,7 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
   const [matches, setMatches] = useState<TaggablePet[] | null>(null);
   const [active, setActive] = useState(-1);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fieldRef = useRef<HTMLDivElement | null>(null);
   const latestRequest = useRef(0);
 
   // Search on opening and as the person types. The latest request wins.
@@ -46,6 +48,17 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [open, query]);
+
+  /*
+    Where the list fits, and which way it opens — shared with every other
+    dropdown in the application. See components/ui/drop-placement.ts for what
+    the bottom bar does to a list that assumes it can drop 16rem downwards.
+  */
+  const drop = useDropPlacement(open, fieldRef, matches);
+  useActiveOptionInView(
+    open,
+    active >= 0 && matches?.[active] ? `tag-assign-option-${matches[active].id}` : undefined,
+  );
 
   function choose(pet: TaggablePet) {
     if (pet.hasLiveTag) return;
@@ -82,7 +95,7 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
         to keep the tag in storage.
       </p>
 
-      <div className="relative mt-2">
+      <div ref={fieldRef} className="relative mt-2">
         <input
           ref={inputRef}
           id="tag-assign-search"
@@ -133,7 +146,10 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
             id={LIST_ID}
             role="listbox"
             aria-label="Registered pets"
-            className="border-border-base bg-surface-raised shadow-lifted absolute inset-x-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-lg border py-1"
+            style={{ maxHeight: drop.maxHeight }}
+            className={`border-border-base bg-surface-raised shadow-lifted absolute inset-x-0 z-30 overflow-y-auto overscroll-contain rounded-lg border py-1 ${
+              drop.up ? "bottom-full mb-1" : "top-full mt-1"
+            }`}
           >
             {matches === null ? (
               <li role="presentation" className="text-text-muted px-3 py-2 text-sm">
@@ -156,17 +172,34 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(pet)}
                 onMouseEnter={() => setActive(index)}
-                className={`flex min-h-11 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2 ${
+                /*
+                  Two lines, not one wrapping row. The name, the note and the
+                  owner all sat on one line with the note pushed right, so on a
+                  phone "Already has a live tag" wrapped underneath and
+                  right-aligned itself against nothing.
+                */
+                className={`flex min-h-11 flex-col justify-center gap-0.5 px-3 py-2 ${
                   index === active ? "bg-surface-sunken" : ""
-                } ${pet.hasLiveTag ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+                } ${pet.hasLiveTag ? "cursor-not-allowed" : "cursor-pointer"}`}
               >
-                <span className="text-sm font-medium">{pet.name}</span>
-                <span className="text-text-subtle text-xs">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span
+                    className={`text-sm font-medium ${pet.hasLiveTag ? "text-text-muted" : ""}`}
+                  >
+                    {pet.name}
+                  </span>
+                  {pet.hasLiveTag ? (
+                    // A badge rather than dimming the whole row: the reason
+                    // this pet cannot be picked is the thing to read, and
+                    // fading it makes it the hardest thing on the row to read.
+                    <span className="border-border-strong text-text-subtle rounded border px-1.5 py-0.5 text-[0.625rem] font-semibold tracking-[0.06em] uppercase">
+                      Already has a live tag
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-text-subtle truncate text-xs">
                   {pet.species} · {pet.ownerName}
                 </span>
-                {pet.hasLiveTag ? (
-                  <span className="text-text-subtle ml-auto text-xs">Already has a live tag</span>
-                ) : null}
               </li>
             ))}
           </ul>

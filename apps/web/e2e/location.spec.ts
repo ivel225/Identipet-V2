@@ -213,6 +213,170 @@ test.describe("capturing a location", () => {
 });
 
 /**
+ * A pin placed while the household is being registered.
+ *
+ * The registration form used to say the location was captured elsewhere, and
+ * it was: register, open the record, find the capture panel. This is the case
+ * that flow had no answer for — a clerk who already knows which house it is.
+ *
+ * It is OPTIONAL, and that is the property worth guarding. Every other test in
+ * this file registers households without touching it, so a regression that
+ * made the section compulsory would break far more than these three.
+ */
+test.describe("registering a household with a pin", () => {
+  async function fillRequired(page: Page, last: string) {
+    await page.getByLabel("First name").fill("Rosario");
+    await page.getByLabel("Last name").fill(last);
+  }
+
+  test("is offered to staff who may see exact locations, and not to field personnel", async ({
+    page,
+  }) => {
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/owners/new");
+    await expect(page.getByRole("button", { name: "Place a pin on the map" })).toBeVisible();
+
+    /*
+      Field personnel earn exact-location access per household through a scan.
+      A household being registered has no pets to scan, so there is nothing to
+      earn it on and the database would refuse the write — offering the section
+      would be a promise the next screen breaks.
+    */
+    await viewAs(page, "field_personnel");
+    await page.goto("/owners/new");
+    await expect(page.getByRole("button", { name: "Place a pin on the map" })).toHaveCount(0);
+    await expect(page.getByText("Household location is captured separately")).toBeVisible();
+  });
+
+  test("registers the household without one, which is the normal case", async ({
+    page,
+  }, testInfo) => {
+    const last = uniqueLabel(testInfo, "Nopin");
+    await viewAs(page, "administrator");
+    await page.goto("/owners/new");
+
+    await fillRequired(page, last);
+    // The section is left alone entirely.
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+    await expect(page.getByText("No household location has been captured yet.")).toBeVisible();
+  });
+
+  test("records a pin placed on the map, with consent", async ({ page }, testInfo) => {
+    const last = uniqueLabel(testInfo, "Pinned");
+    await viewAs(page, "administrator");
+    await page.goto("/owners/new");
+    await fillRequired(page, last);
+
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+
+    // The map is loaded on demand, so it is not in the document until now.
+    const canvas = page.locator("canvas.maplibregl-canvas");
+    await expect(canvas).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2500);
+
+    /*
+      Clicked through the locator, not through `page.mouse`. A bounding box is
+      in PAGE coordinates and the mouse works in VIEWPORT ones, so on a form
+      this long the centre of the map is below the fold and the raw click lands
+      on nothing at all. The locator scrolls it into view first.
+    */
+    await canvas.click({ position: { x: 300, y: 150 } });
+
+    // The pin reads back as numbers, because the map can be closed again.
+    await expect(page.getByText(/Placed by hand at \d+\.\d{6}, \d+\.\d{6}/)).toBeVisible();
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+    /*
+      Filed as a manual pin, which is what it is. Nothing measured this point,
+      so the register must not claim a satellite saw the house — and the
+      accuracy stays blank rather than being invented.
+    */
+    await expect(page.getByText("Placed by hand")).toBeVisible();
+    await expect(page.getByText("No household location has been captured yet.")).toHaveCount(0);
+  });
+
+  test("records coordinates typed by hand, without the map", async ({ page }, testInfo) => {
+    const last = uniqueLabel(testInfo, "Typed");
+    await viewAs(page, "administrator");
+    await page.goto("/owners/new");
+    await fillRequired(page, last);
+
+    /*
+      The map is a pointing device, and pointing is not available to everyone.
+      This path never mounts it: what a keyboard user types takes the same
+      route to the same hidden fields as a dropped pin.
+    */
+    await page.getByRole("button", { name: "Enter coordinates" }).click();
+    await page.getByLabel("Longitude").fill("124.635500");
+    await page.getByLabel("Latitude").fill("8.474200");
+    await expect(page.getByText(/Placed by hand at 8\.474200, 124\.635500/)).toBeVisible();
+
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+    await expect(page.getByText("124.635500")).toBeVisible();
+    await expect(page.getByText("Placed by hand")).toBeVisible();
+  });
+
+  test("rejects coordinates outside the world", async ({ page }, testInfo) => {
+    await viewAs(page, "administrator");
+    await page.goto("/owners/new");
+    await fillRequired(page, uniqueLabel(testInfo, "Outofrange"));
+
+    await page.getByRole("button", { name: "Enter coordinates" }).click();
+    // A transposed pair: a longitude sitting in the latitude slot. Only caught
+    // because latitude is range-checked separately.
+    await page.getByLabel("Longitude").fill("124.63");
+    await page.getByLabel("Latitude").fill("124.63");
+    await page.getByLabel(/household was asked and agreed/).check();
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(page.getByText("Latitude must be between -90 and 90")).toBeVisible();
+    await expect(page).toHaveURL(/\/owners\/new$/);
+  });
+
+  test("refuses a pin with no consent, and registers nothing", async ({ page }, testInfo) => {
+    const last = uniqueLabel(testInfo, "Noconsent");
+    await viewAs(page, "administrator");
+    await page.goto("/owners/new");
+    await fillRequired(page, last);
+
+    await page.getByRole("button", { name: "Place a pin on the map" }).click();
+    const canvas = page.locator("canvas.maplibregl-canvas");
+    await expect(canvas).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2500);
+    /*
+      Clicked through the locator, not through `page.mouse`. A bounding box is
+      in PAGE coordinates and the mouse works in VIEWPORT ones, so on a form
+      this long the centre of the map is below the fold and the raw click lands
+      on nothing at all. The locator scrolls it into view first.
+    */
+    await canvas.click({ position: { x: 300, y: 150 } });
+    await expect(page.getByText(/Placed by hand at \d+\.\d{6}, \d+\.\d{6}/)).toBeVisible();
+
+    // Consent deliberately left unticked.
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    await expect(
+      page.getByText("The household must agree before their location is recorded"),
+    ).toBeVisible();
+    /*
+      Still on the form, and nothing created. The pin is checked BEFORE the
+      household is written for exactly this reason: a half-registered
+      household with an error about a field on the previous screen is how
+      somebody ends up with two records for one family.
+    */
+    await expect(page).toHaveURL(/\/owners\/new$/);
+  });
+});
+
+/**
  * The fix that comes from the device, which nothing exercised until now.
  *
  * Every earlier test in this file reaches the coordinates through "Enter

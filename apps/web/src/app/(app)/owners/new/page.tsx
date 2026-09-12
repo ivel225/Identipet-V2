@@ -17,6 +17,7 @@ export default async function NewOwnerPage() {
   return (
     <>
       <PageHeader
+        parent={{ href: "/owners", label: "Owners" }}
         title="Register an owner"
         description={
           submitsAsDraft
@@ -25,7 +26,7 @@ export default async function NewOwnerPage() {
         }
       />
       <Card>
-        <OwnerForm barangays={barangays} />
+        <OwnerForm barangays={barangays} canCaptureLocation={can(viewer, "view_exact_location")} />
       </Card>
     </>
   );

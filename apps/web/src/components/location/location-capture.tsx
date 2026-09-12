@@ -3,6 +3,7 @@
 import { useActionState, useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { captureHouseholdLocation } from "@/app/actions/location";
+import { requestDeviceFix, type DeviceFix } from "./device-fix";
 import { FormMessage } from "@/components/forms/fields";
 import type { PickedPoint } from "@/components/map/location-picker";
 import {
@@ -16,34 +17,15 @@ import {
   type LocationSource,
 } from "@identipet/domain";
 
-/**
- * Why a refusal has three separate kinds rather than one.
- *
- * The browser reports all three as `PERMISSION_DENIED`, and the remedy for
- * each is different — so collapsing them into one message means at least two
- * thirds of the people who see it are told to do something that cannot work.
- *
- *   * `insecure`  — the page is not on a secure origin. Chrome refuses
- *     geolocation outright and reports it as a denial, with no prompt ever
- *     shown. This is not hypothetical here: the NFC step of this pilot has to
- *     be run from a physical Android phone, which reaches a dev server as
- *     `http://<lan-ip>:3000`. Telling that person to "allow it for this site"
- *     sends them into browser settings to look for a switch that does not
- *     exist.
- *   * `blocked`   — the permission is denied in site settings. The browser
- *     will not prompt again, so pressing the button harder does nothing; it
- *     has to be changed from the address bar.
- *   * `dismissed` — the prompt was declined or closed this once. Pressing the
- *     button again really does ask again.
- */
 type GeoState =
   | { kind: "idle" }
   | { kind: "locating" }
-  | { kind: "insecure" }
-  | { kind: "blocked" }
-  | { kind: "dismissed" }
-  | { kind: "unavailable"; message: string }
-  | { kind: "got"; longitude: number; latitude: number; accuracyM: number };
+  /*
+    The refusal kinds and the reading itself come from the shared helper, so
+    this panel and the registration form cannot drift into disagreeing about
+    what a denial means. See components/location/device-fix.ts.
+  */
+  | DeviceFix;
 
 /**
  * The map, loaded only if somebody asks for it.
@@ -85,16 +67,6 @@ const LOCATION_SOURCE_LABEL: Record<LocationSource, string> = {
  * will not is a smaller failure than sending them to change a setting that is
  * already correct.
  */
-async function permissionIsBlocked(): Promise<boolean> {
-  try {
-    if (!navigator.permissions?.query) return false;
-    const status = await navigator.permissions.query({ name: "geolocation" });
-    return status.state === "denied";
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Household location capture.
  *
@@ -196,65 +168,28 @@ export function LocationCapture({
   }, []);
 
   const useCurrentLocation = useCallback(() => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      failWith({
-        kind: "unavailable",
-        message: "This device or browser cannot report a location.",
-      });
-      return;
-    }
-
-    // Checked before asking, not after being refused. On an insecure origin
-    // the call is refused with no prompt, and the refusal is indistinguishable
-    // from a real denial — so the reason has to be established here, where it
-    // is still knowable.
-    if (typeof window !== "undefined" && !window.isSecureContext) {
-      failWith({ kind: "insecure" });
-      return;
-    }
-
     setGeo({ kind: "locating" });
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        /*
-          A fresh reading replaces the pin outright.
+    void requestDeviceFix().then((fix) => {
+      if (fix.kind !== "got") {
+        failWith(fix);
+        return;
+      }
 
-          Without this, a fix taken after a pin was placed would leave the pin
-          winning the coordinates while `edited` reset to false put "Device
-          GPS" on the record — the reading measured one point and the register
-          would claim the satellite saw another. Clearing it keeps the value
-          and the provenance describing the same place.
-        */
-        setPin(null);
-        setTyped(null);
-        setEdited(false);
-        setGeo({
-          kind: "got",
-          longitude: position.coords.longitude,
-          latitude: position.coords.latitude,
-          accuracyM: Math.round(position.coords.accuracy),
-        });
-      },
-      (error) => {
-        if (error.code === error.PERMISSION_DENIED) {
-          void permissionIsBlocked().then((blocked) =>
-            failWith({ kind: blocked ? "blocked" : "dismissed" }),
-          );
-          return;
-        }
+      /*
+        A fresh reading replaces the pin outright.
 
-        failWith({
-          kind: "unavailable",
-          message:
-            error.code === error.TIMEOUT
-              ? "Getting a fix took too long. Try again outdoors, or enter the coordinates below by hand."
-              : "No location fix was available. Try again, or enter the coordinates below by hand.",
-        });
-      },
-      // High accuracy matters here: a 500m fix is not a household.
-      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
-    );
+        Without this, a fix taken after a pin was placed would leave the pin
+        winning the coordinates while `edited` reset to false put "Device GPS"
+        on the record — the reading measured one point and the register would
+        claim the satellite saw another. Clearing it keeps the value and the
+        provenance describing the same place.
+      */
+      setPin(null);
+      setTyped(null);
+      setEdited(false);
+      setGeo(fix);
+    });
   }, [failWith]);
 
   const captured = geo.kind === "got" ? geo : null;

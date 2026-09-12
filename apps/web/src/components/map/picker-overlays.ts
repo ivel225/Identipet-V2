@@ -25,8 +25,8 @@ const CITY = "picker-city";
 const BARANGAY = "picker-barangay";
 const ACCURACY = "picker-accuracy";
 
-// The household map's district teal, so a barangay reads the same on both maps.
-const DISTRICT = "#0f766e";
+// The household map's district blue, so a barangay reads the same on both maps.
+const DISTRICT = "#295fd4";
 const CITY_LINE = "#334155";
 const FIX = "#1d4ed8";
 // Amber, for a reading the form is already warning about.

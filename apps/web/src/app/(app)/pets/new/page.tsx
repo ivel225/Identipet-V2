@@ -22,7 +22,7 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
   if (owners.length === 0) {
     return (
       <>
-        <PageHeader title="Register a pet" />
+        <PageHeader parent={{ href: "/pets", label: "Pets" }} title="Register a pet" />
         <EmptyState
           title="Register an owner first"
           description="Every pet belongs to a household, so there must be an owner record before a pet can be added."
@@ -48,6 +48,7 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
   return (
     <>
       <PageHeader
+        parent={{ href: "/pets", label: "Pets" }}
         title="Register a pet"
         description={
           submitsAsDraft
