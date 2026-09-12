@@ -75,6 +75,50 @@ These block the pilot, not the build. §12.3 has the detail.
       empty environment it silently proves less — it says so in its own output.
 - [ ] **A backup and restore procedure, rehearsed.** See below.
 
+### 2a. Hosting on Vercel
+
+`apps/web/vercel.json` pins the two things that are not defaults: the framework, and the region.
+
+**Region.** `hnd1` (Tokyo), because the database is in `ap-northeast-1`. Every page in this
+application is server-rendered and talks to PostgreSQL, so a server on the other side of the world
+pays that round trip on every request — and the pilot has a two-second budget to meet on a field
+connection. Put the compute next to the data. On a Hobby plan only one region is available; check
+that it took effect rather than assuming.
+
+**Project settings in the Vercel dashboard**
+
+- **Root Directory: `apps/web`.** This is a pnpm workspace; Vercel detects that and installs from
+  the repository root, which is what makes `@identipet/domain` resolve.
+- **Framework: Next.js**, detected. Do not set a custom build command — `next build` is what the
+  repository's own `pnpm build` runs.
+- **Node: 22.x or later.**
+
+**Environment variables**, from `.env.production.example`, set for **Production _and_ Preview**:
+
+| Variable                        | Value                                                    |
+| ------------------------------- | -------------------------------------------------------- |
+| `IDENTIPET_DATA_SOURCE`         | `supabase`                                               |
+| `NEXT_PUBLIC_SUPABASE_URL`      | the project URL                                          |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | the anon key — check its `role` claim really says `anon` |
+| `SUPABASE_SERVICE_ROLE_KEY`     | the service-role key. Never with a `NEXT_PUBLIC_` prefix |
+
+Leaving any of them out does not produce a half-working site. The preflight gate refuses to start
+and every request returns 500 — deliberately, because the alternative is a server quietly presenting
+invented households as the register. If the first deployment 500s on every route, read the runtime
+logs: the gate names exactly what is missing.
+
+**Preview deployments deserve a decision.** Every pull request gets a URL, and with the same
+variables that URL reaches the real database holding real household addresses. Either give Preview
+its own Supabase project, or turn Preview deployments off. A preview environment is not a lesser
+environment when it is pointed at production data.
+
+**Headers survive.** They are declared in `next.config.ts` and emitted by the Next.js server, which
+Vercel runs — this is not a static export, so nothing needs restating in a CDN. Confirm it anyway
+with the probe below; that is what it is for.
+
+**A custom domain** gives HTTPS automatically, which Web NFC, geolocation, the camera and the
+service worker all require. The `.vercel.app` domain is also HTTPS and fine for testing.
+
 ### 2b. The first administrator
 
 A freshly migrated project has **no accounts at all**, and it cannot create one for itself. The
