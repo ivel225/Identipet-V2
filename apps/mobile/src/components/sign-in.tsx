@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "./text";
 import { ROLE_LABELS } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint } from "./ui";
 import { useSession } from "../use-session";

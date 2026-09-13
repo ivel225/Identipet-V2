@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../components/text";
 import { ownerInputSchema, fieldErrorsFrom } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";

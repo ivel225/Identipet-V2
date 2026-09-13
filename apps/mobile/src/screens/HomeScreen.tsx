@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "../components/text";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 import { greetingName } from "../greeting-name";
 import { Banner, Button, Card, CardTitle, Hint, List, ListRow, useStyles } from "../components/ui";

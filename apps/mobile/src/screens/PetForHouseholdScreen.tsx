@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
 import { Banner, EmptyState, Field, Hint, List, ListRow, useStyles } from "../components/ui";
 import { fetchOwners } from "../api";

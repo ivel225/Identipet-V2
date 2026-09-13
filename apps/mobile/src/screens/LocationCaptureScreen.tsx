@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../components/text";
 import * as Location from "expo-location";
 import { accuracyAdvice, pinAdvice } from "@identipet/domain";
 import { CITY_OUTLINE } from "@identipet/domain/city-outline";

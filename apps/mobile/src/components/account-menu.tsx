@@ -1,4 +1,5 @@
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "./text";
 import { useMemo } from "react";
 import { ROLE_LABELS, type Capability } from "@identipet/domain";
 import { Icon, type Glyph } from "./icons";

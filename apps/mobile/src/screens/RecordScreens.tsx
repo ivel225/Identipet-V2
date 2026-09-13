@@ -1,4 +1,5 @@
-import { Linking, Text, View } from "react-native";
+import { Linking, View } from "react-native";
+import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
 import {
   Banner,
