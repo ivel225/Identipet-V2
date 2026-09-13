@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { Text } from "../components/text";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
 import { clearCompleted, type QueueItem } from "../outbox";
 import { referencedPetOperations } from "../photos";

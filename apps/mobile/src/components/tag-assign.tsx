@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "./text";
 import type { DeviceTagIssued, DeviceTaggablePet, UserRole } from "@identipet/domain";
 import { assignControl, type Stage } from "../tag-assign-stage";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./ui";

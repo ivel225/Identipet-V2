@@ -1,4 +1,5 @@
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
 import { Banner, EmptyState, Hint, List, ListRow, PageHeader, useStyles } from "../components/ui";
 import { fetchStockTags } from "../api";

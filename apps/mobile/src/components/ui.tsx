@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
+import { Text, TextInput } from "./text";
 import type { RegistrationStatus, VaccinationStanding } from "@identipet/domain";
 import { Icon, type Glyph } from "./icons";
 import { useTheme } from "../use-theme";

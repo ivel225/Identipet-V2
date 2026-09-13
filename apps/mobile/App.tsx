@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import { Text } from "./src/components/text";
 /*
   Insets from the platform, rather than guessed.
 
@@ -186,12 +187,6 @@ function FieldApp() {
     greeting, it is a statement of what this device may currently do.
   */
   /*
-    The map takes the whole body only when it is actually the thing on screen.
-    An overlay opened from the Map tab has to scroll like every other one.
-  */
-  const showMap = tab === "map" && overlay === null && record === null;
-
-  /*
     The console's phone pill: a short role badge ("Admin") over the first name,
     in capitals — not the full role and full name, which crowded the header.
   */
@@ -306,16 +301,10 @@ function FieldApp() {
       </Pressable>
 
       {/*
-        The map is rendered OUTSIDE the ScrollView, and every other tab inside
-        it. A WebView that pans, sitting in a view that scrolls, spends every
-        drag deciding which of the two owns the gesture — and the map loses
-        about half of them.
+        Every tab, the map included, scrolls in one body — the console's phone
+        layout. The map's WebView keeps the pan for a drag that starts on it.
       */}
-      {showMap ? (
-        <View style={styles.mapBody}>
-          <MapScreen baseUrl={baseUrl} role={role} />
-        </View>
-      ) : (
+      {
         <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
           {/*
             The way back, on every overlay.
@@ -404,6 +393,18 @@ function FieldApp() {
               baseUrl={baseUrl}
               role={role}
               onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+            />
+          ) : null}
+          {/*
+            The map scrolls with the page, filters above and notes below, as
+            the console's phone layout does. The map itself keeps its own pan:
+            the WebView takes a drag that starts on it.
+          */}
+          {overlay === null && record === null && tab === "map" ? (
+            <MapScreen
+              baseUrl={baseUrl}
+              role={role}
+              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
             />
           ) : null}
           {overlay === null && record === null && tab === "pets" ? (
@@ -510,7 +511,7 @@ function FieldApp() {
             </View>
           ) : null}
         </ScrollView>
-      )}
+      }
 
       {/*
         The console's account menu. Every entry it shows is gated by the same
@@ -669,8 +670,6 @@ function makeAppStyles(theme: Theme) {
     statusCount: { fontSize: 12, fontWeight: "600", color: theme.color.textMuted },
 
     body: { padding: theme.space(4), paddingBottom: theme.space(10) },
-    /* The map gets the space rather than being given a guessed height. */
-    mapBody: { flex: 1, padding: theme.space(4), paddingBottom: theme.space(2) },
 
     backRow: {
       flexDirection: "row",

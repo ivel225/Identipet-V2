@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
+import { Text } from "../components/text";
 import { Banner, Button, Field, useStyles } from "../components/ui";
 import { BrandMark } from "../components/icons";
 import { useSession } from "../use-session";

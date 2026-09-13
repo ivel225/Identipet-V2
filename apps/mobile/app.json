@@ -55,7 +55,21 @@
       ],
       "expo-secure-store",
       "./plugins/with-release-signing",
-      "./plugins/with-build-memory"
+      "./plugins/with-build-memory",
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "../../node_modules/@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf",
+            "../../node_modules/@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf",
+            "../../node_modules/@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf",
+            "../../node_modules/@expo-google-fonts/geist/700Bold/Geist_700Bold.ttf",
+            "../../node_modules/@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf",
+            "../../node_modules/@expo-google-fonts/geist-mono/500Medium/GeistMono_500Medium.ttf",
+            "../../node_modules/@expo-google-fonts/geist-mono/600SemiBold/GeistMono_600SemiBold.ttf"
+          ]
+        }
+      ]
     ],
     "extra": {
       "eas": {
