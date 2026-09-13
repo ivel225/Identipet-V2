@@ -65,10 +65,7 @@ export function PetForHouseholdScreen({
 
   return (
     <View style={{ gap: 12 }}>
-      <Hint>
-        Choose the household this animal belongs to. The animal is saved on this device and sent
-        with everything else in the queue.
-      </Hint>
+      <Hint>Choose the household this animal belongs to.</Hint>
 
       <Field
         label="Find the household"

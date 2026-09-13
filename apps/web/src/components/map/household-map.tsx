@@ -758,13 +758,6 @@ export function HouseholdMap({
         aria-label="Map of registered households"
         className="border-border-base h-[60vh] min-h-[24rem] w-full overflow-hidden rounded-xl border"
       />
-
-      <p className="text-text-subtle text-xs">
-        Points are registered household locations, not pets&rsquo; live positions. Only households
-        inside the current view are loaded — the map never returns the whole register at once. Zoom
-        out and the pins gather into the barangay they belong to, then into groups of neighbouring
-        barangays.
-      </p>
     </div>
   );
 }

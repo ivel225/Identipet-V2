@@ -6,7 +6,6 @@ import {
   Banner,
   EmptyState,
   Field,
-  Hint,
   List,
   ListRow,
   PageHeader,
@@ -136,11 +135,6 @@ export function SearchScreen({
           </List>
         )}
       </View>
-
-      <Hint>
-        A collar tag is looked up by scanning it, or by typing its code on the Scan tab — it is a
-        code, not a name, so it is not searched here.
-      </Hint>
     </View>
   );
 }

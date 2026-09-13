@@ -190,6 +190,8 @@ export interface DevicePetSummary {
   name: string;
   species: PetSpecies;
   breed: string | null;
+  /** Coat colour — the console's register lists breed · colour · age. */
+  color: string | null;
   markings: string | null;
   /** "5 years 3 months", already formatted, so both apps say it identically. */
   age: string;

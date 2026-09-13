@@ -36,6 +36,9 @@ const MUST_REFUSE = [
   "/api/summary",
   "/api/owners/search",
   "/api/owners/00000000-0000-4000-8000-000000000000",
+  // A household's exact point — the most sensitive read a device can make.
+  "/api/owners/00000000-0000-4000-8000-000000000000/location",
+  "/api/barangays",
   "/api/pets/list",
   "/api/pets/00000000-0000-4000-8000-000000000000",
   "/api/pets/search?q=test",

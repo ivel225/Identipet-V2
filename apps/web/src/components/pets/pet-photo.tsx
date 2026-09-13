@@ -189,9 +189,7 @@ export function PetPhoto({
       ) : null}
 
       <p className="text-text-subtle mt-2 text-xs">
-        JPEG or PNG, up to {Math.floor(MAX_IMAGE_BYTES / (1024 * 1024))} MB. Location and other
-        camera metadata are removed before the picture is stored, and it is never served without a
-        signed-in staff account.
+        JPEG or PNG, up to {Math.floor(MAX_IMAGE_BYTES / (1024 * 1024))} MB.
       </p>
     </Card>
   );

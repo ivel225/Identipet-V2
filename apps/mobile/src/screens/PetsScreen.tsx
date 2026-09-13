@@ -139,7 +139,8 @@ export function PetsScreen({
                 first={index === 0}
                 title={pet.name}
                 meta={[
-                  [pet.breed, pet.markings, pet.age].filter(Boolean).join(" · "),
+                  // Breed · colour · age, as the console's register lists it.
+                  [pet.breed, pet.color, pet.age].filter(Boolean).join(" · "),
                   `Owner: ${pet.ownerName}`,
                 ]
                   .filter(Boolean)

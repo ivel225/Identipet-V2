@@ -457,6 +457,102 @@ export async function fetchBarangays(
   return readJson("/api/map/barangays", {}, options, "The barangay outlines were refused.");
 }
 
+/** The barangay list for the registration form. Names and ids only. */
+export async function fetchBarangayList(
+  options: RequestIdentity,
+): Promise<BrowseResult<{ rows: { id: string; name: string }[] }>> {
+  return readJson("/api/barangays", {}, options, "The barangay list was refused.");
+}
+
+export interface VaccinationFields {
+  vaccineName: string;
+  dateAdministered: string;
+  nextDueDate: string;
+  dose: string;
+  manufacturer: string;
+  batchLot: string;
+  administeredBy: string;
+  facility: string;
+  notes: string;
+}
+
+/**
+ * Record a vaccination against a pet. Online only: a clinical record is
+ * checked and audited by the server as it is written.
+ */
+export async function recordVaccination(
+  petId: string,
+  fields: VaccinationFields,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "recorded"; message: string }
+  | { kind: "invalid"; message: string; fieldErrors: Record<string, string[]> }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
+
+  try {
+    const response = await fetch(
+      `${options.baseUrl.replace(/\/$/, "")}/api/pets/${encodeURIComponent(petId)}/vaccinations`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...identityHeaders(options) },
+        body: JSON.stringify(fields),
+        signal: controller.signal,
+      },
+    );
+
+    if (response.status === 400) {
+      const body = (await response.json().catch(() => ({}))) as {
+        message?: string;
+        fieldErrors?: Record<string, string[]>;
+      };
+      return {
+        kind: "invalid",
+        message: body.message ?? "Check the highlighted fields.",
+        fieldErrors: body.fieldErrors ?? {},
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        kind: "refused",
+        message: await problemMessage(response, "That vaccination could not be recorded."),
+      };
+    }
+
+    const body = (await response.json()) as { message?: string };
+    return { kind: "recorded", message: body.message ?? "Vaccination recorded." };
+  } catch {
+    return {
+      kind: "offline",
+      message: "Recording a vaccination needs a connection. Try again when there is signal.",
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * One household's point, for "Show on the map".
+ *
+ * Asked by owner id; the server resolves the coordinates through its
+ * entitlement-checked read and answers every refusal the same way.
+ */
+export async function fetchHouseholdLocation(
+  ownerId: string,
+  options: RequestIdentity,
+): Promise<BrowseResult<{ longitude: number; latitude: number }>> {
+  return readJson(
+    `/api/owners/${encodeURIComponent(ownerId)}/location`,
+    {},
+    options,
+    "That household has no location you can be shown.",
+  );
+}
+
 async function problemMessage(response: Response, fallback: string): Promise<string> {
   /*
     A lapsed session gets the shared sentence rather than the server's.

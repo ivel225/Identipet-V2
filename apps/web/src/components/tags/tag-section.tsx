@@ -280,11 +280,6 @@ export function TagSection({
             ))}
           </ul>
         )}
-
-        <p className="border-border-base text-text-subtle mt-3 border-t pt-3 text-xs">
-          Tag tokens are opaque and stored only as a hash. No owner, contact, address or medical
-          information is ever written to a tag.
-        </p>
       </Card>
     </section>
   );

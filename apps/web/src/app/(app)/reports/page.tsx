@@ -83,12 +83,6 @@ export default async function ReportsPage() {
           </li>
         ))}
       </ul>
-
-      <p className="text-text-subtle mt-4 text-xs">
-        Files are UTF-8 with a byte-order mark so Excel reads accented names correctly, and values
-        beginning with =, +, - or @ are escaped so a spreadsheet does not treat recorded text as a
-        formula.
-      </p>
     </>
   );
 }

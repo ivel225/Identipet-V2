@@ -1001,6 +1001,24 @@ export async function getProfile(id: string): Promise<Profile | null> {
 }
 
 /**
+ * The tag carrying a printed ID, if any — for looking a tag up by the ID on the
+ * plastic. Labels are unique (migration 035). Reads the digest and reuses the
+ * digest lookup so the row is mapped in exactly one place.
+ */
+export async function findTagByLabel(label: string): Promise<NfcTag | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("nfc_tags")
+    .select("token_hash")
+    .eq("label", label)
+    .maybeSingle();
+
+  if (error) throw new Error(`findTagByLabel: ${error.message}`);
+  if (!data) return null;
+  return findTagByTokenHash((data as { token_hash: string }).token_hash);
+}
+
+/**
  * The tag whose stored digest matches, if any.
  *
  * Lookup is BY DIGEST, never by token. `token_hash` is UNIQUE and indexed, so

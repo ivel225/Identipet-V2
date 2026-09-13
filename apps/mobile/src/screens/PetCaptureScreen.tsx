@@ -172,8 +172,9 @@ export function PetCaptureScreen({
       <Card>
         <CardTitle>Animals in this household</CardTitle>
         <Hint>
-          {householdName} was saved to this device. Add its animals now — they are linked to that
-          household even though neither has reached the office yet.
+          {owner.kind === "registered"
+            ? `Registering an animal to ${householdName}. It is saved on this phone and sent to the office with everything else in the queue.`
+            : `${householdName} was saved to this device. Add its animals now — they are linked to that household even though neither has reached the office yet.`}
         </Hint>
 
         {saved.length > 0 ? (
@@ -284,11 +285,6 @@ export function PetCaptureScreen({
           onPress={() => setAtLocation(true)}
           variant="secondary"
         />
-
-        <Hint>
-          Animals arrive at the office as drafts, alongside their household, for veterinary staff to
-          review.
-        </Hint>
       </Card>
     </View>
   );

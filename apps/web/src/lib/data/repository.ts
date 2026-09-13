@@ -222,6 +222,11 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
   return backend().findTagByTokenHash(tokenHash);
 }
 
+/** The tag carrying a printed ID (e.g. CDO-000001), if any. */
+export async function findTagByLabel(label: string): Promise<NfcTag | null> {
+  return backend().findTagByLabel(label);
+}
+
 /** Every per-person permission exception, in both directions. */
 export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
   return backend().listCapabilityGrants();

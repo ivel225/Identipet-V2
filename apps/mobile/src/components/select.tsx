@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet } from "react-native";
 import { Text } from "./text";
 import { Icon } from "./icons";
 import { useTheme } from "../use-theme";

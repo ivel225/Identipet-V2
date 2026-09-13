@@ -245,13 +245,6 @@ export default async function AuditPage() {
         <Suspense fallback={<ListSkeleton rows={4} />}>
           <AuditTrail />
         </Suspense>
-
-        <p className="text-text-subtle mt-2 text-xs">
-          Values of sensitive fields — coordinates, contact details, free-text notes — are
-          deliberately not recorded here. Viewing this log is a lower bar than viewing an exact
-          household location, so logging the values would route around that gate. The record itself
-          remains the source of truth.
-        </p>
       </section>
 
       <section aria-labelledby="scan-history">
@@ -260,11 +253,6 @@ export default async function AuditPage() {
         <Suspense fallback={<ListSkeleton rows={5} />}>
           <ScanHistory />
         </Suspense>
-
-        <p className="text-text-subtle mt-2 text-xs">
-          Failed resolutions are kept as well as successful ones. Repeated unknown results from one
-          device is the signal that matters.
-        </p>
       </section>
     </>
   );

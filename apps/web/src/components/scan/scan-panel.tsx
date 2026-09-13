@@ -8,7 +8,7 @@ import { confirmScannedStockTag } from "@/app/actions/tags";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
 import { BlankTagAssign, type PetChoice } from "@/components/scan/blank-tag-assign";
 import { nfcPermissionGranted, useNfcSupport } from "@/lib/nfc/support";
-import { formatTagPayload, toTagPayload } from "@identipet/domain";
+import { formatTagPayload, looksLikeTagLabel, toTagPayload } from "@identipet/domain";
 
 type ScanPhase =
   | { kind: "idle" }
@@ -233,8 +233,11 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       event.preventDefault();
       const trimmed = manualToken.trim();
       if (!trimmed) return;
-      // Shared normaliser: accepts a bare typed code or a full scanned payload.
-      void resolve(toTagPayload(trimmed), "typed");
+      /*
+        A printed tag ID (CDO-000001) goes to the resolver as typed; anything
+        else is normalised as a tag code. The server decides either way.
+      */
+      void resolve(looksLikeTagLabel(trimmed) ? trimmed : toTagPayload(trimmed), "typed");
     },
     [manualToken, resolve],
   );
@@ -301,17 +304,15 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
 
       {/* ---------------- Code entry ---------------- */}
       <Card elevation="resting">
-        <SectionLabel id="scan-code">Enter tag code</SectionLabel>
+        <SectionLabel id="scan-code">Enter tag ID</SectionLabel>
         <p className="text-text-muted text-sm leading-relaxed">
-          {noNfc
-            ? "Scan the QR code printed on the tag, or type the code beneath it."
-            : "Use this when NFC is unavailable, or scan the QR code printed on the tag — it carries the same code."}
+          {noNfc ? "Type the ID printed on the tag." : "Or type the ID printed on the tag."}
         </p>
 
         <form onSubmit={submitManual} className="mt-4 space-y-3">
           <div>
             <label htmlFor="manual-token" className="mb-1.5 block text-sm font-medium">
-              Tag code
+              Tag ID
             </label>
             {/*
               Mono, with the tracking opened up. This is 32 hexadecimal
@@ -322,7 +323,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
               id="manual-token"
               value={manualToken}
               onChange={(e) => setManualToken(e.target.value)}
-              placeholder="32-character tag code"
+              placeholder="e.g. CDO-000001"
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
@@ -348,8 +349,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
 
         {support === "unsupported" ? (
           <p className="border-border-base text-text-subtle mt-4 border-t pt-3 text-xs leading-relaxed">
-            Tapping a tag needs Web NFC, which runs only in Chrome on Android. The code above
-            resolves the same tag on any device.
+            Tapping a tag needs Web NFC, in Chrome on Android. The tag ID works on any device.
           </p>
         ) : null}
 
@@ -492,14 +492,14 @@ function ScanOutcome({
             </p>
           ) : null}
 
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <Link
               href={`/pets/${pet.petId}`}
-              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
+              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center justify-center rounded-lg border border-transparent px-3.5 text-sm font-medium"
             >
               Open full profile
             </Link>
-            <ResetButton onReset={onReset} label="Scan another" />
+            <ResetButton onReset={onReset} label="Scan another" inRow />
           </div>
         </Outcome>
       );
@@ -743,12 +743,23 @@ function Outcome({
   );
 }
 
-function ResetButton({ onReset, label = "Try again" }: { onReset: () => void; label?: string }) {
+function ResetButton({
+  onReset,
+  label = "Try again",
+  inRow = false,
+}: {
+  onReset: () => void;
+  label?: string;
+  /** Sitting in a row beside another action: no top margin of its own. */
+  inRow?: boolean;
+}) {
   return (
     <button
       type="button"
       onClick={onReset}
-      className="border-border-strong hover:bg-surface-sunken mt-3 rounded-lg border px-3.5 py-2 text-sm font-medium"
+      className={`border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium ${
+        inRow ? "" : "mt-3"
+      }`}
     >
       {label}
     </button>

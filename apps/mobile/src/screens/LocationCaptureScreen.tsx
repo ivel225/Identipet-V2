@@ -132,10 +132,7 @@ export function LocationCaptureScreen({
     <View style={{ gap: 16 }}>
       <Card>
         <CardTitle>Where is this household?</CardTitle>
-        <Hint>
-          Optional. {householdName} is already saved on this device — a location can be added now or
-          by the office later.
-        </Hint>
+        <Hint>Optional. {householdName}</Hint>
 
         <Pressable
           onPress={() => setConsent((c) => !c)}

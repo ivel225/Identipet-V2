@@ -35,13 +35,6 @@ export default async function UsersPage() {
         devices={devices}
         currentUserId={viewer.profile.id}
       />
-
-      <p className="text-text-subtle mt-4 text-xs">
-        Accounts are deactivated, never deleted — audit and scan history reference them. Exceptions
-        are recorded in both directions, so a withheld permission is a record with a reason rather
-        than an unexplained absence. Revoking a device refuses its next request and purges the pages
-        it had cached; a device that stays switched off keeps what it has until somebody opens it.
-      </p>
     </>
   );
 }

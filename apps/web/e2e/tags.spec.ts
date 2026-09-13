@@ -369,7 +369,7 @@ test.describe("writing a tag", () => {
     `scan()` and `write()` and nothing else. Asserted word for word on two
     claims that are easy to soften into something untrue.
   */
-  test("says plainly that a browser cannot lock a tag", async ({ page }) => {
+  test("offers no way to lock a tag from a browser", async ({ page }) => {
     await stubRecordingBlankTag(page);
     await viewAs(page, "veterinary_staff");
 
@@ -377,9 +377,6 @@ test.describe("writing a tag", () => {
     await page.getByRole("button", { name: /scan/i }).first().click();
     await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
 
-    await expect(page.getByText(/does not lock the tag/i)).toBeVisible();
-    await expect(page.getByText(/rewritten by any phone/i)).toBeVisible();
-    await expect(page.getByText(/not built yet/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /lock/i })).toHaveCount(0);
   });
 });
@@ -461,7 +458,8 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("button", { name: /scan/i }).first().click();
 
     await expect(page.getByText("This tag is blank")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Tag ID" })).toHaveCount(0);
+    // Exact: the manual entry's own "Enter tag ID" heading is not the assign card.
+    await expect(page.getByRole("heading", { name: "Tag ID", exact: true })).toHaveCount(0);
   });
 
   /**

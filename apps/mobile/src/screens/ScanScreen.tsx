@@ -123,7 +123,8 @@ export function ScanScreen({
 
   async function lookUp() {
     if (!code.trim() || busy) return;
-    await look(code, "code");
+    // The printed tag ID (CDO-000001); the server also still accepts a tag code.
+    await look(code.trim(), "code");
   }
 
   async function scan() {
@@ -196,12 +197,7 @@ export function ScanScreen({
           <Hint>Checking whether this phone can read collar tags…</Hint>
         ) : nfc === "unsupported" ? (
           <>
-            <Hint>
-              This build cannot reach the NFC radio. Expo Go does not include the module that talks
-              to it, and some phones have no NFC hardware at all — the installed field app on an
-              NFC-capable phone can tap a collar directly.
-            </Hint>
-            <Hint>Until then, the tag code below identifies the same animal.</Hint>
+            <Hint>This phone cannot read tags. Enter the tag code below instead.</Hint>
           </>
         ) : nfc === "disabled" ? (
           <Hint>
@@ -215,10 +211,7 @@ export function ScanScreen({
           </Hint>
         ) : (
           <>
-            <Hint>
-              Hold the top of the phone flat against the tag. It reads the tag&apos;s code only — no
-              name, address or contact number is stored on a collar.
-            </Hint>
+            <Hint>Hold the top of the phone flat against the tag.</Hint>
 
             {scanning ? (
               <>
@@ -241,17 +234,14 @@ export function ScanScreen({
       </Card>
 
       <Card>
-        <CardTitle>{nfc === "ready" ? "Or enter the code" : "Enter the tag code"}</CardTitle>
-        <Hint>
-          Type the code printed on the collar tag, or read it from the QR code printed beside it —
-          it carries the same code.
-        </Hint>
+        <CardTitle>{nfc === "ready" ? "Or enter the tag ID" : "Enter the tag ID"}</CardTitle>
+        <Hint>The ID printed on the tag.</Hint>
 
         <Field
-          label="Tag code"
+          label="Tag ID"
           value={code}
           onChangeText={setCode}
-          placeholder="32-character tag code"
+          placeholder="e.g. CDO-000001"
           autoCapitalize="none"
         />
 

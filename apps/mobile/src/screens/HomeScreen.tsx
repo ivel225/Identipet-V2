@@ -125,11 +125,6 @@ export function HomeScreen({
             <Sparkline values={summary.data?.scansThisWeek ?? []} />
           </View>
         </View>
-        <Hint>
-          {summary.data
-            ? `Collar tags resolved by every device and browser in the pilot. The last seven days: ${summary.data.scansThisWeek.join(", ")}.`
-            : "Collar tags resolved by every device and browser in the pilot."}
-        </Hint>
       </Card>
 
       {/*

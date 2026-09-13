@@ -544,11 +544,6 @@ export function LocationCapture({
           {pending ? "Saving…" : "Record location"}
         </button>
       </form>
-
-      <p className="text-text-subtle text-xs">
-        This records where the household is, for the registration record. It is not a pet&rsquo;s
-        live position — IdentiPet does not track animals.
-      </p>
     </div>
   );
 }

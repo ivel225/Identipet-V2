@@ -56,6 +56,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       name: pet.name,
       species: pet.species,
       breed: pet.breed,
+      color: pet.color,
       markings: pet.distinguishingMarks,
       age: formatAge(pet.birthDate),
       ownerName: owner.fullName,

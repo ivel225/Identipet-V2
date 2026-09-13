@@ -350,6 +350,10 @@ export async function findTagByTokenHash(tokenHash: string): Promise<NfcTag | nu
   return store().tags.find((t) => t.tokenHash === tokenHash) ?? null;
 }
 
+export async function findTagByLabel(label: string): Promise<NfcTag | null> {
+  return store().tags.find((t) => t.label === label) ?? null;
+}
+
 /** Every per-person permission exception, in both directions. */
 export async function listCapabilityGrants(): Promise<CapabilityGrant[]> {
   return store().capabilityGrants;

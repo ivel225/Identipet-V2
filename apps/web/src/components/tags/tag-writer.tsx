@@ -157,19 +157,6 @@ export function TagWriter({
           {phase.message}
         </p>
       ) : null}
-
-      {/*
-        Stated, not left to be discovered — and stated accurately.
-
-        An earlier draft of this line said locking "needs the field app", which
-        sends somebody to a feature nobody has built. A tag written here can be
-        rewritten by anyone with a phone, and that is the true and useful thing
-        to know.
-      */}
-      <p className="text-text-subtle mt-2 text-xs">
-        This does not lock the tag — it can still be rewritten by any phone. Permanent locking is
-        not possible from a browser and is not built yet.
-      </p>
     </div>
   );
 }

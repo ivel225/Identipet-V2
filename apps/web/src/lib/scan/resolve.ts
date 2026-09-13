@@ -1,9 +1,15 @@
 import { listVaccinationsForPet } from "@/lib/data/repository";
-import { findTagByTokenHash, getOwner, getPet } from "@/lib/data/repository";
+import { findTagByLabel, findTagByTokenHash, getOwner, getPet } from "@/lib/data/repository";
 import { recordScanRefusal, resolveTagDigest } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
-import { parseTagPayload, toTagPayload, vaccinationStanding } from "@identipet/domain";
-import type { ScanResolution, ScannedPetSummary, UserRole } from "@identipet/domain";
+import {
+  looksLikeTagLabel,
+  parseTagLabel,
+  parseTagPayload,
+  toTagPayload,
+  vaccinationStanding,
+} from "@identipet/domain";
+import type { NfcTag, Pet, ScanResolution, ScannedPetSummary, UserRole } from "@identipet/domain";
 
 // The response shape is the shared wire contract, not a web-local type — the
 // Expo app consumes the identical definition.
@@ -105,6 +111,18 @@ export async function resolveScan(
     return { result: "unauthorized" };
   }
 
+  /*
+    A printed tag ID (CDO-000001), typed by staff.
+
+    Resolved by label, and deliberately WITHOUT writing a scan_event: those rows
+    grant field personnel a household's exact location, and labels are short,
+    sequential and printed where anyone can read them. A typed ID answers
+    "which animal is this" — with the same role-limited fields as a scan — but
+    only a tag actually read grants location access. The per-staff scan rate
+    limit still applies on the device route.
+  */
+  if (looksLikeTagLabel(payload)) return resolveTagLabel(payload, viewer);
+
   // Normalise server-side too. Clients already do this, but the endpoint is
   // public to any caller and should accept a bare token or a full payload
   // identically rather than depending on a well-behaved client.
@@ -179,6 +197,48 @@ export async function resolveScan(
   const pet = await getPet(outcome.petId);
   if (!pet) return { result: "unknown" };
 
+  return describeKnown(pet, viewer);
+}
+
+/** Why a tag that is not active does not resolve, in words staff can act on. */
+function inactiveDetail(tag: NfcTag): string {
+  return tag.status === "issued"
+    ? "This tag has been issued but not yet verified. It may not have been written to a collar."
+    : tag.status === "replaced"
+      ? "This tag has been replaced by a newer one. Check the pet's current collar tag."
+      : `This tag was deactivated. ${tag.revokedReason ?? ""}`.trim();
+}
+
+/** Resolution by printed tag ID. See the note in `resolveScan`. */
+async function resolveTagLabel(raw: string, viewer: ScanViewer): Promise<ScanResolution> {
+  const parsed = parseTagLabel(raw);
+  if (!parsed.ok || !parsed.label) {
+    return { result: "malformed", detail: "That is not a valid tag ID." };
+  }
+
+  const tag = await findTagByLabel(parsed.label);
+  if (!tag) return { result: "unknown" };
+
+  if (!tag.petId) {
+    return tag.status === "issued" || tag.status === "active"
+      ? {
+          result: "unassigned",
+          label: tag.label ?? parsed.label,
+          awaitingVerification: tag.status === "issued",
+        }
+      : { result: "inactive", detail: inactiveDetail(tag) };
+  }
+
+  if (tag.status !== "active") return { result: "inactive", detail: inactiveDetail(tag) };
+
+  const pet = await getPet(tag.petId);
+  if (!pet || pet.archivedAt) return { result: "unknown" };
+
+  return describeKnown(pet, viewer);
+}
+
+/** The "known" answer, with only the fields this viewer's role may see. */
+async function describeKnown(pet: Pet, viewer: ScanViewer): Promise<ScanResolution> {
   const owner = await getOwner(pet.ownerId);
   const standing = vaccinationStanding(await listVaccinationsForPet(pet.id));
 

@@ -75,6 +75,7 @@ export async function GET(request: NextRequest) {
         name: pet.name,
         species: pet.species,
         breed: pet.breed,
+        color: pet.color,
         markings: pet.distinguishingMarks,
         /*
           Formatted here rather than sent as a birth date.

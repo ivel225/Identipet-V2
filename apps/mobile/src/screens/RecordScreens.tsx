@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Linking, View } from "react-native";
+import { VaccinationForm } from "../components/vaccination-form";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
 import {
@@ -18,6 +20,8 @@ import {
 } from "../components/ui";
 import { fetchOwner, fetchPet } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
+import { useSession } from "../use-session";
+import { sessionCan } from "../auth";
 
 /**
  * The two record screens the register's rows open.
@@ -60,9 +64,12 @@ export function PetRecordScreen({
   role: UserRole;
   onOpenOwner: (ownerId: string) => void;
 }) {
-  const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const pet = useBrowse(async () => fetchPet(id, await identity()), [identity, id]);
+  const { session: petSession } = useSession();
+  const canVaccinate = sessionCan(petSession, "manage_vaccinations");
+  const [adding, setAdding] = useState(false);
+  const [recorded, setRecorded] = useState<string | null>(null);
 
   if (pet.problem && !pet.data) return <Problem problem={pet.problem} />;
   if (!pet.data) return <EmptyState title="Loading the record…" />;
@@ -105,6 +112,40 @@ export function PetRecordScreen({
 
       <View style={{ gap: 8 }}>
         <SectionLabel>Vaccinations</SectionLabel>
+
+        {recorded ? (
+          <Banner tone="ok" title="Vaccination recorded">
+            <Text style={{ fontSize: 13 }}>{recorded}</Text>
+          </Banner>
+        ) : null}
+
+        {/* The console's "Add vaccination", for staff who manage them. */}
+        {canVaccinate && !adding ? (
+          <Button
+            label="Add vaccination"
+            icon="pets"
+            variant="secondary"
+            onPress={() => {
+              setRecorded(null);
+              setAdding(true);
+            }}
+          />
+        ) : null}
+
+        {adding ? (
+          <VaccinationForm
+            petId={record.id}
+            species={record.species}
+            identity={identity}
+            onCancel={() => setAdding(false)}
+            onRecorded={(message) => {
+              setAdding(false);
+              setRecorded(message);
+              pet.reload();
+            }}
+          />
+        ) : null}
+
         {record.vaccinations.length === 0 ? (
           <Card>
             <Hint>No vaccinations recorded for this animal.</Hint>
@@ -151,10 +192,6 @@ export function PetRecordScreen({
       </View>
 
       {pet.problem ? <Problem problem={pet.problem} /> : null}
-      <Text style={styles.hint}>
-        Corrections, archiving and vaccination entry are done in the console, where the audit trail
-        and the reasons that belong with them live.
-      </Text>
     </View>
   );
 }
@@ -164,15 +201,25 @@ export function OwnerRecordScreen({
   baseUrl,
   role,
   onOpenPet,
+  onShowOnMap,
+  onRecordLocation,
+  onAddPet,
 }: {
   id: string;
   baseUrl: string;
   role: UserRole;
   onOpenPet: (petId: string) => void;
+  /** Opens the Map tab centred on this household. */
+  onShowOnMap: (ownerId: string) => void;
+  /** Opens the location capture for this household. */
+  onRecordLocation: (ownerId: string, householdName: string) => void;
+  /** Registers an animal to this household — the console's "Add pet". */
+  onAddPet: (ownerId: string, householdName: string) => void;
 }) {
-  const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const owner = useBrowse(async () => fetchOwner(id, await identity()), [identity, id]);
+  const { session } = useSession();
+  const canSeeExact = sessionCan(session, "view_exact_location");
 
   if (owner.problem && !owner.data) return <Problem problem={owner.problem} />;
   if (!owner.data) return <EmptyState title="Loading the record…" />;
@@ -209,6 +256,12 @@ export function OwnerRecordScreen({
         ) : null}
       </Card>
 
+      {/*
+        The console's "Add pet" on a household record: the animal is registered
+        straight to this household, with no second search for it.
+      */}
+      <Button label="Add pet" icon="pets" onPress={() => onAddPet(record.id, record.name)} />
+
       <View style={{ gap: 8 }}>
         <SectionLabel>Animals</SectionLabel>
         {record.pets.length === 0 ? (
@@ -222,7 +275,7 @@ export function OwnerRecordScreen({
                 key={pet.id}
                 first={index === 0}
                 title={pet.name}
-                meta={[pet.breed, pet.markings, pet.age].filter(Boolean).join(" · ")}
+                meta={[pet.breed, pet.color, pet.age].filter(Boolean).join(" · ")}
                 badges={
                   <>
                     <RegistrationBadge status={pet.registrationStatus} />
@@ -236,20 +289,49 @@ export function OwnerRecordScreen({
         )}
       </View>
 
-      {record.hasHouseholdLocation ? (
-        <Hint>
-          This household has a pin on the map. Where it is shown only to staff entitled to exact
-          locations — open the Map tab.
-        </Hint>
-      ) : (
-        <Hint>No household pin has been captured for this address.</Hint>
-      )}
+      {/*
+        The console's "Registered household location" section.
+
+        "Show on the map" needs both a point and `view_exact_location`, the
+        console's own two conditions: a button that opens a refusal is worse
+        than no button. The coordinates are never on this record — the map asks
+        the server for them by owner id.
+      */}
+      <View style={{ gap: 8 }}>
+        <SectionLabel>Registered household location</SectionLabel>
+        <Card>
+          {record.hasHouseholdLocation ? (
+            <>
+              <Hint>A location has been recorded for this household.</Hint>
+              {canSeeExact ? (
+                <Button
+                  label="Show on the map"
+                  icon="map"
+                  variant="secondary"
+                  onPress={() => onShowOnMap(record.id)}
+                />
+              ) : (
+                <Hint>Exact locations are shown only to staff entitled to them.</Hint>
+              )}
+            </>
+          ) : (
+            <>
+              <Hint>
+                No household location has been captured yet. Record it at the gate, with the
+                household&apos;s agreement — it is saved on this phone and sent when there is a
+                signal.
+              </Hint>
+              <Button
+                label="Record location"
+                icon="map"
+                onPress={() => onRecordLocation(record.id, record.name)}
+              />
+            </>
+          )}
+        </Card>
+      </View>
 
       {owner.problem ? <Problem problem={owner.problem} /> : null}
-      <Text style={styles.hint}>
-        Editing a household, archiving it and restoring it are console work, where the audit trail
-        that belongs with them lives.
-      </Text>
     </View>
   );
 }

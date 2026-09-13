@@ -52,11 +52,6 @@ export default async function AccountPage() {
           The role switcher in the header is standing in for signing in.
         </p>
       )}
-
-      <p className="text-text-subtle mt-4 text-xs">
-        Changing your password signs out other devices you are signed in on. It does not sign you
-        out here.
-      </p>
     </>
   );
 }

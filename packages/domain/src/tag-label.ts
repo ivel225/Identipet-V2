@@ -20,6 +20,21 @@
 
 export const TAG_LABEL_MAX = 24;
 
+/**
+ * Whether typed input is a printed label (like `CDO-000001`) rather than a
+ * tag's code.
+ *
+ * Labels are deliberately never resolved — see above — so a lookup of one
+ * fails. Recognising the shape lets a scan screen say "that is the printed ID;
+ * tap the tag" instead of reporting a malformed token, which reads as a broken
+ * tag to somebody holding a perfectly good one.
+ */
+export function looksLikeTagLabel(raw: string): boolean {
+  const value = raw.trim();
+  if (value === "" || /^identipet:/i.test(value) || /^[0-9a-f]{32}$/i.test(value)) return false;
+  return /^[A-Z]{2,}[A-Z0-9]*-\d+$/i.test(value);
+}
+
 const LABEL_PATTERN = /^[A-Z0-9][A-Z0-9-]*$/;
 
 export type TagLabelResult = { ok: true; label: string | null } | { ok: false; message: string };

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
 import { Text } from "./src/components/text";
 /*
@@ -13,10 +13,12 @@ import { Text } from "./src/components/text";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 
-import { Button, Card, CardTitle, Chip, Field, Hint, SectionLabel } from "./src/components/ui";
+import { Button, Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
 import { BrandMark, Icon, type Glyph } from "./src/components/icons";
 import { THEME_CHOICES } from "./src/theme-choice";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
+import { LocationCaptureScreen } from "./src/screens/LocationCaptureScreen";
+import { PetCaptureScreen } from "./src/screens/PetCaptureScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { MapScreen } from "./src/screens/MapScreen";
 import { OwnersScreen } from "./src/screens/OwnersScreen";
@@ -57,7 +59,7 @@ const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel
 type Tab = "home" | "scan" | "pets" | "owners" | "map";
 
 /** Opened over a tab, and closed back to it. */
-type Overlay = "capture" | "pet" | "queue" | "search" | "settings" | "tags";
+type Overlay = "addPet" | "capture" | "location" | "pet" | "queue" | "search" | "settings" | "tags";
 
 /**
  * A record opened from a list, and the ones opened from it.
@@ -83,7 +85,9 @@ const TABS: { id: Tab; label: string; icon: Glyph }[] = [
 ];
 
 const OVERLAY_TITLE: Record<Overlay, string> = {
+  addPet: "Register a pet",
   capture: "Capture a household",
+  location: "Record household location",
   pet: "Register a pet",
   search: "Search",
   tags: "Tag Storage",
@@ -163,6 +167,20 @@ function FieldApp() {
   const [guest, setGuest] = useState(false);
 
   const openRecord = (record: OpenRecord) => setRecords((stack) => [...stack, record]);
+
+  /* "Show on the map" and "Record location" from an owner's record. */
+  const [mapFocus, setMapFocus] = useState<string | null>(null);
+  const [locationFor, setLocationFor] = useState<{ id: string; name: string } | null>(null);
+
+  /*
+    Every new page opens at its top, as a console page does. The body is one
+    ScrollView shared by all tabs, so without this Home reopened halfway down
+    with its greeting and first tiles out of sight.
+  */
+  const scroller = useRef<ScrollView>(null);
+  useEffect(() => {
+    scroller.current?.scrollTo({ y: 0, animated: false });
+  }, [tab, overlay, records.length]);
   const record = records[records.length - 1] ?? null;
   const [baseUrl, setBaseUrl] = useState(DEFAULT_API_URL);
   const [role, setRole] = useState<UserRole>("field_personnel");
@@ -305,7 +323,11 @@ function FieldApp() {
         layout. The map's WebView keeps the pan for a drag that starts on it.
       */}
       {
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          ref={scroller}
+          contentContainerStyle={styles.body}
+          keyboardShouldPersistTaps="handled"
+        >
           {/*
             The way back, on every overlay.
 
@@ -351,6 +373,22 @@ function FieldApp() {
               baseUrl={baseUrl}
               role={role}
               onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+              onShowOnMap={(ownerId) => {
+                setRecords([]);
+                setOverlay(null);
+                setMapFocus(ownerId);
+                setTab("map");
+              }}
+              onRecordLocation={(ownerId, name) => {
+                setLocationFor({ id: ownerId, name });
+                setRecords([]);
+                setOverlay("location");
+              }}
+              onAddPet={(ownerId, name) => {
+                setLocationFor({ id: ownerId, name });
+                setRecords([]);
+                setOverlay("addPet");
+              }}
             />
           ) : null}
 
@@ -404,6 +442,7 @@ function FieldApp() {
             <MapScreen
               baseUrl={baseUrl}
               role={role}
+              focusOwnerId={mapFocus}
               onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
             />
           ) : null}
@@ -425,7 +464,29 @@ function FieldApp() {
           ) : null}
 
           {overlay === "capture" && record === null ? (
-            <CaptureScreen onCaptured={outbox.refresh} />
+            <CaptureScreen baseUrl={baseUrl} role={role} onCaptured={outbox.refresh} />
+          ) : null}
+          {overlay === "addPet" && record === null && locationFor ? (
+            <PetCaptureScreen
+              owner={{ kind: "registered", id: locationFor.id }}
+              householdName={locationFor.name}
+              onDone={() => {
+                outbox.refresh();
+                setOverlay(null);
+                // Back to the household the animal was added to.
+                openRecord({ kind: "owner", id: locationFor.id });
+              }}
+            />
+          ) : null}
+          {overlay === "location" && record === null && locationFor ? (
+            <LocationCaptureScreen
+              owner={{ kind: "registered", id: locationFor.id }}
+              householdName={locationFor.name}
+              onDone={() => {
+                outbox.refresh();
+                setOverlay(null);
+              }}
+            />
           ) : null}
           {overlay === "pet" && record === null ? (
             <PetForHouseholdScreen
@@ -456,8 +517,8 @@ function FieldApp() {
               <Card>
                 <CardTitle>Server</CardTitle>
                 <Hint>
-                  The app works this out for itself — it is the machine that served this build, on
-                  its plain-HTTP port. Change it only when that answer is wrong.
+                  The IdentiPet server this phone works against. It is built into the app; change it
+                  only if the office tells you to.
                 </Hint>
                 <Field
                   label="Server address"
@@ -560,6 +621,8 @@ function FieldApp() {
               onPress={() => {
                 setOverlay(null);
                 setRecords([]);
+                // A tab chosen by hand opens plainly, not on a household.
+                setMapFocus(null);
                 setTab(t.id);
               }}
               accessibilityRole="tab"

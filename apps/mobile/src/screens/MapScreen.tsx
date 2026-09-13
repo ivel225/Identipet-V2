@@ -5,7 +5,12 @@ import type { UserRole } from "@identipet/domain";
 import { Text } from "../components/text";
 import { Banner, EmptyState, PageHeader, useStyles } from "../components/ui";
 import { Select } from "../components/select";
-import { fetchBarangays, fetchHouseholds, type HouseholdFilters } from "../api";
+import {
+  fetchBarangays,
+  fetchHouseholdLocation,
+  fetchHouseholds,
+  type HouseholdFilters,
+} from "../api";
 import { barangayPlaces, groupByBarangay, type BarangayPlace } from "../barangay-groups";
 import { useIdentity } from "../use-register";
 import { useTheme } from "../use-theme";
@@ -340,6 +345,14 @@ function page(assets: string): string {
   var receive = function (event) {
     var message;
     try { message = JSON.parse(event.data); } catch (e) { return; }
+    if (message.type === "focus") {
+      var target = message.data;
+      var go = function () {
+        map.jumpTo({ center: [target.longitude, target.latitude], zoom: 17 });
+      };
+      if (ready) go(); else map.once("load", go);
+      return;
+    }
     if (message.type !== "households" && message.type !== "barangays" && message.type !== "groups") return;
     if (!ready) { pending[message.type] = message.data; return; }
     apply(message.type, message.data);
@@ -356,11 +369,17 @@ export function MapScreen({
   baseUrl,
   role,
   onOpenOwner,
+  focusOwnerId,
 }: {
   baseUrl: string;
   role: UserRole;
   /** Opens a household's record — the popup's "Open record". */
   onOpenOwner: (ownerId: string) => void;
+  /**
+   * A household to open the map on — "Show on the map" from its record. The
+   * id, never the coordinates: the point is resolved by the server.
+   */
+  focusOwnerId?: string | null;
 }) {
   const theme = useTheme();
   const styles = useStyles();
@@ -458,6 +477,42 @@ export function MapScreen({
     outlinesSent.current = false;
   }, [html]);
 
+  /*
+    Centring on one household, once per request. The same sentence for every
+    reason it cannot — see /api/owners/[id]/location.
+  */
+  const [focusNote, setFocusNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const focusedFor = useRef<string | null>(null);
+
+  const focusOnOwner = useCallback(async () => {
+    if (!focusOwnerId || focusedFor.current === focusOwnerId) return;
+    focusedFor.current = focusOwnerId;
+
+    const point = await fetchHouseholdLocation(focusOwnerId, await identity());
+    if (point.kind === "ok") {
+      post("focus", point.data);
+      setFocusNote({
+        ok: true,
+        text: "Centred on this household. Pan or zoom out to see the rest of the register.",
+      });
+    } else {
+      setFocusNote({
+        ok: false,
+        text: "That household has no location you can be shown, so the map is on the whole pilot area.",
+      });
+    }
+  }, [focusOwnerId, identity, post]);
+
+  useEffect(() => {
+    if (!focusOwnerId) {
+      focusedFor.current = null;
+      setFocusNote(null);
+      return;
+    }
+    // Only once the page is up; otherwise the first "bounds" message does it.
+    if (boundsRef.current) void focusOnOwner();
+  }, [focusOwnerId, focusOnOwner]);
+
   const onMessage = useCallback(
     (event: WebViewMessageEvent) => {
       let message: { type: string; [key: string]: unknown };
@@ -504,8 +559,9 @@ export function MapScreen({
         north: message.north as number,
       };
       void loadHouseholds();
+      void focusOnOwner();
     },
-    [loadHouseholds, onOpenOwner],
+    [loadHouseholds, onOpenOwner, focusOnOwner],
   );
 
   const set = (key: keyof HouseholdFilters) => (value: string) =>
@@ -516,6 +572,15 @@ export function MapScreen({
       <PageHeader title="Household map">
         Registered household locations across the pilot area.
       </PageHeader>
+
+      {focusNote ? (
+        <Banner
+          tone={focusNote.ok ? "info" : "warn"}
+          title={focusNote.ok ? "Household" : "Not shown"}
+        >
+          <Text style={styles.bodyText}>{focusNote.text}</Text>
+        </Banner>
+      ) : null}
 
       {/*
         The console's four filters, stacked as they are on the console's phone
@@ -606,13 +671,6 @@ export function MapScreen({
           />
         </View>
       )}
-
-      <Text style={styles.hint}>
-        Points are registered household locations, not pets&rsquo; live positions. Only households
-        inside the current view are loaded — the map never returns the whole register at once. Zoom
-        out and the pins gather into the barangay they belong to, then into groups of neighbouring
-        barangays.
-      </Text>
     </View>
   );
 }
