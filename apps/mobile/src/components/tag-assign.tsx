@@ -1,38 +1,43 @@
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
-import type { DeviceTagIssued, DeviceTaggablePet, UserRole } from "@identipet/domain";
-import { assignControl, type Stage } from "../tag-assign-stage";
+import type { DeviceTaggablePet, UserRole } from "@identipet/domain";
+import { assignControl, STOCK_ROW, type IssuedTag, type Stage } from "../tag-assign-stage";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./ui";
-import { issueTagForPet, searchPets } from "../api";
-import { writeTagPayload } from "../nfc";
+import { confirmWrittenTag, issueStockTag, renameTagId, searchPets } from "../api";
+import { readTagPayload, writeTagPayload } from "../nfc";
 import { useSession } from "../use-session";
 import { useTheme } from "../use-theme";
 
 /**
- * Assign a blank tag to a pet, and write it, on the phone.
+ * Number a blank tag, write it, and confirm it — on the phone.
  *
- * The web app can do everything here except the last step. Web NFC exposes
- * `scan()` and `write()` and nothing else — no call to make a tag read-only,
- * and no raw access to the lock bytes — so locking can only happen through a
- * native library, which means here.
+ * This is the console's blank-tag flow, which the app could not do. It could
+ * only issue a code already bound to an animal, so a bag of blank collars
+ * could not be numbered, the printed ID could not be set at all, and nothing
+ * could be confirmed: a tag written here stayed `issued` for ever, because
+ * `active` means a chip was READ carrying the code.
+ *
+ * The order matters and is the console's:
+ *
+ *   1. Number the tag — for a chosen animal, or for stock with no animal yet.
+ *   2. Correct the printed ID if the plastic says something else. The chip is
+ *      untouched by that: the ID was never written to it.
+ *   3. Write the code to the chip.
+ *   4. Tap the tag again. The read-back is what makes it active, and only then
+ *      is the chosen animal linked — so a choice made for one tag can never
+ *      land on another one scanned by mistake.
  *
  * ## Locking is offered, not assumed
  *
- * NTAG215's lock bits are one-way in silicon. A locked collar can never be
- * rewritten, so a tag recovered from a deregistered animal becomes scrap
- * rather than stock. For tags bought in bulk by a municipal office that may be
- * the wrong trade, and it is not a decision this screen should make on
- * somebody's behalf — so it is a choice, defaulted OFF, with the consequence
- * stated next to it.
- *
- * An unlocked tag is not unprotected: rewriting one does not forge a record,
- * because the register resolves a token to an animal and a rewritten tag
- * simply stops resolving. It reports as unknown, which is visible, rather than
- * as somebody else's pet, which would not be.
+ * NTAG215 lock bits are one-way in silicon. A locked collar can never be
+ * rewritten, so a tag recovered from a deregistered animal becomes scrap. For
+ * tags bought in bulk that may be the wrong trade, so it is a choice, OFF by
+ * default, with the consequence stated beside it.
  */
 
 const PROMPT = "Hold the blank tag against the top of your phone.";
+const CONFIRM_PROMPT = "Hold the tag against the phone again to confirm it.";
 
 export function TagAssign({
   baseUrl,
@@ -52,6 +57,8 @@ export function TagAssign({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [lock, setLock] = useState(false);
+  const [idDraft, setIdDraft] = useState("");
+  const [savingId, setSavingId] = useState(false);
 
   /*
     A ref, not the `busy` state, because state is the thing that has not
@@ -60,8 +67,6 @@ export function TagAssign({
     `disabled` on a Pressable only takes effect on the next render, so two taps
     inside one frame both fire and both mint a payload. That window is small
     and the loss inside it is permanent, which is the combination a ref is for.
-    `search` is left on the state guard deliberately: a duplicate search costs
-    a round trip and nothing else.
   */
   const issuing = useRef(false);
 
@@ -82,20 +87,29 @@ export function TagAssign({
     }
   }
 
-  async function assign(pet: DeviceTaggablePet) {
+  /** Number this blank tag — for one animal, or for stock with none. */
+  async function issue(pet: DeviceTaggablePet | null) {
     if (issuing.current) return;
     issuing.current = true;
 
     setBusy(true);
     setNote(null);
-    setStage({ kind: "issuing", petId: pet.id });
+    setStage({ kind: "issuing", petId: pet?.id ?? STOCK_ROW });
     try {
-      const result = await issueTagForPet(pet.id, await identity());
+      const result = await issueStockTag(await identity());
       if (result.kind === "issued") {
-        setStage({ kind: "ready", issued: result.issued });
+        const issued: IssuedTag = {
+          tagId: result.issued.tagId,
+          label: result.issued.label,
+          payload: result.issued.payload,
+          petId: pet?.id ?? null,
+          petName: pet?.name ?? null,
+        };
+        setIdDraft(issued.label ?? "");
+        setStage({ kind: "ready", issued });
       } else {
-        // Back to the results, so the buttons come back and another pet can
-        // be tried. Staying in `issuing` would leave every row refused with
+        // Back to the results, so the buttons come back and another pet can be
+        // tried. Staying in `issuing` would leave every row refused with
         // nothing in flight.
         setStage({ kind: "searching" });
         setNote(result.message);
@@ -106,7 +120,25 @@ export function TagAssign({
     }
   }
 
-  async function write(issued: DeviceTagIssued) {
+  /** Correct the ID printed on the plastic. The chip is not rewritten. */
+  async function saveId(issued: IssuedTag) {
+    if (savingId || idDraft.trim() === "" || idDraft.trim() === (issued.label ?? "")) return;
+    setSavingId(true);
+    setNote(null);
+    try {
+      const result = await renameTagId(issued.tagId, idDraft.trim(), await identity());
+      if (result.kind === "renamed") {
+        setStage({ kind: "ready", issued: { ...issued, label: result.label } });
+        setIdDraft(result.label);
+      } else {
+        setNote(result.message);
+      }
+    } finally {
+      setSavingId(false);
+    }
+  }
+
+  async function write(issued: IssuedTag) {
     setStage({ kind: "writing", issued });
     setNote(null);
 
@@ -121,9 +153,8 @@ export function TagAssign({
       Back to `ready`, never back to the search.
 
       The payload has been issued and exists nowhere else — losing this screen
-      would leave a live tag record against an animal with nothing written to
-      any collar, recoverable only by deactivating it and starting again. A
-      failed write must keep the code on screen so it can be retried.
+      would leave a numbered tag with nothing written to any collar, which can
+      only be recovered by deactivating it and starting again.
     */
     setStage({ kind: "ready", issued });
 
@@ -135,38 +166,110 @@ export function TagAssign({
     // A cancellation says nothing: the person who cancelled knows.
   }
 
-  if (stage.kind === "written") {
+  /** Read the chip back. This is the step that makes the tag active. */
+  async function confirm(issued: IssuedTag) {
+    setStage({ kind: "confirming", issued });
+    setNote(null);
+
+    const read = await readTagPayload(CONFIRM_PROMPT);
+
+    if (read.kind !== "read") {
+      setStage({ kind: "written", issued, locked: lock });
+      if (read.kind === "empty") setNote("That tag is blank. Write it before confirming.");
+      else if (read.kind === "error") setNote(read.message);
+      return;
+    }
+
+    /*
+      The tag under the phone must be the one just written. Confirming whatever
+      is read would mark a different collar active — and, with an animal
+      chosen, link that animal to somebody else's tag.
+    */
+    if (read.payload !== issued.payload) {
+      setStage({ kind: "written", issued, locked: lock });
+      setNote("That is a different tag. Hold the one just written against the phone.");
+      return;
+    }
+
+    const result = await confirmWrittenTag(
+      read.payload,
+      await identity(),
+      issued.petId ?? undefined,
+    );
+
+    if (result.kind === "confirmed") {
+      setStage({ kind: "confirmed", message: result.message });
+      return;
+    }
+
+    setStage({ kind: "written", issued, locked: lock });
+    setNote(result.message);
+  }
+
+  if (stage.kind === "confirmed") {
+    return (
+      <Card>
+        <CardTitle>Tag confirmed</CardTitle>
+        <Banner tone="ok" title="Confirmed">
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>{stage.message}</Text>
+        </Banner>
+        <Button label="Done" onPress={onDone} />
+      </Card>
+    );
+  }
+
+  if (stage.kind === "written" || stage.kind === "confirming") {
+    const confirming = stage.kind === "confirming";
+    const lockFailed = stage.kind === "written" && stage.lockFailed;
+
     return (
       <Card>
         <CardTitle>Written to the tag</CardTitle>
         <Banner
-          tone={stage.lockFailed ? "warn" : "ok"}
+          tone={lockFailed ? "warn" : "ok"}
           title={
-            stage.lockFailed
+            lockFailed
               ? "Written, but not locked"
-              : stage.locked
+              : stage.kind === "written" && stage.locked
                 ? "Written and locked"
                 : "Written"
           }
         >
           <Text style={{ fontSize: 13, lineHeight: 19 }}>
-            {stage.issued.petName}&apos;s collar now carries its code.
-            {stage.locked ? " It is permanently read-only and cannot be rewritten." : ""}
-            {/*
-              Said plainly, because the tag IS usable and the old behaviour was
-              to report this as a write failure — after which a retry called
-              the tag another animal's and a good collar went in the bin.
-            */}
-            {stage.lockFailed
-              ? " The code is on the tag and was read back, but the lock did not take. The tag works; it can still be rewritten. Lock it later or use it as it is."
+            {stage.issued.label ? `Tag ${stage.issued.label}. ` : ""}
+            {stage.issued.petName
+              ? `It is linked to ${stage.issued.petName} once confirmed.`
+              : "It belongs to no animal yet."}
+            {lockFailed
+              ? " The code is on the tag and was read back, but the lock did not take. The tag works and can still be rewritten."
               : ""}
           </Text>
         </Banner>
+
         <Hint>
-          Scan it on this screen to verify it. Until that succeeds the tag stays issued, not active
-          — an unverified tag may never have reached hardware.
+          Tap the tag once more. Until that read succeeds it stays issued, not active — an
+          unconfirmed tag may never have reached hardware.
         </Hint>
-        <Button label="Done" onPress={onDone} />
+
+        {confirming ? (
+          <Banner tone="info" title="Waiting for the tag">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>{CONFIRM_PROMPT}</Text>
+          </Banner>
+        ) : (
+          <Button
+            label="Tap the tag to confirm"
+            icon="nfc"
+            onPress={() => void confirm(stage.issued)}
+          />
+        )}
+
+        {note ? (
+          <Banner tone="warn" title="Not confirmed">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>{note}</Text>
+          </Banner>
+        ) : null}
+
+        <Button label="Finish without confirming" variant="secondary" onPress={onDone} />
       </Card>
     );
   }
@@ -176,11 +279,31 @@ export function TagAssign({
 
     return (
       <Card>
-        <CardTitle>Write the tag for {stage.issued.petName}</CardTitle>
+        <CardTitle>
+          {stage.issued.petName ? `Write the tag for ${stage.issued.petName}` : "Write this tag"}
+        </CardTitle>
         <Hint>
           This code is shown once and is stored only as a hash, so it cannot be recovered. If it is
           lost before it reaches a tag, deactivate the tag and issue another.
         </Hint>
+
+        <Field
+          label="Tag ID"
+          value={idDraft}
+          onChangeText={setIdDraft}
+          hint="The ID printed on the plastic. Change it to match, then save."
+          placeholder="e.g. CDO-000001"
+          autoCapitalize="none"
+        />
+        <Button
+          label="Save ID"
+          variant="secondary"
+          onPress={() => void saveId(stage.issued)}
+          busy={savingId}
+          disabled={
+            writing || idDraft.trim() === "" || idDraft.trim() === (stage.issued.label ?? "")
+          }
+        />
 
         <Text
           accessibilityLabel="Tag payload to write"
@@ -216,7 +339,7 @@ export function TagAssign({
             <Text style={{ fontSize: 13, lineHeight: 19 }}>{PROMPT}</Text>
           </Banner>
         ) : (
-          <Button label="Write to tag" onPress={() => void write(stage.issued)} />
+          <Button label="Write to tag" icon="nfc" onPress={() => void write(stage.issued)} />
         )}
 
         {note ? (
@@ -230,11 +353,17 @@ export function TagAssign({
 
   return (
     <Card>
-      <CardTitle>Assign this tag to a pet</CardTitle>
+      <CardTitle>Write this blank tag</CardTitle>
       <Hint>
-        It belongs to nothing yet. Find the animal it is for, and a code will be issued to write
-        onto it.
+        Number it for stock now and link it to an animal later, or find the animal it is for and
+        link it as the tag is written.
       </Hint>
+
+      <Button
+        label="Number as stock"
+        onPress={() => void issue(null)}
+        {...assignControl(stage.kind === "issuing" ? stage.petId : null, STOCK_ROW)}
+      />
 
       <Field
         label="Search pets"
@@ -257,7 +386,7 @@ export function TagAssign({
       />
 
       {note ? (
-        <Banner tone="warn" title="Could not search">
+        <Banner tone="warn" title="Could not continue">
           <Text style={{ fontSize: 13, lineHeight: 19 }}>{note}</Text>
         </Banner>
       ) : null}
@@ -293,9 +422,9 @@ export function TagAssign({
             <Hint>Already has a live tag. Replace it from the web app first.</Hint>
           ) : (
             <Button
-              label={`Assign to ${pet.name}`}
+              label={`Write for ${pet.name}`}
               variant="secondary"
-              onPress={() => void assign(pet)}
+              onPress={() => void issue(pet)}
               {...assignControl(stage.kind === "issuing" ? stage.petId : null, pet.id)}
             />
           )}

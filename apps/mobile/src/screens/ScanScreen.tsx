@@ -12,7 +12,7 @@ import {
   PageHeader,
   useStyles,
 } from "../components/ui";
-import { resolveTag, type ScanRequestOutcome } from "../api";
+import { confirmWrittenTag, resolveTag, type ScanRequestOutcome } from "../api";
 import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../nfc";
 import { sessionCan } from "../auth";
 import { useSession } from "../use-session";
@@ -64,6 +64,10 @@ export function ScanScreen({
     offer to assign it rather than to report that nothing could be read.
   */
   const [blank, setBlank] = useState(false);
+  /** The payload of the last tag actually READ, for confirming a stock tag. */
+  const [scanned, setScanned] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const { session, token } = useSession();
   const canAssign = sessionCan(session, "manage_tags");
 
@@ -99,6 +103,13 @@ export function ScanScreen({
         const accessToken = await token(baseUrl);
         const result = await resolveTag(payload, { baseUrl, role, accessToken });
         setOutcome(result);
+        /*
+          Kept so an unconfirmed stock tag can be confirmed from the result.
+          Only a READ payload counts — the confirmation is the proof that a
+          chip carries the code, and a typed one proves only that somebody has
+          it. See the unassigned branch below.
+        */
+        setScanned(source === "nfc" ? payload : null);
 
         /*
           A tapped collar goes straight to the animal's profile, as the
@@ -120,6 +131,27 @@ export function ScanScreen({
     },
     [baseUrl, role, token, onOpenPet],
   );
+
+  /**
+   * Confirm a stock tag that was written but never read back.
+   *
+   * The console offers this on the same result card. Without it the app could
+   * write a tag and never make it active, and the screen told staff to go to a
+   * browser for a step the phone had just done the hard half of.
+   */
+  async function confirmStockTag() {
+    if (!scanned || confirming) return;
+    setConfirming(true);
+    setNfcNote(null);
+    try {
+      const accessToken = await token(baseUrl);
+      const result = await confirmWrittenTag(scanned, { baseUrl, role, accessToken });
+      if (result.kind === "confirmed") setConfirmed(result.message);
+      else setNfcNote(result.message);
+    } finally {
+      setConfirming(false);
+    }
+  }
 
   async function lookUp() {
     if (!code.trim() || busy) return;
@@ -252,7 +284,13 @@ export function ScanScreen({
           disabled={!code.trim() || scanning}
         />
 
-        <Outcome outcome={outcome} onOpenPet={onOpenPet} />
+        <Outcome
+          outcome={outcome}
+          onOpenPet={onOpenPet}
+          onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
+          confirming={confirming}
+          confirmed={confirmed}
+        />
       </Card>
 
       {/*
@@ -269,9 +307,16 @@ export function ScanScreen({
 function Outcome({
   outcome,
   onOpenPet,
+  onConfirm,
+  confirming,
+  confirmed,
 }: {
   outcome: ScanRequestOutcome | null;
   onOpenPet: (petId: string) => void;
+  /** Null unless a chip was READ and this person may manage tags. */
+  onConfirm: (() => void) | null;
+  confirming: boolean;
+  confirmed: string | null;
 }) {
   const styles = useStyles();
   const theme = useTheme();
@@ -372,11 +417,27 @@ function Outcome({
 
     case "unassigned":
       return (
-        <Banner tone="warn" title={r.label ? `${r.label} · Not assigned` : "Not assigned"}>
+        <Banner
+          tone={confirmed ? "ok" : "warn"}
+          title={r.label ? `${r.label} · Not assigned` : "Not assigned"}
+        >
           <Text style={styles.bodyText}>
-            This tag is not linked to a pet yet. Staff link it from the pet&apos;s record in
-            IdentiPet.
+            {confirmed ??
+              (r.awaitingVerification
+                ? "This tag was written but never read back, so it is not active yet."
+                : "This tag is confirmed but not linked to a pet yet.")}
           </Text>
+
+          {/*
+            Confirming is the step that makes a written tag active, and the
+            console offers it on this same card. Only after a READ: a typed
+            code proves somebody has it, not that a collar carries it.
+          */}
+          {!confirmed && r.awaitingVerification && onConfirm ? (
+            <View style={{ marginTop: 10 }}>
+              <Button label="Confirm this tag" onPress={onConfirm} busy={confirming} />
+            </View>
+          ) : null}
         </Banner>
       );
 

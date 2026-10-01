@@ -27,6 +27,8 @@ import { PetsScreen } from "./src/screens/PetsScreen";
 import { OwnerRecordScreen, PetRecordScreen } from "./src/screens/RecordScreens";
 import { SearchScreen } from "./src/screens/SearchScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
+import { ArchiveScreen } from "./src/screens/ArchiveScreen";
+import { PasswordCard } from "./src/components/password-card";
 import { TagStorageScreen } from "./src/screens/TagStorageScreen";
 import { AccountMenu } from "./src/components/account-menu";
 import { QueueScreen } from "./src/screens/QueueScreen";
@@ -59,7 +61,8 @@ const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel
 type Tab = "home" | "scan" | "pets" | "owners" | "map";
 
 /** Opened over a tab, and closed back to it. */
-type Overlay = "addPet" | "capture" | "location" | "pet" | "queue" | "search" | "settings" | "tags";
+type Overlay =
+  "addPet" | "archive" | "capture" | "location" | "pet" | "queue" | "search" | "settings" | "tags";
 
 /**
  * A record opened from a list, and the ones opened from it.
@@ -86,6 +89,7 @@ const TABS: { id: Tab; label: string; icon: Glyph }[] = [
 
 const OVERLAY_TITLE: Record<Overlay, string> = {
   addPet: "Register a pet",
+  archive: "Archive",
   capture: "Capture a household",
   location: "Record household location",
   pet: "Register a pet",
@@ -510,6 +514,14 @@ function FieldApp() {
           {overlay === "tags" && record === null ? (
             <TagStorageScreen baseUrl={baseUrl} role={role} />
           ) : null}
+          {overlay === "archive" && record === null ? (
+            <ArchiveScreen
+              baseUrl={baseUrl}
+              role={role}
+              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+            />
+          ) : null}
           {overlay === "settings" && record === null ? (
             <View style={{ gap: 16 }}>
               <AppearanceCard />
@@ -539,6 +551,14 @@ function FieldApp() {
               </Card>
 
               <SignInCard baseUrl={baseUrl} />
+
+              {/*
+                Only with a session. The development role header is not a
+                credential and cannot change a password — the server says so
+                outright rather than failing somewhere deeper — so offering the
+                card to a signed-out device would be offering a refusal.
+              */}
+              {session ? <PasswordCard baseUrl={baseUrl} role={role} /> : null}
 
               {/*
               The role switcher survives, and only while nobody is signed in.

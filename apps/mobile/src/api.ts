@@ -8,6 +8,7 @@ import {
   PETS_SEARCH_PATH,
   SCAN_RESOLVE_PATH,
   SUMMARY_PATH,
+  ARCHIVE_PATH,
   TAGS_STOCK_PATH,
   TAGS_ISSUE_PATH,
   parseTagPayload,
@@ -19,6 +20,7 @@ import {
   type DevicePetSummary,
   type DeviceRegisterCounts,
   type DeviceTagIssued,
+  type DeviceArchive,
   type DeviceTagSummary,
   type DeviceTaggablePet,
   type ScanResolution,
@@ -412,6 +414,16 @@ export async function fetchOwner(
   );
 }
 
+/**
+ * Everything put away, with what it takes to bring it back.
+ *
+ * The app can archive a record, and an archived record leaves every list it
+ * can search — so this is what keeps archiving from being one-way on a phone.
+ */
+export async function fetchArchive(options: RequestIdentity): Promise<BrowseResult<DeviceArchive>> {
+  return readJson(ARCHIVE_PATH, {}, options, "The archive was refused.");
+}
+
 /** Blank tags waiting to be linked. Needs `manage_tags`, checked by the server. */
 export async function fetchStockTags(
   options: RequestIdentity,
@@ -570,5 +582,377 @@ async function problemMessage(response: Response, fallback: string): Promise<str
     return body?.message ?? fallback;
   } catch {
     return fallback;
+  }
+}
+
+/** What the server returns when a blank tag is numbered as stock. */
+export interface StockTagIssued {
+  tagId: string;
+  label: string | null;
+  payload: string;
+}
+
+/**
+ * Number a blank tag as stock: an ID and a payload to write, with no animal.
+ *
+ * The payload is returned once and stored only as a hash. If it is lost before
+ * it reaches a chip, the tag must be deactivated and another issued.
+ */
+export async function issueStockTag(
+  options: RequestIdentity,
+): Promise<
+  | { kind: "issued"; issued: StockTagIssued }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  return postJson("/api/tags/stock", {}, options, "That tag could not be numbered.", (body) => ({
+    kind: "issued" as const,
+    issued: body as unknown as StockTagIssued,
+  }));
+}
+
+/** Change the ID printed on a tag. The chip is not touched. */
+export async function renameTagId(
+  tagId: string,
+  label: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "renamed"; label: string; message: string }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  return postJson(
+    `/api/tags/${encodeURIComponent(tagId)}/label`,
+    { label },
+    options,
+    "That ID could not be changed.",
+    (body) => ({
+      kind: "renamed" as const,
+      label: String((body as { label?: string }).label ?? label),
+      message: String((body as { message?: string }).message ?? "ID changed."),
+    }),
+    "PATCH",
+  );
+}
+
+/**
+ * Confirm a stock tag by the payload just READ back from it, optionally
+ * linking the animal chosen while writing. This is what makes a tag active.
+ */
+export async function confirmWrittenTag(
+  payload: string,
+  options: RequestIdentity,
+  petId?: string,
+): Promise<
+  | { kind: "confirmed"; message: string; label: string | null; linked: boolean }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  return postJson(
+    "/api/tags/confirm",
+    petId ? { payload, petId } : { payload },
+    options,
+    "That tag could not be confirmed.",
+    (body) => ({
+      kind: "confirmed" as const,
+      message: String((body as { message?: string }).message ?? "Confirmed."),
+      label: ((body as { label?: string | null }).label ?? null) as string | null,
+      linked: Boolean((body as { linked?: boolean }).linked),
+    }),
+  );
+}
+
+/**
+ * One write against the register.
+ *
+ * The three tag operations above differ only in path, body and what they make
+ * of a success, so they share this rather than repeating the abort wiring and
+ * the refused/offline split three times.
+ */
+async function postJson<T>(
+  path: string,
+  body: unknown,
+  options: RequestIdentity,
+  refusalFallback: string,
+  ok: (body: unknown) => T,
+  method: "POST" | "PATCH" = "POST",
+): Promise<T | { kind: "refused"; message: string } | { kind: "offline"; message: string }> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
+
+  try {
+    const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", ...identityHeaders(options) },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      return { kind: "refused", message: await problemMessage(response, refusalFallback) };
+    }
+
+    return ok(await response.json());
+  } catch {
+    return { kind: "offline", message: "Could not reach the server." };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Link a stock tag to an animal by the ID printed on it. */
+export async function linkTagToPet(
+  petId: string,
+  label: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "linked"; label: string; message: string }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  return postJson(
+    `/api/pets/${encodeURIComponent(petId)}/tag`,
+    { label },
+    options,
+    "That tag could not be linked.",
+    (body) => ({
+      kind: "linked" as const,
+      label: String((body as { label?: string }).label ?? label),
+      message: String((body as { message?: string }).message ?? "Tag linked."),
+    }),
+  );
+}
+
+/** The fields an animal's record holds, as its edit form sends them back. */
+export interface PetEditFields {
+  ownerId: string;
+  name: string;
+  species: string;
+  breed: string;
+  sex: string;
+  color: string;
+  birthDate: string;
+  distinguishingMarks: string;
+}
+
+/** The fields a household's record holds, as its edit form sends them back. */
+export interface OwnerEditFields {
+  firstName: string;
+  middleName: string;
+  lastName: string;
+  contactNumber: string;
+  email: string;
+  addressLine: string;
+  barangayId: string;
+}
+
+/** What a write that can be refused field by field answers with. */
+export type WriteResult =
+  | { kind: "saved"; message: string }
+  | { kind: "invalid"; message: string; fieldErrors: Record<string, string[]> }
+  | { kind: "conflict"; message: string }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string };
+
+/**
+ * Amend an animal's record.
+ *
+ * `baseVersion` is the version the form opened on. The server refuses a write
+ * against a newer one, so two people editing the same animal cannot overwrite
+ * each other in silence.
+ */
+export async function updatePetRecord(
+  petId: string,
+  fields: PetEditFields,
+  baseVersion: number,
+  options: RequestIdentity,
+): Promise<WriteResult> {
+  return writeJson(
+    `/api/pets/${encodeURIComponent(petId)}/update`,
+    { ...fields, baseVersion },
+    options,
+    "That change could not be saved.",
+  );
+}
+
+/** Amend a household's record. See `updatePetRecord` for the version rule. */
+export async function updateOwnerRecord(
+  ownerId: string,
+  fields: OwnerEditFields,
+  baseVersion: number,
+  options: RequestIdentity,
+): Promise<WriteResult> {
+  return writeJson(
+    `/api/owners/${encodeURIComponent(ownerId)}/update`,
+    { ...fields, baseVersion },
+    options,
+    "That change could not be saved.",
+  );
+}
+
+/** Archive an animal, or restore one. Archiving needs a reason. */
+export async function setPetArchived(
+  petId: string,
+  archived: boolean,
+  reason: string,
+  options: RequestIdentity,
+): Promise<WriteResult> {
+  return writeJson(
+    `/api/pets/${encodeURIComponent(petId)}/archive`,
+    { archived, reason },
+    options,
+    "That record could not be archived.",
+  );
+}
+
+/** Archive a household, or restore one. A household with live animals is refused. */
+export async function setOwnerArchived(
+  ownerId: string,
+  archived: boolean,
+  reason: string,
+  options: RequestIdentity,
+): Promise<WriteResult> {
+  return writeJson(
+    `/api/owners/${encodeURIComponent(ownerId)}/archive`,
+    { archived, reason },
+    options,
+    "That record could not be archived.",
+  );
+}
+
+/**
+ * Correct a vaccination: the original is archived with the reason and a
+ * replacement written, in one operation. Nothing is edited in place.
+ */
+export async function correctVaccinationRecord(
+  vaccinationId: string,
+  fields: VaccinationFields & { reason: string },
+  options: RequestIdentity,
+): Promise<WriteResult> {
+  return writeJson(
+    `/api/vaccinations/${encodeURIComponent(vaccinationId)}/correction`,
+    fields,
+    options,
+    "That correction could not be saved.",
+  );
+}
+
+/** What may be done to a tag, as the console's tag maintenance does it. */
+export type TagAction =
+  "replace" | "replace_from_storage" | "deactivate" | "remove" | "restore" | "verify";
+
+/**
+ * Replace, deactivate, remove, restore or verify a tag.
+ *
+ * `replace` answers with a new payload to write and then verify — the only
+ * action that hands back a secret, and it does so exactly once.
+ */
+export async function actOnTag(
+  tagId: string,
+  action: TagAction,
+  details: { reason?: string; storageId?: string; payload?: string },
+  options: RequestIdentity,
+): Promise<
+  | { kind: "done"; message: string; issued?: StockTagIssued }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  return postJson(
+    `/api/tags/${encodeURIComponent(tagId)}/action`,
+    { action, ...details },
+    options,
+    "That tag could not be changed.",
+    (body) => {
+      const b = body as {
+        message?: string;
+        payload?: string;
+        tagId?: string;
+        label?: string | null;
+      };
+      return {
+        kind: "done" as const,
+        message: String(b.message ?? "Done."),
+        issued: b.payload
+          ? { tagId: String(b.tagId ?? tagId), label: b.label ?? null, payload: b.payload }
+          : undefined,
+      };
+    },
+  );
+}
+
+/** Change your own password. Signs out this account on other devices. */
+export async function changeOwnPassword(
+  newPassword: string,
+  confirmPassword: string,
+  options: RequestIdentity,
+): Promise<WriteResult> {
+  return writeJson(
+    "/api/account/password",
+    { newPassword, confirmPassword },
+    options,
+    "That password could not be set.",
+  );
+}
+
+/**
+ * One write whose refusal may be per field, stale, or flat.
+ *
+ * The four outcomes are kept apart because the screens answer them
+ * differently: field errors go next to the fields, a conflict says to look at
+ * the record again, a refusal is the server's sentence, and offline means try
+ * later rather than fix anything.
+ */
+async function writeJson(
+  path: string,
+  body: unknown,
+  options: RequestIdentity,
+  refusalFallback: string,
+): Promise<WriteResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
+
+  try {
+    const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...identityHeaders(options) },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+
+    if (response.ok) {
+      const parsed = (await response.json().catch(() => ({}))) as { message?: string };
+      return { kind: "saved", message: String(parsed.message ?? "Saved.") };
+    }
+
+    const parsed = (await response.json().catch(() => ({}))) as {
+      message?: string;
+      fieldErrors?: Record<string, string[]>;
+    };
+
+    if (response.status === 400 && parsed.fieldErrors) {
+      return {
+        kind: "invalid",
+        message: String(parsed.message ?? "Check the highlighted fields."),
+        fieldErrors: parsed.fieldErrors,
+      };
+    }
+
+    if (response.status === 409) {
+      return {
+        kind: "conflict",
+        message: String(
+          parsed.message ?? "Someone else changed this record while you were editing.",
+        ),
+      };
+    }
+
+    return { kind: "refused", message: String(parsed.message ?? refusalFallback) };
+  } catch {
+    return {
+      kind: "offline",
+      message: "Could not reach the server. Try again when there is signal.",
+    };
+  } finally {
+    clearTimeout(timeout);
   }
 }

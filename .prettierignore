@@ -23,3 +23,10 @@ apps/mobile/ios/
 
 # The pilot owner's own working folder. Not this project's to reformat.
 artifacts/
+
+# Local, never committed, and neither one is ours to reformat: the signing
+# credentials Expo reads for a release build (gitignored, and a file holding a
+# keystore password is not something a formatter should rewrite), and a review
+# tool's own cache.
+apps/mobile/credentials.json
+.impeccable/

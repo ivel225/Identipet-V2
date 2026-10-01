@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { APP_ORIGIN } from "./support/origins";
 
@@ -13,6 +13,46 @@ import { APP_ORIGIN } from "./support/origins";
  */
 async function viewAs(page: Page, role: "administrator") {
   await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
+}
+
+/**
+ * Three households under a surname nothing else in the suite will match.
+ *
+ * The tests about the ENDS of the register need a register that does not move
+ * while they walk it, and the shared fixtures store moves constantly: other
+ * specs register households as they run and archive the ones they created. A
+ * "Next page" link reappearing because a parallel worker registered somebody
+ * is not a paging bug, and a run that reports one is a run nobody trusts.
+ *
+ * So those tests bring their own three rows and page over `?q=`, where the
+ * total is theirs alone. The register-wide tests above stay as they are: their
+ * assertions are about the SHAPE of a page and hold at any size.
+ */
+async function ownOwners(request: APIRequestContext, surname: string): Promise<void> {
+  await request.post("/api/sync", {
+    headers: { "x-identipet-dev-role": "administrator" },
+    data: {
+      operations: ["Ana", "Ben", "Cris"].map((firstName, index) => ({
+        clientOperationId: crypto.randomUUID(),
+        entity: "owner_draft",
+        capturedAt: 1_756_000_000_000 + index,
+        payload: {
+          firstName,
+          middleName: "",
+          lastName: surname,
+          contactNumber: "",
+          email: "",
+          addressLine: "",
+          barangayId: "",
+        },
+      })),
+    },
+  });
+}
+
+/** A surname unique to one test, so two of them cannot collide. */
+function surnameFor(testInfo: { testId: string }): string {
+  return `Pagingend${testInfo.testId.replace(/[^a-z0-9]/gi, "").slice(-6)}`;
 }
 
 /**
@@ -85,8 +125,14 @@ test.describe("paging the owners register", () => {
     await expect(page).toHaveURL(/[?&]pageSize=2/);
   });
 
-  test("the ends of the register have nowhere further to go", async ({ page }) => {
-    await page.goto("/owners?pageSize=2");
+  test("the ends of the register have nowhere further to go", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const surname = surnameFor(testInfo);
+    await ownOwners(request, surname);
+
+    await page.goto(`/owners?q=${surname}&pageSize=2`);
     const first = page.getByRole("navigation", { name: "owners pages" });
 
     /*
@@ -101,15 +147,15 @@ test.describe("paging the owners register", () => {
 
     const last = page.getByRole("navigation", { name: "owners pages" });
     /*
-      The end is asserted by what is MISSING rather than by a page number.
-      The store is shared and grows while the suite runs, so "page 3 of 3" is
-      true of the seed and not of a full run — but "there is no Next from the
-      last page" is true at any size, and it is the property that matters.
+      Three rows at two per page, so the last page is page two and holds one.
+      Exact numbers are safe here BECAUSE the three rows are this test's own:
+      against the whole register they would be a bet on what every other spec
+      had created, which is how this test used to report paging bugs that were
+      really a parallel worker registering a household.
     */
     await expect(last.getByRole("link", { name: "Next page" })).toHaveCount(0);
     await expect(last.getByRole("link", { name: "Previous page" })).toHaveCount(1);
-    // And the range ends at the total, which is what "last page" means.
-    await expect(last).toContainText(/of (\d[\d,]*) owners/);
+    await expect(last).toContainText("3–3 of 3 owners");
   });
 
   /**
@@ -120,8 +166,11 @@ test.describe("paging the owners register", () => {
    * worst available answer for a register whose whole point is that records
    * are never deleted.
    */
-  test("a page number past the end lands on the last page", async ({ page }) => {
-    await page.goto("/owners?pageSize=2&page=99");
+  test("a page number past the end lands on the last page", async ({ page, request }, testInfo) => {
+    const surname = surnameFor(testInfo);
+    await ownOwners(request, surname);
+
+    await page.goto(`/owners?q=${surname}&pageSize=2&page=99`);
 
     const nav = page.getByRole("navigation", { name: "owners pages" });
     // Clamped to the end rather than showing nothing: there is no Next from

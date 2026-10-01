@@ -1,7 +1,5 @@
-import type { DeviceTagIssued } from "@identipet/domain";
-
 /**
- * Where the tag-assignment screen is, and what its buttons may do.
+ * Where the tag-writing screen is, and what its buttons may do.
  *
  * Kept out of `components/tag-assign.tsx` for the reason `theme-choice.ts` is
  * kept out of the component that uses it: everything here is a decision, and a
@@ -10,19 +8,38 @@ import type { DeviceTagIssued } from "@identipet/domain";
  * annotation. Logic that only lives beside a `View` is logic nothing can check.
  */
 
+/** A numbered blank tag: its printed ID, and the code to put on the chip. */
+export interface IssuedTag {
+  tagId: string;
+  /** The ID printed on the plastic. Never written to the chip. */
+  label: string | null;
+  /** Shown once, stored only as a hash. Lost here means the tag is scrap. */
+  payload: string;
+  /** The animal chosen while writing, linked after the tag is scanned back. */
+  petId: string | null;
+  petName: string | null;
+}
+
 export type Stage =
   | { kind: "searching" }
   /**
-   * A code is being issued for this pet, right now.
+   * A code is being issued, right now.
    *
    * The pet id is carried because without it this stage cannot say WHICH row
    * is in flight, and a spinner on every row is a different lie from no
-   * spinner at all.
+   * spinner at all. Numbering a tag for stock carries `STOCK_ROW`, which is no
+   * pet's id, so every row is refused while that is in flight too.
    */
   | { kind: "issuing"; petId: string }
-  | { kind: "ready"; issued: DeviceTagIssued }
-  | { kind: "writing"; issued: DeviceTagIssued }
-  | { kind: "written"; issued: DeviceTagIssued; locked: boolean; lockFailed?: boolean };
+  | { kind: "ready"; issued: IssuedTag }
+  | { kind: "writing"; issued: IssuedTag }
+  | { kind: "written"; issued: IssuedTag; locked: boolean; lockFailed?: boolean }
+  /** Reading the chip back, which is what makes the tag active. */
+  | { kind: "confirming"; issued: IssuedTag }
+  | { kind: "confirmed"; message: string };
+
+/** The row id used while numbering a tag that belongs to no animal yet. */
+export const STOCK_ROW = "stock";
 
 /**
  * Whether one pet's assign button is spinning, and whether it may be pressed.
@@ -35,9 +52,7 @@ export type Stage =
  * Issuing twice is not a duplicate request the register absorbs. Each call
  * mints a distinct payload, shown once and stored only as a SHA-256, and the
  * second `setStage` overwrites the first — so the first payload is gone while
- * its tag row is live. That pet then holds a tag that reached no collar and,
- * because one live tag per pet is a partial unique index, cannot be issued
- * another until somebody notices and deactivates the orphan.
+ * its tag row is live, and that numbered tag can only be deactivated.
  */
 export function assignControl(
   issuingPetId: string | null,

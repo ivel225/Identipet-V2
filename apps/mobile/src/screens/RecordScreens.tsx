@@ -1,5 +1,9 @@
 import { useState } from "react";
 import { Linking, View } from "react-native";
+import { ArchiveCard } from "../components/archive-card";
+import { EditOwnerForm } from "../components/edit-owner";
+import { EditPetForm } from "../components/edit-pet";
+import { TagActions } from "../components/tag-actions";
 import { VaccinationForm } from "../components/vaccination-form";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
@@ -8,6 +12,7 @@ import {
   Button,
   Card,
   CardTitle,
+  Field,
   EmptyState,
   Hint,
   List,
@@ -18,7 +23,8 @@ import {
   VaccinationBadge,
   useStyles,
 } from "../components/ui";
-import { fetchOwner, fetchPet } from "../api";
+import { fetchOwner, fetchPet, linkTagToPet } from "../api";
+import { capturePhoto, enqueuePhoto } from "../photos";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
 import { sessionCan } from "../auth";
@@ -31,10 +37,15 @@ import { sessionCan } from "../auth";
  * nothing is worse than a row with no affordance at all, because the second
  * one is at least honest.
  *
- * They are read-only. Editing a record is console work: it needs the archive,
- * the correction reasons and the audit trail that go with it, and a phone
- * screen that could change a verified record without them is not a smaller
- * version of that — it is a way around it.
+ * They were read-only for a while, on the reasoning that amending a record
+ * needs the archive, the correction reasons and the audit trail that go with
+ * it. What that produced was a field app that could create a record and never
+ * fix one: an officer standing at the gate who had just been told the dog is
+ * four, not two, had to write it on paper for somebody to retype. So the
+ * writes are here now, and they carry those same conditions with them rather
+ * than shedding them — an optimistic version on every edit, a reason on every
+ * correction, and the same capability checks the console applies, re-decided
+ * by the server on each request.
  */
 
 function Problem({ problem }: { problem: { kind: "refused" | "offline"; message: string } }) {
@@ -64,12 +75,69 @@ export function PetRecordScreen({
   role: UserRole;
   onOpenOwner: (ownerId: string) => void;
 }) {
+  const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const pet = useBrowse(async () => fetchPet(id, await identity()), [identity, id]);
   const { session: petSession } = useSession();
   const canVaccinate = sessionCan(petSession, "manage_vaccinations");
+  const canManageTags = sessionCan(petSession, "manage_tags");
+  const canArchive = sessionCan(petSession, "edit_verified_records");
   const [adding, setAdding] = useState(false);
   const [recorded, setRecorded] = useState<string | null>(null);
+  /* Which vaccination is being corrected, if any. */
+  const [correcting, setCorrecting] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  /*
+    A photograph for an animal already in the register.
+
+    Queued, not uploaded here: the phone may be at a gate with no signal, and
+    the same queue that carries a capture carries this. It names the pet
+    outright, so nothing has to be resolved first.
+  */
+  const [photoNote, setPhotoNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+
+  async function addPhoto(source: "camera" | "library") {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    setPhotoNote(null);
+    try {
+      const result = await capturePhoto(source);
+      if (result.ok) {
+        await enqueuePhoto({ petId: id, fileUri: result.fileUri, byteLength: result.byteLength });
+        setPhotoNote({ ok: true, text: "Saved on this phone. It sends when there is signal." });
+      } else if (!("cancelled" in result)) {
+        setPhotoNote({ ok: false, text: result.reason });
+      }
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  /* Linking a tag the office already numbered and wrote. */
+  const [linkId, setLinkId] = useState("");
+  const [linking, setLinking] = useState(false);
+  const [linkNote, setLinkNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function linkTag() {
+    if (linking || linkId.trim() === "") return;
+    setLinking(true);
+    setLinkNote(null);
+    try {
+      const result = await linkTagToPet(id, linkId.trim(), await identity());
+      if (result.kind === "linked") {
+        setLinkNote({ ok: true, text: result.message });
+        setLinkId("");
+        pet.reload();
+      } else {
+        setLinkNote({ ok: false, text: result.message });
+      }
+    } finally {
+      setLinking(false);
+    }
+  }
 
   if (pet.problem && !pet.data) return <Problem problem={pet.problem} />;
   if (!pet.data) return <EmptyState title="Loading the record…" />;
@@ -87,14 +155,86 @@ export function PetRecordScreen({
         <VaccinationBadge standing={record.vaccination} />
       </View>
 
+      {/*
+        A direct fetch returns archived records on purpose — otherwise a row
+        could not be opened to be restored — so the record has to say it is
+        archived before anything else on the screen is read as current.
+      */}
+      {record.archivedAt ? (
+        <Banner tone="warn" title="This record is archived">
+          <Text style={styles.bodyText}>
+            It does not appear in searches. It is retained and still referenced by its scan and
+            audit history.
+          </Text>
+        </Banner>
+      ) : null}
+
+      {saved ? (
+        <Banner tone="ok" title="Saved">
+          <Text style={styles.bodyText}>{saved}</Text>
+        </Banner>
+      ) : null}
+
+      {editing ? (
+        <EditPetForm
+          record={record}
+          identity={identity}
+          onCancel={() => setEditing(false)}
+          onSaved={(message) => {
+            setEditing(false);
+            setSaved(message);
+            pet.reload();
+          }}
+        />
+      ) : (
+        <Card>
+          <CardTitle>Animal</CardTitle>
+          <Detail label="Species" value={record.species} />
+          <Detail label="Sex" value={record.sex} />
+          <Detail label="Breed" value={record.breed} />
+          <Detail label="Colour" value={record.color} />
+          <Detail label="Markings" value={record.markings} />
+          <Detail label="Age" value={record.age} />
+          {/*
+            Offered to everybody signed in, and refused by the server for a
+            VERIFIED record without `edit_verified_records`. The capability is
+            about amending what the office has already checked, not about
+            editing at all: field personnel correct their own drafts.
+          */}
+          <Button
+            label="Edit this record"
+            variant="secondary"
+            onPress={() => {
+              setSaved(null);
+              setEditing(true);
+            }}
+          />
+        </Card>
+      )}
+
       <Card>
-        <CardTitle>Animal</CardTitle>
-        <Detail label="Species" value={record.species} />
-        <Detail label="Sex" value={record.sex} />
-        <Detail label="Breed" value={record.breed} />
-        <Detail label="Colour" value={record.color} />
-        <Detail label="Markings" value={record.markings} />
-        <Detail label="Age" value={record.age} />
+        <CardTitle>Photograph</CardTitle>
+        <Hint>
+          A picture is what identifies this animal once a collar is gone. Location and other camera
+          data are removed on this phone before it is sent.
+        </Hint>
+        <Button
+          label="Take a photograph"
+          icon="pets"
+          onPress={() => void addPhoto("camera")}
+          busy={photoBusy}
+        />
+        <Button
+          label="Choose from gallery"
+          variant="secondary"
+          onPress={() => void addPhoto("library")}
+          disabled={photoBusy}
+        />
+        {photoNote ? (
+          <Banner tone={photoNote.ok ? "ok" : "warn"} title={photoNote.ok ? "Saved" : "Not saved"}>
+            <Text style={styles.bodyText}>{photoNote.text}</Text>
+          </Banner>
+        ) : null}
       </Card>
 
       <View style={{ gap: 8 }}>
@@ -158,7 +298,13 @@ export function PetRecordScreen({
                 first={index === 0}
                 title={shot.vaccineName}
                 meta={[
-                  `Given ${shot.dateAdministered}`,
+                  /*
+                    A corrected row says so. The history keeps both on purpose
+                    — a clinical record whose corrections were removed cannot
+                    be audited — and a row that did not say which it was would
+                    show a superseded shot as if it still stood.
+                  */
+                  shot.archivedAt ? "Corrected — superseded" : `Given ${shot.dateAdministered}`,
                   shot.nextDueDate ? `next due ${shot.nextDueDate}` : null,
                   shot.facility,
                 ]
@@ -168,6 +314,40 @@ export function PetRecordScreen({
             ))}
           </List>
         )}
+
+        {/* The console's "Correct", on each record that still stands. */}
+        {canVaccinate
+          ? record.vaccinations
+              .filter((shot) => shot.archivedAt === null)
+              .map((shot) =>
+                correcting === shot.id ? (
+                  <VaccinationForm
+                    key={shot.id}
+                    petId={record.id}
+                    species={record.species}
+                    identity={identity}
+                    correcting={shot}
+                    onCancel={() => setCorrecting(null)}
+                    onRecorded={(message) => {
+                      setCorrecting(null);
+                      setRecorded(message);
+                      pet.reload();
+                    }}
+                  />
+                ) : (
+                  <Button
+                    key={shot.id}
+                    label={`Correct ${shot.vaccineName}`}
+                    variant="secondary"
+                    onPress={() => {
+                      setRecorded(null);
+                      setAdding(false);
+                      setCorrecting(shot.id);
+                    }}
+                  />
+                ),
+              )
+          : null}
       </View>
 
       <View style={{ gap: 8 }}>
@@ -189,7 +369,76 @@ export function PetRecordScreen({
             ))}
           </List>
         )}
+
+        {/*
+          The console's "link a tag" on a pet record. The ID is the number
+          printed on the plastic; the server refuses one that was never scanned
+          back, one already linked, and an animal that holds a live tag.
+        */}
+        {canManageTags ? (
+          <Card>
+            <Field
+              label="Link a tag by ID"
+              value={linkId}
+              onChangeText={setLinkId}
+              placeholder="e.g. CDO-000001"
+              autoCapitalize="none"
+              hint="A tag already written and confirmed."
+            />
+            <Button
+              label="Link tag"
+              icon="tags"
+              variant="secondary"
+              onPress={() => void linkTag()}
+              busy={linking}
+              disabled={linkId.trim() === ""}
+            />
+            {linkNote ? (
+              <Banner
+                tone={linkNote.ok ? "ok" : "warn"}
+                title={linkNote.ok ? "Linked" : "Not linked"}
+              >
+                <Text style={styles.bodyText}>{linkNote.text}</Text>
+              </Banner>
+            ) : null}
+          </Card>
+        ) : null}
+
+        {/*
+          Replace, deactivate — the console's tag maintenance, offered only on
+          a collar that is still live. A tag already replaced or revoked is
+          this animal's history, and the server refuses to act on one anyway.
+        */}
+        {canManageTags
+          ? record.tags
+              .filter((tag) => tag.status === "active" || tag.status === "issued")
+              .map((tag) => (
+                <TagActions
+                  key={tag.id}
+                  tag={tag}
+                  identity={identity}
+                  onChanged={() => pet.reload()}
+                />
+              ))
+          : null}
       </View>
+
+      {/*
+        Archiving last, as it is on the console's page: it is the heaviest
+        thing on the screen and belongs after everything somebody came here to
+        read.
+      */}
+      {canArchive ? (
+        <ArchiveCard
+          kind="pet"
+          id={record.id}
+          name={record.name}
+          archivedAt={record.archivedAt}
+          archiveReason={record.archiveReason}
+          identity={identity}
+          onChanged={() => pet.reload()}
+        />
+      ) : null}
 
       {pet.problem ? <Problem problem={pet.problem} /> : null}
     </View>
@@ -216,10 +465,14 @@ export function OwnerRecordScreen({
   /** Registers an animal to this household — the console's "Add pet". */
   onAddPet: (ownerId: string, householdName: string) => void;
 }) {
+  const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const owner = useBrowse(async () => fetchOwner(id, await identity()), [identity, id]);
   const { session } = useSession();
   const canSeeExact = sessionCan(session, "view_exact_location");
+  const canArchive = sessionCan(session, "edit_verified_records");
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
 
   if (owner.problem && !owner.data) return <Problem problem={owner.problem} />;
   if (!owner.data) return <EmptyState title="Loading the record…" />;
@@ -234,27 +487,63 @@ export function OwnerRecordScreen({
         <RegistrationBadge status={record.registrationStatus} />
       </View>
 
-      <Card>
-        <CardTitle>Contact</CardTitle>
-        <Detail label="Contact number" value={record.contactNumber} />
-        <Detail label="Email" value={record.email} />
-        <Detail label="Barangay" value={record.barangayName} />
+      {record.archivedAt ? (
+        <Banner tone="warn" title="This record is archived">
+          <Text style={styles.bodyText}>
+            It does not appear in searches. It is retained and still referenced by its history.
+          </Text>
+        </Banner>
+      ) : null}
 
-        {/*
+      {saved ? (
+        <Banner tone="ok" title="Saved">
+          <Text style={styles.bodyText}>{saved}</Text>
+        </Banner>
+      ) : null}
+
+      {editing ? (
+        <EditOwnerForm
+          record={record}
+          identity={identity}
+          onCancel={() => setEditing(false)}
+          onSaved={(message) => {
+            setEditing(false);
+            setSaved(message);
+            owner.reload();
+          }}
+        />
+      ) : (
+        <Card>
+          <CardTitle>Contact</CardTitle>
+          <Detail label="Contact number" value={record.contactNumber} />
+          <Detail label="Email" value={record.email} />
+          <Detail label="Barangay" value={record.barangayName} />
+
+          {/*
           A phone can do something a browser on a desktop cannot: ring the
           number. It is the single most useful thing this screen offers
           somebody standing at the wrong door.
         */}
-        {record.contactNumber ? (
+          {record.contactNumber ? (
+            <Button
+              label="Call this household"
+              variant="secondary"
+              onPress={() => {
+                void Linking.openURL(`tel:${record.contactNumber!.replace(/[^+\d]/g, "")}`);
+              }}
+            />
+          ) : null}
+
           <Button
-            label="Call this household"
+            label="Edit this household"
             variant="secondary"
             onPress={() => {
-              void Linking.openURL(`tel:${record.contactNumber!.replace(/[^+\d]/g, "")}`);
+              setSaved(null);
+              setEditing(true);
             }}
           />
-        ) : null}
-      </Card>
+        </Card>
+      )}
 
       {/*
         The console's "Add pet" on a household record: the animal is registered
@@ -330,6 +619,18 @@ export function OwnerRecordScreen({
           )}
         </Card>
       </View>
+
+      {canArchive ? (
+        <ArchiveCard
+          kind="owner"
+          id={record.id}
+          name={record.name}
+          archivedAt={record.archivedAt}
+          archiveReason={record.archiveReason}
+          identity={identity}
+          onChanged={() => owner.reload()}
+        />
+      ) : null}
 
       {owner.problem ? <Problem problem={owner.problem} /> : null}
     </View>

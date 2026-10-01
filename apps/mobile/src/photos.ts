@@ -31,8 +31,16 @@ const PHOTO_DIR = "identipet-photos";
 
 export interface QueuedPhoto {
   id: string;
-  /** The pet_draft operation this belongs to. It has no server id yet. */
-  petClientOperationId: string;
+  /**
+   * The pet_draft operation this belongs to, for an animal captured in the
+   * field. It has no server id yet, so the drain resolves one later.
+   *
+   * Absent when the photograph was taken on an animal that is ALREADY in the
+   * register — from its record — in which case `petId` names it outright.
+   */
+  petClientOperationId?: string;
+  /** An animal already in the register. Set instead of the operation above. */
+  petId?: string;
   fileUri: string;
   byteLength: number;
   status: "pending" | "failed" | "done";
@@ -146,7 +154,9 @@ export async function capturePhoto(source: "camera" | "library"): Promise<Captur
 
 /** Queue a captured photograph against the animal it belongs to. */
 export async function enqueuePhoto(input: {
-  petClientOperationId: string;
+  /** One of these two. The operation for a captured animal, or a known pet. */
+  petClientOperationId?: string;
+  petId?: string;
   fileUri: string;
   byteLength: number;
 }): Promise<void> {
@@ -154,6 +164,7 @@ export async function enqueuePhoto(input: {
     items.push({
       id: randomUUID(),
       petClientOperationId: input.petClientOperationId,
+      petId: input.petId,
       fileUri: input.fileUri,
       byteLength: input.byteLength,
       status: "pending",
@@ -216,7 +227,14 @@ export async function drainPhotos(options: {
     if (item.status === "failed") continue;
     if (item.nextAttemptAt > now) continue;
 
-    const petId = options.resolvePetId(item.petClientOperationId);
+    /*
+      A photograph taken on an existing record already names its animal. One
+      taken during a capture names the operation that will create it, and waits
+      here until the queue drains and the server answers with an id.
+    */
+    const petId =
+      item.petId ??
+      (item.petClientOperationId ? options.resolvePetId(item.petClientOperationId) : null);
     if (!petId) {
       result.waiting += 1;
       continue;
@@ -334,6 +352,9 @@ export async function pendingPhotoCount(): Promise<number> {
  */
 export async function referencedPetOperations(): Promise<Set<string>> {
   return new Set(
-    (await read()).filter((i) => i.status !== "done").map((i) => i.petClientOperationId),
+    (await read())
+      .filter((i) => i.status !== "done")
+      .map((i) => i.petClientOperationId)
+      .filter((operation): operation is string => typeof operation === "string"),
   );
 }

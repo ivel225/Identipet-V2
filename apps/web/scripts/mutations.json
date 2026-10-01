@@ -1718,7 +1718,7 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "    setStage({ kind: \"issuing\", petId: pet.id });\n",
+        "find": "    setStage({ kind: \"issuing\", petId: pet?.id ?? STOCK_ROW });\n",
         "replace": "    /* MUTANT: the issuing stage is declared and never entered */\n",
         "occurrences": 1
       }

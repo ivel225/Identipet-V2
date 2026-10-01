@@ -74,6 +74,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     contactNumber: owner.contactNumber,
     email: owner.email,
     barangayName: owner.barangayName,
+    firstName: owner.firstName,
+    middleName: owner.middleName,
+    lastName: owner.lastName,
+    addressLine: owner.addressLine,
+    barangayId: owner.barangayId,
+    version: owner.version,
+    archivedAt: owner.archivedAt,
+    archiveReason: owner.archiveReason,
     pets: animals,
   };
 

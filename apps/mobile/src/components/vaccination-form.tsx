@@ -7,11 +7,17 @@ import {
   vaccinationInputSchema,
   vaccinesFor,
   fieldErrorsFrom,
+  type DeviceVaccination,
   type PetSpecies,
 } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Field, useStyles } from "./ui";
+import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "./ui";
 import { Select } from "./select";
-import { recordVaccination, type RequestIdentity, type VaccinationFields } from "../api";
+import {
+  correctVaccinationRecord,
+  recordVaccination,
+  type RequestIdentity,
+  type VaccinationFields,
+} from "../api";
 
 const EMPTY: VaccinationFields = {
   vaccineName: "",
@@ -26,31 +32,63 @@ const EMPTY: VaccinationFields = {
 };
 
 /**
- * The console's "Add vaccination", on a pet's record.
+ * The console's "Add vaccination", on a pet's record — and its "Correct"
+ * alongside, because the two are the same nine fields.
  *
  * Same catalogue for the animal's species, same "Other (type the name)", the
  * same proposed next-due date that never overwrites a date somebody typed, and
  * the same schema — checked here for a quick answer and again by the server,
  * which is the one that decides.
+ *
+ * A correction is not an edit. The original row is archived and a new one
+ * written pointing back at it, so the history keeps both: what was recorded,
+ * what it was changed to, and why. That is why `correcting` also demands a
+ * reason, where adding a vaccination does not — replacing a clinical record is
+ * a claim that the original was wrong, and the reason is the only thing that
+ * says how.
  */
 export function VaccinationForm({
   petId,
   species,
   identity,
+  correcting,
   onRecorded,
   onCancel,
 }: {
   petId: string;
   species: PetSpecies;
   identity: () => Promise<RequestIdentity>;
+  /** The record being corrected, or absent to add a new one. */
+  correcting?: DeviceVaccination;
   onRecorded: (message: string) => void;
   onCancel: () => void;
 }) {
   const styles = useStyles();
   const catalog = vaccinesFor(species);
 
-  const [choice, setChoice] = useState("");
-  const [form, setForm] = useState(EMPTY);
+  /*
+    Correcting opens on the catalogue's "Other", with the recorded name in the
+    text field. The alternative is matching the stored name back to a catalogue
+    code, which silently rewrites a name somebody typed deliberately — and the
+    whole point of a correction is to be exact about what was administered.
+  */
+  const [choice, setChoice] = useState(correcting ? OTHER_VACCINE : "");
+  const [reason, setReason] = useState("");
+  const [form, setForm] = useState<VaccinationFields>(() =>
+    correcting
+      ? {
+          vaccineName: correcting.vaccineName,
+          dateAdministered: correcting.dateAdministered,
+          nextDueDate: correcting.nextDueDate ?? "",
+          dose: correcting.dose ?? "",
+          manufacturer: correcting.manufacturer ?? "",
+          batchLot: correcting.batchLot ?? "",
+          administeredBy: correcting.administeredBy ?? "",
+          facility: correcting.facility ?? "",
+          notes: correcting.notes ?? "",
+        }
+      : EMPTY,
+  );
   const [proposed, setProposed] = useState("");
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -85,8 +123,11 @@ export function VaccinationForm({
     setProblem(null);
     setBusy(true);
     try {
-      const result = await recordVaccination(petId, fields, await identity());
-      if (result.kind === "recorded") {
+      const result = correcting
+        ? await correctVaccinationRecord(correcting.id, { ...fields, reason }, await identity())
+        : await recordVaccination(petId, fields, await identity());
+
+      if (result.kind === "recorded" || result.kind === "saved") {
         onRecorded(result.message);
       } else if (result.kind === "invalid") {
         setErrors(result.fieldErrors);
@@ -103,10 +144,17 @@ export function VaccinationForm({
 
   return (
     <Card>
-      <CardTitle>Add vaccination</CardTitle>
+      <CardTitle>{correcting ? "Correct this vaccination" : "Add vaccination"}</CardTitle>
+
+      {correcting ? (
+        <Hint>
+          The record below is kept and marked as corrected; what you save becomes the current one.
+          Nothing is overwritten.
+        </Hint>
+      ) : null}
 
       {problem ? (
-        <Banner tone="bad" title="Not recorded">
+        <Banner tone="bad" title={correcting ? "Not corrected" : "Not recorded"}>
           <Text style={styles.bodyText}>{problem}</Text>
         </Banner>
       ) : null}
@@ -196,7 +244,23 @@ export function VaccinationForm({
         error={err("notes")}
       />
 
-      <Button label="Add vaccination" onPress={() => void save()} busy={busy} />
+      {correcting ? (
+        <Field
+          label="Reason for the correction"
+          value={reason}
+          onChangeText={setReason}
+          multiline
+          hint="At least 10 characters. This is what explains why the original was wrong."
+          error={errors.reason?.join(" ")}
+        />
+      ) : null}
+
+      <Button
+        label={correcting ? "Save correction" : "Add vaccination"}
+        onPress={() => void save()}
+        busy={busy}
+        disabled={correcting ? reason.trim().length < 10 : false}
+      />
       <Button label="Cancel" variant="secondary" onPress={onCancel} />
     </Card>
   );

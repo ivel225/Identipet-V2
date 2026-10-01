@@ -1,8 +1,21 @@
+import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
-import { Banner, EmptyState, Hint, List, ListRow, PageHeader, useStyles } from "../components/ui";
-import { fetchStockTags } from "../api";
+import {
+  Banner,
+  Button,
+  Card,
+  CardTitle,
+  EmptyState,
+  Field,
+  Hint,
+  List,
+  ListRow,
+  PageHeader,
+  useStyles,
+} from "../components/ui";
+import { actOnTag, fetchStockTags } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
 
 /**
@@ -13,18 +26,48 @@ import { useBrowse, useIdentity } from "../use-register";
  * carrying a bag of collars had to know the numbers from memory or from a
  * browser.
  *
- * Read-only here on purpose. Linking a tag starts from the TAG: you tap the
- * physical collar, the app reads its code, and the animal is chosen for the
- * one in your hand. Starting from a list and then hunting for the matching
- * collar is how the wrong tag gets written, and a written tag cannot be
- * un-written — it can only be deactivated and replaced.
+ * LINKING still starts from the tag on purpose: you tap the physical collar,
+ * the app reads its code, and the animal is chosen for the one in your hand.
+ * Starting from a list and then hunting for the matching collar is how the
+ * wrong tag gets written, and a written tag cannot be un-written.
+ *
+ * Removing one is the opposite case and belongs here, because it is about the
+ * drawer rather than about an animal: a blank that was lost, damaged or
+ * written twice should stop appearing as available stock. It is a
+ * deactivation, not a delete — the code may still be on a chip somewhere, so
+ * the row stays explainable, and the tag can be restored from the Archive. The
+ * reason is optional here, as it is in the console: staff asked for that, and
+ * an absent reason is recorded as absent rather than as an invented phrase.
  */
 export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const tags = useBrowse(async () => fetchStockTags(await identity()), [identity]);
 
+  /* The tag being taken out of storage, and why. */
+  const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
   const rows = tags.data?.rows ?? [];
+
+  async function remove() {
+    if (!removing || busy) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await actOnTag(removing.id, "remove", { reason }, await identity());
+      setNote({ ok: result.kind === "done", text: result.message });
+      if (result.kind === "done") {
+        setRemoving(null);
+        setReason("");
+        tags.reload();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <View style={{ gap: 12 }}>
@@ -39,11 +82,44 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
         </Banner>
       ) : null}
 
+      {note ? (
+        <Banner tone={note.ok ? "ok" : "bad"} title={note.ok ? "Removed" : "Not removed"}>
+          <Text style={styles.bodyText}>{note.text}</Text>
+        </Banner>
+      ) : null}
+
+      {removing ? (
+        <Card>
+          <CardTitle>Remove {removing.label} from storage</CardTitle>
+          <Hint>
+            It stops appearing as available stock. It is not deleted — the code may still be on a
+            chip, and the tag can be restored from the Archive.
+          </Hint>
+          <Field
+            label="Reason"
+            value={reason}
+            onChangeText={setReason}
+            multiline
+            hint="Optional. Lost, damaged, written twice — whatever happened."
+          />
+          <Button label="Remove from storage" onPress={() => void remove()} busy={busy} />
+          <Button
+            label="Cancel"
+            variant="secondary"
+            onPress={() => {
+              setRemoving(null);
+              setReason("");
+            }}
+            disabled={busy}
+          />
+        </Card>
+      ) : null}
+
       {tags.loading ? (
         <EmptyState title="Loading tag storage…" />
       ) : rows.length === 0 ? (
         <EmptyState title="No blank tags in storage">
-          Tags are written and numbered in the console, then carried into the field.
+          Tap a blank tag on the Scan tab to number and write one.
         </EmptyState>
       ) : (
         <>
@@ -55,12 +131,18 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
                 icon="tags"
                 title={tag.label}
                 meta={`${tag.status}${tag.issuedAt ? ` · written ${tag.issuedAt.slice(0, 10)}` : ""}`}
+                onPress={() => {
+                  setNote(null);
+                  setReason("");
+                  setRemoving({ id: tag.id, label: tag.label });
+                }}
               />
             ))}
           </List>
           <Hint>
             {rows.length} blank {rows.length === 1 ? "tag" : "tags"} in storage. To link one, tap it
-            on the Scan tab — the app reads its code and asks which animal it belongs to.
+            on the Scan tab — the app reads its code and asks which animal it belongs to. Tap a row
+            here to take one out of storage.
           </Hint>
         </>
       )}

@@ -40,12 +40,12 @@ export type MenuAction =
   | "signin"
   | "search"
   | "tags"
+  | "archive"
   | "capture"
   | "queue"
   | "settings"
   | "signout"
   | "console-reports"
-  | "console-archive"
   | "console-audit"
   | "console-users";
 
@@ -68,6 +68,13 @@ const ENTRIES: Entry[] = [
     icon: "tags",
     capability: "manage_tags",
   },
+  {
+    action: "archive",
+    label: "Archive",
+    meta: "Restore anything put away by mistake",
+    icon: "clock",
+    capability: "edit_verified_records",
+  },
   { action: "capture", label: "Capture a household", meta: "Works offline", icon: "owners" },
   { action: "queue", label: "Queue", meta: "What this device has not sent", icon: "clock" },
   { action: "settings", label: "Settings", meta: "Server, appearance, sign-in", icon: "user" },
@@ -78,14 +85,6 @@ const ENTRIES: Entry[] = [
     meta: "CSV export — in the console",
     icon: "tags",
     capability: "export_reports",
-    consoleOnly: true,
-  },
-  {
-    action: "console-archive",
-    label: "Archive",
-    meta: "Restore removed records — in the console",
-    icon: "clock",
-    capability: "edit_verified_records",
     consoleOnly: true,
   },
   {

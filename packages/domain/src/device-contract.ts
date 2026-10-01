@@ -63,6 +63,16 @@ export const OWNER_DETAIL_PATH = "/api/owners";
 export const TAGS_STOCK_PATH = "/api/tags/stock";
 
 /**
+ * Everything put away, with what it needs to be brought back.
+ *
+ * The field app can archive a record, and an archived record leaves every
+ * list — so without this it could put something away and never find it again.
+ * The console solves that with one Archive page rather than by remembering a
+ * record's address, and this is that page in the shape a phone can read.
+ */
+export const ARCHIVE_PATH = "/api/archive";
+
+/**
  * Sign-in attempts, per EMAIL rather than per address.
  *
  * The attack worth stopping is guessing one account's password. Limiting by IP
@@ -226,14 +236,31 @@ export interface DeviceRegisterCounts {
   scansThisWeek: number[];
 }
 
-/** One vaccination, as a record page lists it. */
+/**
+ * One vaccination, as a record page lists it.
+ *
+ * The whole row, not a summary of it, for two reasons. A CORRECTION replaces
+ * every field at once — it archives the original and writes a new record — so a
+ * form that opened on four of nine fields would blank the other five as the
+ * price of fixing a date. And `archivedAt` is what tells a superseded row from
+ * a current one: the history deliberately includes corrections, because a
+ * clinical record with its corrections quietly removed cannot be audited, and
+ * a screen that cannot see the difference shows a corrected shot as if it
+ * still stood.
+ */
 export interface DeviceVaccination {
   id: string;
   vaccineName: string;
   dateAdministered: string;
   nextDueDate: string | null;
+  dose: string | null;
+  manufacturer: string | null;
+  batchLot: string | null;
   administeredBy: string | null;
   facility: string | null;
+  notes: string | null;
+  /** Set when this row was superseded by a correction, or null. */
+  archivedAt: string | null;
 }
 
 /** One collar this animal has held. */
@@ -249,6 +276,31 @@ export interface DevicePetDetail extends DevicePetSummary {
   sex: string;
   color: string | null;
   ownerId: string;
+  /**
+   * The stored date, not the formatted age above.
+   *
+   * `age` is derived for reading; an edit has to send back what is on file, and
+   * a form that re-derived a date from "4 years 4 months" would rewrite the
+   * record every time somebody opened it.
+   */
+  birthDate: string | null;
+  /**
+   * The row version, for editing.
+   *
+   * An edit sends the version it started from and the database refuses a write
+   * against a newer one, so two people amending the same animal cannot
+   * silently overwrite each other — the second is told to look first.
+   */
+  version: number;
+  /**
+   * When the record was archived, and why, or null for a live record.
+   *
+   * A direct fetch returns archived records on purpose — the alternative is a
+   * row that cannot be opened to be restored. So the record has to SAY it is
+   * archived, loudly, rather than looking like any other.
+   */
+  archivedAt: string | null;
+  archiveReason: string | null;
   vaccinations: DeviceVaccination[];
   tags: DeviceTagSummary[];
 }
@@ -270,7 +322,51 @@ export interface DeviceOwnerDetail extends DeviceOwnerSummary {
   contactNumber: string | null;
   email: string | null;
   barangayName: string | null;
+  /**
+   * The name in parts, and the address as stored.
+   *
+   * `name` and `address` above are joined for reading. An edit form needs the
+   * fields the record actually holds, or saving would push a reconstructed
+   * string back into three columns.
+   */
+  firstName: string;
+  middleName: string | null;
+  lastName: string;
+  addressLine: string | null;
+  barangayId: string | null;
+  /** The row version, for editing. See `DevicePetDetail.version`. */
+  version: number;
+  /** See `DevicePetDetail.archivedAt`. */
+  archivedAt: string | null;
+  archiveReason: string | null;
   pets: DevicePetSummary[];
+}
+
+/** One archived record, as the archive lists it. */
+export interface DeviceArchivedRecord {
+  id: string;
+  title: string;
+  /** The household for an animal, the address for a household. */
+  meta: string | null;
+  archivedAt: string | null;
+  archiveReason: string | null;
+}
+
+/**
+ * The archive's three sections.
+ *
+ * Each is empty for somebody who may not restore what is in it, exactly as
+ * each section of the console's page is hidden from them: records need
+ * `edit_verified_records`, removed tags need `manage_tags`. The flags say
+ * which, so the screen can explain an empty section rather than implying
+ * nothing was ever archived.
+ */
+export interface DeviceArchive {
+  owners: DeviceArchivedRecord[];
+  pets: DeviceArchivedRecord[];
+  tags: DeviceTagSummary[];
+  mayRestoreRecords: boolean;
+  mayRestoreTags: boolean;
 }
 
 export const tagIssueRequestSchema = z.object({
