@@ -1,5 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StatusBar, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Alert,
+  BackHandler,
+  KeyboardAvoidingView,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  View,
+} from "react-native";
 import { Text } from "./src/components/text";
 /*
   Insets from the platform, rather than guessed.
@@ -13,7 +23,7 @@ import { Text } from "./src/components/text";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { ROLE_LABELS, type UserRole } from "@identipet/domain";
 
-import { Button, Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
+import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
 import { BrandMark, Icon, type Glyph } from "./src/components/icons";
 import { THEME_CHOICES } from "./src/theme-choice";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
@@ -28,6 +38,10 @@ import { OwnerRecordScreen, PetRecordScreen } from "./src/screens/RecordScreens"
 import { SearchScreen } from "./src/screens/SearchScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
 import { ArchiveScreen } from "./src/screens/ArchiveScreen";
+import { DueScreen } from "./src/screens/DueScreen";
+import { RevisionProvider } from "./src/use-register";
+import { ScrollTopProvider } from "./src/scroll-top";
+import { UnsavedProvider } from "./src/unsaved";
 import { PasswordCard } from "./src/components/password-card";
 import { TagStorageScreen } from "./src/screens/TagStorageScreen";
 import { AccountMenu } from "./src/components/account-menu";
@@ -62,7 +76,16 @@ type Tab = "home" | "scan" | "pets" | "owners" | "map";
 
 /** Opened over a tab, and closed back to it. */
 type Overlay =
-  "addPet" | "archive" | "capture" | "location" | "pet" | "queue" | "search" | "settings" | "tags";
+  | "addPet"
+  | "archive"
+  | "capture"
+  | "due"
+  | "location"
+  | "pet"
+  | "queue"
+  | "search"
+  | "settings"
+  | "tags";
 
 /**
  * A record opened from a list, and the ones opened from it.
@@ -90,7 +113,8 @@ const TABS: { id: Tab; label: string; icon: Glyph }[] = [
 const OVERLAY_TITLE: Record<Overlay, string> = {
   addPet: "Register a pet",
   archive: "Archive",
-  capture: "Capture a household",
+  due: "Vaccinations due",
+  capture: "Register owner",
   location: "Record household location",
   pet: "Register a pet",
   search: "Search",
@@ -172,6 +196,26 @@ function FieldApp() {
 
   const openRecord = (record: OpenRecord) => setRecords((stack) => [...stack, record]);
 
+  /*
+    What a finished save says, on the screen it returns to.
+
+    A capture is queued on the phone, so the new record may not be in the list
+    yet when the screen comes back — it appears once the sync lands. Without a
+    sentence saying so, returning to a list that does not contain the thing just
+    saved reads as a save that failed. Clears itself, as a snackbar does.
+  */
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 7000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  /* Pull to refresh: bumps the revision every register read depends on. */
+  const [pulled, setPulled] = useState(0);
+  const [pulling, setPulling] = useState(false);
+  const [viewport, setViewport] = useState(0);
+
   /* "Show on the map" and "Record location" from an owner's record. */
   const [mapFocus, setMapFocus] = useState<string | null>(null);
   const [locationFor, setLocationFor] = useState<{ id: string; name: string } | null>(null);
@@ -182,6 +226,7 @@ function FieldApp() {
     with its greeting and first tiles out of sight.
   */
   const scroller = useRef<ScrollView>(null);
+  const scrollToTop = useMemo(() => () => scroller.current?.scrollTo({ y: 0, animated: true }), []);
   useEffect(() => {
     scroller.current?.scrollTo({ y: 0, animated: false });
   }, [tab, overlay, records.length]);
@@ -191,6 +236,117 @@ function FieldApp() {
 
   const { session, loading: sessionLoading, token } = useSession();
   const outbox = useOutbox({ baseUrl, role, getToken: token });
+
+  /*
+    After a capture: send it NOW, and say what happened.
+
+    This used to call `outbox.refresh()`, which only recounts the local queue.
+    The record then sat on the phone until the next 15-second poll, while the
+    list the person had just returned to had already loaded without it — and
+    nothing reloaded it afterwards. `syncNow` sends straight away, and the
+    revision it moves is what makes that list reload when the record lands.
+  */
+  /*
+    Unsaved work on screen, by the form that holds it. See `src/unsaved.ts`.
+
+    A ref, not state: reporting must not re-render the whole shell on every
+    keystroke, and it is only ever read at the moment somebody tries to leave.
+  */
+  const unsaved = useRef(new Map<string, string>());
+  const reportUnsaved = useCallback((id: string, message: string | null) => {
+    if (message) unsaved.current.set(id, message);
+    else unsaved.current.delete(id);
+  }, []);
+
+  /** Run a navigation, asking first if leaving would lose unsaved work. */
+  const confirmLeave = (leave: () => void) => {
+    const message = [...unsaved.current.values()][0];
+    if (!message) {
+      leave();
+      return;
+    }
+    Alert.alert("Discard changes?", message, [
+      { text: "Keep editing", style: "cancel" },
+      {
+        text: "Discard",
+        style: "destructive",
+        onPress: () => {
+          unsaved.current.clear();
+          leave();
+        },
+      },
+    ]);
+  };
+
+  const afterSave = (summary: string | null) => {
+    void outbox.syncNow();
+    if (summary) {
+      setNotice(
+        outbox.online
+          ? `${summary} Sending to the office now.`
+          : `${summary} It is on this phone and will be sent when there is signal.`,
+      );
+    }
+  };
+
+  /*
+    Leaving an overlay, by the back link or the Android back button.
+
+    "Add pet" and "Record location" are opened FROM a household's record, so
+    leaving them returns to that record — as the console's Cancel does —
+    rather than dropping to whatever tab happened to be underneath.
+  */
+  const returnsToHousehold = overlay === "addPet" || overlay === "location";
+  const closeOverlay = () => {
+    const household = returnsToHousehold ? locationFor : null;
+    setOverlay(null);
+    if (household) openRecord({ kind: "owner", id: household.id });
+  };
+
+  const onPull = async () => {
+    setPulling(true);
+    try {
+      await outbox.syncNow();
+    } finally {
+      setPulled((n) => n + 1);
+      setPulling(false);
+    }
+  };
+
+  /*
+    Android's back button.
+
+    Nothing handled it, so it went straight to the system — which closes the
+    app. Pressing back on a half-filled form, the most natural thing a person
+    does on Android, threw the form away and put them on the home screen. It
+    now walks back the way the app's own back link does: menu, then the open
+    record, then the overlay, then Home. Only from Home does it leave.
+  */
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!session && !guest) return false; // the sign-in screen: leave
+      if (menu) {
+        setMenu(false);
+        return true;
+      }
+      if (records.length > 0) {
+        confirmLeave(() => setRecords((stack) => stack.slice(0, -1)));
+        return true;
+      }
+      if (overlay !== null) {
+        confirmLeave(closeOverlay);
+        return true;
+      }
+      if (tab !== "home") {
+        confirmLeave(() => setTab("home"));
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+    // No dependency list, on purpose: the handler must read the CURRENT
+    // navigation state, and re-subscribing per render costs nothing.
+  });
 
   const statusTone =
     outbox.status === "online"
@@ -326,13 +482,59 @@ function FieldApp() {
         Every tab, the map included, scrolls in one body — the console's phone
         layout. The map's WebView keeps the pan for a drag that starts on it.
       */}
-      {
+      {/*
+        The keyboard used to cover whatever field was being typed in.
+
+        Expo SDK 57 draws edge to edge, and in that mode Android no longer
+        shrinks the window when the keyboard opens — so the body kept its full
+        height and every field in the lower half of a form sat behind the keys,
+        typed into blind. Padding by the keyboard's height gives the ScrollView
+        a viewport that ends above it, and the focused field scrolls into view.
+        Only the body is wrapped: the tab bar below stays behind the keyboard
+        rather than riding up on top of it.
+      */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
           ref={scroller}
-          contentContainerStyle={styles.body}
+          /*
+            One pixel taller than the viewport, always.
+
+            Android's ScrollView will not start a drag when its content fits on
+            the screen — so pull to refresh worked on a long Pets list and did
+            nothing on an Owners list of two. A short page is exactly where
+            somebody pulls to see whether anything new has arrived.
+          */
+          onLayout={(event) => setViewport(event.nativeEvent.layout.height)}
+          contentContainerStyle={[styles.body, viewport > 0 ? { minHeight: viewport + 1 } : null]}
           keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl
+              refreshing={pulling}
+              onRefresh={() => void onPull()}
+              /*
+                Not on the map: a downward drag there is a pan, and a refresh
+                firing under somebody's finger mid-pan is the wrong answer.
+              */
+              enabled={!(tab === "map" && overlay === null && record === null)}
+              colors={[theme.color.primary]}
+              tintColor={theme.color.primary}
+              progressBackgroundColor={theme.color.surfaceRaised}
+            />
+          }
         >
-          {/*
+          <RevisionProvider value={outbox.revision + pulled}>
+            <ScrollTopProvider value={scrollToTop}>
+              <UnsavedProvider value={reportUnsaved}>
+                {notice ? (
+                  <View style={{ marginBottom: 12 }}>
+                    <Banner tone="ok" title="Saved">
+                      <Text style={{ fontSize: 13, lineHeight: 19, color: theme.color.text }}>
+                        {notice}
+                      </Text>
+                    </Banner>
+                  </View>
+                ) : null}
+                {/*
             The way back, on every overlay.
 
             An overlay with no visible exit is one a user escapes by guessing.
@@ -340,227 +542,253 @@ function FieldApp() {
             reason the web app's parent links do: where you will land is more
             useful than which direction you are going.
           */}
-          {record ? (
-            <View style={{ gap: 12, marginBottom: 4 }}>
-              <Pressable
-                onPress={() => setRecords((stack) => stack.slice(0, -1))}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
-              >
-                <Icon name="chevron-left" size={18} color={theme.color.primary} />
-                <Text style={styles.backLabel}>
-                  {/*
+                {record ? (
+                  <View style={{ gap: 12, marginBottom: 4 }}>
+                    <Pressable
+                      onPress={() => confirmLeave(() => setRecords((stack) => stack.slice(0, -1)))}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
+                    >
+                      <Icon name="chevron-left" size={18} color={theme.color.primary} />
+                      <Text style={styles.backLabel}>
+                        {/*
                     Names what it returns to, which is the record underneath
                     when there is one and the list otherwise.
                   */}
-                  {records.length > 1
-                    ? records[records.length - 2].kind === "pet"
-                      ? "Pet"
-                      : "Household"
-                    : (TABS.find((t) => t.id === tab)?.label ?? "Back")}
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
+                        {records.length > 1
+                          ? records[records.length - 2].kind === "pet"
+                            ? "Pet"
+                            : "Household"
+                          : (TABS.find((t) => t.id === tab)?.label ?? "Back")}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
 
-          {record?.kind === "pet" ? (
-            <PetRecordScreen
-              id={record.id}
-              baseUrl={baseUrl}
-              role={role}
-              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
-            />
-          ) : null}
-          {record?.kind === "owner" ? (
-            <OwnerRecordScreen
-              id={record.id}
-              baseUrl={baseUrl}
-              role={role}
-              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
-              onShowOnMap={(ownerId) => {
-                setRecords([]);
-                setOverlay(null);
-                setMapFocus(ownerId);
-                setTab("map");
-              }}
-              onRecordLocation={(ownerId, name) => {
-                setLocationFor({ id: ownerId, name });
-                setRecords([]);
-                setOverlay("location");
-              }}
-              onAddPet={(ownerId, name) => {
-                setLocationFor({ id: ownerId, name });
-                setRecords([]);
-                setOverlay("addPet");
-              }}
-            />
-          ) : null}
+                {record?.kind === "pet" ? (
+                  <PetRecordScreen
+                    id={record.id}
+                    baseUrl={baseUrl}
+                    role={role}
+                    onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                  />
+                ) : null}
+                {record?.kind === "owner" ? (
+                  <OwnerRecordScreen
+                    id={record.id}
+                    baseUrl={baseUrl}
+                    role={role}
+                    onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                    onShowOnMap={(ownerId) => {
+                      setRecords([]);
+                      setOverlay(null);
+                      setMapFocus(ownerId);
+                      setTab("map");
+                    }}
+                    onRecordLocation={(ownerId, name) => {
+                      setLocationFor({ id: ownerId, name });
+                      setRecords([]);
+                      setOverlay("location");
+                    }}
+                    onAddPet={(ownerId, name) => {
+                      setLocationFor({ id: ownerId, name });
+                      setRecords([]);
+                      setOverlay("addPet");
+                    }}
+                  />
+                ) : null}
 
-          {overlay && record === null ? (
-            <View style={{ gap: 12, marginBottom: 4 }}>
-              <Pressable
-                onPress={() => setOverlay(null)}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
-              >
-                <Icon name="chevron-left" size={18} color={theme.color.primary} />
-                <Text style={styles.backLabel}>{TABS.find((t) => t.id === tab)?.label}</Text>
-              </Pressable>
-              <Text style={styles.overlayTitle}>{OVERLAY_TITLE[overlay]}</Text>
-            </View>
-          ) : null}
+                {overlay && record === null ? (
+                  <View style={{ gap: 12, marginBottom: 4 }}>
+                    <Pressable
+                      onPress={() => confirmLeave(closeOverlay)}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
+                    >
+                      <Icon name="chevron-left" size={18} color={theme.color.primary} />
+                      <Text style={styles.backLabel}>
+                        {returnsToHousehold && locationFor
+                          ? locationFor.name
+                          : TABS.find((t) => t.id === tab)?.label}
+                      </Text>
+                    </Pressable>
+                    <Text style={styles.overlayTitle}>{OVERLAY_TITLE[overlay]}</Text>
+                  </View>
+                ) : null}
 
-          {overlay === null && record === null && tab === "home" ? (
-            <HomeScreen
-              baseUrl={baseUrl}
-              role={role}
-              /*
+                {overlay === null && record === null && tab === "home" ? (
+                  <HomeScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    /*
                 A quick action goes to a TAB where the console has a tab, and
                 opens an overlay where it does not. Sending everything to an
                 overlay would leave the bottom bar showing Home while the
                 screen showed Pets.
               */
-              onGo={(destination) => {
-                if (TABS.some((t) => t.id === destination)) {
-                  setOverlay(null);
-                  setTab(destination as Tab);
-                } else {
-                  setOverlay(destination as Overlay);
-                }
-              }}
-            />
-          ) : null}
-          {overlay === null && record === null && tab === "scan" ? (
-            <ScanScreen
-              baseUrl={baseUrl}
-              role={role}
-              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
-            />
-          ) : null}
-          {/*
+                    onGo={(destination) => {
+                      if (TABS.some((t) => t.id === destination)) {
+                        setOverlay(null);
+                        setTab(destination as Tab);
+                      } else {
+                        setOverlay(destination as Overlay);
+                      }
+                    }}
+                  />
+                ) : null}
+                {overlay === null && record === null && tab === "scan" ? (
+                  <ScanScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                  />
+                ) : null}
+                {/*
             The map scrolls with the page, filters above and notes below, as
             the console's phone layout does. The map itself keeps its own pan:
             the WebView takes a drag that starts on it.
           */}
-          {overlay === null && record === null && tab === "map" ? (
-            <MapScreen
-              baseUrl={baseUrl}
-              role={role}
-              focusOwnerId={mapFocus}
-              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
-            />
-          ) : null}
-          {overlay === null && record === null && tab === "pets" ? (
-            <PetsScreen
-              baseUrl={baseUrl}
-              role={role}
-              onRegister={() => setOverlay("pet")}
-              onOpen={(petId) => openRecord({ kind: "pet", id: petId })}
-            />
-          ) : null}
-          {overlay === null && record === null && tab === "owners" ? (
-            <OwnersScreen
-              baseUrl={baseUrl}
-              role={role}
-              onRegister={() => setOverlay("capture")}
-              onOpen={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
-            />
-          ) : null}
-
-          {overlay === "capture" && record === null ? (
-            <CaptureScreen baseUrl={baseUrl} role={role} onCaptured={outbox.refresh} />
-          ) : null}
-          {overlay === "addPet" && record === null && locationFor ? (
-            <PetCaptureScreen
-              owner={{ kind: "registered", id: locationFor.id }}
-              householdName={locationFor.name}
-              onDone={() => {
-                outbox.refresh();
-                setOverlay(null);
-                // Back to the household the animal was added to.
-                openRecord({ kind: "owner", id: locationFor.id });
-              }}
-            />
-          ) : null}
-          {overlay === "location" && record === null && locationFor ? (
-            <LocationCaptureScreen
-              owner={{ kind: "registered", id: locationFor.id }}
-              householdName={locationFor.name}
-              onDone={() => {
-                outbox.refresh();
-                setOverlay(null);
-              }}
-            />
-          ) : null}
-          {overlay === "pet" && record === null ? (
-            <PetForHouseholdScreen
-              baseUrl={baseUrl}
-              role={role}
-              onDone={() => {
-                outbox.refresh();
-                setOverlay(null);
-              }}
-            />
-          ) : null}
-          {overlay === "queue" && record === null ? <QueueScreen outbox={outbox} /> : null}
-          {overlay === "search" && record === null ? (
-            <SearchScreen
-              baseUrl={baseUrl}
-              role={role}
-              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
-              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
-            />
-          ) : null}
-          {overlay === "tags" && record === null ? (
-            <TagStorageScreen baseUrl={baseUrl} role={role} />
-          ) : null}
-          {overlay === "archive" && record === null ? (
-            <ArchiveScreen
-              baseUrl={baseUrl}
-              role={role}
-              onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
-              onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
-            />
-          ) : null}
-          {overlay === "settings" && record === null ? (
-            <View style={{ gap: 16 }}>
-              <AppearanceCard />
-
-              <Card>
-                <CardTitle>Server</CardTitle>
-                <Hint>
-                  The IdentiPet server this phone works against. It is built into the app; change it
-                  only if the office tells you to.
-                </Hint>
-                <Field
-                  label="Server address"
-                  value={baseUrl}
-                  onChangeText={setBaseUrl}
-                  keyboardType="url"
-                  autoCapitalize="none"
-                />
-                {baseUrl === DEFAULT_API_URL ? (
-                  <Hint>This is the built-in address.</Hint>
-                ) : (
-                  <Button
-                    label="Use the built-in address"
-                    variant="secondary"
-                    onPress={() => setBaseUrl(DEFAULT_API_URL)}
+                {overlay === null && record === null && tab === "map" ? (
+                  <MapScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    focusOwnerId={mapFocus}
+                    onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
                   />
-                )}
-              </Card>
+                ) : null}
+                {overlay === null && record === null && tab === "pets" ? (
+                  <PetsScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onRegister={() => setOverlay("pet")}
+                    onOpen={(petId) => openRecord({ kind: "pet", id: petId })}
+                  />
+                ) : null}
+                {overlay === null && record === null && tab === "owners" ? (
+                  <OwnersScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onRegister={() => setOverlay("capture")}
+                    onOpen={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                  />
+                ) : null}
 
-              <SignInCard baseUrl={baseUrl} />
+                {overlay === "capture" && record === null ? (
+                  <CaptureScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onCaptured={() => void outbox.syncNow()}
+                    onDone={(summary) => {
+                      setOverlay(null);
+                      afterSave(summary);
+                    }}
+                    onOpenOwner={(ownerId) => {
+                      setOverlay(null);
+                      openRecord({ kind: "owner", id: ownerId });
+                    }}
+                  />
+                ) : null}
+                {overlay === "addPet" && record === null && locationFor ? (
+                  <PetCaptureScreen
+                    owner={{ kind: "registered", id: locationFor.id }}
+                    householdName={locationFor.name}
+                    onDone={(animals) => {
+                      setOverlay(null);
+                      // Back to the household the animal was added to.
+                      openRecord({ kind: "owner", id: locationFor.id });
+                      afterSave(animals.length > 0 ? `${animals.join(", ")} saved.` : null);
+                    }}
+                  />
+                ) : null}
+                {overlay === "location" && record === null && locationFor ? (
+                  <LocationCaptureScreen
+                    owner={{ kind: "registered", id: locationFor.id }}
+                    householdName={locationFor.name}
+                    onDone={() => {
+                      setOverlay(null);
+                      // Back to the household whose location this was, as Add pet
+                      // already did. It used to drop to the Owners list.
+                      openRecord({ kind: "owner", id: locationFor.id });
+                      afterSave(null);
+                    }}
+                  />
+                ) : null}
+                {overlay === "pet" && record === null ? (
+                  <PetForHouseholdScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onDone={(summary) => {
+                      setOverlay(null);
+                      afterSave(summary);
+                    }}
+                  />
+                ) : null}
+                {overlay === "queue" && record === null ? <QueueScreen outbox={outbox} /> : null}
+                {overlay === "search" && record === null ? (
+                  <SearchScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                    onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                  />
+                ) : null}
+                {overlay === "tags" && record === null ? (
+                  <TagStorageScreen baseUrl={baseUrl} role={role} />
+                ) : null}
+                {overlay === "due" && record === null ? (
+                  <DueScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                  />
+                ) : null}
+                {overlay === "archive" && record === null ? (
+                  <ArchiveScreen
+                    baseUrl={baseUrl}
+                    role={role}
+                    onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                    onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                  />
+                ) : null}
+                {overlay === "settings" && record === null ? (
+                  <View style={{ gap: 16 }}>
+                    <AppearanceCard />
 
-              {/*
+                    <Card>
+                      <CardTitle>Server</CardTitle>
+                      <Hint>
+                        The IdentiPet server this phone works against. It is built into the app;
+                        change it only if the office tells you to.
+                      </Hint>
+                      <Field
+                        label="Server address"
+                        value={baseUrl}
+                        onChangeText={setBaseUrl}
+                        keyboardType="url"
+                        autoCapitalize="none"
+                      />
+                      {baseUrl === DEFAULT_API_URL ? (
+                        <Hint>This is the built-in address.</Hint>
+                      ) : (
+                        <Button
+                          label="Use the built-in address"
+                          variant="secondary"
+                          onPress={() => setBaseUrl(DEFAULT_API_URL)}
+                        />
+                      )}
+                    </Card>
+
+                    <SignInCard baseUrl={baseUrl} />
+
+                    {/*
                 Only with a session. The development role header is not a
                 credential and cannot change a password — the server says so
                 outright rather than failing somewhere deeper — so offering the
                 card to a signed-out device would be offering a refusal.
               */}
-              {session ? <PasswordCard baseUrl={baseUrl} role={role} /> : null}
+                    {session ? <PasswordCard baseUrl={baseUrl} role={role} /> : null}
 
-              {/*
+                    {/*
               The role switcher survives, and only while nobody is signed in.
 
               It selects which seeded person a request is attributed to on a
@@ -570,29 +798,32 @@ function FieldApp() {
               tapping a chip, which is the opposite of what the capability
               matrix is for.
             */}
-              {session ? null : (
-                <Card>
-                  <CardTitle>Development role</CardTitle>
-                  <Hint>
-                    Used only against a server running fixture data. Sign in above to work against
-                    real records — a real server ignores this entirely.
-                  </Hint>
-                  <View style={styles.roleRow}>
-                    {ROLES.map((r) => (
-                      <Chip
-                        key={r}
-                        label={ROLE_LABELS[r]}
-                        active={r === role}
-                        onPress={() => setRole(r)}
-                      />
-                    ))}
+                    {session ? null : (
+                      <Card>
+                        <CardTitle>Development role</CardTitle>
+                        <Hint>
+                          Used only against a server running fixture data. Sign in above to work
+                          against real records — a real server ignores this entirely.
+                        </Hint>
+                        <View style={styles.roleRow}>
+                          {ROLES.map((r) => (
+                            <Chip
+                              key={r}
+                              label={ROLE_LABELS[r]}
+                              active={r === role}
+                              onPress={() => setRole(r)}
+                            />
+                          ))}
+                        </View>
+                      </Card>
+                    )}
                   </View>
-                </Card>
-              )}
-            </View>
-          ) : null}
+                ) : null}
+              </UnsavedProvider>
+            </ScrollTopProvider>
+          </RevisionProvider>
         </ScrollView>
-      }
+      </KeyboardAvoidingView>
 
       {/*
         The console's account menu. Every entry it shows is gated by the same
@@ -619,8 +850,10 @@ function FieldApp() {
           }
           if (action.startsWith("console-")) return;
 
-          setRecords([]);
-          setOverlay(action as Overlay);
+          confirmLeave(() => {
+            setRecords([]);
+            setOverlay(action as Overlay);
+          });
         }}
       />
 
@@ -638,13 +871,15 @@ function FieldApp() {
                 from, and the only way out is the back row they were trying not
                 to use.
               */
-              onPress={() => {
-                setOverlay(null);
-                setRecords([]);
-                // A tab chosen by hand opens plainly, not on a household.
-                setMapFocus(null);
-                setTab(t.id);
-              }}
+              onPress={() =>
+                confirmLeave(() => {
+                  setOverlay(null);
+                  setRecords([]);
+                  // A tab chosen by hand opens plainly, not on a household.
+                  setMapFocus(null);
+                  setTab(t.id);
+                })
+              }
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
               style={[styles.tab, active && styles.tabActive]}

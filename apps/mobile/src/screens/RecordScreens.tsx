@@ -3,7 +3,7 @@ import { Linking, View } from "react-native";
 import { ArchiveCard } from "../components/archive-card";
 import { EditOwnerForm } from "../components/edit-owner";
 import { EditPetForm } from "../components/edit-pet";
-import { TagActions } from "../components/tag-actions";
+import { ReplacementWriter, TagActions } from "../components/tag-actions";
 import { VaccinationForm } from "../components/vaccination-form";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
@@ -23,7 +23,9 @@ import {
   VaccinationBadge,
   useStyles,
 } from "../components/ui";
-import { fetchOwner, fetchPet, linkTagToPet } from "../api";
+import { fetchOwner, fetchPet, linkTagToPet, type BrowseResult, type StockTagIssued } from "../api";
+import { useScrollTop } from "../scroll-top";
+import { forgetRecord, recallRecord, rememberRecord, type RecordKind } from "../record-cache";
 import { capturePhoto, enqueuePhoto } from "../photos";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
@@ -47,6 +49,56 @@ import { sessionCan } from "../auth";
  * correction, and the same capability checks the console applies, re-decided
  * by the server on each request.
  */
+
+/**
+ * A record from the server, or this phone's saved copy when there is no signal.
+ *
+ * Kept on every successful read, offered only for an OFFLINE failure. A refusal
+ * or a missing record evicts the copy instead: the record is gone, or no longer
+ * this person's to see, and a saved copy must not outlive that.
+ * See `record-cache.ts` for the limits.
+ */
+async function withSavedCopy<T>(
+  kind: RecordKind,
+  id: string,
+  load: () => Promise<BrowseResult<T>>,
+): Promise<BrowseResult<{ record: T; savedAt: number | null }>> {
+  const result = await load();
+
+  if (result.kind === "ok") {
+    void rememberRecord(kind, id, result.data);
+    return { kind: "ok", data: { record: result.data, savedAt: null } };
+  }
+
+  if (result.kind === "offline") {
+    const saved = await recallRecord<T>(kind, id);
+    if (saved) return { kind: "ok", data: { record: saved.data, savedAt: saved.savedAt } };
+  } else {
+    void forgetRecord(kind, id);
+  }
+
+  return result;
+}
+
+/** Said above a saved copy, so nobody reads it as live. */
+function SavedCopyNotice({ savedAt }: { savedAt: number }) {
+  const styles = useStyles();
+  const minutes = Math.max(1, Math.round((Date.now() - savedAt) / 60000));
+  const age =
+    minutes < 60
+      ? `${minutes} minute${minutes === 1 ? "" : "s"}`
+      : minutes < 60 * 24
+        ? `${Math.round(minutes / 60)} hour${Math.round(minutes / 60) === 1 ? "" : "s"}`
+        : `${Math.round(minutes / 1440)} day${Math.round(minutes / 1440) === 1 ? "" : "s"}`;
+  return (
+    <Banner tone="warn" title="Saved copy — no connection">
+      <Text style={styles.bodyText}>
+        This is how the record looked {age} ago, kept on this phone. It may be out of date, and
+        changes need a signal. Pull down to try again.
+      </Text>
+    </Banner>
+  );
+}
 
 function Problem({ problem }: { problem: { kind: "refused" | "offline"; message: string } }) {
   const styles = useStyles();
@@ -77,7 +129,10 @@ export function PetRecordScreen({
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const pet = useBrowse(async () => fetchPet(id, await identity()), [identity, id]);
+  const pet = useBrowse(
+    async () => withSavedCopy("pet", id, async () => fetchPet(id, await identity())),
+    [identity, id],
+  );
   const { session: petSession } = useSession();
   const canVaccinate = sessionCan(petSession, "manage_vaccinations");
   const canManageTags = sessionCan(petSession, "manage_tags");
@@ -88,6 +143,9 @@ export function PetRecordScreen({
   const [correcting, setCorrecting] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const scrollTop = useScrollTop();
+  /* A replacement collar's code, between being minted and being confirmed. */
+  const [replacement, setReplacement] = useState<StockTagIssued | null>(null);
 
   /*
     A photograph for an animal already in the register.
@@ -142,10 +200,13 @@ export function PetRecordScreen({
   if (pet.problem && !pet.data) return <Problem problem={pet.problem} />;
   if (!pet.data) return <EmptyState title="Loading the record…" />;
 
-  const record = pet.data;
+  const record = pet.data.record;
+  const savedAt = pet.data.savedAt;
+  const liveTags = record.tags.filter((tag) => tag.status === "active" || tag.status === "issued");
 
   return (
     <View style={{ gap: 16 }}>
+      {savedAt !== null ? <SavedCopyNotice savedAt={savedAt} /> : null}
       <PageHeader title={record.name}>
         {[record.breed, record.color, record.age].filter(Boolean).join(" · ")}
       </PageHeader>
@@ -184,6 +245,7 @@ export function PetRecordScreen({
             setEditing(false);
             setSaved(message);
             pet.reload();
+            scrollTop();
           }}
         />
       ) : (
@@ -337,7 +399,12 @@ export function PetRecordScreen({
                 ) : (
                   <Button
                     key={shot.id}
-                    label={`Correct ${shot.vaccineName}`}
+                    /*
+                      Dated, because a dog vaccinated against rabies every year
+                      has one record per year, and two buttons both reading
+                      "Correct Rabies" leave nobody able to tell which is which.
+                    */
+                    label={`Correct ${shot.vaccineName} (${shot.dateAdministered})`}
                     variant="secondary"
                     onPress={() => {
                       setRecorded(null);
@@ -374,8 +441,12 @@ export function PetRecordScreen({
           The console's "link a tag" on a pet record. The ID is the number
           printed on the plastic; the server refuses one that was never scanned
           back, one already linked, and an animal that holds a live tag.
+
+          Offered only to an animal WITHOUT a live tag. It used to sit under a
+          collar that was plainly active, inviting a link the server could only
+          refuse — the replace actions below are the way to change that collar.
         */}
-        {canManageTags ? (
+        {canManageTags && liveTags.length === 0 ? (
           <Card>
             <Field
               label="Link a tag by ID"
@@ -393,15 +464,27 @@ export function PetRecordScreen({
               busy={linking}
               disabled={linkId.trim() === ""}
             />
-            {linkNote ? (
-              <Banner
-                tone={linkNote.ok ? "ok" : "warn"}
-                title={linkNote.ok ? "Linked" : "Not linked"}
-              >
-                <Text style={styles.bodyText}>{linkNote.text}</Text>
-              </Banner>
-            ) : null}
           </Card>
+        ) : null}
+        {/* Outside the card: a successful link hides it, and the news must stay. */}
+        {linkNote ? (
+          <Banner tone={linkNote.ok ? "ok" : "warn"} title={linkNote.ok ? "Linked" : "Not linked"}>
+            <Text style={styles.bodyText}>{linkNote.text}</Text>
+          </Banner>
+        ) : null}
+
+        {replacement ? (
+          <ReplacementWriter
+            key={replacement.tagId}
+            issued={replacement}
+            identity={identity}
+            onConfirmed={(message) => {
+              setReplacement(null);
+              setSaved(message);
+              pet.reload();
+              scrollTop();
+            }}
+          />
         ) : null}
 
         {/*
@@ -410,14 +493,17 @@ export function PetRecordScreen({
           this animal's history, and the server refuses to act on one anyway.
         */}
         {canManageTags
-          ? record.tags
-              .filter((tag) => tag.status === "active" || tag.status === "issued")
+          ? liveTags
+              // The one being written has the writer above; a second card for
+              // it would offer to replace a collar that does not exist yet.
+              .filter((tag) => tag.id !== replacement?.tagId)
               .map((tag) => (
                 <TagActions
                   key={tag.id}
                   tag={tag}
                   identity={identity}
                   onChanged={() => pet.reload()}
+                  onReplacementIssued={setReplacement}
                 />
               ))
           : null}
@@ -467,20 +553,26 @@ export function OwnerRecordScreen({
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const owner = useBrowse(async () => fetchOwner(id, await identity()), [identity, id]);
+  const owner = useBrowse(
+    async () => withSavedCopy("owner", id, async () => fetchOwner(id, await identity())),
+    [identity, id],
+  );
   const { session } = useSession();
   const canSeeExact = sessionCan(session, "view_exact_location");
   const canArchive = sessionCan(session, "edit_verified_records");
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const scrollTop = useScrollTop();
 
   if (owner.problem && !owner.data) return <Problem problem={owner.problem} />;
   if (!owner.data) return <EmptyState title="Loading the record…" />;
 
-  const record = owner.data;
+  const record = owner.data.record;
+  const savedAt = owner.data.savedAt;
 
   return (
     <View style={{ gap: 16 }}>
+      {savedAt !== null ? <SavedCopyNotice savedAt={savedAt} /> : null}
       <PageHeader title={record.name}>{record.address ?? "No address recorded"}</PageHeader>
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -510,6 +602,7 @@ export function OwnerRecordScreen({
             setEditing(false);
             setSaved(message);
             owner.reload();
+            scrollTop();
           }}
         />
       ) : (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ageInMonths, formatAge, vaccinationStanding } from "@identipet/domain";
+import { ageInMonths, dueVaccines, formatAge, vaccinationStanding } from "@identipet/domain";
 import type { VaccinationRecord } from "@identipet/domain";
 
 const NOW = new Date("2026-08-31T00:00:00Z");
@@ -156,8 +156,62 @@ describe("vaccinationStanding", () => {
     // A pet current on one vaccine and overdue on another is overdue. Staff
     // need the risk, not a flattering summary.
     const records = [
-      record({ id: "a", nextDueDate: "2027-06-01" }),
-      record({ id: "b", nextDueDate: "2026-01-01" }),
+      record({ id: "a", vaccineName: "Anti-Rabies", nextDueDate: "2027-06-01" }),
+      record({ id: "b", vaccineName: "DHPP", nextDueDate: "2026-01-01" }),
+    ];
+    expect(vaccinationStanding(records, NOW)).toBe("overdue");
+  });
+
+  /*
+    The defect that would have made the Overdue list wrong. Recording a booster
+    leaves the earlier dose on file with its old due date, and the soonest due
+    date across every dose kept that one in play — a dog boosted on time read
+    "Overdue" for good.
+  */
+  it("lets a booster settle the dose before it", () => {
+    const records = [
+      record({ id: "first", dateAdministered: "2025-07-01", nextDueDate: "2026-07-01" }),
+      record({ id: "booster", dateAdministered: "2026-06-25", nextDueDate: "2027-06-25" }),
+    ];
+    expect(vaccinationStanding(records, NOW)).toBe("current");
+  });
+
+  it("treats a latest dose with no booster as a completed course", () => {
+    const records = [
+      record({ id: "first", dateAdministered: "2025-07-01", nextDueDate: "2026-07-01" }),
+      record({ id: "final", dateAdministered: "2026-06-25", nextDueDate: null }),
+    ];
+    expect(vaccinationStanding(records, NOW)).toBe("none");
+  });
+
+  it("matches a vaccine typed two ways as the same vaccine", () => {
+    const records = [
+      record({
+        id: "a",
+        vaccineName: "Anti-Rabies",
+        dateAdministered: "2025-07-01",
+        nextDueDate: "2026-07-01",
+      }),
+      record({
+        id: "b",
+        vaccineName: " anti-rabies ",
+        dateAdministered: "2026-06-25",
+        nextDueDate: "2027-06-25",
+      }),
+    ];
+    expect(vaccinationStanding(records, NOW)).toBe("current");
+  });
+
+  it("still reports an overdue vaccine beside a boosted one", () => {
+    const records = [
+      record({ id: "r1", dateAdministered: "2025-07-01", nextDueDate: "2026-07-01" }),
+      record({ id: "r2", dateAdministered: "2026-06-25", nextDueDate: "2027-06-25" }),
+      record({
+        id: "d1",
+        vaccineName: "DHPP",
+        dateAdministered: "2025-05-01",
+        nextDueDate: "2026-05-01",
+      }),
     ];
     expect(vaccinationStanding(records, NOW)).toBe("overdue");
   });
@@ -227,5 +281,30 @@ describe("the overdue boundary", () => {
     const at = manila("2026-09-06", "09:00");
     expect(vaccinationStanding([record({ nextDueDate: "2026-10-06" })], at)).toBe("due_soon");
     expect(vaccinationStanding([record({ nextDueDate: "2026-10-07" })], at)).toBe("current");
+  });
+});
+
+describe("dueVaccines", () => {
+  it("lists what needs action, soonest first, and nothing that does not", () => {
+    const records = [
+      record({ id: "r", vaccineName: "Anti-Rabies", nextDueDate: "2026-09-15" }),
+      record({ id: "d", vaccineName: "DHPP", nextDueDate: "2026-08-01" }),
+      record({ id: "l", vaccineName: "Leptospirosis", nextDueDate: "2027-03-01" }),
+    ];
+    expect(dueVaccines(records, NOW)).toEqual([
+      { vaccineName: "DHPP", nextDueDate: "2026-08-01", standing: "overdue" },
+      { vaccineName: "Anti-Rabies", nextDueDate: "2026-09-15", standing: "due_soon" },
+    ]);
+  });
+
+  // The list and the badge must agree, or an animal sits on the overdue list
+  // wearing a green badge.
+  it("drops a dose a booster has already followed", () => {
+    const records = [
+      record({ id: "first", dateAdministered: "2025-07-01", nextDueDate: "2026-07-01" }),
+      record({ id: "booster", dateAdministered: "2026-06-25", nextDueDate: "2027-06-25" }),
+    ];
+    expect(dueVaccines(records, NOW)).toEqual([]);
+    expect(vaccinationStanding(records, NOW)).toBe("current");
   });
 });

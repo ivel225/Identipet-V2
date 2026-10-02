@@ -8,6 +8,7 @@ import { confirmWrittenTag, issueStockTag, renameTagId, searchPets } from "../ap
 import { readTagPayload, writeTagPayload } from "../nfc";
 import { useSession } from "../use-session";
 import { useTheme } from "../use-theme";
+import { useUnsavedChanges } from "../unsaved";
 
 /**
  * Number a blank tag, write it, and confirm it — on the phone.
@@ -58,6 +59,15 @@ export function TagAssign({
   const [note, setNote] = useState<string | null>(null);
   const [lock, setLock] = useState(false);
   const [idDraft, setIdDraft] = useState("");
+
+  /* The issued code lives here and on the chip only. Leaving early loses it. */
+  useUnsavedChanges(
+    stage.kind === "ready" || stage.kind === "writing"
+      ? "This tag's code has not been written yet. If you leave now it cannot be shown again."
+      : stage.kind === "written" || stage.kind === "confirming"
+        ? "The tag is written but not confirmed, so it does not resolve yet. Confirm it before leaving, or scan it on the Scan tab later."
+        : null,
+  );
   const [savingId, setSavingId] = useState(false);
 
   /*

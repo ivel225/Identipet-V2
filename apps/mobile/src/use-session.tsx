@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { forgetAllRecords } from "./record-cache";
 import type { ReactNode } from "react";
 import {
   endsTheSession,
@@ -73,7 +74,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(
     async (baseUrl: string, email: string, password: string) => {
       const outcome = await signInRequest(baseUrl, email, password);
-      if (outcome.kind === "signed_in") apply(outcome.session);
+      if (outcome.kind === "signed_in") {
+        // Whoever signed in last may not be who is signing in now. Their saved
+        // records go, before this person can open anything.
+        await forgetAllRecords();
+        apply(outcome.session);
+      }
       return outcome;
     },
     [apply],
@@ -81,6 +87,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await clearSession();
+    await forgetAllRecords();
     apply(null);
   }, [apply]);
 

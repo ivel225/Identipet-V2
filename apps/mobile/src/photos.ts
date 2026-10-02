@@ -340,6 +340,42 @@ export async function drainPhotos(options: {
 }
 
 /** How many photographs are still waiting, for the queue screen. */
+/**
+ * Drop the queued photographs of animals whose capture was discarded.
+ *
+ * A picture keyed to a pet_draft that will never be sent would otherwise wait
+ * forever for a server id — and keep a photograph of somebody's animal on the
+ * phone for no reason. The files go too, best effort: a file already gone is
+ * the outcome wanted.
+ */
+export async function discardPhotosFor(petOperationIds: readonly string[]): Promise<void> {
+  if (petOperationIds.length === 0) return;
+  const doomed = new Set(petOperationIds);
+  const files: string[] = [];
+
+  await mutate((items) => {
+    const keep = items.filter((item) => {
+      const drop =
+        item.status !== "done" &&
+        item.petClientOperationId !== undefined &&
+        doomed.has(item.petClientOperationId);
+      if (drop) files.push(item.fileUri);
+      return !drop;
+    });
+    items.length = 0;
+    items.push(...keep);
+  });
+
+  for (const uri of files) {
+    try {
+      const file = new File(uri);
+      if (file.exists) file.delete();
+    } catch {
+      // Best effort. The queue entry is gone, which is what matters.
+    }
+  }
+}
+
 export async function pendingPhotoCount(): Promise<number> {
   return (await read()).filter((i) => i.status !== "done").length;
 }

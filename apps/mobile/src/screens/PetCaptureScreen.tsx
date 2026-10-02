@@ -6,6 +6,8 @@ import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from ".
 import { enqueue } from "../outbox";
 import { petOwnerFields, type OwnerRef } from "../owner-ref";
 import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
+import { useScrollTop } from "../scroll-top";
+import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 import { LocationCaptureScreen } from "./LocationCaptureScreen";
 
 /**
@@ -69,6 +71,7 @@ const petFieldsSchema = petInputSchema.omit({ ownerId: true });
 export function PetCaptureScreen({
   owner,
   householdName,
+  askLocation = false,
   onDone,
 }: {
   /**
@@ -77,9 +80,20 @@ export function PetCaptureScreen({
    */
   owner: OwnerRef;
   householdName: string;
-  onDone: () => void;
+  /**
+   * Whether finishing goes through "where is this household?" first.
+   *
+   * Only for a household captured moments ago WITHOUT a point. It used to be
+   * asked every time, so registering a pet to a household already in the
+   * register — which has its own Record location button — asked for its
+   * location again, and the location step was the only way off this screen.
+   */
+  askLocation?: boolean;
+  /** Finished. Names the animals saved, for the screen this returns to. */
+  onDone: (saved: string[]) => void;
 }) {
   const styles = useStyles();
+  const scrollTop = useScrollTop();
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
@@ -101,6 +115,12 @@ export function PetCaptureScreen({
   const [photo, setPhoto] = useState<CaptureResult | null>(null);
   const [photoProblem, setPhotoProblem] = useState<string | null>(null);
 
+  // An animal half-entered, or a photograph taken for it, not yet saved.
+  const typed =
+    photo !== null ||
+    (Object.keys(EMPTY) as (keyof PetFields)[]).some((key) => form[key] !== EMPTY[key]);
+  useUnsavedChanges(!atLocation && typed ? UNSAVED_INPUT : null);
+
   function set<K extends keyof PetFields>(key: K) {
     return (value: PetFields[K]) => setForm((f) => ({ ...f, [key]: value }));
   }
@@ -118,11 +138,31 @@ export function PetCaptureScreen({
     if (!("cancelled" in result)) setPhotoProblem(result.reason);
   }
 
-  async function save() {
+  /*
+    Leaving, with or without animals.
+
+    "Save animal" used to clear the form and stay, which suits a household with
+    four dogs and nobody else: everybody registering one animal saw the same
+    form come back and reasonably concluded the save had not worked. Saving now
+    FINISHES, as the console's Save does, and staying for another animal is the
+    explicit choice — "Save and add another".
+  */
+  function finish(names: string[]) {
+    if (askLocation) {
+      setAtLocation(true);
+      scrollTop();
+      return;
+    }
+    onDone(names);
+  }
+
+  async function save(then: "finish" | "another") {
     const parsed = petFieldsSchema.safeParse(form);
 
     if (!parsed.success) {
       setErrors(fieldErrorsFrom(parsed.error));
+      // The first complaint may be above the fold; the Save button is not.
+      scrollTop();
       return;
     }
 
@@ -154,17 +194,32 @@ export function PetCaptureScreen({
         });
       }
 
-      setSaved((names) => [...names, parsed.data.name]);
+      const names = [...saved, parsed.data.name];
+      setSaved(names);
       setForm(EMPTY);
       setPhoto(null);
       setPhotoProblem(null);
+
+      if (then === "finish") {
+        finish(names);
+      } else {
+        // Back to the top, where the banner says it worked and the Name
+        // field is waiting for the next animal.
+        scrollTop();
+      }
     } finally {
       setBusy(false);
     }
   }
 
   if (atLocation) {
-    return <LocationCaptureScreen owner={owner} householdName={householdName} onDone={onDone} />;
+    return (
+      <LocationCaptureScreen
+        owner={owner}
+        householdName={householdName}
+        onDone={() => onDone(saved)}
+      />
+    );
   }
 
   return (
@@ -279,12 +334,26 @@ export function PetCaptureScreen({
           />
         </View>
 
-        <Button label="Save animal" onPress={save} busy={busy} />
+        <Button label="Save" onPress={() => void save("finish")} busy={busy} />
         <Button
-          label="Next: where is this household?"
-          onPress={() => setAtLocation(true)}
+          label="Save and add another"
+          onPress={() => void save("another")}
           variant="secondary"
+          disabled={busy}
         />
+        {/*
+          A household captured just now is already saved, animals or not, so
+          leaving without one is a real choice and is offered by name. One that
+          was already in the register has the back link for that.
+        */}
+        {saved.length > 0 || owner.kind === "draft" ? (
+          <Button
+            label={saved.length > 0 ? "Done" : "No animals to add"}
+            onPress={() => finish(saved)}
+            variant="secondary"
+            disabled={busy}
+          />
+        ) : null}
       </Card>
     </View>
   );

@@ -52,11 +52,10 @@ const FADE = 0.5;
 export interface MapFilters {
   barangayId: string;
   species: string;
-  status: string;
   vaccination: string;
 }
 
-const EMPTY_FILTERS: MapFilters = { barangayId: "", species: "", status: "", vaccination: "" };
+const EMPTY_FILTERS: MapFilters = { barangayId: "", species: "", vaccination: "" };
 
 type LoadState =
   | { kind: "idle" }
@@ -140,7 +139,6 @@ export function HouseholdMap({
         const f = filtersRef.current;
         if (f.barangayId) query.set("barangayId", f.barangayId);
         if (f.species) query.set("species", f.species);
-        if (f.status) query.set("status", f.status);
         if (f.vaccination) query.set("vaccination", f.vaccination);
 
         const response = await fetch(`/api/map/households?${query}`);
@@ -712,19 +710,6 @@ export function HouseholdMap({
             { value: "dog", label: "Dogs" },
             { value: "cat", label: "Cats" },
             { value: "other", label: "Other" },
-          ]}
-        />
-        <Select
-          id="filter-status"
-          label="Registration"
-          value={filters.status}
-          onChange={(v) => setFilters((s) => ({ ...s, status: v }))}
-          options={[
-            { value: "", label: "Any status" },
-            { value: "draft", label: "Draft" },
-            { value: "pending", label: "Pending" },
-            { value: "verified", label: "Verified" },
-            { value: "rejected", label: "Rejected" },
           ]}
         />
         <Select

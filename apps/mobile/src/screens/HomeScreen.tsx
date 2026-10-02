@@ -15,7 +15,7 @@ import { useMemo } from "react";
 
 /** Everywhere a quick action can send you. The shell decides how. */
 export type Destination =
-  "scan" | "pets" | "owners" | "map" | "search" | "capture" | "queue" | "settings";
+  "scan" | "pets" | "owners" | "map" | "search" | "capture" | "due" | "queue" | "settings";
 
 /**
  * Where the field app opens, and the counterpart of the web dashboard.
@@ -97,19 +97,13 @@ export function HomeScreen({
 
       {/*
         A two-column grid of the register's own numbers, as the dashboard shows
-        them. `Awaiting check` carries warning colour when it is not zero and
-        plain colour when it is — a permanently amber tile is one nobody reads.
+        them. "Awaiting check" went with the review step it counted: every
+        record is verified on save, so it could only ever read zero.
       */}
       <View style={own.grid}>
         <Tile label="Owners" icon="owners" value={summary.data?.owners} />
         <Tile label="Pets" icon="pets" value={summary.data?.pets} />
         <Tile label="Active tags" icon="tags" value={summary.data?.activeTags} />
-        <Tile
-          label="Awaiting check"
-          icon="alert"
-          value={summary.data?.pendingVerification}
-          tone={summary.data && summary.data.pendingVerification > 0 ? "warning" : undefined}
-        />
       </View>
 
       <Card>
@@ -167,8 +161,14 @@ export function HomeScreen({
           onPress={() => onGo("search")}
         />
         <ListRow
+          icon="clock"
+          title="Vaccinations due"
+          meta="Overdue first, then due within 30 days"
+          onPress={() => onGo("due")}
+        />
+        <ListRow
           icon="owners"
-          title="Capture a household"
+          title="Register owner"
           meta="Works offline — queued until there is a signal"
           onPress={() => onGo("capture")}
         />

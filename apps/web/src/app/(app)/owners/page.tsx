@@ -7,23 +7,8 @@ import { listOwnersPage } from "@/lib/data/repository";
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
-import type { RegistrationStatus } from "@identipet/domain";
 
 /** Same filter, same reason as pets/page.tsx — see the note there. */
-const STATUS_OPTIONS: { value: RegistrationStatus | ""; label: string }[] = [
-  { value: "", label: "Any status" },
-  { value: "pending", label: "Awaiting check" },
-  { value: "draft", label: "Draft" },
-  { value: "verified", label: "Verified" },
-  { value: "rejected", label: "Rejected" },
-];
-
-function asStatus(value: unknown): RegistrationStatus | undefined {
-  return value === "draft" || value === "pending" || value === "verified" || value === "rejected"
-    ? value
-    : undefined;
-}
-
 export const metadata = { title: "Owners" };
 
 /**
@@ -39,20 +24,18 @@ export const metadata = { title: "Owners" };
  */
 async function OwnerResults({
   query,
-  status,
   page,
   pageSize,
 }: {
   query?: string;
-  status?: RegistrationStatus;
   page?: number;
   pageSize?: number;
 }) {
-  const result = await listOwnersPage({ search: query, status }, { page, pageSize });
+  const result = await listOwnersPage({ search: query }, { page, pageSize });
   const owners = result.rows;
 
   if (result.total === 0) {
-    return query || status ? (
+    return query ? (
       <NoResultsState query={query} />
     ) : (
       <EmptyState
@@ -120,7 +103,7 @@ async function OwnerResults({
       <Pagination
         page={result}
         base="/owners"
-        params={{ q: query, status, pageSize: pageSize ? String(pageSize) : undefined }}
+        params={{ q: query, pageSize: pageSize ? String(pageSize) : undefined }}
         noun={{ one: "owner", many: "owners" }}
         matching={query}
       />
@@ -140,7 +123,6 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
   const params = await searchParams;
   const rawQuery = params.q;
   const query = typeof rawQuery === "string" ? rawQuery : undefined;
-  const status = asStatus(params.status);
   const page = pageParam(params.page);
   const pageSize = pageSizeParam(params.pageSize);
 
@@ -169,22 +151,6 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
           placeholder="Search by name, number or address"
           className="border-border-strong bg-surface-raised min-h-11 min-w-0 basis-full rounded-lg border px-3 py-2 text-sm sm:flex-1 sm:basis-auto"
         />
-        <label htmlFor="owner-status" className="sr-only">
-          Filter by registration status
-        </label>
-        <select
-          id="owner-status"
-          name="status"
-          defaultValue={status ?? ""}
-          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:flex-none"
-        >
-          {STATUS_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-
         <button
           type="submit"
           className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
@@ -202,8 +168,8 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         fetch, and leaving the previous fifty households on screen while it runs
         reads as a Next button that did nothing.
       */}
-      <Suspense key={`${query ?? ""}|${status ?? ""}|${page ?? 1}`} fallback={<ListSkeleton />}>
-        <OwnerResults query={query} status={status} page={page} pageSize={pageSize} />
+      <Suspense key={`${query ?? ""}|${page ?? 1}`} fallback={<ListSkeleton />}>
+        <OwnerResults query={query} page={page} pageSize={pageSize} />
       </Suspense>
     </>
   );

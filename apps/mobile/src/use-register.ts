@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { UserRole } from "@identipet/domain";
 import { useSession } from "./use-session";
 import type { BrowseResult, RequestIdentity } from "./api";
@@ -25,6 +25,22 @@ export function useIdentity(baseUrl: string, role: UserRole): () => Promise<Requ
   );
 }
 
+/**
+ * A number that changes whenever what the server holds may have changed.
+ *
+ * It moves for two reasons: somebody pulled down to refresh, or the outbox
+ * just landed records on the server. Every read below depends on it, so a
+ * household captured offline appears in the Owners list the moment its sync
+ * goes through — rather than only after the list happens to be reopened, which
+ * made a successful save look like a failed one.
+ *
+ * One number in context rather than a prop threaded into every screen: a new
+ * screen that reads the register gets both behaviours by calling `useBrowse`,
+ * and cannot forget to.
+ */
+const RevisionContext = createContext(0);
+export const RevisionProvider = RevisionContext.Provider;
+
 export interface BrowseState<T> {
   data: T | null;
   /** The first load only. A refresh keeps the previous data on screen. */
@@ -50,6 +66,7 @@ export function useBrowse<T>(
   load: () => Promise<BrowseResult<T>>,
   deps: unknown[],
 ): BrowseState<T> {
+  const revision = useContext(RevisionContext);
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -88,7 +105,7 @@ export function useBrowse<T>(
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce]);
+  }, [...deps, nonce, revision]);
 
   return { data, loading, refreshing, problem, reload: () => setNonce((n) => n + 1) };
 }

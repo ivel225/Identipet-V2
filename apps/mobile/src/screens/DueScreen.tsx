@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { View } from "react-native";
+import { Text } from "../components/text";
+import type { UserRole } from "@identipet/domain";
+import {
+  Banner,
+  EmptyState,
+  Hint,
+  List,
+  ListRow,
+  PageHeader,
+  VaccinationBadge,
+  useStyles,
+} from "../components/ui";
+import { Select } from "../components/select";
+import { fetchBarangayList, fetchDue } from "../api";
+import { useBrowse, useIdentity } from "../use-register";
+
+/**
+ * Vaccinations due: the round's work list, on the phone.
+ *
+ * The same list as the console's /due page, from the same server code, so the
+ * two cannot disagree: overdue first, longest overdue at the top, then
+ * everything due within 30 days. Narrowed to one barangay, it is the plan for a
+ * day of house-to-house vaccination.
+ *
+ * A row opens the animal's record, which is where the vaccination is added —
+ * and adding it takes the animal off this list on the next refresh.
+ */
+export function DueScreen({
+  baseUrl,
+  role,
+  onOpenPet,
+}: {
+  baseUrl: string;
+  role: UserRole;
+  onOpenPet: (petId: string) => void;
+}) {
+  const styles = useStyles();
+  const identity = useIdentity(baseUrl, role);
+  const [barangay, setBarangay] = useState("");
+
+  const barangays = useBrowse(async () => fetchBarangayList(await identity()), [identity]);
+  const due = useBrowse(
+    async () => fetchDue(barangay || undefined, await identity()),
+    [identity, barangay],
+  );
+
+  const rows = due.data?.rows ?? [];
+
+  return (
+    <View style={{ gap: 12 }}>
+      <PageHeader title="Vaccinations due">
+        Overdue first, then those due within 30 days.
+      </PageHeader>
+
+      <View style={{ gap: 6 }}>
+        <Text style={styles.label}>Barangay</Text>
+        <Select
+          label="Barangay"
+          value={barangay}
+          options={[
+            { id: "", label: "All barangays" },
+            ...(barangays.data?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
+          ]}
+          onChange={setBarangay}
+        />
+      </View>
+
+      {due.problem ? (
+        <Banner
+          tone={due.problem.kind === "offline" ? "warn" : "bad"}
+          title={due.problem.kind === "offline" ? "No connection" : "Not available"}
+        >
+          <Text style={styles.bodyText}>
+            {due.problem.kind === "offline"
+              ? "The due list is worked out on the server. It will load when there is a signal."
+              : due.problem.message}
+          </Text>
+        </Banner>
+      ) : null}
+
+      {due.data ? (
+        <Text style={styles.bodyText}>
+          {due.data.overdue} overdue · {due.data.dueSoon} due soon
+        </Text>
+      ) : null}
+
+      {due.loading ? (
+        <EmptyState title="Loading the due list…" />
+      ) : due.data && rows.length === 0 ? (
+        <EmptyState title="Nothing is due">
+          {barangay
+            ? "No animal in this barangay is overdue or due in the next 30 days."
+            : "No registered animal is overdue or due in the next 30 days."}
+        </EmptyState>
+      ) : rows.length > 0 ? (
+        <>
+          <List>
+            {rows.map((row, index) => (
+              <ListRow
+                key={row.petId}
+                first={index === 0}
+                icon="pets"
+                title={row.petName}
+                meta={[
+                  [row.ownerName, row.barangayName].filter(Boolean).join(" · "),
+                  row.vaccines.map((v) => `${v.vaccineName} due ${v.nextDueDate}`).join(" · "),
+                ].join("\n")}
+                badges={<VaccinationBadge standing={row.standing} />}
+                onPress={() => onOpenPet(row.petId)}
+              />
+            ))}
+          </List>
+          <Hint>Open an animal to record its vaccination. It leaves this list once recorded.</Hint>
+        </>
+      ) : null}
+    </View>
+  );
+}

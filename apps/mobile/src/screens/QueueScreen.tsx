@@ -1,9 +1,9 @@
-import { useMemo } from "react";
-import { StyleSheet, View } from "react-native";
+import { useMemo, useState } from "react";
+import { Alert, StyleSheet, View } from "react-native";
 import { Text } from "../components/text";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
-import { clearCompleted, type QueueItem } from "../outbox";
-import { referencedPetOperations } from "../photos";
+import { clearCompleted, discard, type QueueItem } from "../outbox";
+import { discardPhotosFor, referencedPetOperations } from "../photos";
 import { STATUS_TEXT, type OutboxState } from "../useOutbox";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
@@ -23,6 +23,62 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 
   const live = snap.items.filter((i) => i.status !== "done");
   const done = snap.items.filter((i) => i.status === "done");
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /*
+    Discarding a capture before it is sent.
+
+    Asked first, because it cannot be undone — the capture exists nowhere else.
+    A household's queued animals and location go with it: they reach the server
+    THROUGH the household's operation, and would only fail without it.
+  */
+  function confirmDiscard(item: QueueItem, label: string) {
+    const id = item.operation.clientOperationId;
+    const dependents = live.filter(
+      (other) =>
+        (other.operation as { ownerClientOperationId?: string }).ownerClientOperationId === id,
+    ).length;
+
+    Alert.alert(
+      `Discard ${label}?`,
+      dependents > 0
+        ? `It has not been sent. Its ${dependents} queued ${dependents === 1 ? "item goes" : "items go"} too. This cannot be undone.`
+        : "It has not been sent. This cannot be undone.",
+      [
+        { text: "Keep", style: "cancel" },
+        {
+          text: "Discard",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const result = await discard(id);
+              if (result.kind === "discarded") {
+                await discardPhotosFor(result.petOperationIds);
+                setNote({
+                  ok: true,
+                  text:
+                    result.count > 1
+                      ? `Discarded ${label} and ${result.count - 1} more.`
+                      : `Discarded ${label}.`,
+                });
+              } else if (result.kind === "sending") {
+                setNote({
+                  ok: false,
+                  text: "That is being sent right now. Try again in a moment.",
+                });
+              } else if (result.kind === "sent") {
+                setNote({
+                  ok: false,
+                  text: "That already reached the office. Archive it from its record instead.",
+                });
+              }
+              await outbox.refresh();
+            })();
+          },
+        },
+      ],
+    );
+  }
 
   return (
     <View style={{ gap: 16 }}>
@@ -83,8 +139,18 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           <Hint>Nothing captured yet. Anything you save offline appears here.</Hint>
         ) : null}
 
+        {note ? (
+          <Banner tone={note.ok ? "ok" : "warn"} title={note.ok ? "Discarded" : "Not discarded"}>
+            <Text style={styles.bodyText}>{note.text}</Text>
+          </Banner>
+        ) : null}
+
         {live.map((item) => (
-          <QueueRow key={item.operation.clientOperationId} item={item} />
+          <QueueRow
+            key={item.operation.clientOperationId}
+            item={item}
+            onDiscard={(label) => confirmDiscard(item, label)}
+          />
         ))}
 
         {done.length > 0 ? (
@@ -100,7 +166,14 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
   );
 }
 
-function QueueRow({ item }: { item: QueueItem }) {
+function QueueRow({
+  item,
+  onDiscard,
+}: {
+  item: QueueItem;
+  /** Offered on anything not yet sent. */
+  onDiscard?: (label: string) => void;
+}) {
   const theme = useTheme();
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
   /*
@@ -144,6 +217,15 @@ function QueueRow({ item }: { item: QueueItem }) {
         <Text style={[rowStyles.status, { color: tone }]}>{statusText}</Text>
         {item.lastError ? <Text style={rowStyles.error}>{item.lastError}</Text> : null}
       </View>
+      {onDiscard ? (
+        <Button
+          label="Discard"
+          variant="secondary"
+          inline
+          compact
+          onPress={() => onDiscard(label || "this capture")}
+        />
+      ) : null}
     </View>
   );
 }

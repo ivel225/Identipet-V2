@@ -132,10 +132,10 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
         }
       : null;
 
-  // Field personnel capture drafts. Staff who may amend verified records can
-  // submit straight to pending. Nothing is created as `verified` — that is a
-  // deliberate second step by a human.
-  const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
+  // Every record is verified on save — the office retired the draft/pending
+  // review step, which was never built (see migration 044). The insert policy
+  // accepts nothing else.
+  const registrationStatus = "verified" as const;
 
   const created = await createOwnerRecord(input, registrationStatus, {
     actor: actorFrom(viewer),

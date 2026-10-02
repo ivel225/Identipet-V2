@@ -1,9 +1,17 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
-import { fieldErrorsFrom, petInputSchema, type DevicePetDetail } from "@identipet/domain";
-import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "./ui";
-import { updatePetRecord, type PetEditFields, type RequestIdentity } from "../api";
+import {
+  fieldErrorsFrom,
+  petInputSchema,
+  type DeviceBrowsePage,
+  type DeviceOwnerSummary,
+  type DevicePetDetail,
+} from "@identipet/domain";
+import { Banner, Button, Card, CardTitle, Chip, Field, Hint, List, ListRow, useStyles } from "./ui";
+import { fetchOwners, updatePetRecord, type PetEditFields, type RequestIdentity } from "../api";
+import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
+import { useBrowse, useDebounced } from "../use-register";
 
 /**
  * The console's "Edit" on an animal's record.
@@ -11,11 +19,15 @@ import { updatePetRecord, type PetEditFields, type RequestIdentity } from "../ap
  * Two things make this different from the capture form, and both are about the
  * record already existing. It sends the VERSION it opened on, so two people
  * amending the same animal cannot overwrite each other in silence — the second
- * is told to look again rather than winning by being slower. And it does not
- * offer to move the animal to another household: reassignment is a different
- * decision from correcting a coat colour, it needs the household search to do
- * safely, and a phone screen that quietly reparented an animal would be worse
- * than one that cannot.
+ * is told to look again rather than winning by being slower.
+ *
+ * Moving the animal to another household is here too, as it is on the
+ * console's form — but behind its own step, with a search, rather than as one
+ * more field. Reassignment is a different decision from correcting a coat
+ * colour: it changes which household is contacted about the animal. So it is
+ * chosen deliberately, named in a sentence before saving, and recorded in the
+ * audit trail like every other change. The database refuses a move into an
+ * archived household, and the search only offers live ones.
  */
 
 const SPECIES = [
@@ -57,6 +69,28 @@ export function EditPetForm({
 }) {
   const styles = useStyles();
   const [form, setForm] = useState(() => initial(record));
+
+  /* Choosing a different household. */
+  const [moving, setMoving] = useState(false);
+  const [household, setHousehold] = useState({ id: record.ownerId, name: record.ownerName });
+  const [query, setQuery] = useState("");
+  const settled = useDebounced(query);
+  const owners = useBrowse<DeviceBrowsePage<DeviceOwnerSummary> | null>(
+    async () =>
+      moving && settled.trim().length >= 2
+        ? fetchOwners({ q: settled.trim() }, await identity())
+        : { kind: "ok" as const, data: null },
+    [identity, moving, settled],
+  );
+  /*
+    The version this form OPENED on, captured once.
+
+    The record now reloads on its own — when a sync lands, or somebody pulls to
+    refresh — and reading `record.version` at save time would pick up a newer
+    version that arrived mid-edit. The save would then sail past the check
+    meant to stop it, overwriting a change this person never saw.
+  */
+  const [baseVersion] = useState(record.version);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [problem, setProblem] = useState<{ stale: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,6 +98,11 @@ export function EditPetForm({
   function set<K extends keyof PetEditFields>(key: K) {
     return (value: PetEditFields[K]) => setForm((f) => ({ ...f, [key]: value }));
   }
+
+  const [opened] = useState(() => JSON.stringify(initial(record)));
+  useUnsavedChanges(
+    JSON.stringify(form) !== opened || household.id !== record.ownerId ? UNSAVED_INPUT : null,
+  );
 
   async function save() {
     const parsed = petInputSchema.safeParse(form);
@@ -76,7 +115,7 @@ export function EditPetForm({
     setProblem(null);
     setBusy(true);
     try {
-      const result = await updatePetRecord(record.id, form, record.version, await identity());
+      const result = await updatePetRecord(record.id, form, baseVersion, await identity());
 
       if (result.kind === "saved") {
         onSaved(result.message);
@@ -96,10 +135,7 @@ export function EditPetForm({
   return (
     <Card>
       <CardTitle>Edit {record.name}</CardTitle>
-      <Hint>
-        Changes are recorded against your name, with what changed. The household stays as it is —
-        moving an animal to another household is office work.
-      </Hint>
+      <Hint>Changes are recorded against your name, with what changed.</Hint>
 
       {problem ? (
         <Banner
@@ -171,6 +207,84 @@ export function EditPetForm({
         hint="What would identify this animal if its collar were lost."
         error={err("distinguishingMarks")}
       />
+
+      <Text style={styles.label}>Household</Text>
+      {household.id !== record.ownerId ? (
+        <Banner tone="warn" title={`Moving to ${household.name}`}>
+          <Text style={styles.bodyText}>
+            {record.name} will belong to {household.name} instead of {record.ownerName}. That
+            household is the one contacted about this animal from now on.
+          </Text>
+        </Banner>
+      ) : (
+        <Hint>{record.ownerName}</Hint>
+      )}
+
+      {moving ? (
+        <>
+          <Field
+            label="Find the new household"
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Name or address"
+            autoCapitalize="none"
+          />
+          {owners.problem ? <Hint>{owners.problem.message}</Hint> : null}
+          {owners.data && owners.data.rows.length === 0 ? (
+            <Hint>No household matches that.</Hint>
+          ) : null}
+          {owners.data && owners.data.rows.length > 0 ? (
+            <List>
+              {owners.data.rows
+                .filter((owner) => owner.id !== household.id)
+                .slice(0, 8)
+                .map((owner, index) => (
+                  <ListRow
+                    key={owner.id}
+                    first={index === 0}
+                    icon="owners"
+                    title={owner.name}
+                    meta={owner.address ?? undefined}
+                    onPress={() => {
+                      setHousehold({ id: owner.id, name: owner.name });
+                      setForm((f) => ({ ...f, ownerId: owner.id }));
+                      setMoving(false);
+                      setQuery("");
+                    }}
+                  />
+                ))}
+            </List>
+          ) : null}
+          <Button
+            label="Keep the current household"
+            variant="secondary"
+            onPress={() => {
+              setMoving(false);
+              setQuery("");
+            }}
+          />
+        </>
+      ) : (
+        <Button
+          label={
+            household.id !== record.ownerId
+              ? "Choose a different household"
+              : "Move to another household"
+          }
+          variant="secondary"
+          onPress={() => setMoving(true)}
+        />
+      )}
+      {household.id !== record.ownerId ? (
+        <Button
+          label={`Keep ${record.ownerName}`}
+          variant="secondary"
+          onPress={() => {
+            setHousehold({ id: record.ownerId, name: record.ownerName });
+            setForm((f) => ({ ...f, ownerId: record.ownerId }));
+          }}
+        />
+      ) : null}
 
       <Button label="Save changes" onPress={() => void save()} busy={busy} />
       <Button label="Cancel" variant="secondary" onPress={onCancel} disabled={busy} />

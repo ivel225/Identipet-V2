@@ -111,8 +111,9 @@ test.describe("POST /api/sync", () => {
     // that field captures cannot arrive pre-verified.
     const page = await request.get(`/owners/${outcomes[0].entityId}`);
     const html = await page.text();
-    expect(html).toContain('data-registration-status="draft"');
-    expect(html).not.toContain('data-registration-status="verified"');
+    // Every record is verified on save, phone captures included (migration 044).
+    expect(html).toContain('data-registration-status="verified"');
+    expect(html).not.toContain('data-registration-status="draft"');
   });
 
   test("REPLAYING the same operation id creates nothing and returns the same record", async ({

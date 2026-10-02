@@ -12,6 +12,7 @@ import {
 } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "./ui";
 import { Select } from "./select";
+import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 import {
   correctVaccinationRecord,
   recordVaccination,
@@ -94,8 +95,14 @@ export function VaccinationForm({
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const set = (key: keyof VaccinationFields) => (value: string) =>
+  /* Anything typed or chosen and not yet saved. */
+  const [touched, setTouched] = useState(false);
+  useUnsavedChanges(touched ? UNSAVED_INPUT : null);
+
+  const set = (key: keyof VaccinationFields) => (value: string) => {
+    setTouched(true);
     setForm((current) => ({ ...current, [key]: value }));
+  };
 
   /* Replace the next-due date only when it is still the one we proposed. */
   function repropose(nextChoice: string, administered: string) {
@@ -170,6 +177,7 @@ export function VaccinationForm({
             { id: OTHER_VACCINE, label: "Other (type the name)" },
           ]}
           onChange={(value) => {
+            setTouched(true);
             setChoice(value);
             repropose(value, form.dateAdministered);
           }}

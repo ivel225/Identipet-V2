@@ -8,7 +8,7 @@ import { listAllHouseholdPoints } from "@/lib/location/access";
 import { actorFrom, record } from "@/lib/audit/record";
 import { stampFor, toCsv } from "@/lib/reports/csv";
 import { getApiViewer } from "@/lib/session/viewer";
-import { can, formatAge, vaccinationStanding } from "@identipet/domain";
+import { can, dueVaccines, formatAge, vaccinationStanding } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -190,10 +190,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       if (standing !== "overdue" && standing !== "due_soon") continue;
 
       const owner = ownersById.get(pet.ownerId);
-      const due = records
-        .map((r) => r.nextDueDate)
-        .filter((d): d is string => d !== null)
-        .sort()[0];
+      /*
+        From the latest dose of each vaccine, as the badge is. Taking the
+        soonest date across every dose reported a booster's predecessor — a
+        date already dealt with — as the one to chase.
+      */
+      const due = dueVaccines(records, now)[0]?.nextDueDate;
 
       rows.push([
         pet.id,

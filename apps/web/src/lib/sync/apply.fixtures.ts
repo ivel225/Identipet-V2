@@ -98,10 +98,8 @@ export async function applyOperation(
 
   const now = new Date().toISOString();
 
-  // Field captures are drafts. Someone with the amend capability reviews them
-  // before they become verified records — a queued phone submission must never
-  // be able to skip that step.
-  const registrationStatus = "draft" as const;
+  // Phone captures are verified on save, like every record (migration 044).
+  const registrationStatus = "verified" as const;
 
   try {
     if (operation.entity === "owner_draft") {

@@ -75,6 +75,80 @@ export function formatAge(birthDate: string | null, now: Date = new Date()): str
 const DUE_SOON_DAYS = 30;
 
 /**
+ * The latest dose of each vaccine an animal has had, ignoring archived rows.
+ *
+ * Shared by the standing badge, the due list and the due report, so the three
+ * cannot disagree about which dose decides. See `vaccinationStanding` for why
+ * only the latest dose counts.
+ */
+export function latestDoses(records: readonly VaccinationRecord[]): VaccinationRecord[] {
+  /*
+    The latest dose of each vaccine, and only that one.
+
+    Recording a booster does not touch the dose before it — both stay on the
+    record, as a clinical history must. Taking the soonest due date across ALL
+    of them therefore kept the old dose's long-passed due date in play: a dog
+    given its rabies booster on time read "Overdue" for the rest of its life,
+    and an overdue list built on that would send staff chasing animals that
+    are up to date. A dose a later dose has followed is not overdue.
+
+    The conservative rule still holds ACROSS vaccines — current on one and
+    overdue on another is overdue — which is what "worst case" was for.
+    Names are compared ignoring case and surrounding space, because "Other
+    (type the name)" means the same vaccine can arrive typed two ways.
+  */
+  const latest = new Map<string, VaccinationRecord>();
+  for (const record of records) {
+    if (record.archivedAt !== null) continue;
+    const key = record.vaccineName.trim().toLowerCase();
+    const held = latest.get(key);
+    const later =
+      !held ||
+      record.dateAdministered > held.dateAdministered ||
+      // Two doses on one day: keep the sooner due date, the cautious reading.
+      (record.dateAdministered === held.dateAdministered &&
+        (record.nextDueDate ?? "9999-12-31") < (held.nextDueDate ?? "9999-12-31"));
+    if (later) latest.set(key, record);
+  }
+
+  return [...latest.values()];
+}
+
+/** One vaccine that needs action, for the due list. */
+export interface DueVaccine {
+  vaccineName: string;
+  nextDueDate: string;
+  standing: "overdue" | "due_soon";
+}
+
+/**
+ * The vaccines an animal is overdue or due soon for, soonest first.
+ *
+ * Empty for an animal that needs nothing. Uses the same latest-dose rule and
+ * the same pilot-day arithmetic as the badge, so an animal on the due list
+ * always carries the matching badge.
+ */
+export function dueVaccines(
+  records: readonly VaccinationRecord[],
+  now: Date = new Date(),
+): DueVaccine[] {
+  const pilotDay = pilotToday(now.getTime());
+  const due: DueVaccine[] = [];
+
+  for (const dose of latestDoses(records)) {
+    const date = dose.nextDueDate;
+    if (date === null || !DATE_ONLY.test(date)) continue;
+    const days = daysFrom(pilotDay, date);
+    if (days < 0)
+      due.push({ vaccineName: dose.vaccineName, nextDueDate: date, standing: "overdue" });
+    else if (days <= DUE_SOON_DAYS)
+      due.push({ vaccineName: dose.vaccineName, nextDueDate: date, standing: "due_soon" });
+  }
+
+  return due.sort((a, b) => (a.nextDueDate < b.nextDueDate ? -1 : 1));
+}
+
+/**
  * Vaccination currency for a pet, from its records.
  *
  * Deliberately conservative: any record already past its due date makes the
@@ -99,7 +173,11 @@ export function vaccinationStanding(
   records: readonly VaccinationRecord[],
   now: Date = new Date(),
 ): VaccinationStanding {
-  const live = records.filter((r) => r.archivedAt === null && r.nextDueDate !== null);
+  const latest = latestDoses(records);
+
+  // A latest dose that schedules no booster contributes nothing: that course
+  // is complete, whatever the doses before it said.
+  const live = latest.filter((r) => r.nextDueDate !== null);
 
   if (live.length === 0) return "none";
 

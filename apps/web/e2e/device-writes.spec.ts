@@ -22,6 +22,16 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
 const ROLE = "x-identipet-dev-role";
 const STAFF = { [ROLE]: "veterinary_staff" };
 const FIELD = { [ROLE]: "field_personnel" };
+/*
+  Tags are ISSUED as the administrator fixture, not as staff.
+
+  Issuing is rate limited per person, thirty a minute, and every spec that
+  issues as the staff fixture shares that one budget. Once the suite got fast
+  enough to run them all inside a minute, this file's issues pushed the shared
+  budget over and tags.spec started getting 429s for tests that had nothing to
+  do with it. The administrator holds manage_tags too and has its own budget.
+*/
+const ISSUER = { [ROLE]: "administrator" };
 
 const REASON = "The household corrected this at the gate.";
 
@@ -239,7 +249,7 @@ test.describe("POST /api/pets/:id/archive", () => {
   test("deactivates the animal's live tag as it archives", async ({ request }, testInfo) => {
     const { petId } = await freshPet(request, label(testInfo));
 
-    const issued = await request.post("/api/tags/issue", { headers: STAFF, data: { petId } });
+    const issued = await request.post("/api/tags/issue", { headers: ISSUER, data: { petId } });
     expect(issued.status()).toBe(201);
 
     const archived = await request.post(`/api/pets/${petId}/archive`, {
@@ -397,15 +407,18 @@ test.describe("POST /api/vaccinations/:id/correction", () => {
 });
 
 test.describe("POST /api/tags/:id/action", () => {
+  const NO_SUCH_TAG = "00000000-0000-4000-8000-000000000000";
+
   async function tagged(request: APIRequestContext, petId: string) {
-    const response = await request.post("/api/tags/issue", { headers: STAFF, data: { petId } });
+    const response = await request.post("/api/tags/issue", { headers: ISSUER, data: { petId } });
     expect(response.status()).toBe(201);
     return response.json() as Promise<{ tagId: string; payload: string }>;
   }
 
-  test("refuses field personnel", async ({ request }, testInfo) => {
-    const { petId } = await freshPet(request, label(testInfo));
-    const { tagId } = await tagged(request, petId);
+  test("refuses field personnel", async ({ request }) => {
+    // Refused before the tag is looked up, so no tag needs issuing for it —
+    // which keeps this file off the per-person issuing budget other specs share.
+    const tagId = NO_SUCH_TAG;
 
     const response = await request.post(`/api/tags/${tagId}/action`, {
       headers: FIELD,
@@ -414,9 +427,10 @@ test.describe("POST /api/tags/:id/action", () => {
     expect(response.status()).toBe(403);
   });
 
-  test("demands ten characters before retiring a collar", async ({ request }, testInfo) => {
-    const { petId } = await freshPet(request, label(testInfo));
-    const { tagId } = await tagged(request, petId);
+  test("demands ten characters before retiring a collar", async ({ request }) => {
+    // Refused before the tag is looked up, so no tag needs issuing for it —
+    // which keeps this file off the per-person issuing budget other specs share.
+    const tagId = NO_SUCH_TAG;
 
     const response = await request.post(`/api/tags/${tagId}/action`, {
       headers: STAFF,
@@ -484,7 +498,7 @@ test.describe("POST /api/tags/:id/action", () => {
     that IS on an animal is refused here and pointed at the animal's record.
   */
   test("removes a stock tag without a reason, and restores it", async ({ request }) => {
-    const issued = await request.post("/api/tags/stock", { headers: STAFF, data: {} });
+    const issued = await request.post("/api/tags/stock", { headers: ISSUER, data: {} });
     expect(issued.status()).toBe(201);
     const { tagId } = await issued.json();
 
@@ -522,9 +536,10 @@ test.describe("POST /api/tags/:id/action", () => {
     expect((await response.json()).message).toMatch(/pet's record/i);
   });
 
-  test("rejects an action it does not know", async ({ request }, testInfo) => {
-    const { petId } = await freshPet(request, label(testInfo));
-    const { tagId } = await tagged(request, petId);
+  test("rejects an action it does not know", async ({ request }) => {
+    // Refused before the tag is looked up, so no tag needs issuing for it —
+    // which keeps this file off the per-person issuing budget other specs share.
+    const tagId = NO_SUCH_TAG;
 
     const response = await request.post(`/api/tags/${tagId}/action`, {
       headers: STAFF,

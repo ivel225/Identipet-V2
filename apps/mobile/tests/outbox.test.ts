@@ -35,7 +35,7 @@ vi.mock("expo-crypto", () => ({
   randomUUID: () => `op-${++uuidCounter}`,
 }));
 
-const { drain, enqueue, snapshot, clearCompleted, appliedEntityIds, purge } =
+const { drain, enqueue, snapshot, clearCompleted, appliedEntityIds, purge, discard } =
   await import("../src/outbox");
 
 const OWNER = {
@@ -450,5 +450,92 @@ describe("a household captured while the queue is syncing", () => {
     await first;
 
     expect((await snapshot()).items[0]!.status).toBe("done");
+  });
+});
+
+/*
+  Discarding a capture before it is sent.
+
+  A mistyped household used to be sent the moment there was signal, whatever
+  the person holding the phone wanted. The two failures worth pinning: leaving
+  a household's animals behind (they would only fail without it), and taking
+  back something that is mid-send (the server may already have applied it).
+*/
+describe("discarding", () => {
+  const PET = {
+    name: "Bantay",
+    species: "dog",
+    breed: "",
+    sex: "unknown",
+    color: "",
+    birthDate: "",
+    distinguishingMarks: "",
+  } as const;
+
+  it("takes a household's queued animals and location with it", async () => {
+    const household = await enqueue(ownerCapture());
+    await enqueue({ entity: "pet_draft", ownerClientOperationId: household, payload: { ...PET } });
+    await enqueue({
+      entity: "household_location",
+      ownerClientOperationId: household,
+      payload: {
+        longitude: 124.6,
+        latitude: 8.48,
+        accuracyM: 5,
+        source: "device_gps",
+        consentGiven: true,
+      },
+    });
+    const unrelated = await enqueue(ownerCapture());
+
+    const result = await discard(household);
+
+    expect(result).toEqual({ kind: "discarded", count: 3, petOperationIds: ["op-2"] });
+    expect((await snapshot()).items.map((i) => i.operation.clientOperationId)).toEqual([unrelated]);
+  });
+
+  it("refuses what already reached the server", async () => {
+    const id = await enqueue(ownerCapture());
+    vi.stubGlobal(
+      "fetch",
+      respondWith([{ clientOperationId: id, status: "applied", entityId: "s-1" }]),
+    );
+    await drain(OPTIONS);
+
+    expect(await discard(id)).toEqual({ kind: "sent" });
+    expect((await snapshot()).items).toHaveLength(1);
+  });
+
+  it("refuses while the capture is mid-send, and keeps it", async () => {
+    const id = await enqueue(ownerCapture());
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await held;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            outcomes: [{ clientOperationId: id, status: "applied", entityId: "s-1" }],
+          }),
+        };
+      }) as unknown as typeof fetch,
+    );
+
+    const sending = drain(OPTIONS);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(await discard(id)).toEqual({ kind: "sending" });
+
+    release();
+    await sending;
+    expect((await snapshot()).items[0]?.status).toBe("done");
+  });
+
+  it("says when there is nothing to discard", async () => {
+    expect(await discard("op-missing")).toEqual({ kind: "not_found" });
   });
 });

@@ -33,7 +33,8 @@ export function PetForHouseholdScreen({
 }: {
   baseUrl: string;
   role: UserRole;
-  onDone: () => void;
+  /** Finished. Says what was saved, for the screen this returns to. */
+  onDone: (summary: string | null) => void;
 }) {
   const styles = useStyles();
 
@@ -53,9 +54,9 @@ export function PetForHouseholdScreen({
       <PetCaptureScreen
         owner={{ kind: "registered", id: chosen.id }}
         householdName={chosen.name}
-        onDone={() => {
+        onDone={(animals) => {
           setChosen(null);
-          onDone();
+          onDone(animals.length > 0 ? `${animals.join(", ")} saved to ${chosen.name}.` : null);
         }}
       />
     );

@@ -134,19 +134,19 @@ test.describe("owner registration", () => {
     await expect(page.getByText("Enter a valid email address")).toBeVisible();
   });
 
-  test("field personnel create drafts, not verified records", async ({ page }, testInfo) => {
+  test("field personnel create verified records", async ({ page }, testInfo) => {
     await viewAs(page, "field_personnel");
     const last = unique("Fielddraft", testInfo);
 
     await page.goto("/owners/new");
-    await expect(page.getByText(/saved as a draft/)).toBeVisible();
+    await expect(page.getByText(/verified record/)).toBeVisible();
 
     await page.getByLabel("First name").fill("Benigno");
     await page.getByLabel("Last name").fill(last);
     await page.getByRole("button", { name: "Create owner" }).click();
 
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
-    await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+    await expect(page.getByText("Verified", { exact: true })).toBeVisible();
   });
 });
 

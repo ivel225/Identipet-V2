@@ -192,7 +192,6 @@ export default async function DashboardPage() {
   const week = scansPerDay(scans, 7);
   const name = viewer.profile.displayName;
   const firstName = greetingName(name);
-  const pending = counts.pendingVerification;
 
   const isField = viewer.role === "field_personnel";
   const mayExport = can(viewer, "export_reports");
@@ -242,14 +241,13 @@ export default async function DashboardPage() {
           <div className="grid grid-cols-2 gap-3">
             <StatTile label="Owners" value={counts.owners} glyph="owners" />
             <StatTile label="Pets" value={counts.pets} glyph="pets" />
-            <StatTile label="Active tags" value={counts.activeTags} glyph="tags" />
-            <StatTile
-              label="Awaiting check"
-              value={pending}
-              glyph="alert"
-              warn={pending > 0}
-              note="Needs review"
-            />
+            {/*
+              Full width since "Awaiting check" went: every record is verified
+              on save (migration 044), so that figure could only ever read 0.
+            */}
+            <div className="col-span-2">
+              <StatTile label="Active tags" value={counts.activeTags} glyph="tags" />
+            </div>
             <div className="border-border-base bg-surface-raised relative col-span-2 overflow-hidden rounded-2xl border p-4">
               <p className={`${LABEL} text-text-subtle`}>Scans today</p>
               <p
@@ -323,27 +321,6 @@ export default async function DashboardPage() {
         >
           <CardHeading id="scan-status">Scan status</CardHeading>
           <div className="mt-5 flex items-center gap-4">
-            <span
-              className={`grid size-14 shrink-0 place-items-center rounded-2xl ${
-                pending > 0 ? "bg-warning-soft text-warning" : "bg-surface-sunken text-text-subtle"
-              }`}
-            >
-              <Icon name="clock" className="size-7" />
-            </span>
-            <div className="min-w-0">
-              <p
-                className={`text-[2.25rem] leading-none font-semibold tracking-tight tabular-nums ${
-                  pending > 0 ? "text-warning" : "text-text-subtle"
-                }`}
-              >
-                {pending}
-              </p>
-              <p className={`mt-1.5 text-sm ${pending > 0 ? "text-warning" : "text-text-muted"}`}>
-                Awaiting check
-              </p>
-            </div>
-          </div>
-          <div className="border-border-base mt-5 flex items-center gap-4 border-t pt-5">
             <span className="bg-surface-sunken text-primary grid size-14 shrink-0 place-items-center rounded-2xl">
               <Icon name="file-list" className="size-7" />
             </span>
@@ -440,6 +417,7 @@ export default async function DashboardPage() {
               label="Identify a pet by collar tag"
             />
             <QuickAction href="/pets" glyph="pets" label="Registered pets" />
+            <QuickAction href="/due" glyph="clock" label="Vaccinations due" />
             <QuickAction href="/owners" glyph="owners" label="Owners & households" />
             {mayMap ? <QuickAction href="/map" glyph="map" label="Household map" /> : null}
             {mayExport ? (

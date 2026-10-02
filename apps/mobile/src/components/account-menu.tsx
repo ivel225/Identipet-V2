@@ -40,6 +40,7 @@ export type MenuAction =
   | "signin"
   | "search"
   | "tags"
+  | "due"
   | "archive"
   | "capture"
   | "queue"
@@ -69,13 +70,19 @@ const ENTRIES: Entry[] = [
     capability: "manage_tags",
   },
   {
+    action: "due",
+    label: "Vaccinations due",
+    meta: "Overdue first, then due within 30 days",
+    icon: "clock",
+  },
+  {
     action: "archive",
     label: "Archive",
     meta: "Restore anything put away by mistake",
     icon: "clock",
     capability: "edit_verified_records",
   },
-  { action: "capture", label: "Capture a household", meta: "Works offline", icon: "owners" },
+  { action: "capture", label: "Register owner", meta: "Works offline", icon: "owners" },
   { action: "queue", label: "Queue", meta: "What this device has not sent", icon: "clock" },
   { action: "settings", label: "Settings", meta: "Server, appearance, sign-in", icon: "user" },
 

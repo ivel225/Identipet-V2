@@ -9,6 +9,8 @@ import {
   SCAN_RESOLVE_PATH,
   SUMMARY_PATH,
   ARCHIVE_PATH,
+  OWNERS_SIMILAR_PATH,
+  VACCINATIONS_DUE_PATH,
   TAGS_STOCK_PATH,
   TAGS_ISSUE_PATH,
   parseTagPayload,
@@ -21,6 +23,8 @@ import {
   type DeviceRegisterCounts,
   type DeviceTagIssued,
   type DeviceArchive,
+  type DeviceDueList,
+  type DeviceSimilarOwner,
   type DeviceTagSummary,
   type DeviceTaggablePet,
   type ScanResolution,
@@ -424,6 +428,39 @@ export async function fetchArchive(options: RequestIdentity): Promise<BrowseResu
   return readJson(ARCHIVE_PATH, {}, options, "The archive was refused.");
 }
 
+/** Animals overdue or due soon, optionally for one barangay. Any signed-in role. */
+export async function fetchDue(
+  barangayId: string | undefined,
+  options: RequestIdentity,
+): Promise<BrowseResult<DeviceDueList>> {
+  return readJson(
+    VACCINATIONS_DUE_PATH,
+    { barangay: barangayId },
+    options,
+    "The due list was refused.",
+  );
+}
+
+/**
+ * Households already in the register whose name is close to one being typed.
+ *
+ * Asked before a capture is queued, when there is signal. Offline it simply
+ * cannot ask, and the capture goes ahead — a duplicate is a nuisance to merge,
+ * a household that could not be registered at the gate is a lost record.
+ */
+export async function fetchSimilarOwners(
+  firstName: string,
+  lastName: string,
+  options: RequestIdentity,
+): Promise<BrowseResult<{ rows: DeviceSimilarOwner[] }>> {
+  return readJson(
+    OWNERS_SIMILAR_PATH,
+    { first: firstName, last: lastName },
+    { ...options, timeoutMs: 4000 },
+    "The duplicate check was refused.",
+  );
+}
+
 /** Blank tags waiting to be linked. Needs `manage_tags`, checked by the server. */
 export async function fetchStockTags(
   options: RequestIdentity,
@@ -444,7 +481,6 @@ export async function fetchStockTags(
 export interface HouseholdFilters {
   barangayId?: string;
   species?: string;
-  status?: string;
   vaccination?: string;
 }
 

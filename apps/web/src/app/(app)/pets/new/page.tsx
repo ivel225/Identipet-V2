@@ -32,8 +32,6 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
     );
   }
 
-  const submitsAsDraft = !can(viewer, "edit_verified_records");
-
   /*
     Tags from storage that could go on this animal's collar right now: only
     ones read back (so the chip is known to carry the code), and only offered
@@ -50,11 +48,7 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
       <PageHeader
         parent={{ href: "/pets", label: "Pets" }}
         title="Register a pet"
-        description={
-          submitsAsDraft
-            ? "This will be saved as a draft for veterinary staff to review."
-            : "This will be saved as pending, awaiting verification."
-        }
+        description="Saved straight to the register as a verified record."
       />
       <Card>
         <PetForm owners={owners} defaultOwnerId={ownerId} stockTagLabels={stockTagLabels} />

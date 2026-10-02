@@ -72,6 +72,12 @@ export const TAGS_STOCK_PATH = "/api/tags/stock";
  */
 export const ARCHIVE_PATH = "/api/archive";
 
+/** Animals with a vaccination overdue or due soon — the vaccination round's work list. */
+export const VACCINATIONS_DUE_PATH = "/api/vaccinations/due";
+
+/** Households whose name closely matches one being registered — the duplicate warning. */
+export const OWNERS_SIMILAR_PATH = "/api/owners/similar";
+
 /**
  * Sign-in attempts, per EMAIL rather than per address.
  *
@@ -367,6 +373,51 @@ export interface DeviceArchive {
   tags: DeviceTagSummary[];
   mayRestoreRecords: boolean;
   mayRestoreTags: boolean;
+}
+
+/**
+ * A household that may be the one being registered again.
+ *
+ * Name, address and barangay only — what the Owners register already shows —
+ * so the warning can say "this might be Maria Santos of Carmen" without
+ * becoming a way to read contact details by guessing names.
+ */
+export interface DeviceSimilarOwner {
+  id: string;
+  name: string;
+  address: string | null;
+  barangayName: string | null;
+  /** Same canonical name, not merely close. */
+  exact: boolean;
+}
+
+/** One animal on the due list. */
+export interface DeviceDueRow {
+  petId: string;
+  petName: string;
+  species: string;
+  ownerId: string;
+  ownerName: string;
+  barangayId: string | null;
+  barangayName: string | null;
+  /** The worst of its due vaccines. */
+  standing: "overdue" | "due_soon";
+  /** The soonest due date among them. */
+  nextDueDate: string;
+  vaccines: { vaccineName: string; nextDueDate: string; standing: "overdue" | "due_soon" }[];
+}
+
+/**
+ * The due list, with its two totals.
+ *
+ * Shown to every signed-in member of staff: it names animals, households and
+ * barangays, which the Pets and Owners registers already show them, and field
+ * personnel are the ones who walk the vaccination rounds it is for.
+ */
+export interface DeviceDueList {
+  rows: DeviceDueRow[];
+  overdue: number;
+  dueSoon: number;
 }
 
 export const tagIssueRequestSchema = z.object({

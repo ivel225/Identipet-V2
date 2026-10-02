@@ -142,6 +142,66 @@ export async function clearCompleted(keepReferenced: ReadonlySet<string>): Promi
   });
 }
 
+export type DiscardResult =
+  | { kind: "discarded"; count: number; petOperationIds: string[] }
+  | { kind: "sending" }
+  | { kind: "sent" }
+  | { kind: "not_found" };
+
+/**
+ * Throw away a capture that has not reached the server, with what depends on it.
+ *
+ * Until this existed a mistyped household was always sent the moment there was
+ * signal, and the only correction was to archive the result. Discarding a
+ * household takes its queued animals and location with it — they point at the
+ * household through `ownerClientOperationId`, and sending them without it would
+ * only fail. The caller removes the animals' queued photographs too, from the
+ * returned `petOperationIds`.
+ *
+ * Refuses an operation already applied (it is a record now; archive it) and one
+ * that is mid-send (see `sending`).
+ */
+export async function discard(clientOperationId: string): Promise<DiscardResult> {
+  let result = { kind: "not_found" } as DiscardResult;
+
+  await mutate((items) => {
+    const target = items.find((i) => i.operation.clientOperationId === clientOperationId);
+    if (!target) return;
+    if (target.status === "done") {
+      result = { kind: "sent" };
+      return;
+    }
+
+    const doomed = new Set([clientOperationId]);
+    for (const item of items) {
+      const parent = (item.operation as { ownerClientOperationId?: string }).ownerClientOperationId;
+      if (parent && doomed.has(parent) && item.status !== "done") {
+        doomed.add(item.operation.clientOperationId);
+      }
+    }
+
+    if ([...doomed].some((id) => sending.has(id))) {
+      result = { kind: "sending" };
+      return;
+    }
+
+    const petOperationIds = items
+      .filter(
+        (i) => doomed.has(i.operation.clientOperationId) && i.operation.entity === "pet_draft",
+      )
+      .map((i) => i.operation.clientOperationId);
+
+    const keep = items.filter((i) => !doomed.has(i.operation.clientOperationId));
+    // Emptied in place, as in clearCompleted: `mutate` writes the array it handed out.
+    items.length = 0;
+    items.push(...keep);
+
+    result = { kind: "discarded", count: doomed.size, petOperationIds };
+  });
+
+  return result;
+}
+
 /** Removes everything. Used on sign-out and device revocation. */
 export async function purge(): Promise<void> {
   await AsyncStorage.removeItem(STORAGE_KEY);
@@ -220,6 +280,15 @@ const EMPTY_DRAIN: DrainResult = {
 /** Server batch limit, mirroring syncRequestSchema. */
 const MAX_BATCH = 50;
 
+/**
+ * Operations inside a POST right now.
+ *
+ * Discarding one of these could not take it back: the server may already have
+ * applied it, and the phone would then forget a record that exists. So a
+ * discard refuses while its operation is in flight, and says to wait.
+ */
+const sending = new Set<string>();
+
 export async function drain(options: {
   baseUrl: string;
   role: UserRole;
@@ -238,6 +307,19 @@ export async function drain(options: {
 
   if (due.length === 0) return EMPTY_DRAIN;
 
+  for (const item of due) sending.add(item.operation.clientOperationId);
+  try {
+    return await sendBatch(due, options);
+  } finally {
+    for (const item of due) sending.delete(item.operation.clientOperationId);
+  }
+}
+
+/** One POST of a batch, and its outcomes applied to the queue as it is by then. */
+async function sendBatch(
+  due: QueueItem[],
+  options: { baseUrl: string; role: UserRole; timeoutMs?: number; accessToken?: string | null },
+): Promise<DrainResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
 

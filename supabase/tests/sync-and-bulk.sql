@@ -201,7 +201,7 @@ create temporary table sync_first (outcome text) on commit drop;
 
 insert into sync_first
 select pg_temp.sync_apply(:field, :op_owner, 'owner_draft',
-  '{"firstName":"Bea","lastName":"Lim","barangayId":"b1000000-0000-4000-8000-000000000001","registrationStatus":"verified"}'::jsonb);
+  '{"firstName":"Bea","lastName":"Lim","barangayId":"b1000000-0000-4000-8000-000000000001","registrationStatus":"draft"}'::jsonb);
 
 insert into results (persona, what, expected, actual) values
   ('field_personnel', 'queue a household registration', 'applied',
@@ -235,12 +235,12 @@ insert into results (persona, what, expected, actual) values
   ('field_personnel', 'and only ONE household exists', '1',
      (select count(*)::text from public.owners where last_name = 'Lim')),
   /*
-    A queued capture is a DRAFT whatever the payload says. Field captures are
-    reviewed by somebody holding the amend capability before they become
-    verified records, and the payload above asks for `verified` precisely so
-    that this probe proves it cannot skip that step.
+    A queued capture is VERIFIED whatever the payload says (migration 044:
+    every record is verified on save). The payload above asks for `draft`
+    precisely so that this probe proves a phone still cannot choose its own
+    status — the server decides, in either direction.
   */
-  ('field_personnel', 'a queued capture cannot ask to be verified', 'draft',
+  ('field_personnel', 'a queued capture cannot choose its own status', 'verified',
      (select registration_status::text from public.owners where last_name = 'Lim'));
 
 -- === An animal captured before its household had a server id ===============

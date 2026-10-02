@@ -14,7 +14,7 @@ import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
 import { formatAge, vaccinationStanding } from "@identipet/domain";
-import type { PetSpecies, RegistrationStatus } from "@identipet/domain";
+import type { PetSpecies } from "@identipet/domain";
 
 export const metadata = { title: "Pets" };
 
@@ -27,33 +27,6 @@ const SPECIES_OPTIONS: { value: PetSpecies | ""; label: string }[] = [
 
 function asSpecies(value: unknown): PetSpecies | undefined {
   return value === "dog" || value === "cat" || value === "other" ? value : undefined;
-}
-
-/**
- * Registration status, as a filter.
- *
- * `listPets({ status })` has supported this since the schema was written and
- * nothing in the interface ever asked for it. The dashboard turns its
- * "Awaiting check" figure amber the moment anything is pending, and there was
- * then no way to find the records it was counting — an alert with no path to
- * the thing it was alerting about.
- *
- * The dashboard figure deliberately still does not link here: it counts
- * pending OWNERS and pending PETS together, so a link to either list would
- * show fewer records than the number promised.
- */
-const STATUS_OPTIONS: { value: RegistrationStatus | ""; label: string }[] = [
-  { value: "", label: "Any status" },
-  { value: "pending", label: "Awaiting check" },
-  { value: "draft", label: "Draft" },
-  { value: "verified", label: "Verified" },
-  { value: "rejected", label: "Rejected" },
-];
-
-function asStatus(value: unknown): RegistrationStatus | undefined {
-  return value === "draft" || value === "pending" || value === "verified" || value === "rejected"
-    ? value
-    : undefined;
 }
 
 /**
@@ -72,13 +45,11 @@ function asStatus(value: unknown): RegistrationStatus | undefined {
 async function PetResults({
   query,
   species,
-  status,
   page,
   pageSize,
 }: {
   query?: string;
   species?: PetSpecies;
-  status?: RegistrationStatus;
   page?: number;
   pageSize?: number;
 }) {
@@ -89,7 +60,7 @@ async function PetResults({
     the whole register was N+1 twice over across every household in the city.
     Fifty rows bounds that to something the two-second budget can hold.
   */
-  const result = await listPetsPage({ search: query, species, status }, { page, pageSize });
+  const result = await listPetsPage({ search: query, species }, { page, pageSize });
 
   const rows = await Promise.all(
     result.rows.map(async (pet) => ({
@@ -100,7 +71,7 @@ async function PetResults({
   );
 
   if (result.total === 0) {
-    return query || species || status ? (
+    return query || species ? (
       <NoResultsState query={query} />
     ) : (
       <EmptyState
@@ -152,7 +123,7 @@ async function PetResults({
       <Pagination
         page={result}
         base="/pets"
-        params={{ q: query, species, status, pageSize: pageSize ? String(pageSize) : undefined }}
+        params={{ q: query, species, pageSize: pageSize ? String(pageSize) : undefined }}
         noun={{ one: "pet", many: "pets" }}
         matching={query}
       />
@@ -167,7 +138,6 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
   const params = await searchParams;
   const query = typeof params.q === "string" ? params.q : undefined;
   const species = asSpecies(params.species);
-  const status = asStatus(params.status);
   const page = pageParam(params.page);
   const pageSize = pageSizeParam(params.pageSize);
 
@@ -209,22 +179,6 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
           ))}
         </select>
 
-        <label htmlFor="pet-status" className="sr-only">
-          Filter by registration status
-        </label>
-        <select
-          id="pet-status"
-          name="status"
-          defaultValue={status ?? ""}
-          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:flex-none"
-        >
-          {STATUS_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-
         <button
           type="submit"
           className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
@@ -239,17 +193,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         screen for the whole of the next fetch, which reads as a search that
         silently ignored you.
       */}
-      <Suspense
-        key={`${query ?? ""}|${species ?? ""}|${status ?? ""}|${page ?? 1}`}
-        fallback={<ListSkeleton />}
-      >
-        <PetResults
-          query={query}
-          species={species}
-          status={status}
-          page={page}
-          pageSize={pageSize}
-        />
+      <Suspense key={`${query ?? ""}|${species ?? ""}|${page ?? 1}`} fallback={<ListSkeleton />}>
+        <PetResults query={query} species={species} page={page} pageSize={pageSize} />
       </Suspense>
     </>
   );

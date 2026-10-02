@@ -10,10 +10,13 @@ import {
 } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { Select } from "../components/select";
-import { fetchBarangayList } from "../api";
+import { fetchBarangayList, fetchSimilarOwners } from "../api";
+import type { DeviceSimilarOwner } from "@identipet/domain";
 import { enqueue } from "../outbox";
 import { useBrowse, useIdentity } from "../use-register";
 import { useTheme } from "../use-theme";
+import { useScrollTop } from "../scroll-top";
+import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 import { PetCaptureScreen } from "./PetCaptureScreen";
 
 const EMPTY = {
@@ -41,12 +44,26 @@ export function CaptureScreen({
   baseUrl,
   role,
   onCaptured,
+  onDone,
+  onOpenOwner,
 }: {
   baseUrl: string;
   role: UserRole;
+  /** Something was queued. The shell sends it now rather than at the next poll. */
   onCaptured: () => void;
+  /**
+   * The visit is over. Says what was saved, for the screen this returns to.
+   *
+   * This did not exist. The end of the visit reset the flow to a blank
+   * household form, so a finished capture looked exactly like one that had not
+   * started — and the only way back to the Owners list was the back link.
+   */
+  onDone: (summary: string) => void;
+  /** Leave the capture for a household already in the register. */
+  onOpenOwner: (ownerId: string) => void;
 }) {
   const styles = useStyles();
+  const scrollTop = useScrollTop();
   const theme = useTheme();
   const [form, setForm] = useState(EMPTY);
 
@@ -96,6 +113,16 @@ export function CaptureScreen({
   }
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [saved, setSaved] = useState(false);
+
+  /*
+    The duplicate warning, as the console gives it.
+
+    Matches for the name being saved, held until the person either opens the
+    existing household or says to save anyway. `cleared` is the name they
+    said it for, so editing the name asks again.
+  */
+  const [similar, setSimilar] = useState<DeviceSimilarOwner[] | null>(null);
+  const [cleared, setCleared] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   /*
@@ -106,27 +133,59 @@ export function CaptureScreen({
     reference this operation id, because the household will not have a server
     id until the queue drains — possibly hours from now.
   */
-  const [household, setHousehold] = useState<{ ref: string; name: string } | null>(null);
+  const [household, setHousehold] = useState<{
+    ref: string;
+    name: string;
+    /** A point was taken on the form, so the visit does not ask again. */
+    located: boolean;
+  } | null>(null);
+
+  // Unsaved until the household is queued; after that, the animal step reports.
+  const typed = Object.values(form).some((value) => value.trim() !== "") || reading !== null;
+  useUnsavedChanges(household === null && typed ? UNSAVED_INPUT : null);
 
   function set(key: keyof typeof EMPTY) {
     return (value: string) => {
       setForm((f) => ({ ...f, [key]: value }));
       setSaved(false);
+      // A different name is a different question.
+      if (key === "firstName" || key === "lastName") setSimilar(null);
     };
   }
 
-  async function save() {
+  async function save(anyway = false) {
     const parsed = ownerInputSchema.safeParse(form);
 
     if (!parsed.success) {
       setErrors(fieldErrorsFrom(parsed.error));
       setSaved(false);
+      scrollTop();
       return;
     }
 
     setErrors({});
     setBusy(true);
     try {
+      /*
+        Ask the register first, when it can be asked. A failed or slow answer
+        is not a reason to refuse the capture — offline is the normal case at
+        a gate — so anything but a list of matches lets the save go ahead.
+      */
+      const nameKey = `${parsed.data.firstName}|${parsed.data.lastName}`.toLowerCase();
+      if (!anyway && cleared !== nameKey) {
+        const check = await fetchSimilarOwners(
+          parsed.data.firstName,
+          parsed.data.lastName,
+          await identity(),
+        );
+        if (check.kind === "ok" && check.data.rows.length > 0) {
+          setSimilar(check.data.rows);
+          scrollTop();
+          return;
+        }
+      }
+      setSimilar(null);
+
       const ref = await enqueue({ entity: "owner_draft", payload: parsed.data });
 
       if (reading && consent) {
@@ -144,12 +203,16 @@ export function CaptureScreen({
       }
 
       const name = [parsed.data.firstName, parsed.data.lastName].filter(Boolean).join(" ");
+      const located = Boolean(reading && consent);
       setForm(EMPTY);
       setReading(null);
       setConsent(false);
       setSaved(true);
-      setHousehold({ ref, name });
+      setHousehold({ ref, name, located });
       onCaptured();
+      // The animal form replaces this one; open it at its top, not at the
+      // height of the Save button that was just tapped.
+      scrollTop();
     } finally {
       setBusy(false);
     }
@@ -160,10 +223,14 @@ export function CaptureScreen({
       <PetCaptureScreen
         owner={{ kind: "draft", clientOperationId: household.ref }}
         householdName={household.name}
-        onDone={() => {
-          setHousehold(null);
-          setSaved(false);
+        askLocation={!household.located}
+        onDone={(animals) => {
           onCaptured();
+          onDone(
+            animals.length > 0
+              ? `${household.name} and ${animals.join(", ")} saved.`
+              : `${household.name} saved.`,
+          );
         }}
       />
     );
@@ -172,8 +239,40 @@ export function CaptureScreen({
   return (
     <View style={{ gap: 16 }}>
       <Card>
-        <CardTitle>Register a household</CardTitle>
+        <CardTitle>Household</CardTitle>
         <Hint>Works offline — sent when there is signal.</Hint>
+
+        {similar ? (
+          <Banner tone="warn" title="This household may already be registered">
+            <Text style={styles.bodyText}>
+              {similar.length === 1 ? "A household" : `${similar.length} households`} with a similar
+              name {similar.length === 1 ? "is" : "are"} in the register. Open it rather than
+              registering it twice — a second record splits its animals between two.
+            </Text>
+          </Banner>
+        ) : null}
+        {similar
+          ? similar.map((match) => (
+              <Button
+                key={match.id}
+                label={`Open ${match.name}${match.barangayName ? ` · ${match.barangayName}` : ""}${
+                  match.exact ? " (same name)" : ""
+                }`}
+                variant="secondary"
+                onPress={() => onOpenOwner(match.id)}
+              />
+            ))
+          : null}
+        {similar ? (
+          <Button
+            label="Not the same — save anyway"
+            onPress={() => {
+              setCleared(`${form.firstName.trim()}|${form.lastName.trim()}`.toLowerCase());
+              void save(true);
+            }}
+            busy={busy}
+          />
+        ) : null}
 
         <Field
           label="First name"
@@ -304,7 +403,7 @@ export function CaptureScreen({
           />
         </View>
 
-        <Button label="Save capture" onPress={save} busy={busy} />
+        <Button label="Save capture" onPress={() => void save()} busy={busy} />
 
         {saved ? (
           <Banner tone="ok" title="Saved to this device">

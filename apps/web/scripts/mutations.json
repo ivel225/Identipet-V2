@@ -430,23 +430,8 @@
     "grep": "sends the skeleton ahead of its records",
     "edits": [
       {
-        "find": "      <Suspense key={`${query ?? \"\"}|${status ?? \"\"}|${page ?? 1}`} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} status={status} page={page} pageSize={pageSize} />\n      </Suspense>",
-        "replace": "      {/* MUTANT: awaited in the page body, so nothing streams */}\n      <OwnerResults query={query} status={status} page={page} pageSize={pageSize} />",
-        "occurrences": 1
-      }
-    ]
-  },
-  {
-    "id": "pets-status-filter-applies",
-    "guard": "The registration-status filter actually filters",
-    "why": "listPets({ status }) supported this from the day the schema was written and the interface never asked for it, while the dashboard turned amber about pending records with no way to find them. Dropping the parameter from the query leaves a select that renders, reflects the URL and changes nothing — which every check except the count comparison would still pass.",
-    "file": "src/app/(app)/pets/page.tsx",
-    "spec": "e2e/status-filter.spec.ts",
-    "grep": "narrows the list to the requested status",
-    "edits": [
-      {
-        "find": "  const result = await listPetsPage({ search: query, species, status }, { page, pageSize });",
-        "replace": "  const result = await listPetsPage({ search: query, species }, { page, pageSize }); /* MUTANT: the status filter is dropped */",
+        "find": "      <Suspense key={`${query ?? \"\"}|${page ?? 1}`} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} page={page} pageSize={pageSize} />\n      </Suspense>",
+        "replace": "      {/* MUTANT: awaited in the page body, so nothing streams */}\n      <OwnerResults query={query} page={page} pageSize={pageSize} />",
         "occurrences": 1
       }
     ]
@@ -1267,19 +1252,19 @@
     "grep": "is refused for somebody without the capability"
   },
   {
-    "id": "field-personnel-create-drafts-not-pending",
-    "guard": "Somebody without the capability creates a draft, not a pending record",
-    "why": "The status a new record starts in decides whether it needs checking before it counts. Field personnel capture in the field, often from a doorstep conversation; that is a draft. Starting those at 'pending' quietly promotes unreviewed field capture into the queue of things somebody is expected to verify, and the difference is invisible on the screen that created it. This mutation starts every record at pending.",
+    "id": "every-record-is-verified-on-save",
+    "guard": "A new record is created verified, whoever creates it",
+    "why": "The office retired the draft/pending review step, which was never built: nothing could ever move a record to verified, so every record sat at draft or pending for good and the dashboard count only grew (migration 044). Creating a record as a draft again would bring back a status that nothing in the system can clear, invisibly, on the screen that created it. This mutation starts every record as a draft.",
     "file": "src/app/actions/owners.ts",
     "edits": [
       {
-        "find": "  const registrationStatus = can(viewer, \"edit_verified_records\") ? \"pending\" : \"draft\";",
-        "replace": "  const registrationStatus = \"pending\" as const; /* MUTANT: field capture starts as pending */",
+        "find": "  const registrationStatus = \"verified\" as const;",
+        "replace": "  const registrationStatus = \"draft\" as const; /* MUTANT: records start as drafts again */",
         "occurrences": 1
       }
     ],
     "spec": "e2e/forms.spec.ts",
-    "grep": "drafts, not verified records"
+    "grep": "field personnel create verified records"
   },
   {
     "id": "vaccination-writes-need-the-capability",

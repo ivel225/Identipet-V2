@@ -26,6 +26,8 @@ export interface OutboxState {
   /** Photographs captured but not yet uploaded. */
   photosWaiting: number;
   /** Force a drain now, e.g. from a Retry button. */
+  /** Moves each time a drain lands records on the server. See `RevisionProvider`. */
+  revision: number;
   syncNow: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -49,6 +51,7 @@ export function useOutbox(options: {
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
   const [photosWaiting, setPhotosWaiting] = useState(0);
+  const [revision, setRevision] = useState(0);
 
   // Kept in refs so the polling effect does not re-subscribe every time the
   // user edits the server address or switches role.
@@ -88,7 +91,11 @@ export function useOutbox(options: {
       */
       const identity = optionsRef.current;
       const accessToken = (await identity.getToken?.(identity.baseUrl)) ?? null;
-      await drain({ ...identity, accessToken });
+      const result = await drain({ ...identity, accessToken });
+      // Only a drain that changed the server moves the revision. The poll
+      // runs every 15 seconds, and reloading every list on every empty poll
+      // would spend a field connection on answers that cannot have changed.
+      if (result.applied > 0) setRevision((n) => n + 1);
 
       /*
         Photographs go after the operations, in the same pass.
@@ -144,7 +151,7 @@ export function useOutbox(options: {
             ? "pending"
             : "online";
 
-  return { status, online, syncing, snapshot: snap, photosWaiting, syncNow, refresh };
+  return { status, online, syncing, snapshot: snap, photosWaiting, revision, syncNow, refresh };
 }
 
 export const STATUS_TEXT: Record<SyncStatusLabel, string> = {

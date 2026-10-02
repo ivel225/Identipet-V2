@@ -115,9 +115,10 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
     }
   }
 
-  // Field personnel capture drafts; staff who may amend verified records
-  // submit straight to pending. Nothing is created `verified`.
-  const registrationStatus = can(viewer, "edit_verified_records") ? "pending" : "draft";
+  // Every record is verified on save — the office retired the draft/pending
+  // review step, which was never built (see migration 044). The insert policy
+  // accepts nothing else.
+  const registrationStatus = "verified" as const;
 
   const created = await createPetRecord(input, registrationStatus, {
     actor: actorFrom(viewer),

@@ -287,7 +287,7 @@ insert into results (persona, what, expected, actual) values
   ('deactivated', 'read barangays','0', pg_temp.rows_visible(:gone, 'select 1 from public.barangays')),
   ('deactivated', 'insert an owner', 'DENIED', pg_temp.write_allowed(:gone,
      $q$insert into public.owners (first_name, last_name, registration_status)
-        values ('Should', 'NotExist', 'draft')$q$));
+        values ('Should', 'NotExist', 'verified')$q$));
 
 -- === Active staff can read the register ====================================
 
@@ -399,7 +399,7 @@ insert into results (persona, what, expected, actual) values
   ('veterinary_staff', 'register a household through an ordinary insert', 'ALLOWED',
      pg_temp.write_allowed(:vet,
      $q$insert into public.owners (first_name, last_name, registration_status)
-        values ('Stamped', 'ByTrigger', 'draft')$q$));
+        values ('Stamped', 'ByTrigger', 'verified')$q$));
 
 insert into results (persona, what, expected, actual)
 select 'veterinary_staff',
@@ -441,7 +441,7 @@ where last_name = 'ByTrigger';
 insert into public.pets (id, owner_id, name, species, sex, registration_status)
 values ('d0000000-0000-4000-8000-00000000beef',
         'c0000000-0000-4000-8000-000000000003',
-        'Probe', 'dog', 'unknown', 'draft');
+        'Probe', 'dog', 'unknown', 'verified');
 
 insert into results (persona, what, expected, actual) values
   ('veterinary_staff', 'issue a tag the ordinary way', 'ALLOWED', pg_temp.write_allowed(:vet,
@@ -514,17 +514,18 @@ select 'administrator', 'restoring clears who archived it', 'cleared',
        coalesce(archived_by::text, 'cleared')
 from public.owners where id = 'c0000000-0000-4000-8000-000000000003';
 
--- === Verified records need edit_verified_records ===========================
--- Field personnel may create DRAFTS. A queued field capture must never be able
--- to skip the review step by declaring itself verified.
+-- === Every record is verified on save (migration 044) =====================
+-- Any active member of staff creates records, and only as verified: the
+-- draft/pending review step was retired. A draft is refused rather than
+-- accepted, so a record cannot arrive in a status nothing can ever clear.
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'insert a draft owner', 'ALLOWED', pg_temp.write_allowed(:field,
+  ('field_personnel', 'insert a verified owner', 'ALLOWED', pg_temp.write_allowed(:field,
      $q$insert into public.owners (first_name, last_name, registration_status)
-        values ('Draft', 'Capture', 'draft')$q$)),
-  ('field_personnel', 'insert a VERIFIED owner', 'DENIED', pg_temp.write_allowed(:field,
+        values ('Field', 'Capture', 'verified')$q$)),
+  ('field_personnel', 'insert a DRAFT owner', 'DENIED', pg_temp.write_allowed(:field,
      $q$insert into public.owners (first_name, last_name, registration_status)
-        values ('Self', 'Verified', 'verified')$q$)),
+        values ('Still', 'Draft', 'draft')$q$)),
   ('veterinary_staff', 'insert a verified owner (has the capability)', 'ALLOWED',
      pg_temp.write_allowed(:vet,
      $q$insert into public.owners (first_name, last_name, registration_status)

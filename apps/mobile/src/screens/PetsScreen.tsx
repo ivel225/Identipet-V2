@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import type { PetSpecies, RegistrationStatus, UserRole } from "@identipet/domain";
+import type { PetSpecies, UserRole } from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -23,14 +23,6 @@ const SPECIES: { id: PetSpecies | "all"; label: string }[] = [
   { id: "dog", label: "Dogs" },
   { id: "cat", label: "Cats" },
   { id: "other", label: "Other" },
-];
-
-const STATUSES: { id: RegistrationStatus | "all"; label: string }[] = [
-  { id: "all", label: "Any status" },
-  { id: "pending", label: "Pending" },
-  { id: "verified", label: "Verified" },
-  { id: "draft", label: "Draft" },
-  { id: "rejected", label: "Rejected" },
 ];
 
 /**
@@ -57,7 +49,6 @@ export function PetsScreen({
 
   const [query, setQuery] = useState("");
   const [species, setSpecies] = useState<PetSpecies | "all">("all");
-  const [status, setStatus] = useState<RegistrationStatus | "all">("all");
   const settled = useDebounced(query);
 
   const identity = useIdentity(baseUrl, role);
@@ -68,11 +59,10 @@ export function PetsScreen({
         {
           q: settled.trim() || undefined,
           species: species === "all" ? undefined : species,
-          status: status === "all" ? undefined : status,
         },
         await identity(),
       ),
-    [identity, settled, species, status],
+    [identity, settled, species],
   );
 
   const rows = pets.data?.rows ?? [];
@@ -106,7 +96,6 @@ export function PetsScreen({
       */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Select label="Species" value={species} options={SPECIES} onChange={setSpecies} />
-        <Select label="Status" value={status} options={STATUSES} onChange={setStatus} />
         <Button label="Search" onPress={pets.reload} inline compact />
       </View>
 
@@ -126,7 +115,7 @@ export function PetsScreen({
         <EmptyState title="Loading the register…" />
       ) : rows.length === 0 ? (
         <EmptyState title="No pets match">
-          {settled || species !== "all" || status !== "all"
+          {settled || species !== "all"
             ? "Try a shorter search, or clear the filters."
             : "Registered animals appear here once staff or field personnel add them."}
         </EmptyState>

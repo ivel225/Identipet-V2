@@ -12,18 +12,13 @@ export default async function NewOwnerPage() {
   if (!viewer || !viewer.active) return <PermissionDeniedState what="owner registration" />;
 
   const barangays = await listBarangays();
-  const submitsAsDraft = !can(viewer, "edit_verified_records");
 
   return (
     <>
       <PageHeader
         parent={{ href: "/owners", label: "Owners" }}
         title="Register an owner"
-        description={
-          submitsAsDraft
-            ? "This will be saved as a draft for veterinary staff to review."
-            : "This will be saved as pending, awaiting verification."
-        }
+        description="Saved straight to the register as a verified record."
       />
       <Card>
         <OwnerForm barangays={barangays} canCaptureLocation={can(viewer, "view_exact_location")} />

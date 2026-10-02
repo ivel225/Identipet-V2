@@ -11,6 +11,7 @@ import {
   type RequestIdentity,
 } from "../api";
 import { useBrowse } from "../use-register";
+import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 
 /**
  * The console's "Edit" on a household's record.
@@ -47,6 +48,15 @@ export function EditOwnerForm({
 }) {
   const styles = useStyles();
   const [form, setForm] = useState(() => initial(record));
+  /*
+    The version this form OPENED on, captured once.
+
+    The record now reloads on its own — when a sync lands, or somebody pulls to
+    refresh — and reading `record.version` at save time would pick up a newer
+    version that arrived mid-edit. The save would then sail past the check
+    meant to stop it, overwriting a change this person never saw.
+  */
+  const [baseVersion] = useState(record.version);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [problem, setProblem] = useState<{ stale: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,6 +66,9 @@ export function EditOwnerForm({
 
   const set = (key: keyof OwnerEditFields) => (value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
+
+  const [opened] = useState(() => JSON.stringify(initial(record)));
+  useUnsavedChanges(JSON.stringify(form) !== opened ? UNSAVED_INPUT : null);
 
   async function save() {
     const parsed = ownerInputSchema.safeParse(form);
@@ -68,7 +81,7 @@ export function EditOwnerForm({
     setProblem(null);
     setBusy(true);
     try {
-      const result = await updateOwnerRecord(record.id, form, record.version, await identity());
+      const result = await updateOwnerRecord(record.id, form, baseVersion, await identity());
 
       if (result.kind === "saved") {
         onSaved(result.message);

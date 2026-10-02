@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import type { RegistrationStatus, UserRole } from "@identipet/domain";
+import type { UserRole } from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -13,17 +13,8 @@ import {
   RegistrationBadge,
   useStyles,
 } from "../components/ui";
-import { Select } from "../components/select";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
-
-const STATUSES: { id: RegistrationStatus | "all"; label: string }[] = [
-  { id: "all", label: "Any status" },
-  { id: "pending", label: "Pending" },
-  { id: "verified", label: "Verified" },
-  { id: "draft", label: "Draft" },
-  { id: "rejected", label: "Rejected" },
-];
 
 /**
  * The register's households, as /owners lists them in the browser.
@@ -55,18 +46,13 @@ export function OwnersScreen({
   const styles = useStyles();
 
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<RegistrationStatus | "all">("all");
   const settled = useDebounced(query);
 
   const identity = useIdentity(baseUrl, role);
 
   const owners = useBrowse(
-    async () =>
-      fetchOwners(
-        { q: settled.trim() || undefined, status: status === "all" ? undefined : status },
-        await identity(),
-      ),
-    [identity, settled, status],
+    async () => fetchOwners({ q: settled.trim() || undefined }, await identity()),
+    [identity, settled],
   );
 
   const rows = owners.data?.rows ?? [];
@@ -91,7 +77,6 @@ export function OwnersScreen({
       />
 
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Select label="Status" value={status} options={STATUSES} onChange={setStatus} />
         <Button label="Search" onPress={owners.reload} inline compact />
       </View>
 
@@ -111,8 +96,8 @@ export function OwnersScreen({
         <EmptyState title="Loading the register…" />
       ) : rows.length === 0 ? (
         <EmptyState title="No households match">
-          {settled || status !== "all"
-            ? "Try a shorter search, or clear the status filter."
+          {settled
+            ? "Try a shorter search."
             : "Registered households appear here once staff or field personnel add them."}
         </EmptyState>
       ) : (

@@ -245,21 +245,21 @@ export const OWNERS: Owner[] = [
   owner(1, "Carmela", "B.", "Aquino", 0),
   owner(2, "Rodrigo", null, "Villanueva", 1),
   owner(3, "Liwayway", "P.", "Mercado", 0, {
-    registrationStatus: "pending",
+    registrationStatus: "verified",
     hasHouseholdLocation: false,
     locationSource: null,
     locationVerifiedAt: null,
   }),
   owner(4, "Teodoro", "M.", "Bautista", 2),
   owner(5, "Imelda", null, "Ocampo", 3, {
-    registrationStatus: "draft",
+    registrationStatus: "verified",
     hasHouseholdLocation: true,
     locationSource: "manual_pin",
     locationVerifiedAt: null,
   }),
   // Deliberate near-duplicate of #1, to exercise the duplicate-warning path.
   owner(6, "Carmela", null, "Aquino", 0, {
-    registrationStatus: "pending",
+    registrationStatus: "verified",
     hasHouseholdLocation: false,
     locationSource: null,
     locationVerifiedAt: null,
@@ -305,12 +305,12 @@ export const PETS: Pet[] = [
   pet(3, 1, "Rocky", "dog", "Labrador Retriever", "male", "Black", "2020-01-30", null),
   pet(4, 1, "Luna", "dog", "Aspin", "female", "Grey", "2024-06-11", "Curled tail"),
   pet(5, 2, "Chichay", "cat", "Puspin", "female", "Calico", null, "Missing tip of tail", {
-    registrationStatus: "pending",
+    registrationStatus: "verified",
   }),
   pet(6, 3, "Tisoy", "dog", "Shih Tzu", "male", "Cream", "2021-11-05", null),
   pet(7, 3, "Kitty", "cat", "Persian", "female", "White", "2019-03-22", "Heterochromia"),
   pet(8, 4, "Bruno", "dog", "Aspin", "male", "Tan", "2025-02-14", "Scar above right eye", {
-    registrationStatus: "draft",
+    registrationStatus: "verified",
   }),
 ];
 

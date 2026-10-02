@@ -67,13 +67,6 @@ const SPECIES = [
   { id: "cat", label: "Cats" },
   { id: "other", label: "Other" },
 ];
-const STATUSES = [
-  { id: "", label: "Any status" },
-  { id: "draft", label: "Draft" },
-  { id: "pending", label: "Pending" },
-  { id: "verified", label: "Verified" },
-  { id: "rejected", label: "Rejected" },
-];
 const VACCINATION = [
   { id: "", label: "Any vaccination status" },
   { id: "overdue", label: "Overdue" },
@@ -399,7 +392,6 @@ export function MapScreen({
   const [filters, setFilters] = useState<Required<HouseholdFilters>>({
     barangayId: "",
     species: "",
-    status: "",
     vaccination: "",
   });
   const filtersRef = useRef(filters);
@@ -603,15 +595,6 @@ export function MapScreen({
             value={filters.species}
             options={SPECIES}
             onChange={set("species")}
-          />
-        </View>
-        <View style={own.filter}>
-          <Text style={own.filterLabel}>Registration</Text>
-          <Select
-            label="Registration"
-            value={filters.status}
-            options={STATUSES}
-            onChange={set("status")}
           />
         </View>
         <View style={own.filter}>
