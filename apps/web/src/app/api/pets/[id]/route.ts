@@ -11,6 +11,7 @@ import {
   type DevicePetDetail,
   type DeviceTagSummary,
   type DeviceVaccination,
+  missingPetInfo,
 } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -72,6 +73,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     version: pet.version,
     archivedAt: pet.archivedAt,
     archiveReason: pet.archiveReason,
+    photoId: pet.photoPath,
     color: pet.color,
     ownerId: pet.ownerId,
     ownerName: owner?.fullName ?? "Unknown owner",
@@ -79,6 +81,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     // Standing is computed from the CURRENT records, so the history below is
     // filtered for it exactly as the web page filters it.
     vaccination: vaccinationStanding(vaccinations.filter((v) => v.archivedAt === null)),
+    missing: missingPetInfo(pet),
     vaccinations: vaccinations.map((v): DeviceVaccination => ({
       id: v.id,
       vaccineName: v.vaccineName,

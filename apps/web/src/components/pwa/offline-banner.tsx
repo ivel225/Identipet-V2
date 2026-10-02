@@ -17,6 +17,12 @@ import { useOffline } from "next/offline";
  * is held pending and retried on reconnect instead of throwing. That is why
  * this says work is queued rather than lost — it is a statement about what the
  * framework is doing, not reassurance.
+ *
+ * And it says WHERE: in this page. The held submission lives in the page's
+ * memory, not in storage — closing the tab, or the phone reclaiming the
+ * browser, loses it. It used to say "kept on this device", which promised the
+ * field app's durable queue; the forms now also ask before a link or reload
+ * would throw a pending save away.
  */
 export function OfflineBanner() {
   const isOffline = useOffline();
@@ -29,7 +35,8 @@ export function OfflineBanner() {
       aria-live="polite"
       className="border-warning/40 bg-warning-soft text-warning border-b px-4 py-1.5 text-center text-xs font-medium"
     >
-      Offline — anything you save is kept on this device and sent when the connection returns.
+      Offline — anything you save waits in this page and is sent when the connection returns. Keep
+      this page open.
     </div>
   );
 }

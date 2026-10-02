@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import type { UserRole } from "@identipet/domain";
+import type { DeviceOwnerSummary, UserRole } from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -9,12 +9,14 @@ import {
   Field,
   List,
   ListRow,
+  MissingInfo,
   PageHeader,
   RegistrationBadge,
   useStyles,
 } from "../components/ui";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
+import { mentions, useSavedRecords } from "../use-saved-records";
 
 /**
  * The register's households, as /owners lists them in the browser.
@@ -55,7 +57,15 @@ export function OwnersScreen({
     [identity, settled],
   );
 
-  const rows = owners.data?.rows ?? [];
+  const loaded = owners.data?.rows ?? [];
+
+  // As on Pets: with no signal, the households this phone saved.
+  const offline = owners.problem?.kind === "offline";
+  const saved = useSavedRecords<DeviceOwnerSummary>("owner", offline && loaded.length === 0).filter(
+    (owner) => mentions(settled, owner.name, owner.address),
+  );
+  const fromSaved = loaded.length === 0 && saved.length > 0;
+  const rows = fromSaved ? saved : loaded;
 
   return (
     <View style={{ gap: 12 }}>
@@ -87,13 +97,21 @@ export function OwnersScreen({
         >
           <Text style={styles.bodyText}>
             {owners.problem.message}
-            {rows.length > 0 ? " Showing what was loaded last." : ""}
+            {fromSaved
+              ? " Showing the records saved on this phone."
+              : rows.length > 0
+                ? " Showing what was loaded last."
+                : ""}
           </Text>
         </Banner>
       ) : null}
 
       {owners.loading ? (
         <EmptyState title="Loading the register…" />
+      ) : rows.length === 0 && offline ? (
+        <EmptyState title="Nothing saved on this phone">
+          Records opened while online are kept here, encrypted, for seven days.
+        </EmptyState>
       ) : rows.length === 0 ? (
         <EmptyState title="No households match">
           {settled
@@ -112,6 +130,7 @@ export function OwnersScreen({
                 badges={
                   <>
                     <RegistrationBadge status={owner.registrationStatus} />
+                    <MissingInfo items={owner.missing} />
                   </>
                 }
                 onPress={() => onOpen(owner.id)}
@@ -120,9 +139,11 @@ export function OwnersScreen({
           </List>
 
           <Text style={styles.hint}>
-            {owners.data && owners.data.pageCount > 1
-              ? `Showing ${rows.length} of ${owners.data.total}. Narrow the search to see the rest.`
-              : `${owners.data?.total ?? rows.length} in the register.`}
+            {fromSaved
+              ? `${rows.length} saved on this phone — not the whole register.`
+              : owners.data && owners.data.pageCount > 1
+                ? `Showing ${rows.length} of ${owners.data.total}. Narrow the search to see the rest.`
+                : `${owners.data?.total ?? rows.length} in the register.`}
           </Text>
         </>
       )}

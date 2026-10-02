@@ -1,6 +1,10 @@
 import { listOwnersPage } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
-import { deviceBrowseQuerySchema, type DeviceOwnerSummary } from "@identipet/domain";
+import {
+  deviceBrowseQuerySchema,
+  type DeviceOwnerSummary,
+  missingOwnerInfo,
+} from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -66,6 +70,7 @@ export async function GET(request: NextRequest) {
     address: [owner.addressLine, owner.barangayName].filter(Boolean).join(", ") || null,
     registrationStatus: owner.registrationStatus,
     hasHouseholdLocation: owner.hasHouseholdLocation,
+    missing: missingOwnerInfo(owner),
   }));
 
   return Response.json(

@@ -1,12 +1,18 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import { fieldErrorsFrom, petInputSchema } from "@identipet/domain";
+import { fieldErrorsFrom, petInputSchema, type UserRole } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "../components/ui";
 import { enqueue } from "../outbox";
 import { petOwnerFields, type OwnerRef } from "../owner-ref";
 import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
 import { useScrollTop } from "../scroll-top";
+import { enqueueTagLink } from "../tag-links";
+import { fetchStockTags } from "../api";
+import { Select } from "../components/select";
+import { useBrowse, useIdentity } from "../use-register";
+import { useSession } from "../use-session";
+import { sessionCan } from "../auth";
 import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 import { LocationCaptureScreen } from "./LocationCaptureScreen";
 
@@ -69,11 +75,15 @@ const SEX = [
 const petFieldsSchema = petInputSchema.omit({ ownerId: true });
 
 export function PetCaptureScreen({
+  baseUrl,
+  role,
   owner,
   householdName,
   askLocation = false,
   onDone,
 }: {
+  baseUrl: string;
+  role: UserRole;
   /**
    * The household this animal belongs to — either one captured moments ago
    * and not yet sent, or one already in the register. See `OwnerRef`.
@@ -94,6 +104,25 @@ export function PetCaptureScreen({
 }) {
   const styles = useStyles();
   const scrollTop = useScrollTop();
+
+  /*
+    A collar tag from storage, as the console's Register a pet form offers it:
+    to staff with manage_tags, from tags already written and confirmed. The
+    animal is queued, so the link is queued behind it (see tag-links.ts).
+  */
+  const { session } = useSession();
+  const canTag = sessionCan(session, "manage_tags");
+  const identity = useIdentity(baseUrl, role);
+  const stock = useBrowse(
+    async () =>
+      canTag ? fetchStockTags(await identity()) : { kind: "ok" as const, data: { rows: [] } },
+    [identity, canTag],
+  );
+  const [tagLabel, setTagLabel] = useState("");
+  const [usedLabels, setUsedLabels] = useState<string[]>([]);
+  const tagOptions = (stock.data?.rows ?? []).filter(
+    (tag) => tag.status === "active" && !usedLabels.includes(tag.label),
+  );
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
@@ -118,6 +147,7 @@ export function PetCaptureScreen({
   // An animal half-entered, or a photograph taken for it, not yet saved.
   const typed =
     photo !== null ||
+    tagLabel !== "" ||
     (Object.keys(EMPTY) as (keyof PetFields)[]).some((key) => form[key] !== EMPTY[key]);
   useUnsavedChanges(!atLocation && typed ? UNSAVED_INPUT : null);
 
@@ -186,6 +216,12 @@ export function PetCaptureScreen({
       // The picture is keyed to the operation that creates the animal. It
       // uploads once that animal has a server id, which is the same
       // wait-for-the-record shape the animal itself uses for its household.
+      if (tagLabel) {
+        await enqueueTagLink({ petClientOperationId: petRef, label: tagLabel });
+        setUsedLabels((used) => [...used, tagLabel]);
+        setTagLabel("");
+      }
+
       if (photo) {
         await enqueuePhoto({
           petClientOperationId: petRef,
@@ -304,6 +340,29 @@ export function PetCaptureScreen({
           hint="What would identify this animal if its collar were lost."
           error={errors.distinguishingMarks?.join(" ")}
         />
+
+        {canTag ? (
+          <View style={{ marginTop: 12, gap: 6 }}>
+            <Text style={styles.label}>Collar tag (optional)</Text>
+            <Select
+              label="Collar tag"
+              value={tagLabel}
+              options={[
+                {
+                  id: "",
+                  label: tagOptions.length > 0 ? "No tag yet" : "No confirmed tags in storage",
+                },
+                ...tagOptions.map((tag) => ({ id: tag.label, label: tag.label })),
+              ]}
+              onChange={setTagLabel}
+            />
+            <Hint>
+              {stock.problem
+                ? "Tag storage needs a connection. Link a tag from the animal's record later."
+                : "Linked once the animal reaches the office."}
+            </Hint>
+          </View>
+        ) : null}
 
         {photo ? (
           <Banner tone="ok" title="Photograph ready">

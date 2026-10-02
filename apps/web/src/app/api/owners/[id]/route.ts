@@ -5,6 +5,8 @@ import {
   vaccinationStanding,
   type DeviceOwnerDetail,
   type DevicePetSummary,
+  missingOwnerInfo,
+  missingPetInfo,
 } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -62,6 +64,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
       ownerName: owner.fullName,
       registrationStatus: pet.registrationStatus,
       vaccination: vaccinationStanding(await listVaccinationsForPet(pet.id)),
+      missing: missingPetInfo(pet),
     })),
   );
 
@@ -71,6 +74,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     address: [owner.addressLine, owner.barangayName].filter(Boolean).join(", ") || null,
     registrationStatus: owner.registrationStatus,
     hasHouseholdLocation: owner.hasHouseholdLocation,
+    missing: missingOwnerInfo(owner),
     contactNumber: owner.contactNumber,
     email: owner.email,
     barangayName: owner.barangayName,

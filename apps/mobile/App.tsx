@@ -21,7 +21,7 @@ import { Text } from "./src/components/text";
   the tab bar was ignoring.
 */
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { ROLE_LABELS, type UserRole } from "@identipet/domain";
+import { ROLE_LABELS, type UserRole, UNSAVED_CHANGES_TITLE } from "@identipet/domain";
 
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
 import { BrandMark, Icon, type Glyph } from "./src/components/icons";
@@ -39,6 +39,9 @@ import { SearchScreen } from "./src/screens/SearchScreen";
 import { SignInScreen } from "./src/screens/SignInScreen";
 import { ArchiveScreen } from "./src/screens/ArchiveScreen";
 import { DueScreen } from "./src/screens/DueScreen";
+import { AuditScreen } from "./src/screens/AuditScreen";
+import { ReportsScreen } from "./src/screens/ReportsScreen";
+import { UsersScreen } from "./src/screens/UsersScreen";
 import { RevisionProvider } from "./src/use-register";
 import { ScrollTopProvider } from "./src/scroll-top";
 import { UnsavedProvider } from "./src/unsaved";
@@ -78,14 +81,17 @@ type Tab = "home" | "scan" | "pets" | "owners" | "map";
 type Overlay =
   | "addPet"
   | "archive"
+  | "audit"
   | "capture"
   | "due"
   | "location"
   | "pet"
   | "queue"
+  | "reports"
   | "search"
   | "settings"
-  | "tags";
+  | "tags"
+  | "users";
 
 /**
  * A record opened from a list, and the ones opened from it.
@@ -114,6 +120,9 @@ const OVERLAY_TITLE: Record<Overlay, string> = {
   addPet: "Register a pet",
   archive: "Archive",
   due: "Vaccinations due",
+  audit: "Scan & Audit Log",
+  reports: "Reports",
+  users: "User Management",
   capture: "Register owner",
   location: "Record household location",
   pet: "Register a pet",
@@ -265,7 +274,7 @@ function FieldApp() {
       leave();
       return;
     }
-    Alert.alert("Discard changes?", message, [
+    Alert.alert(UNSAVED_CHANGES_TITLE, message, [
       { text: "Keep editing", style: "cancel" },
       {
         text: "Discard",
@@ -279,14 +288,27 @@ function FieldApp() {
   };
 
   const afterSave = (summary: string | null) => {
-    void outbox.syncNow();
-    if (summary) {
-      setNotice(
-        outbox.online
-          ? `${summary} Sending to the office now.`
-          : `${summary} It is on this phone and will be sent when there is signal.`,
-      );
+    const sending = outbox.syncNow();
+    if (!summary) return;
+
+    const kept = `${summary} It is on this phone and will be sent when there is signal.`;
+    if (!outbox.online) {
+      setNotice(kept);
+      return;
     }
+
+    /*
+      A network is not a server. On a captive hotspot, or with the office
+      unreachable, the phone reports itself online and the send still fails —
+      so "Sending now" is corrected by what the attempt actually did.
+    */
+    const optimistic = `${summary} Sending to the office now.`;
+    setNotice(optimistic);
+    void sending.then((after) => {
+      if (after.pending + after.failed > 0) {
+        setNotice((current) => (current === optimistic ? kept : current));
+      }
+    });
   };
 
   /*
@@ -579,6 +601,7 @@ function FieldApp() {
                     baseUrl={baseUrl}
                     role={role}
                     onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                    onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
                     onShowOnMap={(ownerId) => {
                       setRecords([]);
                       setOverlay(null);
@@ -690,6 +713,8 @@ function FieldApp() {
                 ) : null}
                 {overlay === "addPet" && record === null && locationFor ? (
                   <PetCaptureScreen
+                    baseUrl={baseUrl}
+                    role={role}
                     owner={{ kind: "registered", id: locationFor.id }}
                     householdName={locationFor.name}
                     onDone={(animals) => {
@@ -734,6 +759,15 @@ function FieldApp() {
                 ) : null}
                 {overlay === "tags" && record === null ? (
                   <TagStorageScreen baseUrl={baseUrl} role={role} />
+                ) : null}
+                {overlay === "audit" && record === null ? (
+                  <AuditScreen baseUrl={baseUrl} role={role} />
+                ) : null}
+                {overlay === "reports" && record === null ? (
+                  <ReportsScreen baseUrl={baseUrl} role={role} />
+                ) : null}
+                {overlay === "users" && record === null ? (
+                  <UsersScreen baseUrl={baseUrl} role={role} />
                 ) : null}
                 {overlay === "due" && record === null ? (
                   <DueScreen
@@ -848,7 +882,6 @@ function FieldApp() {
             setGuest(false);
             return;
           }
-          if (action.startsWith("console-")) return;
 
           confirmLeave(() => {
             setRecords([]);

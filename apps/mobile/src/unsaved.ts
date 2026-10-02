@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId } from "react";
+import { UNSAVED_CHANGES_MESSAGE } from "@identipet/domain";
 
 /**
  * "Discard changes?" before leaving a screen with unsaved input.
@@ -18,8 +19,8 @@ const UnsavedContext = createContext<Report>(() => {});
 
 export const UnsavedProvider = UnsavedContext.Provider;
 
-/** The everyday message: typed input that has not been saved. */
-export const UNSAVED_INPUT = "What you have typed on this screen has not been saved.";
+/** The everyday message, shared with the website so both say the same thing. */
+export const UNSAVED_INPUT = UNSAVED_CHANGES_MESSAGE;
 
 /**
  * Report unsaved work while `message` is set; clear it with null.

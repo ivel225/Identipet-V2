@@ -194,18 +194,18 @@ test.describe("the connectivity banner", () => {
     await page.goto("/");
 
     // Nothing to say while the connection is fine.
-    await expect(page.getByText(/anything you save is kept on this device/i)).toHaveCount(0);
+    await expect(page.getByText(/anything you save waits in this page/i)).toHaveCount(0);
 
     await context.setOffline(true);
     // The banner is driven by the framework's own connectivity signal, not
     // navigator.onLine, so it also catches a reachable interface with no
     // working upstream — the pilot network's usual failure.
-    await expect(page.getByText(/anything you save is kept on this device/i)).toBeVisible({
+    await expect(page.getByText(/anything you save waits in this page/i)).toBeVisible({
       timeout: 15_000,
     });
 
     await context.setOffline(false);
-    await expect(page.getByText(/anything you save is kept on this device/i)).toHaveCount(0, {
+    await expect(page.getByText(/anything you save waits in this page/i)).toHaveCount(0, {
       timeout: 20_000,
     });
   });

@@ -4,6 +4,8 @@ import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
 import { listOwnersPage } from "@/lib/data/repository";
+import { MissingInfo } from "@/components/ui/missing-info";
+import { missingOwnerInfo } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
@@ -70,11 +72,7 @@ async function OwnerResults({
                       {owner.fullName}
                     </span>
                     <RegistrationBadge status={owner.registrationStatus} />
-                    {!owner.hasHouseholdLocation ? (
-                      <span className="text-warning text-xs font-medium">
-                        No household location
-                      </span>
-                    ) : null}
+                    <MissingInfo items={missingOwnerInfo(owner)} />
                   </div>
                   <p className="text-text-muted mt-1 truncate text-sm">
                     {[owner.addressLine, owner.barangayName].filter(Boolean).join(", ") ||

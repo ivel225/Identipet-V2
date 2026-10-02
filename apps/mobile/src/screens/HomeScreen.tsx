@@ -1,8 +1,24 @@
 import { StyleSheet, View } from "react-native";
 import { Text } from "../components/text";
-import { ROLE_LABELS, type UserRole } from "@identipet/domain";
+import {
+  ROLE_LABELS,
+  SCAN_RESULT_LABELS,
+  SCAN_RESULT_TONES,
+  pilotTimestampOf,
+  type UserRole,
+} from "@identipet/domain";
 import { greetingName } from "../greeting-name";
-import { Banner, Button, Card, CardTitle, Hint, List, ListRow, useStyles } from "../components/ui";
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  CardTitle,
+  Hint,
+  List,
+  ListRow,
+  useStyles,
+} from "../components/ui";
 import { fetchSummary } from "../api";
 import { Icon, type Glyph } from "../components/icons";
 import { Sparkline } from "../components/sparkline";
@@ -119,6 +135,34 @@ export function HomeScreen({
             <Sparkline values={summary.data?.scansThisWeek ?? []} />
           </View>
         </View>
+      </Card>
+
+      {/*
+        The console dashboard's "Recent scans": the same five rows, the same
+        result words (from @identipet/domain), when, and whether the scan was
+        queued offline. No animal and no person, for any role — as there.
+      */}
+      <Card>
+        <CardTitle>Recent scans</CardTitle>
+        {(summary.data?.recentScans ?? []).length === 0 ? (
+          <Hint>No scans recorded yet.</Hint>
+        ) : (
+          (summary.data?.recentScans ?? []).map((scan) => (
+            <View key={scan.id} style={own.scanLine}>
+              <Badge tone={SCAN_RESULT_TONES[scan.result]} mark="dot">
+                {SCAN_RESULT_LABELS[scan.result]}
+              </Badge>
+              <Text style={styles.bodyText}>
+                {pilotTimestampOf(scan.occurredAt) ?? scan.occurredAt}
+              </Text>
+              {scan.source === "offline_queued" ? (
+                <Badge tone="info" mark="ring">
+                  Queued offline
+                </Badge>
+              ) : null}
+            </View>
+          ))
+        )}
       </Card>
 
       {/*
@@ -251,6 +295,13 @@ function makeHomeStyles(theme: Theme) {
     greetingSub: { fontSize: 14, color: theme.color.textMuted, marginTop: 2 },
 
     grid: { flexDirection: "row", flexWrap: "wrap", gap: theme.space(3) },
+    scanLine: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: theme.space(2),
+      marginTop: theme.space(2),
+    },
     tile: {
       // Two per row, with the gap taken out of each half.
       flexBasis: "47%",

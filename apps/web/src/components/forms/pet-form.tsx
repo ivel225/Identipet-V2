@@ -34,7 +34,9 @@ export function PetForm({
   const isEdit = Boolean(pet);
   const action = pet ? updatePet.bind(null, pet.id, pet.version) : createPet;
 
-  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action, {
+    warnOnLeave: true,
+  });
 
   const errors = state.fieldErrors ?? {};
 
@@ -43,7 +45,10 @@ export function PetForm({
       <FormMessage status={state.status} message={state.message} />
 
       {state.conflict ? (
-        <div className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-sm">
+        <div
+          data-leave-ok
+          className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-sm"
+        >
           <p className="font-medium">This record changed while you were editing</p>
           <p className="mt-1">
             You loaded version {state.conflict.yourVersion}; it is now version{" "}

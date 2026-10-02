@@ -4,6 +4,7 @@ import { ArchiveCard } from "../components/archive-card";
 import { EditOwnerForm } from "../components/edit-owner";
 import { EditPetForm } from "../components/edit-pet";
 import { ReplacementWriter, TagActions } from "../components/tag-actions";
+import { PetPhoto } from "../components/pet-photo";
 import { VaccinationForm } from "../components/vaccination-form";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
@@ -12,18 +13,27 @@ import {
   Button,
   Card,
   CardTitle,
-  Field,
   EmptyState,
+  Field,
   Hint,
   List,
   ListRow,
+  MissingInfo,
   PageHeader,
   RegistrationBadge,
   SectionLabel,
   VaccinationBadge,
   useStyles,
 } from "../components/ui";
-import { fetchOwner, fetchPet, linkTagToPet, type BrowseResult, type StockTagIssued } from "../api";
+import {
+  fetchOwner,
+  fetchPet,
+  linkTagToPet,
+  removePetPhoto,
+  fetchSimilarOwners,
+  type BrowseResult,
+  type StockTagIssued,
+} from "../api";
 import { useScrollTop } from "../scroll-top";
 import { forgetRecord, recallRecord, rememberRecord, type RecordKind } from "../record-cache";
 import { capturePhoto, enqueuePhoto } from "../photos";
@@ -211,9 +221,10 @@ export function PetRecordScreen({
         {[record.breed, record.color, record.age].filter(Boolean).join(" · ")}
       </PageHeader>
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <RegistrationBadge status={record.registrationStatus} />
         <VaccinationBadge standing={record.vaccination} />
+        <MissingInfo items={record.missing} />
       </View>
 
       {/*
@@ -276,22 +287,59 @@ export function PetRecordScreen({
 
       <Card>
         <CardTitle>Photograph</CardTitle>
-        <Hint>
-          A picture is what identifies this animal once a collar is gone. Location and other camera
-          data are removed on this phone before it is sent.
-        </Hint>
-        <Button
-          label="Take a photograph"
-          icon="pets"
-          onPress={() => void addPhoto("camera")}
-          busy={photoBusy}
-        />
-        <Button
-          label="Choose from gallery"
-          variant="secondary"
-          onPress={() => void addPhoto("library")}
-          disabled={photoBusy}
-        />
+        {record.photoId ? (
+          <PetPhoto
+            baseUrl={baseUrl}
+            photoId={record.photoId}
+            petName={record.name}
+            identity={identity}
+          />
+        ) : (
+          <Hint>
+            No photograph on file. A picture is what identifies this animal once a collar is gone.
+          </Hint>
+        )}
+        {/*
+          The console's rule, which the upload route enforces: the FIRST
+          photograph is anybody's to add; replacing or removing one needs
+          edit_verified_records.
+        */}
+        {!record.photoId || canArchive ? (
+          <>
+            <Hint>Location and other camera data are removed on this phone before it is sent.</Hint>
+            <Button
+              label={record.photoId ? "Replace photograph" : "Take a photograph"}
+              icon="pets"
+              onPress={() => void addPhoto("camera")}
+              busy={photoBusy}
+            />
+            <Button
+              label="Choose from gallery"
+              variant="secondary"
+              onPress={() => void addPhoto("library")}
+              disabled={photoBusy}
+            />
+          </>
+        ) : null}
+        {record.photoId && canArchive ? (
+          <Button
+            label="Remove photograph"
+            variant="secondary"
+            disabled={photoBusy}
+            onPress={() => {
+              void (async () => {
+                setPhotoBusy(true);
+                try {
+                  const result = await removePetPhoto(record.id, await identity());
+                  setPhotoNote({ ok: result.kind === "done", text: result.message });
+                  if (result.kind === "done") pet.reload();
+                } finally {
+                  setPhotoBusy(false);
+                }
+              })();
+            }}
+          />
+        ) : null}
         {photoNote ? (
           <Banner tone={photoNote.ok ? "ok" : "warn"} title={photoNote.ok ? "Saved" : "Not saved"}>
             <Text style={styles.bodyText}>{photoNote.text}</Text>
@@ -536,6 +584,7 @@ export function OwnerRecordScreen({
   baseUrl,
   role,
   onOpenPet,
+  onOpenOwner,
   onShowOnMap,
   onRecordLocation,
   onAddPet,
@@ -544,6 +593,8 @@ export function OwnerRecordScreen({
   baseUrl: string;
   role: UserRole;
   onOpenPet: (petId: string) => void;
+  /** Opens another household — a possible duplicate of this one. */
+  onOpenOwner: (ownerId: string) => void;
   /** Opens the Map tab centred on this household. */
   onShowOnMap: (ownerId: string) => void;
   /** Opens the location capture for this household. */
@@ -556,6 +607,19 @@ export function OwnerRecordScreen({
   const owner = useBrowse(
     async () => withSavedCopy("owner", id, async () => fetchOwner(id, await identity())),
     [identity, id],
+  );
+  /*
+    The console's "Possible duplicate record" on a household's page: the same
+    similarity lookup, excluding this household itself.
+  */
+  const first = owner.data?.record.firstName ?? "";
+  const last = owner.data?.record.lastName ?? "";
+  const similar = useBrowse(
+    async () =>
+      first && last
+        ? fetchSimilarOwners(first, last, await identity(), id)
+        : { kind: "ok" as const, data: { rows: [] } },
+    [identity, id, first, last],
   );
   const { session } = useSession();
   const canSeeExact = sessionCan(session, "view_exact_location");
@@ -575,8 +639,9 @@ export function OwnerRecordScreen({
       {savedAt !== null ? <SavedCopyNotice savedAt={savedAt} /> : null}
       <PageHeader title={record.name}>{record.address ?? "No address recorded"}</PageHeader>
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
         <RegistrationBadge status={record.registrationStatus} />
+        <MissingInfo items={record.missing} />
       </View>
 
       {record.archivedAt ? (
@@ -584,6 +649,26 @@ export function OwnerRecordScreen({
           <Text style={styles.bodyText}>
             It does not appear in searches. It is retained and still referenced by its history.
           </Text>
+        </Banner>
+      ) : null}
+
+      {(similar.data?.rows.length ?? 0) > 0 ? (
+        <Banner tone="warn" title="Possible duplicate record">
+          <Text style={styles.bodyText}>
+            {similar.data!.rows.length} other{" "}
+            {similar.data!.rows.length === 1
+              ? "household looks similar"
+              : "households look similar"}
+            . Confirm these are different households before adding new records.
+          </Text>
+          {similar.data!.rows.map((match) => (
+            <Button
+              key={match.id}
+              label={`Open ${match.name}${match.exact ? " (identical name)" : ""}`}
+              variant="secondary"
+              onPress={() => onOpenOwner(match.id)}
+            />
+          ))}
         </Banner>
       ) : null}
 
@@ -662,6 +747,7 @@ export function OwnerRecordScreen({
                   <>
                     <RegistrationBadge status={pet.registrationStatus} />
                     <VaccinationBadge standing={pet.vaccination} />
+                    <MissingInfo items={pet.missing} />
                   </>
                 }
                 onPress={() => onOpenPet(pet.id)}

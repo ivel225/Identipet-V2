@@ -26,6 +26,7 @@
     "expo-location": "~57.0.15",
     "expo-network": "~57.0.1",
     "expo-secure-store": "~57.0.3",
+    "expo-sharing": "~57.0.22",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",

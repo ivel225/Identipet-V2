@@ -103,12 +103,12 @@
     "id": "self-lockout",
     "guard": "An administrator cannot demote, deactivate, or de-permission themselves",
     "why": "With one administrator, any of these locks the office out with no path back that does not involve editing the database by hand. These three tests were vacuous until they were mutation-tested.",
-    "file": "src/app/actions/users.ts",
+    "file": "src/lib/users/admin.ts",
     "spec": "e2e/users.spec.ts",
     "grep": "self-lockout",
     "edits": [
       {
-        "find": "profileId === allowed.viewer.profile.id",
+        "find": "profileId === viewer.profile.id",
         "replace": "false /* MUTANT */",
         "occurrences": 3
       }
@@ -206,13 +206,13 @@
   },
   {
     "id": "photo-upload-capability",
-    "guard": "Changing a photograph requires edit_verified_records",
+    "guard": "Replacing a pet photograph needs edit_verified_records",
     "why": "A photograph is how an animal is identified once its collar is gone, so replacing one is as consequential as amending any other verified field.",
     "file": "src/app/api/pets/[id]/photo/route.ts",
     "edits": [
       {
-        "find": "  if (!can(viewer, \"edit_verified_records\")) {\n    return Response.json(\n      { error: \"forbidden\", message: \"You do not have permission to change pet photographs.\" },\n      { status: 403 },\n    );\n  }\n\n  const pet = await getPet(petId);\n  if (!pet || pet.archivedAt) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // Refuse an oversized body",
-        "replace": "  const pet = await getPet(petId);\n  if (!pet || pet.archivedAt) {\n    return Response.json(\n      { error: \"not_found\", message: \"That animal was not found.\" },\n      { status: 404 },\n    );\n  }\n\n  // MUTANT: capability check removed\n  // Refuse an oversized body",
+        "find": "  if (pet.photoPath && !can(viewer, \"edit_verified_records\")) {",
+        "replace": "  if (!pet.photoPath && !can(viewer, \"edit_verified_records\")) { /* MUTANT: the first-photo rule is inverted */",
         "occurrences": 1
       }
     ],
@@ -1315,7 +1315,7 @@
     "id": "user-management-needs-the-capability",
     "guard": "Creating or changing a staff account needs manage_users",
     "why": "This is the action that mints accounts and their temporary passwords, changes roles, and deactivates people. Somebody who can call it without the capability can grant themselves every other capability in the system, which makes it the one guard whose failure defeats all the rest. This mutation inverts the check.",
-    "file": "src/app/actions/users.ts",
+    "file": "src/lib/users/admin.ts",
     "edits": [
       {
         "find": "  if (!can(viewer, \"manage_users\")) {",

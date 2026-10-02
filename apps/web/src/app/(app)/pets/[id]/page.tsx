@@ -19,7 +19,8 @@ import {
   listVaccinationsForPet,
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
-import { formatAge, pilotDateOf, vaccinationStanding } from "@identipet/domain";
+import { formatAge, missingPetInfo, pilotDateOf, vaccinationStanding } from "@identipet/domain";
+import { MissingInfo } from "@/components/ui/missing-info";
 import { PrintButton } from "@/components/ui/print-button";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { TagSection } from "@/components/tags/tag-section";
@@ -121,9 +122,11 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
         </div>
       ) : null}
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <RegistrationBadge status={pet.registrationStatus} />
         <VaccinationBadge standing={standing} />
+        {/* What this record still lacks, in the lists' amber "No …" labels. */}
+        <MissingInfo items={missingPetInfo(pet)} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -152,6 +155,9 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
             photoId={pet.photoPath}
             petName={pet.name}
             canEdit={can(viewer, "edit_verified_records")}
+            // The first photograph is anybody's to add — the same rule the
+            // upload route applies, and the field app follows.
+            canAdd={!pet.photoPath}
           />
         </section>
 

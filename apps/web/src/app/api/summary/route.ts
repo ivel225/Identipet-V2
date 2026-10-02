@@ -77,6 +77,13 @@ export async function GET(request: NextRequest) {
     pendingVerification: counts.pendingVerification,
     scansToday: counts.scansToday,
     scansThisWeek: scansPerDay(scans, WEEK),
+    // The dashboard's "Recent scans": the same five rows, the same fields.
+    recentScans: scans.slice(0, 5).map(({ id, occurredAt, result, source }) => ({
+      id,
+      occurredAt,
+      result,
+      source,
+    })),
   };
 
   return Response.json(body, {

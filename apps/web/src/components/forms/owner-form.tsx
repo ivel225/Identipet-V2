@@ -36,7 +36,9 @@ export function OwnerForm({
   // progressive enhancement, unlike a hidden input, and is not user-editable.
   const action = owner ? updateOwner.bind(null, owner.id, owner.version) : createOwner;
 
-  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action, {
+    warnOnLeave: true,
+  });
 
   const errors = state.fieldErrors ?? {};
 
@@ -44,8 +46,38 @@ export function OwnerForm({
     <form ref={formRef} action={formAction} onSubmit={onSubmit} className="space-y-4" noValidate>
       <FormMessage status={state.status} message={state.message} />
 
+      {!isEdit && state.duplicates && state.duplicates.length > 0 ? (
+        <div
+          data-testid="duplicate-warning"
+          className="border-warning/40 bg-warning-soft rounded-lg border p-3 text-sm"
+        >
+          <p className="text-warning font-medium">This household may already be registered</p>
+          <p className="text-text-muted mt-1">
+            A second record splits a household&apos;s animals between two. Open the existing one
+            instead, or confirm this is a different household.
+          </p>
+          <ul className="mt-2 space-y-1">
+            {state.duplicates.map((match) => (
+              <li key={match.id}>
+                <Link href={`/owners/${match.id}`} className="font-medium underline">
+                  {match.name}
+                </Link>
+                {match.detail ? <span className="text-text-muted"> · {match.detail}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <label className="mt-3 flex items-center gap-2">
+            <input type="checkbox" name="notDuplicate" value="yes" className="size-4" />
+            <span>Not the same household — save anyway</span>
+          </label>
+        </div>
+      ) : null}
+
       {state.conflict ? (
-        <div className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-sm">
+        <div
+          data-leave-ok
+          className="border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-sm"
+        >
           <p className="font-medium">This record changed while you were editing</p>
           <p className="mt-1">
             You loaded version {state.conflict.yourVersion}; it is now version{" "}

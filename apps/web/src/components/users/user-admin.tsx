@@ -15,6 +15,7 @@ import { FormMessage } from "@/components/forms/fields";
 import { Badge, Card } from "@/components/ui/primitives";
 import { Icon } from "@/components/shell/icons";
 import {
+  ALL_CAPABILITIES,
   capabilitiesFor,
   grantExpiryDate,
   ROLE_LABELS,
@@ -40,17 +41,6 @@ import {
  *    between an audit trail that explains itself and one that only records
  *    that something happened.
  */
-
-const ALL_CAPABILITIES: Capability[] = [
-  "manage_users",
-  "manage_tags",
-  "manage_vaccinations",
-  "edit_verified_records",
-  "view_exact_location",
-  "view_aggregate_map",
-  "export_reports",
-  "view_audit_log",
-];
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
 

@@ -1,0 +1,129 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { randomUUID } from "expo-crypto";
+import type { UserRole } from "@identipet/domain";
+import { serialise } from "./serial";
+import { linkTagToPet, type RequestIdentity } from "./api";
+
+/**
+ * Collar tags chosen while registering an animal on the phone.
+ *
+ * The console's Register a pet form lets staff with `manage_tags` pick a tag
+ * from storage, and links it as the animal is created. On the phone the animal
+ * is queued — it has no server id until the queue drains, possibly hours
+ * later — so the link waits here, keyed to the operation that creates the
+ * animal, exactly as a queued photograph does. Once that operation has been
+ * applied, the link is made through the same route the record's "Link a tag
+ * by ID" uses, with the same refusals.
+ *
+ * A refusal is final, not retried: a tag linked elsewhere in the meantime, or
+ * one never scanned back, will not become linkable by asking again. It stays
+ * listed in the Queue, saying why, until somebody discards it.
+ */
+
+const STORAGE_KEY = "identipet.taglinks.v1";
+
+export interface QueuedTagLink {
+  id: string;
+  /** The pet_draft operation that creates the animal. */
+  petClientOperationId: string;
+  /** The tag's printed ID, as chosen. */
+  label: string;
+  status: "pending" | "failed" | "done";
+  lastError?: string;
+}
+
+async function read(): Promise<QueuedTagLink[]> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as QueuedTagLink[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function write(items: QueuedTagLink[]): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+
+const mutate = serialise(read, write);
+
+export async function enqueueTagLink(input: {
+  petClientOperationId: string;
+  label: string;
+}): Promise<void> {
+  await mutate((items) => {
+    items.push({ id: randomUUID(), ...input, status: "pending" });
+  });
+}
+
+/** Links not yet made, for the Queue screen. Done ones are dropped as they land. */
+export async function tagLinks(): Promise<QueuedTagLink[]> {
+  return (await read()).filter((item) => item.status !== "done");
+}
+
+/** Operations a waiting link still needs the server id of. See `clearCompleted`. */
+export async function referencedTagLinkOperations(): Promise<Set<string>> {
+  return new Set((await tagLinks()).map((item) => item.petClientOperationId));
+}
+
+/** Drop one link, by the person's choice. */
+export async function discardTagLink(id: string): Promise<void> {
+  await mutate((items) => {
+    const keep = items.filter((item) => item.id !== id);
+    items.length = 0;
+    items.push(...keep);
+  });
+}
+
+/** Drop the links of animals whose capture was discarded. */
+export async function discardTagLinksFor(petOperationIds: readonly string[]): Promise<void> {
+  if (petOperationIds.length === 0) return;
+  const doomed = new Set(petOperationIds);
+  await mutate((items) => {
+    const keep = items.filter((item) => !doomed.has(item.petClientOperationId));
+    items.length = 0;
+    items.push(...keep);
+  });
+}
+
+/**
+ * Make every link whose animal now has a server id.
+ *
+ * Reads, releases, links, then records each outcome by id — the queue's own
+ * rule, so a capture made meanwhile is never lost.
+ */
+export async function drainTagLinks(
+  options: RequestIdentity & {
+    role: UserRole;
+    resolvePetId: (clientOperationId: string) => string | undefined;
+  },
+): Promise<void> {
+  const ready = (await read()).filter(
+    (item) => item.status === "pending" && options.resolvePetId(item.petClientOperationId),
+  );
+
+  for (const item of ready) {
+    const petId = options.resolvePetId(item.petClientOperationId)!;
+    const result = await linkTagToPet(petId, item.label, options);
+    if (result.kind === "offline") return; // try the rest next time
+
+    await mutate((items) => {
+      const current = items.find((i) => i.id === item.id);
+      if (!current) return;
+      if (result.kind === "linked") {
+        current.status = "done";
+      } else {
+        current.status = "failed";
+        current.lastError = result.message;
+      }
+    });
+  }
+
+  // Done links have nothing left to say; keep the queue small.
+  await mutate((items) => {
+    const keep = items.filter((item) => item.status !== "done");
+    items.length = 0;
+    items.push(...keep);
+  });
+}

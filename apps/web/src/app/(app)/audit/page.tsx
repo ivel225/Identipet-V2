@@ -4,86 +4,20 @@ import { EmptyState, ListSkeleton, PermissionDeniedState } from "@/components/ui
 import { listRecentScans } from "@/lib/data/repository";
 import { listAuditEvents } from "@/lib/audit/record";
 import { requireCapability } from "@/lib/session/guard";
-import { ROLE_LABELS } from "@identipet/domain";
-import type { AuditAction, ScanResult } from "@identipet/domain";
+import {
+  AUDIT_ACTION_LABELS,
+  NOTABLE_AUDIT_ACTIONS,
+  ROLE_LABELS,
+  SCAN_RESULT_LABELS,
+  SCAN_RESULT_TONES,
+} from "@identipet/domain";
 
 export const metadata = { title: "Scan & Audit Log" };
 
-const RESULT_TONE = {
-  known: "success",
-  unknown: "warning",
-  inactive: "warning",
-  unauthorized: "danger",
-  malformed: "danger",
-  rate_limited: "danger",
-  unassigned: "neutral",
-} as const;
-
-const RESULT_LABEL: Record<ScanResult, string> = {
-  known: "Resolved",
-  unknown: "Unknown tag",
-  inactive: "Inactive tag",
-  unauthorized: "Not permitted",
-  malformed: "Unreadable",
-  rate_limited: "Rate limited",
-  unassigned: "Unlinked stock tag",
-};
-
-const ACTION_LABEL: Record<AuditAction, string> = {
-  "owner.created": "Owner registered",
-  "owner.updated": "Owner amended",
-  "pet.created": "Pet registered",
-  "pet.updated": "Pet amended",
-  "vaccination.created": "Vaccination recorded",
-  "vaccination.corrected": "Vaccination corrected",
-  "tag.issued": "Tag issued",
-  "tag.verified": "Tag verified",
-  "tag.replaced": "Tag replaced",
-  "tag.deactivated": "Tag deactivated",
-  "tag.assigned": "Tag linked to a pet",
-  "tag.label_changed": "Tag ID changed",
-  "tag.restored": "Tag restored to storage",
-  "location.captured": "Location captured",
-  "location.updated": "Location changed",
-  "report.exported": "Report exported",
-  "user.role_changed": "Role changed",
-  "user.activated": "Account activated",
-  "user.deactivated": "Account deactivated",
-  "user.account_created": "Account created",
-  "user.password_reset": "Password reset",
-  "user.password_changed": "Password changed",
-  "capability.granted": "Permission granted",
-  "capability.revoked": "Permission revoked",
-  "owner.archived": "Owner archived",
-  "owner.restored": "Owner restored",
-  "pet.archived": "Pet archived",
-  "pet.restored": "Pet restored",
-  "device.registered": "Device registered",
-  "device.revoked": "Device revoked",
-};
-
-/** Corrections, revocations and exports are the entries an auditor looks for. */
-const NOTABLE: ReadonlySet<AuditAction> = new Set<AuditAction>([
-  "vaccination.corrected",
-  "tag.replaced",
-  "tag.deactivated",
-  "location.updated",
-  "report.exported",
-  // Anything that changes who can do what is what an auditor looks for first.
-  "user.role_changed",
-  "user.deactivated",
-  // Creating an account and resetting a password both hand somebody a way
-  // into the register, which is precisely what an auditor came to check.
-  "user.account_created",
-  "user.password_reset",
-  "capability.granted",
-  "capability.revoked",
-  "owner.archived",
-  "pet.archived",
-  // Cutting a device off is how a lost or shared phone stops holding the
-  // register, so it is exactly what somebody reviewing an incident looks for.
-  "device.revoked",
-]);
+const RESULT_TONE = SCAN_RESULT_TONES;
+const RESULT_LABEL = SCAN_RESULT_LABELS;
+const ACTION_LABEL = AUDIT_ACTION_LABELS;
+const NOTABLE = NOTABLE_AUDIT_ACTIONS;
 
 function when(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");

@@ -103,10 +103,50 @@ export async function recallRecord<T>(
     const entry = (await readIndex())[`${kind}:${id}`];
     if (!entry || Date.now() - entry.savedAt >= MAX_AGE_MS) return null;
     const key = await cacheKey();
-    const bytes = await aesDecryptAsync(AESSealedData.fromCombined(entry.sealed), key);
+    const bytes = await aesDecryptAsync(AESSealedData.fromCombined(base64Bytes(entry.sealed)), key);
     return { data: JSON.parse(utf8Decode(bytes)) as T, savedAt: entry.savedAt };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Every fresh saved copy of one kind, newest first. Never throws.
+ *
+ * What the Pets and Owners lists offer when the register cannot be reached:
+ * without it a saved copy was only reachable from the record screen, and with
+ * no signal there is no list to open a record from.
+ */
+export async function savedRecords<T>(
+  kind: RecordKind,
+): Promise<{ id: string; data: T; savedAt: number }[]> {
+  try {
+    const prefix = `${kind}:`;
+    const entries = Object.entries(pruneIndex(await readIndex(), Date.now())).filter(([name]) =>
+      name.startsWith(prefix),
+    );
+    if (entries.length === 0) return [];
+
+    const key = await cacheKey();
+    const records: { id: string; data: T; savedAt: number }[] = [];
+    for (const [name, entry] of entries) {
+      try {
+        const bytes = await aesDecryptAsync(
+          AESSealedData.fromCombined(base64Bytes(entry.sealed)),
+          key,
+        );
+        records.push({
+          id: name.slice(prefix.length),
+          data: JSON.parse(utf8Decode(bytes)) as T,
+          savedAt: entry.savedAt,
+        });
+      } catch {
+        // One unreadable copy does not hide the rest.
+      }
+    }
+    return records;
+  } catch {
+    return [];
   }
 }
 
@@ -128,6 +168,20 @@ export async function forgetAllRecords(): Promise<void> {
   } catch {
     // Nothing to do.
   }
+}
+
+/**
+ * Base64 to bytes, for opening a sealed entry.
+ *
+ * `fromCombined` is typed to take a base64 string, but on Android the native
+ * side refuses one ("Value is a string, expected an Object") — so every copy
+ * was written and none could be read back. Bytes it does take.
+ */
+export function base64Bytes(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 /*

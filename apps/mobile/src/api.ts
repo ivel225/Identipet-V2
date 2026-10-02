@@ -9,6 +9,8 @@ import {
   SCAN_RESOLVE_PATH,
   SUMMARY_PATH,
   ARCHIVE_PATH,
+  AUDIT_PATH,
+  USERS_PATH,
   OWNERS_SIMILAR_PATH,
   VACCINATIONS_DUE_PATH,
   TAGS_STOCK_PATH,
@@ -23,6 +25,9 @@ import {
   type DeviceRegisterCounts,
   type DeviceTagIssued,
   type DeviceArchive,
+  type DeviceAuditLog,
+  type DeviceUserAction,
+  type DeviceUserAdmin,
   type DeviceDueList,
   type DeviceSimilarOwner,
   type DeviceTagSummary,
@@ -452,10 +457,12 @@ export async function fetchSimilarOwners(
   firstName: string,
   lastName: string,
   options: RequestIdentity,
+  /** A household's own id, when its record asks about itself. */
+  excludeId?: string,
 ): Promise<BrowseResult<{ rows: DeviceSimilarOwner[] }>> {
   return readJson(
     OWNERS_SIMILAR_PATH,
-    { first: firstName, last: lastName },
+    { first: firstName, last: lastName, exclude: excludeId },
     { ...options, timeoutMs: 4000 },
     "The duplicate check was refused.",
   );
@@ -983,6 +990,149 @@ async function writeJson(
     }
 
     return { kind: "refused", message: String(parsed.message ?? refusalFallback) };
+  } catch {
+    return {
+      kind: "offline",
+      message: "Could not reach the server. Try again when there is signal.",
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** The console's Scan & Audit Log. `view_audit_log`, checked by the server. */
+export async function fetchAudit(options: RequestIdentity): Promise<BrowseResult<DeviceAuditLog>> {
+  return readJson(AUDIT_PATH, {}, options, "The audit log was refused.");
+}
+
+/** Staff, exceptions and devices, for staff administration. `manage_users`. */
+export async function fetchUserAdmin(
+  options: RequestIdentity,
+): Promise<BrowseResult<DeviceUserAdmin>> {
+  return readJson(USERS_PATH, {}, options, "Staff administration was refused.");
+}
+
+export type UserActionResult =
+  | { kind: "done"; message: string; oneTimeSecret?: { label: string; value: string } }
+  | { kind: "invalid"; message: string; fieldErrors: Record<string, string[]> }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string };
+
+/**
+ * One staff administration action, through the server's shared rules — the
+ * same functions the console's forms call, self-lockout guards included.
+ *
+ * A created account or a reset password comes back once as `oneTimeSecret`.
+ * It is shown and dropped; nothing here keeps it.
+ */
+export async function userAction(
+  action: DeviceUserAction,
+  fields: Record<string, string | boolean>,
+  options: RequestIdentity,
+): Promise<UserActionResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+  try {
+    const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${USERS_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...identityHeaders(options) },
+      body: JSON.stringify({ action, ...fields }),
+      signal: controller.signal,
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      message?: string;
+      fieldErrors?: Record<string, string[]>;
+      oneTimeSecret?: { label: string; value: string };
+    };
+    if (response.ok) {
+      return {
+        kind: "done",
+        message: String(body.message ?? "Done."),
+        oneTimeSecret: body.oneTimeSecret,
+      };
+    }
+    if (response.status === 400 && body.fieldErrors) {
+      return {
+        kind: "invalid",
+        message: String(body.message ?? "Check the highlighted fields."),
+        fieldErrors: body.fieldErrors,
+      };
+    }
+    return { kind: "refused", message: String(body.message ?? "That change was refused.") };
+  } catch {
+    return {
+      kind: "offline",
+      message: "Could not reach the server. Try again when there is signal.",
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * One CSV report, as text — the same export the console downloads, and audited
+ * by the server the same way. `export_reports`.
+ */
+export async function downloadReport(
+  kind: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "ok"; csv: string; filename: string }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30000);
+  try {
+    const response = await fetch(
+      `${options.baseUrl.replace(/\/$/, "")}/api/reports/${encodeURIComponent(kind)}`,
+      { headers: identityHeaders(options), signal: controller.signal },
+    );
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as { message?: string };
+      return { kind: "refused", message: String(body.message ?? "That report was refused.") };
+    }
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const named = /filename="([^"]+)"/.exec(disposition)?.[1];
+    return { kind: "ok", csv: await response.text(), filename: named ?? `identipet-${kind}.csv` };
+  } catch {
+    return {
+      kind: "offline",
+      message: "Could not reach the server. Try again when there is signal.",
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** Where a pet's photograph is read from. The route checks the caller per read. */
+export function photoUrl(baseUrl: string, photoId: string): string {
+  return `${baseUrl.replace(/\/$/, "")}/api/photos/${encodeURIComponent(photoId)}`;
+}
+
+/** Remove an animal's photograph. `edit_verified_records`, as on the console. */
+export async function removePetPhoto(
+  petId: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "done"; message: string }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15000);
+  try {
+    const response = await fetch(
+      `${options.baseUrl.replace(/\/$/, "")}/api/pets/${encodeURIComponent(petId)}/photo`,
+      { method: "DELETE", headers: identityHeaders(options), signal: controller.signal },
+    );
+    const body = (await response.json().catch(() => ({}))) as { message?: string };
+    return response.ok
+      ? { kind: "done", message: String(body.message ?? "Photograph removed.") }
+      : {
+          kind: "refused",
+          message: String(body.message ?? "The photograph could not be removed."),
+        };
   } catch {
     return {
       kind: "offline",

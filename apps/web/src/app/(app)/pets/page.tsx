@@ -13,7 +13,8 @@ import { getOwner, listPetsPage, listVaccinationsForPet } from "@/lib/data/repos
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
-import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { formatAge, missingPetInfo, vaccinationStanding } from "@identipet/domain";
+import { MissingInfo } from "@/components/ui/missing-info";
 import type { PetSpecies } from "@identipet/domain";
 
 export const metadata = { title: "Pets" };
@@ -99,6 +100,7 @@ async function PetResults({
                     </span>
                     <RegistrationBadge status={pet.registrationStatus} />
                     <VaccinationBadge standing={standing} />
+                    <MissingInfo items={missingPetInfo(pet)} />
                   </div>
                   <p className="text-text-muted mt-1 truncate text-sm">
                     {[pet.breed, pet.color, formatAge(pet.birthDate)].filter(Boolean).join(" · ")}

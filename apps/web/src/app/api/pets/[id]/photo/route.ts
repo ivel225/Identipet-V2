@@ -18,10 +18,11 @@ import type { NextRequest } from "next/server";
  *    on an API route serves an anonymous caller as an admin. That is not
  *    hypothetical; it shipped once on the scan endpoint.
  *
- * 2. **Require `edit_verified_records`.** A photograph is how an animal is
- *    identified when its collar is gone, so replacing one is as consequential
- *    as amending any other verified field. Field Personnel capture photos
- *    through the sync queue, where they land as drafts for review.
+ * 2. **Require `edit_verified_records` to REPLACE.** A photograph is how an
+ *    animal is identified when its collar is gone, so replacing one is as
+ *    consequential as amending any other verified field. Adding the first
+ *    photograph to an animal that has none is open to any active staff member
+ *    — that is how Field Personnel's queued captures reach the record.
  *
  * 3. **Read the bytes, then decide what they are from the bytes.** Neither the
  *    filename nor the Content-Type is trusted: both come from the caller.
@@ -45,18 +46,34 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  if (!can(viewer, "edit_verified_records")) {
-    return Response.json(
-      { error: "forbidden", message: "You do not have permission to change pet photographs." },
-      { status: 403 },
-    );
-  }
-
   const pet = await getPet(petId);
   if (!pet || pet.archivedAt) {
     return Response.json(
       { error: "not_found", message: "That animal was not found." },
       { status: 404 },
+    );
+  }
+
+  /*
+    The FIRST photograph is anybody's to add; replacing one needs
+    `edit_verified_records`.
+
+    This used to require the capability for any upload — while the field app
+    queued Field Personnel's photographs to this same route, so every one of
+    them was refused, and the comment above promised field captures got their
+    photos. The consequential act is REPLACING the picture an animal is
+    identified by; adding the first one to an animal that has none takes
+    nothing away. (Two first photographs racing each other can still leave the
+    later one in place — the write has no compare-and-set — which costs one
+    picture, not the record.)
+  */
+  if (pet.photoPath && !can(viewer, "edit_verified_records")) {
+    return Response.json(
+      {
+        error: "forbidden",
+        message: "Replacing a photograph needs permission to amend records.",
+      },
+      { status: 403 },
     );
   }
 

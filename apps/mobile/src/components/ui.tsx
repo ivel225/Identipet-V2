@@ -180,7 +180,13 @@ export function makeStyles(t: Theme) {
     listRowLead: { flexDirection: "row", alignItems: "center", gap: t.space(3) },
     listRowTitle: { fontSize: 15, fontWeight: "600", color: t.color.text },
     listRowMeta: { fontSize: 13, color: t.color.textMuted },
-    listRowBadges: { flexDirection: "row", flexWrap: "wrap", gap: t.space(1.5), marginTop: 2 },
+    listRowBadges: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: t.space(1.5),
+      marginTop: 2,
+    },
 
     pageTitle: { fontSize: 26, fontWeight: "700", color: t.color.text },
     pageSub: { fontSize: 14, color: t.color.textMuted, lineHeight: 20 },
@@ -465,6 +471,32 @@ const STANDING: Record<VaccinationStanding, { tone: Tone; label: string }> = {
  * beside "Up to date" in the same colour is ambiguous the moment you cannot
  * see which position each badge sits in.
  */
+/**
+ * What a record still lacks, as plain amber labels: "No contact number",
+ * "No email".
+ *
+ * The website's treatment, from the same rule in @identipet/domain, so both
+ * apps list the same gaps in the same words. Text rather than a pill: a
+ * missing email is not an error, and should not shout like one.
+ *
+ * `items` is optional because a saved copy kept before this field existed
+ * has none, and must still open.
+ */
+export function MissingInfo({ items }: { items?: readonly string[] }) {
+  const theme = useTheme();
+  if (!items || items.length === 0) return null;
+
+  return (
+    <>
+      {items.map((item) => (
+        <Text key={item} style={{ color: theme.color.warning, fontSize: 12, fontWeight: "500" }}>
+          {item}
+        </Text>
+      ))}
+    </>
+  );
+}
+
 export function RegistrationBadge({ status }: { status: RegistrationStatus }) {
   const { tone, label } = REGISTRATION[status];
   return (

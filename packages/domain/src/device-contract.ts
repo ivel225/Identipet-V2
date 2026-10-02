@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { RateLimitOptions } from "./rate-limit";
 import type {
+  AuditEvent,
+  ScanResult,
+  CapabilityGrant,
+  Profile,
+  TrustedDevice,
   Capability,
   PetSpecies,
   RegistrationStatus,
@@ -77,6 +82,9 @@ export const VACCINATIONS_DUE_PATH = "/api/vaccinations/due";
 
 /** Households whose name closely matches one being registered — the duplicate warning. */
 export const OWNERS_SIMILAR_PATH = "/api/owners/similar";
+
+/** Staff administration — the console's /users, for the field app. */
+export const USERS_PATH = "/api/users";
 
 /**
  * Sign-in attempts, per EMAIL rather than per address.
@@ -198,6 +206,13 @@ export interface DeviceOwnerSummary {
   registrationStatus: RegistrationStatus;
   /** Whether a pin exists at all, which is safe. Never where it is. */
   hasHouseholdLocation: boolean;
+  /**
+   * What the record still lacks — "No contact number", "No email" — from
+   * `missingOwnerInfo`. Sent as the gaps rather than the fields, so a list
+   * that deliberately carries no contact details can still say which are
+   * absent without carrying the ones that are present.
+   */
+  missing: string[];
 }
 
 /** One animal, as the field app's Pets tab lists it. */
@@ -214,6 +229,8 @@ export interface DevicePetSummary {
   ownerName: string;
   registrationStatus: RegistrationStatus;
   vaccination: VaccinationStanding;
+  /** What the record still lacks, from `missingPetInfo`. */
+  missing: string[];
 }
 
 /** A page of either, with enough to say where it sits in the whole. */
@@ -240,6 +257,30 @@ export interface DeviceRegisterCounts {
    * every outcome, every time — on a device, to draw a line 90 pixels wide.
    */
   scansThisWeek: number[];
+  /**
+   * The five most recent scans, as the console dashboard's "Recent scans"
+   * lists them: what happened, when, and whether it was queued offline. No
+   * animal and no person — the dashboard shows neither, to any role.
+   */
+  recentScans: DeviceScanSummary[];
+}
+
+/** One scan, as the dashboard and the scan log list it. */
+export interface DeviceScanSummary {
+  id: string;
+  occurredAt: string;
+  result: ScanResult;
+  source: "online" | "offline_queued";
+}
+
+/** The console's Scan & Audit Log, for the field app. `view_audit_log` only. */
+export const AUDIT_PATH = "/api/audit";
+
+export interface DeviceAuditLog {
+  /** The most recent hundred audit entries, newest first. */
+  events: AuditEvent[];
+  /** The most recent fifty scans, newest first. */
+  scans: DeviceScanSummary[];
 }
 
 /**
@@ -307,6 +348,11 @@ export interface DevicePetDetail extends DevicePetSummary {
    */
   archivedAt: string | null;
   archiveReason: string | null;
+  /**
+   * The photograph's id for GET /api/photos/:id, or null. An id, not a URL:
+   * the bytes need the caller's credential, which the route checks per read.
+   */
+  photoId: string | null;
   vaccinations: DeviceVaccination[];
   tags: DeviceTagSummary[];
 }
@@ -390,6 +436,21 @@ export interface DeviceSimilarOwner {
   /** Same canonical name, not merely close. */
   exact: boolean;
 }
+
+/**
+ * Everything the staff administration screen shows: every account, every
+ * per-person permission exception, every registered device. `manage_users`
+ * only — the same three reads the console's /users page makes.
+ */
+export interface DeviceUserAdmin {
+  profiles: Profile[];
+  grants: CapabilityGrant[];
+  devices: TrustedDevice[];
+}
+
+/** What a staff administration action may ask for. */
+export type DeviceUserAction =
+  "role" | "active" | "grant" | "clear" | "revoke_device" | "create" | "reset";
 
 /** One animal on the due list. */
 export interface DeviceDueRow {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import type { PetSpecies, UserRole } from "@identipet/domain";
+import type { DevicePetSummary, PetSpecies, UserRole } from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -9,6 +9,7 @@ import {
   Field,
   List,
   ListRow,
+  MissingInfo,
   PageHeader,
   RegistrationBadge,
   VaccinationBadge,
@@ -17,6 +18,7 @@ import {
 import { Select } from "../components/select";
 import { fetchPets } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
+import { mentions, useSavedRecords } from "../use-saved-records";
 
 const SPECIES: { id: PetSpecies | "all"; label: string }[] = [
   { id: "all", label: "All species" },
@@ -65,7 +67,20 @@ export function PetsScreen({
     [identity, settled, species],
   );
 
-  const rows = pets.data?.rows ?? [];
+  const loaded = pets.data?.rows ?? [];
+
+  /*
+    No signal and nothing loaded: offer the records this phone saved, so a
+    household opened this morning can still be reached from the list.
+  */
+  const offline = pets.problem?.kind === "offline";
+  const saved = useSavedRecords<DevicePetSummary>("pet", offline && loaded.length === 0).filter(
+    (pet) =>
+      (species === "all" || pet.species === species) &&
+      mentions(settled, pet.name, pet.breed, pet.markings, pet.ownerName),
+  );
+  const fromSaved = loaded.length === 0 && saved.length > 0;
+  const rows = fromSaved ? saved : loaded;
 
   return (
     <View style={{ gap: 12 }}>
@@ -106,13 +121,21 @@ export function PetsScreen({
         >
           <Text style={styles.bodyText}>
             {pets.problem.message}
-            {rows.length > 0 ? " Showing what was loaded last." : ""}
+            {fromSaved
+              ? " Showing the records saved on this phone."
+              : rows.length > 0
+                ? " Showing what was loaded last."
+                : ""}
           </Text>
         </Banner>
       ) : null}
 
       {pets.loading ? (
         <EmptyState title="Loading the register…" />
+      ) : rows.length === 0 && offline ? (
+        <EmptyState title="Nothing saved on this phone">
+          Records opened while online are kept here, encrypted, for seven days.
+        </EmptyState>
       ) : rows.length === 0 ? (
         <EmptyState title="No pets match">
           {settled || species !== "all"
@@ -138,6 +161,7 @@ export function PetsScreen({
                   <>
                     <RegistrationBadge status={pet.registrationStatus} />
                     <VaccinationBadge standing={pet.vaccination} />
+                    <MissingInfo items={pet.missing} />
                   </>
                 }
                 onPress={() => onOpen(pet.id)}
@@ -151,9 +175,11 @@ export function PetsScreen({
             reports the register as much smaller than it is.
           */}
           <Text style={styles.hint}>
-            {pets.data && pets.data.pageCount > 1
-              ? `Showing ${rows.length} of ${pets.data.total}. Narrow the search to see the rest.`
-              : `${pets.data?.total ?? rows.length} in the register.`}
+            {fromSaved
+              ? `${rows.length} saved on this phone — not the whole register.`
+              : pets.data && pets.data.pageCount > 1
+                ? `Showing ${rows.length} of ${pets.data.total}. Narrow the search to see the rest.`
+                : `${pets.data?.total ?? rows.length} in the register.`}
           </Text>
         </>
       )}

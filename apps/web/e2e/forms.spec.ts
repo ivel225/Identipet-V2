@@ -72,7 +72,7 @@ test.describe("owner registration", () => {
     reported as "when there is an error all the input will be gone". The
     refusal above proves the error is shown; these prove the work survives it.
   */
-  test("keeps what was typed when a submission is refused", async ({ page }) => {
+  test("keeps what was typed when a submission is refused", async ({ page }, testInfo) => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Rosario");
     await page.getByLabel("Middle name").fill("Dela");
@@ -89,7 +89,8 @@ test.describe("owner registration", () => {
     await expect(page.getByLabel("Street address")).toHaveValue("12 Max Suniel Street");
 
     // And correcting the one field is enough to save — nothing to retype.
-    await page.getByLabel("Last name").fill("Kept");
+    // Unique, so the duplicate-household check has nothing to stop it on.
+    await page.getByLabel("Last name").fill(unique("Kept", testInfo));
     await page.getByRole("button", { name: "Create owner" }).click();
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
   });
@@ -361,14 +362,14 @@ test.describe("typing into the dropdown", () => {
     await expect(page.getByRole("listbox")).toHaveCount(0);
   });
 
-  test("does not swallow Enter when there is nothing to commit", async ({ page }) => {
+  test("does not swallow Enter when there is nothing to commit", async ({ page }, testInfo) => {
     /*
       A combobox that eats Enter unconditionally is a form nobody can submit
       from the keyboard. With the list closed, Enter belongs to the form.
     */
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Keyboard");
-    await page.getByLabel("Last name").fill("Submit");
+    await page.getByLabel("Last name").fill(unique("Submit", testInfo));
     await page.getByLabel("Last name").press("Enter");
 
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Keyboard");
@@ -419,5 +420,100 @@ test.describe("typing into the dropdown", () => {
     const labels = await page.getByRole("listbox").getByRole("option").allTextContents();
     expect(labels.length).toBeGreaterThan(0);
     for (const label of labels) expect(label.toLowerCase()).toContain("aquino");
+  });
+});
+
+/*
+  The duplicate check, before the household exists — the same check the field
+  app makes before queueing one. It used to surface only on the record page,
+  after the second record had been made.
+*/
+test.describe("registering a household that may already exist", () => {
+  test("holds it back, names the match, and saves only when told it is different", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const last = unique("Twice", testInfo);
+    const first = await request.post("/api/sync", {
+      headers: { "x-identipet-dev-role": "veterinary_staff" },
+      data: {
+        operations: [
+          {
+            clientOperationId: crypto.randomUUID(),
+            entity: "owner_draft",
+            capturedAt: 1_756_000_000_000,
+            payload: {
+              firstName: "Ligaya",
+              middleName: "",
+              lastName: last,
+              contactNumber: "",
+              email: "",
+              addressLine: "",
+              barangayId: "",
+            },
+          },
+        ],
+      },
+    });
+    const existingId = (await first.json()).outcomes[0].entityId as string;
+
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Ligaya");
+    await page.getByLabel("Last name").fill(last);
+    await page.getByRole("button", { name: "Create owner" }).click();
+
+    const warning = page.getByTestId("duplicate-warning");
+    await expect(warning).toBeVisible();
+    await expect(warning.getByRole("link", { name: new RegExp(last) })).toHaveAttribute(
+      "href",
+      `/owners/${existingId}`,
+    );
+    await expect(page).toHaveURL(/\/owners\/new$/);
+
+    await warning.getByLabel("Not the same household — save anyway").check();
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
+    expect(page.url()).not.toContain(existingId);
+  });
+});
+
+/*
+  "Discard changes?" before leaving a form with typed input — the field app's
+  rule, on the website. Dismissing keeps the person on the form with what they
+  typed; accepting leaves.
+*/
+test.describe("leaving a form with unsaved input", () => {
+  test("asks first, and stays when told to", async ({ page }) => {
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Halfway");
+
+    let asked = "";
+    page.once("dialog", async (dialog) => {
+      asked = dialog.message();
+      await dialog.dismiss();
+    });
+    await page.getByRole("link", { name: "Cancel" }).click();
+
+    expect(asked).toContain("Discard changes?");
+    expect(asked).toContain("has not been saved");
+    await expect(page).toHaveURL(/\/owners\/new$/);
+    await expect(page.getByLabel("First name")).toHaveValue("Halfway");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("link", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(/\/owners$/);
+  });
+
+  test("does not ask about an untouched form", async ({ page }) => {
+    await page.goto("/owners/new");
+    let asked = false;
+    page.once("dialog", async (dialog) => {
+      asked = true;
+      await dialog.dismiss();
+    });
+    await page.getByRole("link", { name: "Cancel" }).click();
+    await expect(page).toHaveURL(/\/owners$/);
+    expect(asked).toBe(false);
   });
 });

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
-import { useNetworkState } from "expo-network";
 import type { SyncStatusLabel, UserRole } from "@identipet/domain";
 import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
 import { drainPhotos, pendingPhotoCount } from "./photos";
+import { drainTagLinks } from "./tag-links";
+import { useReachable } from "./connectivity";
 
 /**
  * Drives the outbox and reports its state to the UI.
@@ -25,11 +26,11 @@ export interface OutboxState {
   snapshot: OutboxSnapshot;
   /** Photographs captured but not yet uploaded. */
   photosWaiting: number;
-  /** Force a drain now, e.g. from a Retry button. */
   /** Moves each time a drain lands records on the server. See `RevisionProvider`. */
   revision: number;
-  syncNow: () => Promise<void>;
-  refresh: () => Promise<void>;
+  /** Force a drain now, e.g. from a Retry button. Resolves to the queue as it stands after. */
+  syncNow: () => Promise<OutboxSnapshot>;
+  refresh: () => Promise<OutboxSnapshot>;
 }
 
 const EMPTY: OutboxSnapshot = { items: [], pending: 0, failed: 0, rejected: 0 };
@@ -47,7 +48,6 @@ export function useOutbox(options: {
    */
   getToken?: (baseUrl: string) => Promise<string | null>;
 }): OutboxState {
-  const network = useNetworkState();
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
   const [photosWaiting, setPhotosWaiting] = useState(0);
@@ -64,22 +64,21 @@ export function useOutbox(options: {
     optionsRef.current = options;
   }, [options]);
 
-  const online = network.isInternetReachable ?? network.isConnected ?? false;
+  const online = useReachable();
   const onlineRef = useRef(online);
   useEffect(() => {
     onlineRef.current = online;
   }, [online]);
 
   const refresh = useCallback(async () => {
-    setSnap(await snapshot());
+    const current = await snapshot();
+    setSnap(current);
     setPhotosWaiting(await pendingPhotoCount());
+    return current;
   }, []);
 
   const syncNow = useCallback(async () => {
-    if (!onlineRef.current) {
-      await refresh();
-      return;
-    }
+    if (!onlineRef.current) return refresh();
     setSyncing(true);
     try {
       /*
@@ -110,10 +109,22 @@ export function useOutbox(options: {
         ...optionsRef.current,
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
+
+      // Collar tags chosen at registration, linked once their animal exists.
+      await drainTagLinks({
+        baseUrl: identity.baseUrl,
+        role: identity.role,
+        accessToken,
+        resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+      });
+    } catch (error) {
+      // Even after a pass that threw, the count on screen is what is stored.
+      await refresh();
+      throw error;
     } finally {
       setSyncing(false);
-      await refresh();
     }
+    return refresh();
   }, [refresh]);
 
   // Initial load.

@@ -1,9 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { Text } from "../components/text";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
 import { clearCompleted, discard, type QueueItem } from "../outbox";
 import { discardPhotosFor, referencedPetOperations } from "../photos";
+import {
+  discardTagLink,
+  discardTagLinksFor,
+  referencedTagLinkOperations,
+  tagLinks,
+  type QueuedTagLink,
+} from "../tag-links";
 import { STATUS_TEXT, type OutboxState } from "../useOutbox";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
@@ -24,6 +31,12 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
   const live = snap.items.filter((i) => i.status !== "done");
   const done = snap.items.filter((i) => i.status === "done");
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /* Collar tags chosen at registration, waiting for their animal to land. */
+  const [links, setLinks] = useState<QueuedTagLink[]>([]);
+  useEffect(() => {
+    void tagLinks().then(setLinks);
+  }, [snap]);
 
   /*
     Discarding a capture before it is sent.
@@ -54,6 +67,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
               const result = await discard(id);
               if (result.kind === "discarded") {
                 await discardPhotosFor(result.petOperationIds);
+                await discardTagLinksFor(result.petOperationIds);
                 setNote({
                   ok: true,
                   text:
@@ -125,7 +139,10 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
               // is keyed to its animal's operation id and reads the server id
               // back from this queue, so clearing that row first would leave
               // the photograph with no way to say which animal it belongs to.
-              await clearCompleted(await referencedPetOperations());
+              // And the ones a waiting collar-tag link still needs, for the same reason.
+              const referenced = await referencedPetOperations();
+              for (const id of await referencedTagLinkOperations()) referenced.add(id);
+              await clearCompleted(referenced);
               await outbox.refresh();
             }}
           />
@@ -152,6 +169,40 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
             onDiscard={(label) => confirmDiscard(item, label)}
           />
         ))}
+
+        {links.length > 0 ? (
+          <>
+            <Text style={rowStyles.sectionLabel}>Collar tags to link</Text>
+            {links.map((link) => (
+              <View key={link.id} style={rowStyles.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={rowStyles.name}>{link.label}</Text>
+                  <Text
+                    style={[
+                      rowStyles.status,
+                      {
+                        color:
+                          link.status === "failed" ? theme.color.danger : theme.color.textMuted,
+                      },
+                    ]}
+                  >
+                    {link.status === "failed" ? "Not linked" : "Links once its animal is sent"}
+                  </Text>
+                  {link.lastError ? <Text style={rowStyles.error}>{link.lastError}</Text> : null}
+                </View>
+                <Button
+                  label="Discard"
+                  variant="secondary"
+                  inline
+                  compact
+                  onPress={() => {
+                    void discardTagLink(link.id).then(() => tagLinks().then(setLinks));
+                  }}
+                />
+              </View>
+            ))}
+          </>
+        ) : null}
 
         {done.length > 0 ? (
           <>

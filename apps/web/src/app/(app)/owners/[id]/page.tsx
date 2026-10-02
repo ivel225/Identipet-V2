@@ -20,7 +20,8 @@ import {
   listVaccinationsForPet,
 } from "@/lib/data/repository";
 import { can, isAreaGeometry } from "@identipet/domain";
-import { formatAge, vaccinationStanding } from "@identipet/domain";
+import { formatAge, missingOwnerInfo, vaccinationStanding } from "@identipet/domain";
+import { MissingInfo } from "@/components/ui/missing-info";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { LocationCapture } from "@/components/location/location-capture";
 import { getHouseholdLocation, locationAccessBasis } from "@/lib/location/access";
@@ -136,6 +137,14 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
           </>
         }
       />
+
+      {/*
+        What this record still lacks, in the owners list's own amber "No …"
+        labels, before anything else on the page is read as complete.
+      */}
+      <div data-print="hide" className="-mt-2 mb-4 flex flex-wrap gap-x-3 gap-y-1">
+        <MissingInfo items={missingOwnerInfo(owner)} />
+      </div>
 
       {duplicates.length > 0 ? (
         <div

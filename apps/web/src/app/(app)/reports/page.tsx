@@ -2,28 +2,11 @@ import { Card, PageHeader } from "@/components/ui/primitives";
 import { PermissionDeniedState } from "@/components/ui/states";
 import { requireCapability } from "@/lib/session/guard";
 import { getViewer } from "@/lib/session/viewer";
-import { can } from "@identipet/domain";
+import { can, REPORT_KINDS } from "@identipet/domain";
 
 export const metadata = { title: "Reports" };
 
-const REPORTS = [
-  {
-    kind: "vaccinations-due",
-    name: "Vaccinations due",
-    description:
-      "Every registered animal that is overdue or due within 30 days, with its owner and barangay. Animals already up to date are omitted.",
-  },
-  {
-    kind: "owners",
-    name: "Owner register",
-    description: "All registered households, their barangay, registration status and pet count.",
-  },
-  {
-    kind: "pets",
-    name: "Pet register",
-    description: "All registered animals with owner, derived age and whether a tag is active.",
-  },
-] as const;
+const REPORTS = REPORT_KINDS;
 
 export default async function ReportsPage() {
   const { allowed } = await requireCapability("export_reports");

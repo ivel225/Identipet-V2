@@ -52,6 +52,8 @@ export function PetForHouseholdScreen({
   if (chosen) {
     return (
       <PetCaptureScreen
+        baseUrl={baseUrl}
+        role={role}
         owner={{ kind: "registered", id: chosen.id }}
         householdName={chosen.name}
         onDone={(animals) => {

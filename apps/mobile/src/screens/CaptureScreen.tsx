@@ -221,6 +221,8 @@ export function CaptureScreen({
   if (household) {
     return (
       <PetCaptureScreen
+        baseUrl={baseUrl}
+        role={role}
         owner={{ kind: "draft", clientOperationId: household.ref }}
         householdName={household.name}
         askLocation={!household.located}

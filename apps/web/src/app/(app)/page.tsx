@@ -5,32 +5,22 @@ import { Sparkline } from "@/components/dashboard/sparkline";
 import { Icon, type Glyph } from "@/components/shell/icons";
 import { Badge, ButtonLink } from "@/components/ui/primitives";
 import { getDashboardCounts, listRecentScans } from "@/lib/data/repository";
-import { can, pilotDateOf, pilotTimestampOf, pilotToday, ROLE_LABELS } from "@identipet/domain";
-import type { ScanResult } from "@identipet/domain";
+import {
+  can,
+  pilotDateOf,
+  pilotTimestampOf,
+  pilotToday,
+  ROLE_LABELS,
+  SCAN_RESULT_LABELS,
+  SCAN_RESULT_TONES,
+} from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { greetingName } from "@/lib/session/greeting-name";
 
 export const metadata = { title: "Dashboard" };
 
-const SCAN_RESULT_LABEL: Record<ScanResult, string> = {
-  known: "Resolved",
-  unknown: "Unknown tag",
-  inactive: "Inactive tag",
-  unauthorized: "Not permitted",
-  malformed: "Unreadable tag",
-  rate_limited: "Rate limited",
-  unassigned: "Unlinked stock tag",
-};
-
-const SCAN_RESULT_TONE = {
-  known: "success",
-  unknown: "warning",
-  inactive: "warning",
-  unauthorized: "danger",
-  malformed: "danger",
-  rate_limited: "danger",
-  unassigned: "neutral",
-} as const;
+const SCAN_RESULT_LABEL = SCAN_RESULT_LABELS;
+const SCAN_RESULT_TONE = SCAN_RESULT_TONES;
 
 /** The micro-label voice, for the phone's tiles. */
 const LABEL = "text-[0.6875rem] font-semibold tracking-[0.12em] uppercase";

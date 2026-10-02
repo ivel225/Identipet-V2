@@ -46,9 +46,9 @@ export type MenuAction =
   | "queue"
   | "settings"
   | "signout"
-  | "console-reports"
-  | "console-audit"
-  | "console-users";
+  | "reports"
+  | "audit"
+  | "users";
 
 interface Entry {
   action: MenuAction;
@@ -86,29 +86,31 @@ const ENTRIES: Entry[] = [
   { action: "queue", label: "Queue", meta: "What this device has not sent", icon: "clock" },
   { action: "settings", label: "Settings", meta: "Server, appearance, sign-in", icon: "user" },
 
+  /*
+    These three were listed greyed out as "in the console". They are here now,
+    on the same server rules as the console, so the two apps offer the same
+    functions — the capability still decides whether each appears at all.
+  */
   {
-    action: "console-reports",
+    action: "reports",
     label: "Reports",
-    meta: "CSV export — in the console",
+    meta: "CSV export",
     icon: "tags",
     capability: "export_reports",
-    consoleOnly: true,
   },
   {
-    action: "console-audit",
+    action: "audit",
     label: "Scan & Audit Log",
-    meta: "In the console",
+    meta: "Who changed what, and every scan",
     icon: "alert",
     capability: "view_audit_log",
-    consoleOnly: true,
   },
   {
-    action: "console-users",
+    action: "users",
     label: "User Management",
-    meta: "In the console",
+    meta: "Roles, access and accounts",
     icon: "owners",
     capability: "manage_users",
-    consoleOnly: true,
   },
 ];
 

@@ -15,7 +15,7 @@ import {
   PageHeader,
   useStyles,
 } from "../components/ui";
-import { actOnTag, fetchStockTags } from "../api";
+import { actOnTag, fetchStockTags, renameTagId } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
 
 /**
@@ -47,10 +47,32 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
   /* The tag being taken out of storage, and why. */
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null);
   const [reason, setReason] = useState("");
+  /*
+    Correcting a tag's printed ID — the console's Tag ID editor on its Tag
+    Storage page. The chip is untouched: the ID was never written to it, only
+    printed on the plastic, so this is a correction to the register alone.
+  */
+  const [idDraft, setIdDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const rows = tags.data?.rows ?? [];
+
+  async function saveId() {
+    if (!removing || busy || idDraft.trim() === "" || idDraft.trim() === removing.label) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const result = await renameTagId(removing.id, idDraft.trim(), await identity());
+      setNote({ ok: result.kind === "renamed", text: result.message });
+      if (result.kind === "renamed") {
+        setRemoving({ ...removing, label: result.label });
+        tags.reload();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function remove() {
     if (!removing || busy) return;
@@ -83,14 +105,30 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
       ) : null}
 
       {note ? (
-        <Banner tone={note.ok ? "ok" : "bad"} title={note.ok ? "Removed" : "Not removed"}>
+        <Banner tone={note.ok ? "ok" : "bad"} title={note.ok ? "Done" : "Not done"}>
           <Text style={styles.bodyText}>{note.text}</Text>
         </Banner>
       ) : null}
 
       {removing ? (
         <Card>
-          <CardTitle>Remove {removing.label} from storage</CardTitle>
+          <CardTitle>Tag {removing.label}</CardTitle>
+          <Field
+            label="Tag ID"
+            value={idDraft}
+            onChangeText={setIdDraft}
+            placeholder="e.g. CDO-000001"
+            autoCapitalize="none"
+            hint="The ID printed on the plastic. Change it to match, then save."
+          />
+          <Button
+            label="Save ID"
+            variant="secondary"
+            onPress={() => void saveId()}
+            busy={busy}
+            disabled={idDraft.trim() === "" || idDraft.trim() === removing.label}
+          />
+          <CardTitle>Remove from storage</CardTitle>
           <Hint>
             It stops appearing as available stock. It is not deleted — the code may still be on a
             chip, and the tag can be restored from the Archive.
@@ -135,6 +173,7 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
                   setNote(null);
                   setReason("");
                   setRemoving({ id: tag.id, label: tag.label });
+                  setIdDraft(tag.label);
                 }}
               />
             ))}
@@ -142,7 +181,7 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
           <Hint>
             {rows.length} blank {rows.length === 1 ? "tag" : "tags"} in storage. To link one, tap it
             on the Scan tab — the app reads its code and asks which animal it belongs to. Tap a row
-            here to take one out of storage.
+            here to correct its printed ID or take it out of storage.
           </Hint>
         </>
       )}

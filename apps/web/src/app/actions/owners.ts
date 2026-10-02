@@ -16,7 +16,7 @@ import {
   createOwner as createOwnerRecord,
   updateOwner as updateOwnerRecord,
 } from "@/lib/data/writes";
-import { getOwner } from "@/lib/data/repository";
+import { findPossibleDuplicateOwners, getOwner } from "@/lib/data/repository";
 import { getExplicitViewer } from "@/lib/session/viewer";
 
 /**
@@ -86,6 +86,28 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
   }
 
   const input = parsed.data;
+
+  /*
+    The duplicate check, BEFORE the household exists — as the field app asks
+    it. The record page used to be the first place a duplicate was mentioned,
+    which is after the second record had been made. Same lookup and the same
+    five-match limit as GET /api/owners/similar, and the same way past it: the
+    person says these are different households.
+  */
+  if (formData.get("notDuplicate") !== "yes") {
+    const matches = await findPossibleDuplicateOwners(input.firstName, input.lastName);
+    if (matches.length > 0) {
+      return {
+        status: "error",
+        message: "This household may already be registered. Open it, or confirm it is different.",
+        duplicates: matches.slice(0, 5).map(({ owner }) => ({
+          id: owner.id,
+          name: owner.fullName,
+          detail: [owner.addressLine, owner.barangayName].filter(Boolean).join(", ") || null,
+        })),
+      };
+    }
+  }
 
   /*
     The optional pin, validated BEFORE the household is created.

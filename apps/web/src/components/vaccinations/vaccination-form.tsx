@@ -74,7 +74,9 @@ export function VaccinationForm({
 
   const action = correcting ? correctVaccination.bind(null, correcting.id) : createVaccination;
 
-  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action);
+  const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action, {
+    warnOnLeave: true,
+  });
 
   const errors = state.fieldErrors ?? {};
 

@@ -1,7 +1,12 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useRef, type FormEvent } from "react";
-import { IDLE_FORM_STATE, type FormState } from "@identipet/domain";
+import {
+  IDLE_FORM_STATE,
+  UNSAVED_CHANGES_MESSAGE,
+  UNSAVED_CHANGES_TITLE,
+  type FormState,
+} from "@identipet/domain";
 
 type ServerFormAction = (state: FormState, data: FormData) => Promise<FormState>;
 
@@ -40,13 +45,94 @@ type ServerFormAction = (state: FormState, data: FormData) => Promise<FormState>
  * FormState, the same 132 error returns, none of which needed to learn to echo
  * values back.
  */
-export function useKeptFormAction(action: ServerFormAction) {
+export function useKeptFormAction(
+  action: ServerFormAction,
+  options: {
+    /**
+     * Ask "Discard changes?" before leaving with typed input — by a link,
+     * a reload or closing the tab. The field app asks before every exit from
+     * a form holding unsaved input; this is that rule for the website, for
+     * the record forms that opt in. Off for sign-in and one-click panels.
+     */
+    warnOnLeave?: boolean;
+  } = {},
+) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
   const formRef = useRef<HTMLFormElement>(null);
+  const dirty = useRef(false);
+  const warnOnLeave = options.warnOnLeave ?? false;
 
   useEffect(() => {
-    if (state.status === "success") formRef.current?.reset();
+    if (state.status === "success") {
+      formRef.current?.reset();
+      dirty.current = false;
+    } else if (state.status === "error") {
+      // A refused submission keeps what was typed, so it is still unsaved.
+      dirty.current = true;
+    }
   }, [state]);
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!warnOnLeave || !form) return;
+
+    const markDirty = () => {
+      dirty.current = true;
+    };
+
+    // Reload and closing the tab: the browser shows its own wording here.
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirty.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+
+    /*
+      Links, in the capture phase so this runs before Next's <Link> handler,
+      which checks defaultPrevented and stands down if this cancels. Only
+      same-site navigation that would actually leave this page is asked about;
+      new tabs, downloads and modified clicks leave the form where it is.
+    */
+    const onClick = (event: MouseEvent) => {
+      if (!dirty.current || event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+      const link = (event.target as Element | null)?.closest?.("a[href]");
+      if (!(link instanceof HTMLAnchorElement)) return;
+      if (link.target === "_blank" || link.hasAttribute("download")) return;
+      // A way forward the form itself offers — the conflict panel's "Open the
+      // current version" — is the advice being followed, not an accident.
+      if (link.closest("[data-leave-ok]")) return;
+
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search)
+        return;
+
+      if (
+        window.confirm(`${UNSAVED_CHANGES_TITLE}
+
+${UNSAVED_CHANGES_MESSAGE}`)
+      ) {
+        dirty.current = false;
+      } else {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+
+    form.addEventListener("input", markDirty);
+    form.addEventListener("change", markDirty);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onClick, true);
+
+    return () => {
+      form.removeEventListener("input", markDirty);
+      form.removeEventListener("change", markDirty);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [warnOnLeave]);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -56,6 +142,13 @@ export function useKeptFormAction(action: ServerFormAction) {
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const data = new FormData(event.currentTarget, submitter);
 
+    /*
+      Still unsaved until the server answers. Offline, the framework holds the
+      submission in this page and retries it on reconnect — so a save pressed
+      with no signal is exactly the unsaved work a reload or a link would
+      throw away. A successful redirect is a programmatic navigation, which
+      neither the link guard nor beforeunload sees, so it is never asked about.
+    */
     startTransition(() => formAction(data));
   }
 

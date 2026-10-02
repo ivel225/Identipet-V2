@@ -459,6 +459,12 @@ export interface FormState {
    * back from afterwards. Nothing writes this to the audit log.
    */
   oneTimeSecret?: { label: string; value: string };
+  /**
+   * Households that may be the one being registered, when a new one was held
+   * back for looking like a duplicate. The form lists them and offers to save
+   * anyway — the same check, limit and choice the field app gives.
+   */
+  duplicates?: { id: string; name: string; detail: string | null }[];
 }
 
 export const IDLE_FORM_STATE: FormState = { status: "idle" };

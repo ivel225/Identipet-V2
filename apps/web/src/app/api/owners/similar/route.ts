@@ -38,7 +38,10 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const matches = await findPossibleDuplicateOwners(first, last);
+  // `exclude`: a household's own record asks this about itself, and must not
+  // be told it is a duplicate of itself.
+  const exclude = request.nextUrl.searchParams.get("exclude")?.trim() || undefined;
+  const matches = await findPossibleDuplicateOwners(first, last, exclude);
   const rows: DeviceSimilarOwner[] = matches.slice(0, LIMIT).map((match) => ({
     id: match.owner.id,
     name: match.owner.fullName,

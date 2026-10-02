@@ -29,11 +29,15 @@ export function PetPhoto({
   photoId,
   petName,
   canEdit,
+  canAdd = false,
 }: {
   petId: string;
   photoId: string | null;
   petName: string;
+  /** May replace or remove a photograph: `edit_verified_records`. */
   canEdit: boolean;
+  /** May add the FIRST photograph — anybody, while the animal has none. */
+  canAdd?: boolean;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -158,7 +162,7 @@ export function PetPhoto({
 
       <FormMessage status={state.status} message={state.message} />
 
-      {canEdit ? (
+      {canEdit || (canAdd && !photoId) ? (
         <div className="mt-3 flex flex-wrap gap-2">
           <label className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 cursor-pointer items-center rounded-lg border px-4 text-sm font-medium">
             {busy ? "Working…" : photoId ? "Replace photograph" : "Add a photograph"}
@@ -175,7 +179,7 @@ export function PetPhoto({
             />
           </label>
 
-          {photoId ? (
+          {photoId && canEdit ? (
             <button
               type="button"
               onClick={() => void remove()}

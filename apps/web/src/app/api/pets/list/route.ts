@@ -5,6 +5,7 @@ import {
   formatAge,
   vaccinationStanding,
   type DevicePetSummary,
+  missingPetInfo,
 } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -89,6 +90,7 @@ export async function GET(request: NextRequest) {
         ownerName: owner?.fullName ?? "Unknown owner",
         registrationStatus: pet.registrationStatus,
         vaccination: vaccinationStanding(vaccinations),
+        missing: missingPetInfo(pet),
       };
     }),
   );
