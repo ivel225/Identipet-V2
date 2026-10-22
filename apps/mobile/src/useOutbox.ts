@@ -4,6 +4,7 @@ import type { SyncStatusLabel, UserRole } from "@identipet/domain";
 import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
 import { drainPhotos, pendingPhotoCount } from "./photos";
 import { drainTagLinks } from "./tag-links";
+import { drainPerformance } from "./perf";
 import { useReachable } from "./connectivity";
 
 /**
@@ -117,6 +118,9 @@ export function useOutbox(options: {
         accessToken,
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
+
+      // Performance test results, if any are waiting. Timings only.
+      await drainPerformance({ baseUrl: identity.baseUrl, role: identity.role, accessToken });
     } catch (error) {
       // Even after a pass that threw, the count on screen is what is stored.
       await refresh();

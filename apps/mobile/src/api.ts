@@ -137,6 +137,17 @@ export interface RequestIdentity {
   accessToken?: string | null;
   role: UserRole;
   timeoutMs?: number;
+  /**
+   * Performance testing's retrieval span: `start` immediately before the
+   * request is sent, `end` once its body has been read (or it failed). Not
+   * called at all for input rejected before anything was sent.
+   */
+  timing?: RequestTiming;
+}
+
+export interface RequestTiming {
+  start(): void;
+  end(): void;
 }
 
 /** Authorization when there is a token, the dev role header otherwise. */
@@ -164,6 +175,7 @@ export async function resolveTag(
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
 
   try {
+    options.timing?.start();
     const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${SCAN_RESOLVE_PATH}`, {
       method: "POST",
       headers: {
@@ -183,6 +195,12 @@ export async function resolveTag(
       register is down when in fact they simply need to sign in again.
     */
     if (response.status === 401) {
+      // Read to the end, so the retrieval span ends when the reply was fully received.
+      try {
+        await response.text();
+      } catch {
+        // An unreadable body changes nothing about the outcome.
+      }
       return { kind: "signed_out", message: SIGNED_OUT };
     }
 
@@ -228,6 +246,7 @@ export async function resolveTag(
         : "Could not reach the server. Check the address and that you are on the same Wi-Fi.",
     };
   } finally {
+    options.timing?.end();
     clearTimeout(timeout);
   }
 }
@@ -357,6 +376,7 @@ async function readJson<T>(
     const qs = search.toString();
     const url = `${options.baseUrl.replace(/\/$/, "")}${path}${qs ? `?${qs}` : ""}`;
 
+    options.timing?.start();
     const response = await fetch(url, {
       headers: identityHeaders(options),
       signal: controller.signal,
@@ -370,15 +390,18 @@ async function readJson<T>(
   } catch {
     return { kind: "offline", message: "Could not reach the server." };
   } finally {
+    // After the body has been read: received means received, not "headers arrived".
+    options.timing?.end();
     clearTimeout(timeout);
   }
 }
 
-/** The dashboard's five numbers. */
+/** The dashboard's numbers; `year` picks the registrations card's year. */
 export async function fetchSummary(
   options: RequestIdentity,
+  year?: number,
 ): Promise<BrowseResult<DeviceRegisterCounts>> {
-  return readJson(SUMMARY_PATH, {}, options, "The register summary was refused.");
+  return readJson(SUMMARY_PATH, { year }, options, "The register summary was refused.");
 }
 
 /** One page of households. */
@@ -1073,9 +1096,17 @@ export async function userAction(
  * One CSV report, as text — the same export the console downloads, and audited
  * by the server the same way. `export_reports`.
  */
+/** Which slice an export covers. Empty means all. See the route's filters. */
+export interface ReportFilterInput {
+  barangay?: string;
+  year?: number;
+  month?: number;
+}
+
 export async function downloadReport(
   kind: string,
   options: RequestIdentity,
+  filters: ReportFilterInput = {},
 ): Promise<
   | { kind: "ok"; csv: string; filename: string }
   | { kind: "refused"; message: string }
@@ -1084,8 +1115,14 @@ export async function downloadReport(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30000);
   try {
+    const query = new URLSearchParams();
+    if (filters.barangay) query.set("barangay", filters.barangay);
+    if (filters.year) query.set("year", String(filters.year));
+    if (filters.month) query.set("month", String(filters.month));
+    const text = query.toString();
+    const suffix = text ? `?${text}` : "";
     const response = await fetch(
-      `${options.baseUrl.replace(/\/$/, "")}/api/reports/${encodeURIComponent(kind)}`,
+      `${options.baseUrl.replace(/\/$/, "")}/api/reports/${encodeURIComponent(kind)}${suffix}`,
       { headers: identityHeaders(options), signal: controller.signal },
     );
     if (!response.ok) {

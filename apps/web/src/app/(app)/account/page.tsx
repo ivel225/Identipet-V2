@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/ui/primitives";
 import { ChangePasswordForm } from "@/components/users/change-password-form";
+import { PerformanceTestingCard } from "@/components/perf/performance-testing-card";
 import { DATA_SOURCE } from "@/lib/data/source";
 import { getViewer } from "@/lib/session/viewer";
 import { ROLE_LABELS } from "@identipet/domain";
@@ -24,7 +25,7 @@ export default async function AccountPage() {
       <PageHeader
         parent={{ href: "/", label: "Dashboard" }}
         title="Your account"
-        description="Who you are signed in as, and your password."
+        description="Who you are signed in as, your password, and performance testing."
       />
 
       <dl className="border-border-base bg-surface-raised shadow-resting mb-3 grid gap-x-6 gap-y-2 rounded-md border p-4 text-sm sm:grid-cols-2 sm:p-5">
@@ -52,6 +53,8 @@ export default async function AccountPage() {
           The role switcher in the header is standing in for signing in.
         </p>
       )}
+
+      <PerformanceTestingCard />
     </>
   );
 }

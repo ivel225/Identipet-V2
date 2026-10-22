@@ -22,12 +22,13 @@ import {
 import { fetchSummary } from "../api";
 import { Icon, type Glyph } from "../components/icons";
 import { Sparkline } from "../components/sparkline";
+import { RegistrationsCard } from "../components/registrations-card";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
 import { sessionCan } from "../auth";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 /** Everywhere a quick action can send you. The shell decides how. */
 export type Destination =
@@ -60,7 +61,9 @@ export function HomeScreen({
   const { session } = useSession();
   const identity = useIdentity(baseUrl, role);
 
-  const summary = useBrowse(async () => fetchSummary(await identity()), [identity]);
+  // The registrations card's year; undefined is "this year", decided by the server.
+  const [year, setYear] = useState<number | undefined>(undefined);
+  const summary = useBrowse(async () => fetchSummary(await identity(), year), [identity, year]);
 
   /*
     The first name only, matching the web's greeting. A form addressed to
@@ -164,6 +167,8 @@ export function HomeScreen({
           ))
         )}
       </Card>
+
+      <RegistrationsCard summary={summary.data?.registrations} onYear={setYear} />
 
       {/*
         The console's own quick actions, in its order, plus the two this app

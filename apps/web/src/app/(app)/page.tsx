@@ -2,17 +2,20 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { CollarIllustration } from "@/components/dashboard/collar-illustration";
 import { Sparkline } from "@/components/dashboard/sparkline";
+import { RegistrationsCard } from "@/components/dashboard/registrations-card";
 import { Icon, type Glyph } from "@/components/shell/icons";
 import { Badge, ButtonLink } from "@/components/ui/primitives";
-import { getDashboardCounts, listRecentScans } from "@/lib/data/repository";
+import { getDashboardCounts, listRecentScans, listRegistrationCounts } from "@/lib/data/repository";
 import {
   can,
   pilotDateOf,
   pilotTimestampOf,
+  parseRegistrationYear,
   pilotToday,
   ROLE_LABELS,
   SCAN_RESULT_LABELS,
   SCAN_RESULT_TONES,
+  summariseRegistrations,
 } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { greetingName } from "@/lib/session/greeting-name";
@@ -172,11 +175,22 @@ function QuickAction({
  * the scan feed beside the quick actions. Each arrangement is hidden at the
  * other's breakpoint, so each has exactly one level-one heading on screen.
  */
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: PageProps<"/">) {
   const viewer = await getViewer();
   if (!viewer) return null;
 
-  const [counts, scans] = await Promise.all([getDashboardCounts(), listRecentScans(200)]);
+  // The year the registrations card shows; this year unless one was chosen.
+  const params = await searchParams;
+  const year =
+    parseRegistrationYear(typeof params.year === "string" ? params.year : undefined) ??
+    Number(pilotToday().slice(0, 4));
+
+  const [counts, scans, registrationRows] = await Promise.all([
+    getDashboardCounts(),
+    listRecentScans(200),
+    listRegistrationCounts(),
+  ]);
+  const registrations = summariseRegistrations(registrationRows, year);
 
   const recent = scans.slice(0, 5);
   const week = scansPerDay(scans, 7);
@@ -423,6 +437,8 @@ export default async function DashboardPage() {
             </p>
           ) : null}
         </section>
+
+        <RegistrationsCard summary={registrations} />
       </div>
     </>
   );

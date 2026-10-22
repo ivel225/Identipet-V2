@@ -1,5 +1,8 @@
 import {
   listActiveTags,
+  listArchivedOwners,
+  listArchivedPets,
+  listBarangays,
   listOwners,
   listPets,
   listVaccinationsForPet,
@@ -7,8 +10,22 @@ import {
 import { listAllHouseholdPoints } from "@/lib/location/access";
 import { actorFrom, record } from "@/lib/audit/record";
 import { stampFor, toCsv } from "@/lib/reports/csv";
+import {
+  compareReportRows,
+  dateInPeriod,
+  filterSuffix,
+  instantInPeriod,
+  parseReportFilters,
+} from "@/lib/reports/filters";
 import { getApiViewer } from "@/lib/session/viewer";
-import { can, dueVaccines, formatAge, vaccinationStanding } from "@identipet/domain";
+import {
+  can,
+  dueVaccines,
+  formatAge,
+  latestDoses,
+  pilotDateOf,
+  vaccinationStanding,
+} from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -66,6 +83,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     );
   }
 
+  const parsed = parseReportFilters(request.nextUrl.searchParams);
+  if (!parsed.ok) {
+    return Response.json({ error: "bad_filter", message: parsed.message }, { status: 400 });
+  }
+  const filters = parsed.filters;
+
   const includeCoordinates = can(viewer, "view_exact_location");
   const now = new Date();
 
@@ -82,27 +105,50 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     nothing, which is the same answer `includeCoordinates` produces below —
     the gate is checked in both places on purpose, because this is the request
     that hands over every household at once.
-  */
-  const [owners, pets, activeTags, points] = await Promise.all([
-    listOwners(),
-    listPets(),
-    listActiveTags(),
-    includeCoordinates
-      ? listAllHouseholdPoints({ id: viewer.profile.id, role: viewer.role, active: viewer.active })
-      : Promise.resolve(new Map()),
-  ]);
 
+    Archived records are read too. The owner and pet registers include them,
+    marked, so a month's registrations add up to the dashboard's figure; and a
+    live pet whose household was archived still needs its barangay.
+  */
+  const [liveOwners, archivedOwners, livePets, archivedPets, activeTags, points, barangays] =
+    await Promise.all([
+      listOwners(),
+      listArchivedOwners(),
+      listPets(),
+      listArchivedPets(),
+      listActiveTags(),
+      includeCoordinates
+        ? listAllHouseholdPoints({
+            id: viewer.profile.id,
+            role: viewer.role,
+            active: viewer.active,
+          })
+        : Promise.resolve(new Map()),
+      listBarangays(),
+    ]);
+
+  const barangayName = filters.barangayId
+    ? (barangays.find((b) => b.id === filters.barangayId)?.name ?? null)
+    : null;
+  if (filters.barangayId && !barangayName) {
+    return Response.json({ error: "bad_filter", message: "Unknown barangay." }, { status: 400 });
+  }
+
+  const owners = [...liveOwners, ...archivedOwners];
+  const pets = [...livePets, ...archivedPets];
   const ownersById = new Map(owners.map((o) => [o.id, o]));
   const activeTagPetIds = new Set(activeTags.map((t) => t.petId));
+  const inBarangay = (barangayId: string | null | undefined) =>
+    filters.barangayId === null || barangayId === filters.barangayId;
 
   const petCounts = new Map<string, number>();
-  for (const pet of pets) {
-    if (pet.archivedAt) continue;
+  for (const pet of livePets) {
     petCounts.set(pet.ownerId, (petCounts.get(pet.ownerId) ?? 0) + 1);
   }
 
   let headers: string[];
-  let rows: unknown[][];
+  /** Each row carries its sort key until the end, when it is dropped. */
+  let keyed: { barangay: string; name: string; row: unknown[] }[];
 
   if (kind === "owners") {
     headers = [
@@ -114,30 +160,41 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "has_household_location",
       "longitude",
       "latitude",
+      "registered_on",
+      "archived",
+      "archived_on",
     ];
-    rows = owners
-      .filter((o) => !o.archivedAt)
+    keyed = owners
+      .filter((o) => inBarangay(o.barangayId) && instantInPeriod(o.createdAt, filters))
       .map((owner) => {
         const point = points.get(owner.id);
-        return [
-          owner.id,
-          owner.fullName,
-          owner.barangayName ?? "",
-          owner.registrationStatus,
-          petCounts.get(owner.id) ?? 0,
-          /*
-            Whether a point EXISTS is an ordinary owner column
-            (`has_household_location`), not gated coordinate data — so it is
-            reported truthfully even to somebody who may not see the values.
-            Reading it from `points` instead would have made this column read
-            "no" for every household whenever the caller lacked the
-            capability, which is a different and false statement.
-          */
-          owner.hasHouseholdLocation ? "yes" : "no",
-          // The column is always present; only the value is withheld.
-          includeCoordinates ? (point?.longitude ?? "") : "restricted",
-          includeCoordinates ? (point?.latitude ?? "") : "restricted",
-        ];
+        const barangay = owner.barangayName ?? "";
+        return {
+          barangay,
+          name: owner.fullName,
+          row: [
+            owner.id,
+            owner.fullName,
+            barangay,
+            owner.registrationStatus,
+            petCounts.get(owner.id) ?? 0,
+            /*
+              Whether a point EXISTS is an ordinary owner column
+              (`has_household_location`), not gated coordinate data — so it is
+              reported truthfully even to somebody who may not see the values.
+              Reading it from `points` instead would have made this column read
+              "no" for every household whenever the caller lacked the
+              capability, which is a different and false statement.
+            */
+            owner.hasHouseholdLocation ? "yes" : "no",
+            // The column is always present; only the value is withheld.
+            includeCoordinates ? (point?.longitude ?? "") : "restricted",
+            includeCoordinates ? (point?.latitude ?? "") : "restricted",
+            pilotDateOf(owner.createdAt) ?? "",
+            owner.archivedAt ? "yes" : "no",
+            owner.archivedAt ? (pilotDateOf(owner.archivedAt) ?? "") : "",
+          ],
+        };
       });
   } else if (kind === "pets") {
     headers = [
@@ -151,23 +208,37 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "owner_name",
       "barangay",
       "has_active_tag",
+      "registered_on",
+      "archived",
+      "archived_on",
     ];
-    rows = pets
-      .filter((p) => !p.archivedAt)
+    keyed = pets
+      .filter((pet) => {
+        const owner = ownersById.get(pet.ownerId);
+        return inBarangay(owner?.barangayId) && instantInPeriod(pet.createdAt, filters);
+      })
       .map((pet) => {
         const owner = ownersById.get(pet.ownerId);
-        return [
-          pet.id,
-          pet.name,
-          pet.species,
-          pet.breed ?? "",
-          pet.sex,
-          formatAge(pet.birthDate, now),
-          pet.registrationStatus,
-          owner?.fullName ?? "",
-          owner?.barangayName ?? "",
-          activeTagPetIds.has(pet.id) ? "yes" : "no",
-        ];
+        const barangay = owner?.barangayName ?? "";
+        return {
+          barangay,
+          name: pet.name,
+          row: [
+            pet.id,
+            pet.name,
+            pet.species,
+            pet.breed ?? "",
+            pet.sex,
+            formatAge(pet.birthDate, now),
+            pet.registrationStatus,
+            owner?.fullName ?? "",
+            barangay,
+            activeTagPetIds.has(pet.id) ? "yes" : "no",
+            pilotDateOf(pet.createdAt) ?? "",
+            pet.archivedAt ? "yes" : "no",
+            pet.archivedAt ? (pilotDateOf(pet.archivedAt) ?? "") : "",
+          ],
+        };
       });
   } else {
     // vaccinations-due — the report the pilot actually runs on.
@@ -180,34 +251,69 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "vaccination_status",
       "earliest_next_due",
     ];
-    const live = pets.filter((p) => !p.archivedAt);
-    rows = [];
-    for (const pet of live) {
+    keyed = [];
+    /*
+      Live animals only. An archived animal is not going to be vaccinated, and
+      a chase list that sends somebody to a household for one is worse than
+      no list.
+    */
+    for (const pet of livePets) {
+      const owner = ownersById.get(pet.ownerId);
+      if (!inBarangay(owner?.barangayId)) continue;
+
       const records = await listVaccinationsForPet(pet.id);
       const standing = vaccinationStanding(records, now);
-      // Only what needs action. A report listing every up-to-date animal is a
-      // report nobody opens.
-      if (standing !== "overdue" && standing !== "due_soon") continue;
-
-      const owner = ownersById.get(pet.ownerId);
       /*
         From the latest dose of each vaccine, as the badge is. Taking the
         soonest date across every dose reported a booster's predecessor — a
         date already dealt with — as the one to chase.
       */
-      const due = dueVaccines(records, now)[0]?.nextDueDate;
+      let due: string | undefined;
+      if (filters.year === null) {
+        // Only what needs action. A report listing every up-to-date animal is
+        // a report nobody opens.
+        if (standing !== "overdue" && standing !== "due_soon") continue;
+        due = dueVaccines(records, now)[0]?.nextDueDate;
+      } else {
+        /*
+          With a period chosen, it is the list of what falls DUE in it —
+          including what is still up to date today, so a month can be planned.
+          Every vaccine's next due date is checked, not only the soonest, and
+          not only those inside the coming thirty days: a rabies booster due
+          next January is exactly what a January plan is for.
+        */
+        due = latestDoses(records)
+          .map((dose) => dose.nextDueDate)
+          .filter((date): date is string => date !== null && dateInPeriod(date, filters))
+          .sort()[0];
+        if (!due) continue;
+      }
 
-      rows.push([
-        pet.id,
-        pet.name,
-        pet.species,
-        owner?.fullName ?? "",
-        owner?.barangayName ?? "",
-        standing === "overdue" ? "overdue" : "due soon",
-        due ?? "",
-      ]);
+      const barangay = owner?.barangayName ?? "";
+      keyed.push({
+        barangay,
+        name: pet.name,
+        row: [
+          pet.id,
+          pet.name,
+          pet.species,
+          owner?.fullName ?? "",
+          barangay,
+          standing === "overdue"
+            ? "overdue"
+            : standing === "due_soon"
+              ? "due soon"
+              : standing === "current"
+                ? "up to date"
+                : "no record",
+          due ?? "",
+        ],
+      });
     }
   }
+
+  // By barangay, in the register's order, then by name.
+  const rows = keyed.sort(compareReportRows).map((entry) => entry.row);
 
   await record({
     actor: actorFrom(viewer),
@@ -223,10 +329,21 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
         before: null,
         after: includeCoordinates ? "included" : "restricted",
       },
+      { field: "barangay", before: null, after: barangayName ?? "all" },
+      {
+        field: "period",
+        before: null,
+        after:
+          filters.year === null
+            ? "all"
+            : filters.month === null
+              ? String(filters.year)
+              : `${filters.year}-${String(filters.month).padStart(2, "0")}`,
+      },
     ],
   });
 
-  const filename = `identipet-${kind}-${stampFor(now)}.csv`;
+  const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.csv`;
 
   return new Response(toCsv(headers, rows), {
     status: 200,

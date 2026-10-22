@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RateLimitOptions } from "./rate-limit";
+import type { RegistrationSummary } from "./registrations";
 import type {
   AuditEvent,
   ScanResult,
@@ -50,6 +51,8 @@ export const PETS_SEARCH_PATH = "/api/pets/search";
   that it is the only one.
 */
 export const SUMMARY_PATH = "/api/summary";
+/** Performance test results: POST attempts here; see `performance.ts`. */
+export const PERFORMANCE_PATH = "/api/performance";
 export const OWNERS_SEARCH_PATH = "/api/owners/search";
 export const PETS_LIST_PATH = "/api/pets/list";
 
@@ -263,6 +266,13 @@ export interface DeviceRegisterCounts {
    * animal and no person — the dashboard shows neither, to any role.
    */
   recentScans: DeviceScanSummary[];
+  /**
+   * Pets and owners registered each month of one year (`?year=`, this year by
+   * default) and each year overall, archived ones in their own columns. The
+   * console's "Registrations" card, from the same `summariseRegistrations`.
+   * Counts only.
+   */
+  registrations: RegistrationSummary;
 }
 
 /** One scan, as the dashboard and the scan log list it. */

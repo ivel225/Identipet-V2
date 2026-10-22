@@ -4,6 +4,7 @@ import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
 import { record } from "@/lib/audit/record";
 import type { AuditSpec, RemovalAuditSpec } from "./writes";
+import type { PerformanceAttemptRecord } from "@identipet/domain";
 import {
   generateTemporaryPassword,
   grantExpiryInstant,
@@ -962,4 +963,19 @@ export async function changeOwnPassword(_newPassword: string): Promise<WriteOutc
     message:
       "This server runs on fixture data and has no accounts. Set IDENTIPET_DATA_SOURCE=supabase to change a password.",
   };
+}
+
+export async function recordPerformanceAttempts(
+  attempts: readonly PerformanceAttemptRecord[],
+  recordedBy: string,
+): Promise<number> {
+  const known = new Set(store().performanceAttempts.map((a) => a.attemptId));
+  let added = 0;
+  for (const attempt of attempts) {
+    if (known.has(attempt.attemptId)) continue;
+    known.add(attempt.attemptId);
+    store().performanceAttempts.push({ ...attempt, recordedBy });
+    added += 1;
+  }
+  return added;
 }

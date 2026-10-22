@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Linking, View } from "react-native";
 import { ArchiveCard } from "../components/archive-card";
 import { EditOwnerForm } from "../components/edit-owner";
@@ -37,6 +37,7 @@ import {
 import { useScrollTop } from "../scroll-top";
 import { forgetRecord, recallRecord, rememberRecord, type RecordKind } from "../record-cache";
 import { capturePhoto, enqueuePhoto } from "../photos";
+import { afterPaint, complete, peekHandedOver, recordTiming, takeOver } from "../perf";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
 import { sessionCan } from "../auth";
@@ -140,9 +141,32 @@ export function PetRecordScreen({
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const pet = useBrowse(
-    async () => withSavedCopy("pet", id, async () => fetchPet(id, await identity())),
+    async () =>
+      withSavedCopy("pet", id, async () =>
+        // A scan handed over for performance testing times this request as its RECORD span.
+        fetchPet(id, { ...(await identity()), timing: recordTiming(peekHandedOver(id)) }),
+      ),
     [identity, id],
   );
+
+  /*
+    Performance testing: the scan that opened this record ends once the record
+    (or its failure) has been drawn. A saved copy counts as displayed, and
+    says so in the status.
+  */
+  useEffect(() => {
+    if (pet.loading) return;
+    const attempt = takeOver(id);
+    if (!attempt) return;
+    const status = pet.data
+      ? pet.data.savedAt === null
+        ? "success"
+        : "success_saved_copy"
+      : pet.problem?.kind === "offline"
+        ? "failed_offline"
+        : "refused";
+    afterPaint(() => complete(attempt, status));
+  }, [pet.loading, pet.data, pet.problem, id]);
   const { session: petSession } = useSession();
   const canVaccinate = sessionCan(petSession, "manage_vaccinations");
   const canManageTags = sessionCan(petSession, "manage_tags");

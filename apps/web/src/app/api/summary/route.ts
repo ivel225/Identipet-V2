@@ -1,6 +1,12 @@
-import { getDashboardCounts, listRecentScans } from "@/lib/data/repository";
+import { getDashboardCounts, listRecentScans, listRegistrationCounts } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
-import { pilotDateOf, pilotToday, type DeviceRegisterCounts } from "@identipet/domain";
+import {
+  parseRegistrationYear,
+  pilotDateOf,
+  pilotToday,
+  summariseRegistrations,
+  type DeviceRegisterCounts,
+} from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -68,7 +74,15 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const [counts, scans] = await Promise.all([getDashboardCounts(), listRecentScans(200)]);
+  const year =
+    parseRegistrationYear(request.nextUrl.searchParams.get("year")) ??
+    Number(pilotToday().slice(0, 4));
+
+  const [counts, scans, registrationRows] = await Promise.all([
+    getDashboardCounts(),
+    listRecentScans(200),
+    listRegistrationCounts(),
+  ]);
 
   const body: DeviceRegisterCounts = {
     owners: counts.owners,
@@ -84,6 +98,7 @@ export async function GET(request: NextRequest) {
       result,
       source,
     })),
+    registrations: summariseRegistrations(registrationRows, year),
   };
 
   return Response.json(body, {

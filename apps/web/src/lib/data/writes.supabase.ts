@@ -8,7 +8,7 @@ import { logServerError } from "@/lib/log/server";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { AuditChange } from "@identipet/domain";
+import type { AuditChange, PerformanceAttemptRecord } from "@identipet/domain";
 import type { AuditSpec, RemovalAuditSpec } from "./writes";
 import { generateTemporaryPassword, grantExpiryInstant } from "@identipet/domain";
 import type {
@@ -1304,4 +1304,41 @@ export async function changeOwnPassword(newPassword: string): Promise<WriteOutco
   }
 
   return { ok: true, value: null };
+}
+
+/**
+ * Through `record_performance_attempts` (migration 046), not an insert: an
+ * INSERT returning its rows is checked against the SELECT policy, which only
+ * exporters pass — so field staff, who do the testing, could not have sent
+ * theirs. The function stamps the caller, skips an attempt already stored,
+ * and returns how many were new.
+ */
+export async function recordPerformanceAttempts(
+  attempts: readonly PerformanceAttemptRecord[],
+  _recordedBy: string,
+): Promise<number> {
+  const supabase = await createClient();
+  const rows = attempts.map((a) => ({
+    attempt_id: a.attemptId,
+    test_id: a.testId,
+    platform: a.platform,
+    operation: a.operation,
+    status: a.status,
+    error_code: a.errorCode,
+    occurred_at: a.occurredAt,
+    response_start: a.response.start,
+    response_end: a.response.end,
+    response_ms: a.response.ms,
+    lookup_start: a.lookup.start,
+    lookup_end: a.lookup.end,
+    lookup_ms: a.lookup.ms,
+    record_start: a.record.start,
+    record_end: a.record.end,
+    record_ms: a.record.ms,
+  }));
+  const { data, error } = await supabase.rpc("record_performance_attempts", {
+    p_attempts: rows,
+  });
+  if (error) throw new Error(`recordPerformanceAttempts: ${error.message}`);
+  return Number(data ?? 0);
 }

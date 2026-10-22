@@ -92,17 +92,19 @@ export const REPORT_KINDS = [
     kind: "vaccinations-due",
     name: "Vaccinations due",
     description:
-      "Every registered animal that is overdue or due within 30 days, with its owner and barangay. Animals already up to date are omitted.",
+      "Every registered animal that is overdue or due within 30 days, with its owner and barangay. With a year or month chosen, every animal whose vaccination falls due in it.",
   },
   {
     kind: "owners",
     name: "Owner register",
-    description: "All registered households, their barangay, registration status and pet count.",
+    description:
+      "All registered households, their barangay, registration status and pet count. Archived households are included and marked.",
   },
   {
     kind: "pets",
     name: "Pet register",
-    description: "All registered animals with owner, derived age and whether a tag is active.",
+    description:
+      "All registered animals with owner, derived age and whether a tag is active. Archived animals are included and marked.",
   },
 ] as const;
 

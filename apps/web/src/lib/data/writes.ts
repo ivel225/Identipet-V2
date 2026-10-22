@@ -8,6 +8,7 @@ import * as supabase from "./writes.supabase";
 import type {
   Capability,
   NfcTag,
+  PerformanceAttemptRecord,
   Owner,
   Pet,
   Profile,
@@ -325,4 +326,16 @@ export async function setPetPhotoPath(
   audit: AuditSpec,
 ): Promise<WriteOutcome<{ updatedAt: string }>> {
   return backend().setPetPhotoPath(petId, photoPath, audit);
+}
+
+/**
+ * Store timed scan attempts from performance testing. An attempt already
+ * stored (the same `attemptId`, resent after a lost reply) is skipped, not
+ * duplicated. Returns how many were new.
+ */
+export async function recordPerformanceAttempts(
+  attempts: readonly PerformanceAttemptRecord[],
+  recordedBy: string,
+): Promise<number> {
+  return backend().recordPerformanceAttempts(attempts, recordedBy);
 }

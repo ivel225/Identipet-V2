@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PerformanceCard } from "./src/components/performance-card";
+import { loadPerfSettings } from "./src/perf";
 import {
   Alert,
   BackHandler,
@@ -214,6 +216,11 @@ function FieldApp() {
     saved reads as a save that failed. Clears itself, as a snackbar does.
   */
   const [notice, setNotice] = useState<string | null>(null);
+  // Performance testing's switch, read once so the first scan already knows it.
+  useEffect(() => {
+    void loadPerfSettings();
+  }, []);
+
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 7000);
@@ -787,6 +794,8 @@ function FieldApp() {
                 {overlay === "settings" && record === null ? (
                   <View style={{ gap: 16 }}>
                     <AppearanceCard />
+
+                    <PerformanceCard />
 
                     <Card>
                       <CardTitle>Server</CardTitle>

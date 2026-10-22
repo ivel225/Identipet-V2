@@ -24,6 +24,8 @@ export * from "./device-contract";
 export * from "./similarity";
 export * from "./image-sanitise";
 export * from "./tag-token";
+export * from "./registrations";
+export * from "./performance";
 export * from "./schemas";
 export * from "./scan-contract";
 export * from "./sync-contract";

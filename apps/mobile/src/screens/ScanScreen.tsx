@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import { STANDING_LABELS, type UserRole } from "@identipet/domain";
+import {
+  STANDING_LABELS,
+  performanceOutcomeFor,
+  type PerformanceAttempt,
+  type PerformanceStatus,
+  type UserRole,
+} from "@identipet/domain";
+import { afterPaint, beginAttempt, complete, handOver, lookupTiming } from "../perf";
 import {
   Banner,
   Button,
@@ -95,13 +102,60 @@ export function ScanScreen({
     };
   }, []);
 
+  /*
+    Performance testing (off unless switched on in Settings). An answer shown
+    on this screen closes its attempt once it has been drawn; a known collar
+    hands the attempt on to the pet's record, which closes it there.
+  */
+  const awaitingPaint = useRef<{
+    attempt: PerformanceAttempt;
+    status: PerformanceStatus;
+    errorCode: string | null;
+  } | null>(null);
+  useEffect(() => {
+    const waiting = awaitingPaint.current;
+    if (!waiting || !outcome) return;
+    awaitingPaint.current = null;
+    afterPaint(() => complete(waiting.attempt, waiting.status, waiting.errorCode));
+  }, [outcome]);
+
   const look = useCallback(
     async (payload: string, source: "nfc" | "code") => {
+      // The user's action: the collar was just read, or the code submitted.
+      const attempt = beginAttempt(source === "nfc" ? "scan_nfc" : "lookup_typed");
       setBusy(true);
       setOutcome(null);
       try {
         const accessToken = await token(baseUrl);
-        const result = await resolveTag(payload, { baseUrl, role, accessToken });
+        const result = await resolveTag(payload, {
+          baseUrl,
+          role,
+          accessToken,
+          timing: lookupTiming(attempt),
+        });
+        if (attempt) {
+          if (
+            source === "nfc" &&
+            result.kind === "resolved" &&
+            result.resolution.result === "known"
+          ) {
+            handOver(result.resolution.pet.petId, attempt);
+          } else {
+            awaitingPaint.current = {
+              attempt,
+              ...(result.kind === "resolved"
+                ? performanceOutcomeFor(result.resolution.result)
+                : result.kind === "offline"
+                  ? { status: "failed_offline" as const, errorCode: null }
+                  : result.kind === "signed_out"
+                    ? { status: "refused" as const, errorCode: "signed_out" }
+                    : {
+                        status: "failed_error" as const,
+                        errorCode: "status" in result ? `http_${result.status}` : "server_error",
+                      }),
+            };
+          }
+        }
         setOutcome(result);
         /*
           Kept so an unconfirmed stock tag can be confirmed from the result.

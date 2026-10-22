@@ -1,0 +1,480 @@
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { APP_ORIGIN } from "./support/origins";
+
+/**
+ * Three features that report on the register:
+ *
+ *   * the dashboard's registrations by month and year, archived kept apart;
+ *   * the CSV exports' barangay / year / month filters, sorted by barangay,
+ *     with archived records included and marked;
+ *   * performance testing — timed scans recorded and exported, failures too.
+ */
+
+const ROLE = "x-identipet-dev-role";
+const ADMIN = { [ROLE]: "administrator" };
+const STAFF = { [ROLE]: "veterinary_staff" };
+const CARMEN = "b1000000-0000-4000-8000-000000000001";
+const LAPASAN = "b1000000-0000-4000-8000-000000000002";
+const KNOWN_TAG = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+function label(testInfo: { testId: string }) {
+  return testInfo.testId.replace(/[^a-z0-9]/gi, "").slice(-8);
+}
+
+async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "field_personnel") {
+  await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
+}
+
+/** A household in a barangay, with one animal, created now. */
+async function freshHousehold(
+  request: APIRequestContext,
+  lastName: string,
+  barangayId: string,
+): Promise<{ ownerId: string; petId: string }> {
+  const ownerRef = crypto.randomUUID();
+  const response = await request.post("/api/sync", {
+    headers: ADMIN,
+    data: {
+      operations: [
+        {
+          clientOperationId: ownerRef,
+          entity: "owner_draft",
+          capturedAt: Date.now(),
+          payload: {
+            firstName: "Report",
+            middleName: "",
+            lastName,
+            contactNumber: "",
+            email: "",
+            addressLine: "",
+            barangayId,
+          },
+        },
+        {
+          clientOperationId: crypto.randomUUID(),
+          entity: "pet_draft",
+          capturedAt: Date.now(),
+          ownerClientOperationId: ownerRef,
+          payload: {
+            name: `${lastName}Pet`,
+            species: "dog",
+            breed: "",
+            sex: "unknown",
+            color: "",
+            birthDate: "",
+            distinguishingMarks: "",
+          },
+        },
+      ],
+    },
+  });
+  expect(response.status()).toBe(200);
+  const outcomes = (await response.json()).outcomes;
+  return { ownerId: outcomes[0].entityId, petId: outcomes[1].entityId };
+}
+
+/** The pilot city's current year and month. */
+function pilotYearMonth(): { year: number; month: number } {
+  const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+  return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+}
+
+function rowsOf(csv: string): string[][] {
+  return csv
+    .replace(/^﻿/, "")
+    .trim()
+    .split("\r\n")
+    .map((line) => line.split(","));
+}
+
+test.describe("registrations on the dashboard", () => {
+  test("shows each month of the year and each year, archived apart", async ({ page }) => {
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/?year=2026");
+    const card = page.getByTestId("registrations");
+    await expect(card.getByRole("heading", { name: "Registrations in 2026" })).toBeVisible();
+    await expect(card.getByTestId("registrations-by-month").locator("tbody tr")).toHaveCount(12);
+    await expect(card.getByRole("columnheader", { name: "Pets archived" }).first()).toBeVisible();
+    await expect(card.getByTestId("archived-totals")).toContainText("Archived to date");
+    // The seeded register's households and animals were registered in March 2026.
+    const march = card.getByTestId("registrations-by-month").getByRole("row", { name: /March/ });
+    await expect(march).not.toContainText(/March\s*0\s*0\s*0\s*0/);
+  });
+
+  test("an archived animal stays counted in its month, in the archived column", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const { year, month } = pilotYearMonth();
+    const before = await (
+      await request.get(`/api/summary?year=${year}`, { headers: STAFF })
+    ).json();
+    const was = before.registrations.months[month - 1];
+
+    const { petId } = await freshHousehold(request, `Arc${label(testInfo)}`, CARMEN);
+    const archived = await request.post(`/api/pets/${petId}/archive`, {
+      headers: ADMIN,
+      data: { archived: true, reason: "Registered by mistake during the report test." },
+    });
+    expect(archived.status()).toBe(200);
+
+    const after = await (await request.get(`/api/summary?year=${year}`, { headers: STAFF })).json();
+    const now = after.registrations.months[month - 1];
+    // At least: other specs may register and archive in this month meanwhile.
+    expect(now.petsArchived).toBeGreaterThanOrEqual(was.petsArchived + 1);
+    expect(now.owners).toBeGreaterThanOrEqual(was.owners + 1);
+    expect(after.registrations.archivedTotals.pets).toBeGreaterThanOrEqual(
+      before.registrations.archivedTotals.pets + 1,
+    );
+
+    await viewAs(page, "veterinary_staff");
+    await page.goto(`/?year=${year}`);
+    await expect(page.getByTestId("registrations")).toBeVisible();
+  });
+
+  test("the phone's summary carries the same figures for a chosen year", async ({ request }) => {
+    const body = await (await request.get("/api/summary?year=2026", { headers: STAFF })).json();
+    expect(body.registrations.year).toBe(2026);
+    expect(body.registrations.months).toHaveLength(12);
+    expect(body.registrations.years).toContain(2026);
+  });
+});
+
+test.describe("report filters", () => {
+  test("a barangay and month cut the owner register, archived households marked", async ({
+    request,
+  }, testInfo) => {
+    const { year, month } = pilotYearMonth();
+    const last = `Flt${label(testInfo)}`;
+    const carmen = await freshHousehold(request, last, CARMEN);
+    await freshHousehold(request, `${last}L`, LAPASAN);
+    // The animal first: a household is archived once nothing live is left in it.
+    for (const path of [
+      `/api/pets/${carmen.petId}/archive`,
+      `/api/owners/${carmen.ownerId}/archive`,
+    ]) {
+      const archived = await request.post(path, {
+        headers: ADMIN,
+        data: { archived: true, reason: "Moved out of the city before the report test." },
+      });
+      expect(archived.status(), path).toBe(200);
+    }
+
+    const response = await request.get(
+      `/api/reports/owners?barangay=${CARMEN}&year=${year}&month=${month}`,
+      { headers: ADMIN },
+    );
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-disposition"]).toContain(
+      `identipet-owners-barangay-carmen-${year}-${String(month).padStart(2, "0")}-`,
+    );
+    const [headers, ...rows] = rowsOf(await response.text());
+    expect(headers).toEqual(
+      expect.arrayContaining(["barangay", "registered_on", "archived", "archived_on"]),
+    );
+    const at = (name: string) => headers!.indexOf(name);
+
+    // Only Carmen, only this month.
+    for (const row of rows) {
+      expect(row[at("barangay")]).toBe("Barangay Carmen");
+      expect(row[at("registered_on")]).toMatch(
+        new RegExp(`^${year}-${String(month).padStart(2, "0")}-`),
+      );
+    }
+    const mine = rows.find((row) => row[at("full_name")]?.includes(last));
+    expect(mine?.[at("archived")]).toBe("yes");
+    expect(rows.some((row) => row[at("full_name")]?.includes(`${last}L`))).toBe(false);
+  });
+
+  test("the pet register is sorted by barangay", async ({ request }) => {
+    const [headers, ...rows] = rowsOf(
+      await (await request.get("/api/reports/pets", { headers: ADMIN })).text(),
+    );
+    const places = rows.map((row) => row[headers!.indexOf("barangay")]!);
+    const named = places.filter(Boolean);
+    // Every barangay's rows are together, and rows with none come last.
+    const firstSeen = [...new Set(named)];
+    expect(named).toEqual(firstSeen.flatMap((place) => named.filter((p) => p === place)));
+    expect(places.slice(named.length).every((p) => p === "")).toBe(true);
+  });
+
+  test("a month's vaccinations-due list includes what is months away, and what an overdue dose would hide", async ({
+    request,
+  }, testInfo) => {
+    const { year } = pilotYearMonth();
+    const plan = year + 1;
+    const last = `Vax${label(testInfo)}`;
+    const { petId } = await freshHousehold(request, last, CARMEN);
+    for (const [vaccineName, given, due] of [
+      // Overdue now: the soonest date, which used to be the only one checked.
+      ["Leptospirosis (standalone)", `${year - 1}-01-10`, `${year - 1}-06-10`],
+      // Due in January next year: outside the coming thirty days.
+      ["Anti-Rabies", `${year}-01-15`, `${plan}-01-15`],
+    ]) {
+      const response = await request.post(`/api/pets/${petId}/vaccinations`, {
+        headers: STAFF,
+        data: {
+          vaccineName,
+          dateAdministered: given,
+          nextDueDate: due,
+          dose: "",
+          manufacturer: "",
+          batchLot: "",
+          administeredBy: "",
+          facility: "",
+          notes: "",
+        },
+      });
+      expect(response.status(), vaccineName).toBe(201);
+    }
+
+    const [headers, ...rows] = rowsOf(
+      await (
+        await request.get(`/api/reports/vaccinations-due?barangay=${CARMEN}&year=${plan}&month=1`, {
+          headers: ADMIN,
+        })
+      ).text(),
+    );
+    const mine = rows.find((row) => row[headers!.indexOf("pet_name")] === `${last}Pet`);
+    expect(mine?.[headers!.indexOf("earliest_next_due")]).toBe(`${plan}-01-15`);
+  });
+
+  test("vaccinations due can be cut by the month they fall due", async ({ request }) => {
+    const response = await request.get("/api/reports/vaccinations-due?year=2027&month=1", {
+      headers: ADMIN,
+    });
+    expect(response.status()).toBe(200);
+    const [headers, ...rows] = rowsOf(await response.text());
+    for (const row of rows) {
+      expect(row[headers!.indexOf("earliest_next_due")]).toMatch(/^2027-01-/);
+    }
+  });
+
+  test("refuses filters it cannot honour, rather than exporting everything", async ({
+    request,
+  }) => {
+    for (const query of [
+      "barangay=Carmen",
+      "year=26",
+      "year=2026&month=13",
+      "month=3",
+      "barangay=b1000000-0000-4000-8000-0000000000ff",
+    ]) {
+      const response = await request.get(`/api/reports/owners?${query}`, { headers: ADMIN });
+      expect(response.status(), query).toBe(400);
+    }
+  });
+
+  test("the reports page carries its filters into every download", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/reports");
+    await page.getByLabel("Barangay").selectOption(CARMEN);
+    await page.getByLabel("Year").selectOption("2026");
+    await page.getByLabel("Month").selectOption("3");
+    await page.getByRole("button", { name: "Apply" }).click();
+
+    await expect(page.getByTestId("report-scope")).toContainText("Barangay Carmen");
+    await expect(page.getByTestId("report-scope")).toContainText("March 2026");
+    for (const link of await page.getByRole("link", { name: "Download CSV" }).all()) {
+      await expect(link).toHaveAttribute(
+        "href",
+        new RegExp(`barangay=${CARMEN}&year=2026&month=3`),
+      );
+    }
+  });
+});
+
+test.describe("performance testing", () => {
+  function attempt(testId: string, status = "success") {
+    const at = new Date().toISOString();
+    return {
+      attemptId: crypto.randomUUID(),
+      testId,
+      platform: "android",
+      operation: "scan_nfc",
+      status,
+      errorCode: null,
+      occurredAt: at,
+      response: { start: at, end: at, ms: 310.25 },
+      lookup: { start: at, end: at, ms: 120.5 },
+      record: { start: at, end: at, ms: 150 },
+    };
+  }
+
+  test("anyone signed in may send results; resending one is not counted twice", async ({
+    request,
+  }, testInfo) => {
+    const one = attempt(`API-${label(testInfo)}`);
+    const first = await request.post("/api/performance", {
+      headers: { [ROLE]: "field_personnel" },
+      data: { attempts: [one] },
+    });
+    expect(first.status()).toBe(200);
+    expect((await first.json()).stored).toBe(1);
+
+    const again = await request.post("/api/performance", {
+      headers: { [ROLE]: "field_personnel" },
+      data: { attempts: [one] },
+    });
+    expect((await again.json()).stored).toBe(0);
+  });
+
+  test("refuses no session, and anything outside the fixed shape", async ({ request }) => {
+    expect((await request.post("/api/performance", { data: { attempts: [] } })).status()).toBe(401);
+    const smuggled = { ...attempt("T-shape"), errorCode: "Owner Maria Santos" };
+    const response = await request.post("/api/performance", {
+      headers: STAFF,
+      data: { attempts: [smuggled] },
+    });
+    expect(response.status()).toBe(400);
+  });
+
+  test("results export as CSV for those who may export, and are audited", async ({
+    request,
+  }, testInfo) => {
+    const testId = `EXP-${label(testInfo)}`;
+    await request.post("/api/performance", {
+      headers: STAFF,
+      data: { attempts: [attempt(testId), attempt(testId, "failed_offline")] },
+    });
+
+    expect((await request.get("/api/performance/export", { headers: STAFF })).status()).toBe(403);
+
+    const response = await request.get(`/api/performance/export?test=${testId}`, {
+      headers: ADMIN,
+    });
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    const [headers, ...rows] = rowsOf(await response.text());
+    expect(headers).toEqual(
+      expect.arrayContaining([
+        "test_id",
+        "lookup_retrieval_ms",
+        "record_retrieval_ms",
+        "response_ms",
+        "status",
+      ]),
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row[headers!.indexOf("status")]).sort()).toEqual([
+      "failed_offline",
+      "success",
+    ]);
+  });
+
+  test("a real NFC scan in the console is timed through to the pet's page", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const testId = `NFC-${label(testInfo)}`;
+    await viewAs(page, "veterinary_staff");
+    await page.addInitScript(
+      ([id, tag]) => {
+        window.localStorage.setItem(
+          "identipet.perf.settings.v1",
+          JSON.stringify({ enabled: true, testId: id }),
+        );
+        class FakeNDEFReader {
+          private handlers: Record<string, ((event: unknown) => void)[]> = {};
+          addEventListener(type: string, handler: (event: unknown) => void) {
+            (this.handlers[type] ??= []).push(handler);
+          }
+          removeEventListener() {}
+          async write() {}
+          async scan() {
+            setTimeout(() => {
+              const data = new TextEncoder().encode(`identipet:v1:${tag}`);
+              for (const handler of this.handlers.reading ?? []) {
+                handler({
+                  message: { records: [{ recordType: "text", encoding: "utf-8", data }] },
+                });
+              }
+            }, 50);
+          }
+        }
+        (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+      },
+      [testId, KNOWN_TAG] as const,
+    );
+
+    await page.goto("/scan");
+    await page.getByRole("button", { name: "Start NFC scan" }).click();
+    await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();
+
+    await expect
+      .poll(
+        async () => {
+          const csv = await (
+            await request.get(`/api/performance/export?test=${testId}`, { headers: ADMIN })
+          ).text();
+          return rowsOf(csv).length - 1;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(1);
+
+    const [headers, row] = rowsOf(
+      await (
+        await request.get(`/api/performance/export?test=${testId}`, { headers: ADMIN })
+      ).text(),
+    );
+    const at = (name: string) => row![headers!.indexOf(name)]!;
+    expect(at("platform")).toBe("web");
+    expect(at("status")).toBe("success");
+    const lookup = Number(at("lookup_retrieval_ms"));
+    const record = Number(at("record_retrieval_ms"));
+    const response = Number(at("response_ms"));
+    expect(lookup).toBeGreaterThan(0);
+    expect(record).toBeGreaterThan(0);
+    // The response contains both retrievals.
+    expect(response).toBeGreaterThan(lookup + record);
+    // Nothing about the animal is in the row.
+    expect(row!.join(",")).not.toContain("Bantay");
+    expect(row!.join(",")).not.toContain(KNOWN_TAG);
+  });
+
+  test("a typed lookup that finds nothing is still recorded", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const testId = `TYP-${label(testInfo)}`;
+    await viewAs(page, "veterinary_staff");
+    await page.addInitScript((id) => {
+      window.localStorage.setItem(
+        "identipet.perf.settings.v1",
+        JSON.stringify({ enabled: true, testId: id }),
+      );
+    }, testId);
+
+    await page.goto("/scan");
+    await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
+    await page.getByRole("button", { name: "Look up" }).click();
+
+    await expect
+      .poll(
+        async () => {
+          const csv = await (
+            await request.get(`/api/performance/export?test=${testId}`, { headers: ADMIN })
+          ).text();
+          const [headers, row] = rowsOf(csv);
+          return row
+            ? `${row[headers!.indexOf("operation")]}|${row[headers!.indexOf("status")]}`
+            : "";
+        },
+        { timeout: 15_000 },
+      )
+      .toBe("Typed tag lookup|no_pet");
+  });
+
+  test("the switch is on the account page", async ({ page }) => {
+    await viewAs(page, "field_personnel");
+    await page.goto("/account");
+    const card = page.getByTestId("performance-testing");
+    await expect(card.getByTestId("performance-state")).toContainText("Off");
+    await card.getByLabel("Test ID").fill("Field T-02");
+    await card.getByRole("button", { name: "Turn on" }).click();
+    await expect(card.getByTestId("performance-state")).toContainText("Field T-02");
+    await page.reload();
+    await expect(page.getByTestId("performance-state")).toContainText("On");
+  });
+});

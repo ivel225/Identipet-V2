@@ -20,6 +20,8 @@ import type {
   Pet,
   Profile,
   ScanEvent,
+  PerformanceAttemptRecord,
+  RegistrationCountRow,
   TrustedDevice,
   VaccinationRecord,
 } from "@identipet/domain";
@@ -865,6 +867,33 @@ export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
 // Dashboard aggregates
 // ---------------------------------------------------------------------------
 
+/**
+ * Registrations per month, grouped by the database (`registration_counts`,
+ * migration 045). Grouped there because PostgREST caps a response at a
+ * thousand rows: fetching every record's date would stop counting at 1,000.
+ */
+export async function listRegistrationCounts(): Promise<RegistrationCountRow[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("registration_counts");
+  if (error) throw new Error(`listRegistrationCounts: ${error.message}`);
+  return (
+    (data ?? []) as {
+      kind: string;
+      month: string;
+      archived: boolean;
+      registered: number | string;
+    }[]
+  )
+    .filter((row) => row.kind === "pet" || row.kind === "owner")
+    .map((row) => ({
+      kind: row.kind as RegistrationCountRow["kind"],
+      month: row.month,
+      archived: Boolean(row.archived),
+      // bigint arrives as a number or a string depending on size.
+      registered: Number(row.registered),
+    }));
+}
+
 export async function getDashboardCounts(): Promise<DashboardCounts> {
   const supabase = await createClient();
 
@@ -1263,4 +1292,61 @@ export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> 
 
   if (error) throw new Error(`getPetByPhotoPath: ${error.message}`);
   return data ? toPet(data as unknown as PetRow) : null;
+}
+
+interface PerformanceRow {
+  attempt_id: string;
+  test_id: string;
+  platform: PerformanceAttemptRecord["platform"];
+  operation: PerformanceAttemptRecord["operation"];
+  status: PerformanceAttemptRecord["status"];
+  error_code: string | null;
+  occurred_at: string;
+  response_start: string | null;
+  response_end: string | null;
+  response_ms: number | string | null;
+  lookup_start: string | null;
+  lookup_end: string | null;
+  lookup_ms: number | string | null;
+  record_start: string | null;
+  record_end: string | null;
+  record_ms: number | string | null;
+}
+
+const PERFORMANCE_COLUMNS =
+  "attempt_id, test_id, platform, operation, status, error_code, occurred_at, response_start, response_end, response_ms, lookup_start, lookup_end, lookup_ms, record_start, record_end, record_ms";
+
+/**
+ * Readable only with `export_reports` (the select policy, migration 046).
+ * Paged through `fetchEveryPage`, because a long test run passes the
+ * thousand-row cap.
+ */
+export async function listPerformanceAttempts(
+  testId: string | null = null,
+): Promise<PerformanceAttemptRecord[]> {
+  const supabase = await createClient();
+  const rows = (await fetchEveryPage("listPerformanceAttempts", (from, to) => {
+    let query = supabase
+      .from("performance_attempts")
+      .select(PERFORMANCE_COLUMNS, { count: "exact" })
+      .order("occurred_at", { ascending: true })
+      .order("attempt_id", { ascending: true })
+      .range(from, to);
+    if (testId !== null) query = query.eq("test_id", testId);
+    return query;
+  })) as unknown as PerformanceRow[];
+  // numeric arrives as a string; a millisecond count is safe as a number.
+  const num = (value: number | string | null) => (value === null ? null : Number(value));
+  return rows.map((row) => ({
+    attemptId: row.attempt_id,
+    testId: row.test_id,
+    platform: row.platform,
+    operation: row.operation,
+    status: row.status,
+    errorCode: row.error_code,
+    occurredAt: row.occurred_at,
+    response: { start: row.response_start, end: row.response_end, ms: num(row.response_ms) },
+    lookup: { start: row.lookup_start, end: row.lookup_end, ms: num(row.lookup_ms) },
+    record: { start: row.record_start, end: row.record_end, ms: num(row.record_ms) },
+  }));
 }

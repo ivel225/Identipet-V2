@@ -25,6 +25,7 @@ import { PrintButton } from "@/components/ui/print-button";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { TagSection } from "@/components/tags/tag-section";
 import { PetPhoto } from "@/components/pets/pet-photo";
+import { PerfDisplayMarker } from "@/components/perf/perf-display-marker";
 import { VaccinationSection } from "@/components/vaccinations/vaccination-section";
 import { getViewer } from "@/lib/session/viewer";
 
@@ -71,6 +72,8 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
 
   return (
     <>
+      {/* Closes a performance-testing scan, if one is waiting for this pet. */}
+      <PerfDisplayMarker petId={pet.id} />
       <PageHeader
         parent={{ href: "/pets", label: "Pets" }}
         title={pet.name}

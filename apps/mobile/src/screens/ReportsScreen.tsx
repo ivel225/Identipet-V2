@@ -3,10 +3,11 @@ import { View } from "react-native";
 import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { Text } from "../components/text";
-import { REPORT_KINDS, type UserRole } from "@identipet/domain";
+import { MONTH_NAMES, REPORT_KINDS, pilotToday, type UserRole } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Hint, PageHeader, useStyles } from "../components/ui";
-import { downloadReport } from "../api";
-import { useIdentity } from "../use-register";
+import { downloadReport, fetchBarangayList, fetchSummary } from "../api";
+import { Select } from "../components/select";
+import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
 import { sessionCan } from "../auth";
 
@@ -30,12 +31,32 @@ export function ReportsScreen({ baseUrl, role }: { baseUrl: string; role: UserRo
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
+  /*
+    The console's three filters. Year and month mean the registration date
+    for the owner and pet registers and the due date for vaccinations due; the
+    export route applies them, so both apps cut the same slice.
+  */
+  const [barangay, setBarangay] = useState("");
+  const [year, setYear] = useState("");
+  const [month, setMonth] = useState("");
+  const barangays = useBrowse(async () => fetchBarangayList(await identity()), [identity]);
+  const summary = useBrowse(async () => fetchSummary(await identity()), [identity]);
+
+  const thisYear = Number(pilotToday().slice(0, 4));
+  const years = [...new Set([...(summary.data?.registrations.years ?? [thisYear]), thisYear + 1])]
+    .sort((a, b) => b - a)
+    .map(String);
+
   async function exportReport(kind: string) {
     if (busy) return;
     setBusy(kind);
     setNote(null);
     try {
-      const result = await downloadReport(kind, await identity());
+      const result = await downloadReport(kind, await identity(), {
+        barangay: barangay || undefined,
+        year: year ? Number(year) : undefined,
+        month: year && month ? Number(month) : undefined,
+      });
       if (result.kind !== "ok") {
         setNote({ ok: false, text: result.message });
         return;
@@ -66,8 +87,47 @@ export function ReportsScreen({ baseUrl, role }: { baseUrl: string; role: UserRo
   return (
     <View style={{ gap: 12 }}>
       <PageHeader title="Reports">
-        CSV extracts for the pilot review. Every export is recorded in the audit log.
+        CSV extracts for the pilot review, sorted by barangay. Every export is recorded in the audit
+        log.
       </PageHeader>
+
+      <Card>
+        <CardTitle>What to export</CardTitle>
+        <Select
+          label="Barangay"
+          value={barangay}
+          options={[
+            { id: "", label: "All barangays" },
+            ...(barangays.data?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
+          ]}
+          onChange={setBarangay}
+        />
+        <Select
+          label="Year"
+          value={year}
+          options={[{ id: "", label: "All years" }, ...years.map((y) => ({ id: y, label: y }))]}
+          onChange={(value) => {
+            setYear(value);
+            if (!value) setMonth("");
+          }}
+        />
+        {year ? (
+          <Select
+            label="Month"
+            value={month}
+            options={[
+              { id: "", label: "All months" },
+              ...MONTH_NAMES.map((name, index) => ({ id: String(index + 1), label: name })),
+            ]}
+            onChange={setMonth}
+          />
+        ) : null}
+        <Hint>
+          {year
+            ? "By registration date for the owner and pet registers, and by due date for vaccinations due."
+            : "Across all dates."}
+        </Hint>
+      </Card>
 
       <Banner
         tone={includesCoordinates ? "warn" : "info"}

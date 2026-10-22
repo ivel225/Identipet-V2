@@ -5,6 +5,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
 import { confirmScannedStockTag } from "@/app/actions/tags";
+import { afterPaint, beginAttempt, complete, handOver } from "@/lib/perf/client";
+import {
+  performanceOutcomeFor,
+  type PerformanceAttempt,
+  type PerformanceStatus,
+} from "@identipet/domain";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
 import { BlankTagAssign, type PetChoice } from "@/components/scan/blank-tag-assign";
 import { nfcPermissionGranted, useNfcSupport } from "@/lib/nfc/support";
@@ -103,11 +109,49 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
     [],
   );
 
+  /*
+    Performance testing (off unless switched on under Account). The attempt
+    starts at the user's action — the collar read, or the typed code
+    submitted — and the lookup span wraps the request alone. An answer shown
+    on this card closes the attempt once that card has painted; a known
+    collar hands it to the pet's page, which closes it once the record has.
+  */
+  const awaitingPaintRef = useRef<{
+    attempt: PerformanceAttempt;
+    status: PerformanceStatus;
+    errorCode: string | null;
+  } | null>(null);
+  useEffect(() => {
+    const waiting = awaitingPaintRef.current;
+    if (!waiting) return;
+    if (phase.kind !== "resolved" && phase.kind !== "read_error") return;
+    awaitingPaintRef.current = null;
+    afterPaint(() => complete(waiting.attempt, waiting.status, waiting.errorCode));
+  }, [phase]);
+
   const resolve = useCallback(
     async (payload: string, source: "nfc" | "typed") => {
+      const attempt = beginAttempt(source === "nfc" ? "scan_nfc" : "lookup_typed");
+      // Held offline, a server action waits for the signal; say so in the row.
+      const startedOffline = typeof navigator !== "undefined" && !navigator.onLine;
       setPhase({ kind: "resolving" });
       try {
+        attempt?.startLookup();
         const resolution = await resolveTagPayload(payload);
+        attempt?.endLookup();
+        if (attempt) {
+          const outcome = performanceOutcomeFor(resolution.result);
+          if (source === "nfc" && resolution.result === "known") {
+            attempt.startRecord();
+            handOver(resolution.pet.petId, attempt);
+          } else {
+            awaitingPaintRef.current = {
+              attempt,
+              status: outcome.status,
+              errorCode: outcome.errorCode ?? (startedOffline ? "sent_after_offline" : null),
+            };
+          }
+        }
         setPhase({ kind: "resolved", resolution, payload, source });
         /*
           A collar read over NFC that belongs to a pet opens its profile: the
@@ -120,6 +164,15 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
           router.push(`/pets/${resolution.pet.petId}?scanned=1`);
         }
       } catch {
+        attempt?.endLookup();
+        if (attempt) {
+          const offline = typeof navigator !== "undefined" && !navigator.onLine;
+          awaitingPaintRef.current = {
+            attempt,
+            status: offline ? "failed_offline" : "failed_error",
+            errorCode: offline ? null : "lookup_failed",
+          };
+        }
         setPhase({
           kind: "read_error",
           message: "The tag could not be checked. Try again, or work offline and sync later.",

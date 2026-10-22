@@ -2,6 +2,7 @@ import { OWNERS, PETS, PROFILES, SCAN_EVENTS, TAGS, VACCINATIONS } from "./fixtu
 import { DATA_SOURCE } from "./source";
 import type {
   AuditEvent,
+  PerformanceAttemptRecord,
   CapabilityGrant,
   TrustedDevice,
   HouseholdLocation,
@@ -47,6 +48,8 @@ interface MutableStore {
    */
   householdLocations: Map<string, HouseholdLocation>;
   scanEvents: ScanEvent[];
+  /** Performance test results (`performance_attempts`). Append-only. */
+  performanceAttempts: StoredPerformanceAttempt[];
   /**
    * The audit trail. Append-only — see lib/audit/record.ts, which is the only
    * module permitted to push here and exposes no update or delete.
@@ -99,6 +102,7 @@ function createStore(): MutableStore {
     vaccinations: VACCINATIONS.map((v) => ({ ...v })),
     tags: TAGS.map((t) => ({ ...t })),
     scanEvents: SCAN_EVENTS.map((e) => ({ ...e })),
+    performanceAttempts: [],
     auditEvents: [],
     profiles: PROFILES.map((p) => ({ ...p })),
     /*
@@ -219,3 +223,6 @@ export function updateWithVersion<T extends { id: string; version: number }>(
 export function newId(): string {
   return crypto.randomUUID();
 }
+
+/** A performance attempt as stored: the attempt, and who sent it. */
+export type StoredPerformanceAttempt = PerformanceAttemptRecord & { recordedBy: string };

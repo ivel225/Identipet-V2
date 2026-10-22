@@ -18,6 +18,8 @@ import type {
   Pet,
   Profile,
   ScanEvent,
+  PerformanceAttemptRecord,
+  RegistrationCountRow,
   TrustedDevice,
   VaccinationRecord,
 } from "@identipet/domain";
@@ -300,6 +302,22 @@ export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
 // Dashboard aggregates
 // ---------------------------------------------------------------------------
 
+/** The fixture register, grouped as `registration_counts()` groups the real one. */
+export async function listRegistrationCounts(): Promise<RegistrationCountRow[]> {
+  const groups = new Map<string, RegistrationCountRow>();
+  const tally = (kind: RegistrationCountRow["kind"], createdAt: string, archived: boolean) => {
+    const month = pilotDateOf(createdAt)?.slice(0, 7);
+    if (!month) return;
+    const key = `${kind}|${month}|${archived}`;
+    const row = groups.get(key) ?? { kind, month, archived, registered: 0 };
+    row.registered += 1;
+    groups.set(key, row);
+  };
+  for (const pet of store().pets) tally("pet", pet.createdAt, Boolean(pet.archivedAt));
+  for (const owner of store().owners) tally("owner", owner.createdAt, Boolean(owner.archivedAt));
+  return [...groups.values()];
+}
+
 export async function getDashboardCounts(): Promise<DashboardCounts> {
   const live = store().pets.filter((p) => !p.archivedAt);
   const liveOwners = store().owners.filter((o) => !o.archivedAt);
@@ -392,4 +410,13 @@ export async function listRemovedStockTags(): Promise<NfcTag[]> {
 /** The live pet whose photograph this is, if any. */
 export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
   return store().pets.find((p) => p.photoPath === photoPath && !p.archivedAt) ?? null;
+}
+
+export async function listPerformanceAttempts(
+  testId: string | null = null,
+): Promise<PerformanceAttemptRecord[]> {
+  return store()
+    .performanceAttempts.filter((a) => testId === null || a.testId === testId)
+    .map(({ recordedBy: _recordedBy, ...attempt }) => attempt)
+    .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
 }

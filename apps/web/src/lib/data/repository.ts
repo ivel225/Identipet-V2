@@ -11,6 +11,8 @@ import type {
   Profile,
   ScanEvent,
   TrustedDevice,
+  PerformanceAttemptRecord,
+  RegistrationCountRow,
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
@@ -202,6 +204,14 @@ export async function getDashboardCounts(): Promise<DashboardCounts> {
   return backend().getDashboardCounts();
 }
 
+/**
+ * Households and animals registered per month, split by archived-or-not.
+ * Counts only, in the pilot's months. `summariseRegistrations` shapes them.
+ */
+export async function listRegistrationCounts(): Promise<RegistrationCountRow[]> {
+  return backend().listRegistrationCounts();
+}
+
 /** One vaccination row, INCLUDING archived. A correction diffs against it. */
 export async function getVaccination(id: string): Promise<VaccinationRecord | null> {
   return backend().getVaccination(id);
@@ -258,4 +268,11 @@ export async function listRemovedStockTags(): Promise<NfcTag[]> {
 /** The live pet whose photograph this is, if any. */
 export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> {
   return backend().getPetByPhotoPath(photoPath);
+}
+
+/** Performance test results, oldest first; one test ID, or every one. */
+export async function listPerformanceAttempts(
+  testId: string | null = null,
+): Promise<PerformanceAttemptRecord[]> {
+  return backend().listPerformanceAttempts(testId);
 }
