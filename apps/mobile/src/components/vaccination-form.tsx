@@ -235,7 +235,7 @@ export function VaccinationForm({
       />
       <Field label="Dose" value={form.dose} onChangeText={set("dose")} error={err("dose")} />
       <Field
-        label="Manufacturer"
+        label="Brand name"
         value={form.manufacturer}
         onChangeText={set("manufacturer")}
         error={err("manufacturer")}

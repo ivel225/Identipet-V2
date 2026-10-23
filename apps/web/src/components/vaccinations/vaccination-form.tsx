@@ -236,7 +236,7 @@ export function VaccinationForm({
         <TextField
           id={`manufacturer-${correcting?.id ?? "new"}`}
           name="manufacturer"
-          label="Manufacturer"
+          label="Brand name"
           defaultValue={correcting?.manufacturer}
           errors={errors.manufacturer}
         />
