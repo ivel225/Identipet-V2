@@ -766,7 +766,9 @@ async function postJson<T>(
   refusalFallback: string,
   ok: (body: unknown) => T,
   method: "POST" | "PATCH" = "POST",
-): Promise<T | { kind: "refused"; message: string } | { kind: "offline"; message: string }> {
+): Promise<
+  T | { kind: "refused"; message: string; status?: number } | { kind: "offline"; message: string }
+> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
 
@@ -779,7 +781,11 @@ async function postJson<T>(
     });
 
     if (!response.ok) {
-      return { kind: "refused", message: await problemMessage(response, refusalFallback) };
+      return {
+        kind: "refused",
+        message: await problemMessage(response, refusalFallback),
+        status: response.status,
+      };
     }
 
     return ok(await response.json());
@@ -788,6 +794,54 @@ async function postJson<T>(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/**
+ * Register a blank tag numbered on this phone while it had no signal.
+ *
+ * The server keeps `proposedLabel` if no tag has it; if another phone synced
+ * it first, this tag is given the next free number and `renumbered` says so.
+ * Safe to send again: the same `operationId` and chip return the same tag.
+ */
+export async function registerOfflineTag(
+  input: { operationId: string; payload: string; proposedLabel: string; confirmed: boolean },
+  options: RequestIdentity,
+): Promise<
+  | {
+      kind: "registered";
+      tagId: string;
+      label: string;
+      renumbered: boolean;
+      /** As stored: `active` once the server has the read-back. */
+      status: "issued" | "active";
+      message: string;
+    }
+  | { kind: "refused"; message: string; status?: number }
+  | { kind: "offline"; message: string }
+> {
+  return postJson(
+    "/api/tags/stock/offline",
+    input,
+    options,
+    "That tag could not be registered.",
+    (body) => {
+      const b = body as {
+        tagId?: string;
+        label?: string;
+        renumbered?: boolean;
+        status?: string;
+        message?: string;
+      };
+      return {
+        kind: "registered" as const,
+        tagId: String(b.tagId ?? ""),
+        label: String(b.label ?? input.proposedLabel),
+        renumbered: Boolean(b.renumbered),
+        status: b.status === "active" ? ("active" as const) : ("issued" as const),
+        message: String(b.message ?? ""),
+      };
+    },
+  );
 }
 
 /** Link a stock tag to an animal by the ID printed on it. */

@@ -560,10 +560,18 @@ export async function registerOfflineTag(
     p_before: before,
     p_after: after,
   });
-  if (error) return { ok: false, reason: "refused", message: error.message };
+  /*
+    Only the function's own refusals are answers: the same operation with a
+    different chip, or a chip registered twice (both raised as 23505). Anything
+    else — a dropped connection, a timeout — says nothing about the tag, and is
+    thrown so the route answers "try again" rather than a final refusal.
+  */
+  if (error?.code === "23505") return { ok: false, reason: "refused", message: error.message };
+  if (error) throw new Error(`registerOfflineTag: ${error.message}`);
 
   const row = (Array.isArray(data) ? data[0] : data) as
-    { tag_id: string; label: string; renumbered: boolean; replayed: boolean } | undefined;
+    | { tag_id: string; label: string; renumbered: boolean; replayed: boolean; status: string }
+    | undefined;
   if (!row) return { ok: false, reason: "refused", message: "No tag was registered." };
   return {
     ok: true,
@@ -572,6 +580,7 @@ export async function registerOfflineTag(
       label: row.label,
       renumbered: row.renumbered,
       replayed: row.replayed,
+      status: row.status === "active" ? "active" : "issued",
     },
   };
 }

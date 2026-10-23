@@ -87,19 +87,32 @@ export async function POST(request: NextRequest) {
 
   const confirmed = body.confirmed === true;
 
-  const outcome = await registerOfflineTag(
-    {
-      clientOperationId: operationId,
-      tokenHash: hashTagToken(parsed.token),
-      proposedLabel: label.label,
-      confirmed,
-    },
-    {
-      actor: actorFrom(viewer),
-      action: "tag.issued_offline",
-      changes: [{ field: "status", before: null, after: confirmed ? "active" : "issued" }],
-    },
-  );
+  /*
+    A thrown error is the database being unreachable or slow, not an answer
+    about this tag: 503, which the phone retries on its next sync. Only a 409
+    is final.
+  */
+  let outcome: Awaited<ReturnType<typeof registerOfflineTag>>;
+  try {
+    outcome = await registerOfflineTag(
+      {
+        clientOperationId: operationId,
+        tokenHash: hashTagToken(parsed.token),
+        proposedLabel: label.label,
+        confirmed,
+      },
+      {
+        actor: actorFrom(viewer),
+        action: "tag.issued_offline",
+        changes: [{ field: "status", before: null, after: confirmed ? "active" : "issued" }],
+      },
+    );
+  } catch {
+    return Response.json(
+      { error: "unavailable", message: "The register could not be reached. It will try again." },
+      { status: 503 },
+    );
+  }
 
   if (!outcome.ok) {
     const message =
@@ -107,7 +120,7 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "conflict", message }, { status: 409 });
   }
 
-  const { tagId, label: finalLabel, renumbered, replayed } = outcome.value;
+  const { tagId, label: finalLabel, renumbered, replayed, status } = outcome.value;
   if (!replayed) revalidatePath("/tags");
 
   return Response.json(
@@ -118,7 +131,7 @@ export async function POST(request: NextRequest) {
       label: finalLabel,
       renumbered,
       replayed,
-      status: confirmed ? "active" : "issued",
+      status,
       message: renumbered
         ? `${label.label} was already taken, so this tag is ${finalLabel}. Write ${finalLabel} on the tag.`
         : `${finalLabel} is registered.`,

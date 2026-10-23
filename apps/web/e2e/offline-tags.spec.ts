@@ -103,6 +103,30 @@ test.describe("numbering a tag offline", () => {
     expect((await response.json()).status).toBe("issued");
   });
 
+  test("a read-back sent later upgrades an unconfirmed tag", async ({ request }) => {
+    const data = {
+      operationId: crypto.randomUUID(),
+      payload: chip(),
+      proposedLabel: freshId(),
+      confirmed: false,
+    };
+    const first = await (
+      await request.post("/api/tags/stock/offline", { headers: STAFF, data })
+    ).json();
+    expect(first.status).toBe("issued");
+
+    const later = await request.post("/api/tags/stock/offline", {
+      headers: STAFF,
+      data: { ...data, confirmed: true },
+    });
+    expect(later.status()).toBe(200);
+    expect(await later.json()).toMatchObject({
+      tagId: first.tagId,
+      replayed: true,
+      status: "active",
+    });
+  });
+
   test("refuses anyone who cannot manage tags", async ({ request }) => {
     const response = await request.post("/api/tags/stock/offline", {
       headers: FIELD,

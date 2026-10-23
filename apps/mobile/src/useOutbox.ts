@@ -4,6 +4,7 @@ import type { SyncStatusLabel, UserRole } from "@identipet/domain";
 import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
 import { drainPhotos, pendingPhotoCount } from "./photos";
 import { drainTagLinks, tagLinks } from "./tag-links";
+import { drainOfflineTags } from "./offline-tags";
 import { refreshStockQuietly } from "./stock-cache";
 import { beginAttempt, complete, drainPerformance } from "./perf";
 import { useReachable } from "./connectivity";
@@ -49,6 +50,8 @@ export function useOutbox(options: {
    * de-duplicates concurrent callers.
    */
   getToken?: (baseUrl: string) => Promise<string | null>;
+  /** Who is signed in: only their offline-numbered tags are sent. */
+  profileId?: string | null;
 }): OutboxState {
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
@@ -148,6 +151,18 @@ export function useOutbox(options: {
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
 
+      // Blank tags numbered on this phone with no signal. Before the tag links,
+      // so a link to one of them uses the ID it was actually registered under
+      // — another phone may have synced the same ID first.
+      const numbered = identity.profileId
+        ? await drainOfflineTags({
+            baseUrl: identity.baseUrl,
+            role: identity.role,
+            accessToken,
+            profileId: identity.profileId,
+          })
+        : 0;
+
       // Collar tags chosen at registration, linked once their animal exists.
       const hadTagLinks = (await tagLinks()).some((link) => link.status === "pending");
       await drainTagLinks({
@@ -163,7 +178,7 @@ export function useOutbox(options: {
       // same reason as the timings below.
       void refreshStockQuietly(
         { baseUrl: identity.baseUrl, role: identity.role, accessToken },
-        { force: hadTagLinks },
+        { force: hadTagLinks || numbered > 0 },
       );
 
       // Performance test results, if any are waiting. Timings only.

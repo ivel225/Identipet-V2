@@ -1,7 +1,19 @@
 import { useRef, useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
-import type { DeviceTaggablePet, UserRole } from "@identipet/domain";
+import { parseTagLabel, type DeviceTaggablePet, type UserRole } from "@identipet/domain";
+import {
+  currentLabel,
+  markOfflineTagConfirmed,
+  markOfflineTagNotWritten,
+  markOfflineTagWriting,
+  markOfflineTagWritten,
+  nextProposedLabel,
+  offlineTags,
+  prepareOfflineTag,
+  setOfflineTagLabel,
+} from "../offline-tags";
+import { savedStock } from "../stock-cache";
 import { assignControl, STOCK_ROW, type IssuedTag, type Stage } from "../tag-assign-stage";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./ui";
 import { confirmWrittenTag, issueStockTag, renameTagId, searchPets } from "../api";
@@ -50,7 +62,7 @@ export function TagAssign({
   onDone: () => void;
 }) {
   const theme = useTheme();
-  const { token } = useSession();
+  const { token, session } = useSession();
 
   const [stage, setStage] = useState<Stage>({ kind: "searching" });
   const [query, setQuery] = useState("");
@@ -117,6 +129,13 @@ export function TagAssign({
         };
         setIdDraft(issued.label ?? "");
         setStage({ kind: "ready", issued });
+      } else if (result.kind === "offline" && pet === null) {
+        await numberOffline();
+      } else if (result.kind === "offline") {
+        setStage({ kind: "searching" });
+        setNote(
+          "Numbering a tag for an animal needs a connection. Number it as stock instead, then choose it when registering the animal.",
+        );
       } else {
         // Back to the results, so the buttons come back and another pet can be
         // tried. Staying in `issuing` would leave every row refused with
@@ -130,11 +149,59 @@ export function TagAssign({
     }
   }
 
+  /**
+   * No signal: make the chip code here and propose the next ID this phone knows
+   * of. It is saved before anything is written (offline-tags.ts), and
+   * registered when the phone next syncs — keeping this ID unless another
+   * phone synced it first, in which case it is given the next free one.
+   */
+  async function numberOffline() {
+    const known = [
+      ...((await savedStock(baseUrl))?.rows.map((tag) => tag.label) ?? []),
+      ...(await offlineTags()).map(currentLabel),
+    ];
+    if (!session) {
+      setStage({ kind: "searching" });
+      setNote("Sign in again to number tags.");
+      return;
+    }
+    const proposed = nextProposedLabel(known);
+    const { id, payload } = await prepareOfflineTag(proposed, {
+      profileId: session.profileId,
+      baseUrl,
+      displayName: session.displayName,
+    });
+    const issued: IssuedTag = {
+      tagId: `offline:${id}`,
+      label: proposed,
+      payload,
+      petId: null,
+      petName: null,
+      offlineId: id,
+    };
+    setIdDraft(proposed);
+    setStage({ kind: "ready", issued });
+  }
+
   /** Correct the ID printed on the plastic. The chip is not rewritten. */
   async function saveId(issued: IssuedTag) {
     if (savingId || idDraft.trim() === "" || idDraft.trim() === (issued.label ?? "")) return;
-    setSavingId(true);
     setNote(null);
+
+    // Numbered offline: the ID is a proposal kept on the phone until it syncs.
+    if (issued.offlineId) {
+      const parsed = parseTagLabel(idDraft);
+      if (!parsed.ok || parsed.label === null) {
+        setNote(parsed.ok ? "The tag needs an ID." : parsed.message);
+        return;
+      }
+      await setOfflineTagLabel(issued.offlineId, parsed.label);
+      setStage({ kind: "ready", issued: { ...issued, label: parsed.label } });
+      setIdDraft(parsed.label);
+      return;
+    }
+
+    setSavingId(true);
     try {
       const result = await renameTagId(issued.tagId, idDraft.trim(), await identity());
       if (result.kind === "renamed") {
@@ -152,9 +219,25 @@ export function TagAssign({
     setStage({ kind: "writing", issued });
     setNote(null);
 
+    // Recorded before the chip is touched: a crash mid-write must not read later
+    // as "nothing was written" while a collar carries this code.
+    if (issued.offlineId) await markOfflineTagWriting(issued.offlineId);
+
     const result = await writeTagPayload(issued.payload, PROMPT, { lock });
 
+    /*
+      Back to "not written" only when nothing can have reached a chip: the tag
+      already held data and was left alone, or the person cancelled. An error
+      can come AFTER the write (the read-back check fails, the tag is pulled
+      away), so it keeps "writing", which syncs as unconfirmed rather than
+      leaving a collar carrying a code nobody will ever register.
+    */
+    if (issued.offlineId && (result.kind === "occupied" || result.kind === "cancelled")) {
+      await markOfflineTagNotWritten(issued.offlineId);
+    }
+
     if (result.kind === "written") {
+      if (issued.offlineId) await markOfflineTagWritten(issued.offlineId);
       setStage({ kind: "written", issued, locked: result.locked, lockFailed: result.lockFailed });
       return;
     }
@@ -198,6 +281,16 @@ export function TagAssign({
     if (read.payload !== issued.payload) {
       setStage({ kind: "written", issued, locked: lock });
       setNote("That is a different tag. Hold the one just written against the phone.");
+      return;
+    }
+
+    // Numbered offline: the read-back is recorded here and sent when it syncs.
+    if (issued.offlineId) {
+      await markOfflineTagConfirmed(issued.offlineId);
+      setStage({
+        kind: "confirmed",
+        message: `Saved on this phone as ${issued.label}. It is registered when the phone next has a signal. If another phone registered ${issued.label} first, this tag gets the next free number, and the Queue tells you what to write on it.`,
+      });
       return;
     }
 
@@ -292,10 +385,20 @@ export function TagAssign({
         <CardTitle>
           {stage.issued.petName ? `Write the tag for ${stage.issued.petName}` : "Write this tag"}
         </CardTitle>
-        <Hint>
-          This code is shown once and is stored only as a hash, so it cannot be recovered. If it is
-          lost before it reaches a tag, deactivate the tag and issue another.
-        </Hint>
+        {stage.issued.offlineId ? (
+          <Banner tone="info" title="No connection: numbered on this phone">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>
+              The ID is registered when the phone next has a signal. If another phone registered the
+              same ID first, this tag is given the next free number, and the Queue tells you what to
+              write on it.
+            </Text>
+          </Banner>
+        ) : (
+          <Hint>
+            This code is shown once and is stored only as a hash, so it cannot be recovered. If it
+            is lost before it reaches a tag, deactivate the tag and issue another.
+          </Hint>
+        )}
 
         <Field
           label="Tag ID"

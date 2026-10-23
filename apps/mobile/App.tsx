@@ -251,7 +251,7 @@ function FieldApp() {
   const [role, setRole] = useState<UserRole>("field_personnel");
 
   const { session, loading: sessionLoading, token } = useSession();
-  const outbox = useOutbox({ baseUrl, role, getToken: token });
+  const outbox = useOutbox({ baseUrl, role, getToken: token, profileId: session?.profileId });
 
   /*
     After a capture: send it NOW, and say what happened.

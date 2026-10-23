@@ -117,17 +117,23 @@ export function PetCaptureScreen({
     async () =>
       // With no signal, the copy of Tag storage last saved on this phone.
       canTag
-        ? stockWithSavedCopy(await identity())
+        ? stockWithSavedCopy(await identity(), session?.profileId)
         : { kind: "ok" as const, data: { rows: [], savedAt: null } },
     [identity, canTag],
   );
-  const [tagLabel, setTagLabel] = useState("");
-  const [usedLabels, setUsedLabels] = useState<string[]>([]);
+  /*
+    Chosen by the row's id, not its printed ID: a tag numbered here offline may
+    share its proposed ID with a real one another phone registered meanwhile,
+    and choosing by ID would link that other phone's tag.
+  */
+  const [tagChoice, setTagChoice] = useState("");
+  const [usedTags, setUsedTags] = useState<string[]>([]);
   // Nothing offered on a failed load: the browse hook keeps the previous list,
   // which may be the one that just expired.
   const tagOptions = (stock.problem ? [] : (stock.data?.rows ?? [])).filter(
-    (tag) => tag.status === "active" && !usedLabels.includes(tag.label),
+    (tag) => tag.status === "active" && !usedTags.includes(tag.id),
   );
+  const chosenTag = tagOptions.find((tag) => tag.id === tagChoice);
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
@@ -152,7 +158,7 @@ export function PetCaptureScreen({
   // An animal half-entered, or a photograph taken for it, not yet saved.
   const typed =
     photo !== null ||
-    tagLabel !== "" ||
+    tagChoice !== "" ||
     (Object.keys(EMPTY) as (keyof PetFields)[]).some((key) => form[key] !== EMPTY[key]);
   useUnsavedChanges(!atLocation && typed ? UNSAVED_INPUT : null);
 
@@ -221,10 +227,16 @@ export function PetCaptureScreen({
       // The picture is keyed to the operation that creates the animal. It
       // uploads once that animal has a server id, which is the same
       // wait-for-the-record shape the animal itself uses for its household.
-      if (tagLabel) {
-        await enqueueTagLink({ petClientOperationId: petRef, label: tagLabel });
-        setUsedLabels((used) => [...used, tagLabel]);
-        setTagLabel("");
+      if (chosenTag) {
+        // A tag numbered here offline is linked by its operation, not its ID:
+        // its ID is only settled once it registers.
+        await enqueueTagLink({
+          petClientOperationId: petRef,
+          label: chosenTag.label,
+          offlineTagId: chosenTag.offlineTagId,
+        });
+        setUsedTags((used) => [...used, chosenTag.id]);
+        setTagChoice("");
       }
 
       if (photo) {
@@ -351,15 +363,18 @@ export function PetCaptureScreen({
             <Text style={styles.label}>Collar tag (optional)</Text>
             <Select
               label="Collar tag"
-              value={tagLabel}
+              value={tagChoice}
               options={[
                 {
                   id: "",
                   label: tagOptions.length > 0 ? "No tag yet" : "No confirmed tags in storage",
                 },
-                ...tagOptions.map((tag) => ({ id: tag.label, label: tag.label })),
+                ...tagOptions.map((tag) => ({
+                  id: tag.id,
+                  label: tag.offlineTagId ? `${tag.label} · numbered on this phone` : tag.label,
+                })),
               ]}
-              onChange={setTagLabel}
+              onChange={setTagChoice}
             />
             <Hint>
               {stock.problem?.kind === "offline"

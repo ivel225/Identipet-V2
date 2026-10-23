@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { DeviceTagSummary } from "@identipet/domain";
 import { fetchStockTags, type BrowseResult, type RequestIdentity } from "./api";
 import { tagLinks } from "./tag-links";
+import { offlineTags } from "./offline-tags";
 
 /**
  * A saved copy of Tag storage, so a collar tag can be chosen with no signal.
@@ -122,9 +123,17 @@ export async function fetchStockAndKeep(
  */
 export async function stockWithSavedCopy(
   identity: RequestIdentity,
-): Promise<BrowseResult<{ rows: DeviceTagSummary[]; savedAt: number | null }>> {
+  profileId?: string | null,
+): Promise<BrowseResult<{ rows: StockRow[]; savedAt: number | null }>> {
   const result = await fetchStockAndKeep(identity);
-  if (result.kind === "ok") return { kind: "ok", data: { rows: result.data.rows, savedAt: null } };
+  const links = await tagLinks();
+  // Never dropped for sharing an ID with a live tag: that is exactly the clash
+  // the server settles at sync, and the two are different collars.
+  const local = profileId ? await numberedHere(links, profileId, identity.baseUrl) : [];
+
+  if (result.kind === "ok") {
+    return { kind: "ok", data: { rows: [...result.data.rows, ...local], savedAt: null } };
+  }
   if (result.kind === "offline") {
     const saved = await savedStock(identity.baseUrl);
     if (saved) {
@@ -135,14 +144,52 @@ export async function stockWithSavedCopy(
         stops offering a tag once its link lands; a saved list was taken before
         that, and would offer the same tag to the next animal.
       */
-      const chosen = new Set((await tagLinks()).map((link) => link.label));
+      const chosen = new Set(links.map((link) => link.label));
       return {
         kind: "ok",
-        data: { rows: saved.rows.filter((tag) => !chosen.has(tag.label)), savedAt: saved.savedAt },
+        data: {
+          rows: [...saved.rows.filter((tag) => !chosen.has(tag.label)), ...local],
+          savedAt: saved.savedAt,
+        },
       };
     }
+    // No saved list, but tags numbered here can still be chosen.
+    if (local.length > 0) return { kind: "ok", data: { rows: local, savedAt: null } };
   }
   return result;
+}
+
+/** A row of Tag storage; `offlineTagId` marks one numbered on this phone, not yet synced. */
+export type StockRow = DeviceTagSummary & { offlineTagId?: string };
+
+/**
+ * Tags numbered on this phone with no signal, read back, not yet registered,
+ * and not already chosen for an animal. Offered beside Tag storage so a tag
+ * can be numbered and given to an animal in the same dead spot; the link waits
+ * for the tag to register and uses the ID it ends up with (tag-links.ts).
+ */
+async function numberedHere(
+  links: readonly { offlineTagId?: string }[],
+  profileId: string,
+  baseUrl: string,
+): Promise<StockRow[]> {
+  const chosen = new Set(links.map((link) => link.offlineTagId).filter(Boolean));
+  return (await offlineTags())
+    .filter(
+      (tag) =>
+        tag.owner?.profileId === profileId &&
+        tag.owner?.baseUrl === baseUrl &&
+        tag.sync === "pending" &&
+        tag.stage === "confirmed" &&
+        !chosen.has(tag.id),
+    )
+    .map((tag) => ({
+      id: `offline:${tag.id}`,
+      label: tag.proposedLabel,
+      status: "active",
+      issuedAt: new Date(tag.createdAt).toISOString(),
+      offlineTagId: tag.id,
+    }));
 }
 
 /**

@@ -386,10 +386,21 @@ export async function registerOfflineTag(
         message: "That offline numbering was already registered with a different chip.",
       };
     }
+    // A read-back sent after an unconfirmed registration upgrades it.
+    if (input.confirmed && prior.status === "issued") {
+      prior.status = "active";
+      prior.verifiedAt = new Date().toISOString();
+    }
     const label = prior.label ?? "";
     return {
       ok: true,
-      value: { tagId: prior.id, label, renumbered: label !== proposed, replayed: true },
+      value: {
+        tagId: prior.id,
+        label,
+        renumbered: label !== proposed,
+        replayed: true,
+        status: prior.status === "active" ? "active" : "issued",
+      },
     };
   }
 
@@ -430,7 +441,13 @@ export async function registerOfflineTag(
 
   return {
     ok: true,
-    value: { tagId: tag.id, label, renumbered: label !== proposed, replayed: false },
+    value: {
+      tagId: tag.id,
+      label,
+      renumbered: label !== proposed,
+      replayed: false,
+      status: tag.status === "active" ? "active" : "issued",
+    },
   };
 }
 

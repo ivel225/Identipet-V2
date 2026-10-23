@@ -135,6 +135,8 @@ export interface OfflineTagRegistered {
   renumbered: boolean;
   /** This operation had already been registered; nothing new was written. */
   replayed: boolean;
+  /** Its status as stored: `active` once a read-back has arrived, else `issued`. */
+  status: "issued" | "active";
 }
 
 /**

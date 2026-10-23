@@ -16,6 +16,12 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
     removeItem: async (k: string) => void storage.delete(k),
   },
 }));
+const secure = new Map<string, string>();
+vi.mock("expo-secure-store", () => ({
+  setItemAsync: async (k: string, v: string) => void secure.set(k, v),
+  getItemAsync: async (k: string) => secure.get(k) ?? null,
+  deleteItemAsync: async (k: string) => void secure.delete(k),
+}));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "link-1" }));
 
 const fetchStockTags = vi.fn();
@@ -210,5 +216,69 @@ describe("how old the saved list is", () => {
     expect(savedAgo(now - 12 * 60_000, now)).toBe("12 minutes");
     expect(savedAgo(now - 3 * 3_600_000, now)).toBe("3 hours");
     expect(savedAgo(now - 2 * 86_400_000, now)).toBe("2 days");
+  });
+});
+
+describe("tags numbered on this phone offline", () => {
+  const numbered = {
+    id: "op-off",
+    owner: { profileId: "me", baseUrl: SERVER, displayName: "Dr Santos" },
+    proposedLabel: "CDO-000046",
+    stage: "confirmed",
+    sync: "pending",
+    createdAt: 1_000_000_000_000,
+  };
+
+  it("are offered beside the saved list, marked as numbered here", async () => {
+    fetchStockTags.mockResolvedValueOnce(LIVE).mockResolvedValue(OFFLINE);
+    await stockWithSavedCopy(IDENTITY);
+    storage.set("identipet.offlinetags.v1", JSON.stringify([numbered]));
+
+    const offline = await stockWithSavedCopy(IDENTITY, "me");
+    if (offline.kind !== "ok") throw new Error("expected the saved list");
+    const row = offline.data.rows.find((t) => t.label === "CDO-000046");
+    expect(row?.offlineTagId).toBe("op-off");
+  });
+
+  it("are not offered once an animal has been given one", async () => {
+    fetchStockTags.mockResolvedValue(OFFLINE);
+    storage.set("identipet.offlinetags.v1", JSON.stringify([numbered]));
+    await enqueueTagLink({
+      petClientOperationId: "op-pet",
+      label: "CDO-000046",
+      offlineTagId: "op-off",
+    });
+
+    const result = await stockWithSavedCopy(IDENTITY, "me");
+    expect(result.kind).toBe("offline"); // nothing saved, nothing left to offer
+  });
+});
+
+describe("a tag numbered here that shares an ID with a live one", () => {
+  it("is offered as its own row, so choosing it cannot link the other collar", async () => {
+    fetchStockTags.mockResolvedValue({
+      kind: "ok",
+      data: { rows: [tag("CDO-000046")] },
+    });
+    storage.set(
+      "identipet.offlinetags.v1",
+      JSON.stringify([
+        {
+          id: "op-clash",
+          owner: { profileId: "me", baseUrl: SERVER, displayName: "Dr Santos" },
+          proposedLabel: "CDO-000046",
+          stage: "confirmed",
+          sync: "pending",
+          createdAt: 1_000_000_000_000,
+        },
+      ]),
+    );
+
+    const result = await stockWithSavedCopy(IDENTITY, "me");
+    if (result.kind !== "ok") throw new Error("expected the live list");
+    const same = result.data.rows.filter((t) => t.label === "CDO-000046");
+    expect(same).toHaveLength(2);
+    expect(new Set(same.map((t) => t.id)).size).toBe(2);
+    expect(same.find((t) => t.offlineTagId)?.offlineTagId).toBe("op-clash");
   });
 });

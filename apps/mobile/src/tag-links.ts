@@ -3,6 +3,7 @@ import { randomUUID } from "expo-crypto";
 import type { UserRole } from "@identipet/domain";
 import { serialise } from "./serial";
 import { linkTagToPet, type RequestIdentity } from "./api";
+import { currentLabel, offlineTag } from "./offline-tags";
 
 /**
  * Collar tags chosen while registering an animal on the phone.
@@ -28,6 +29,12 @@ export interface QueuedTagLink {
   petClientOperationId: string;
   /** The tag's printed ID, as chosen. */
   label: string;
+  /**
+   * Set when the tag was numbered on this phone offline (offline-tags.ts). Its
+   * ID is not settled until it syncs — another phone may have taken it first
+   * — so the link waits for that, and uses the ID it was registered under.
+   */
+  offlineTagId?: string;
   status: "pending" | "failed" | "done";
   lastError?: string;
 }
@@ -51,6 +58,7 @@ const mutate = serialise(read, write);
 export async function enqueueTagLink(input: {
   petClientOperationId: string;
   label: string;
+  offlineTagId?: string;
 }): Promise<void> {
   await mutate((items) => {
     items.push({ id: randomUUID(), ...input, status: "pending" });
@@ -105,7 +113,25 @@ export async function drainTagLinks(
 
   for (const item of ready) {
     const petId = options.resolvePetId(item.petClientOperationId)!;
-    const result = await linkTagToPet(petId, item.label, options);
+
+    // A tag numbered offline: link it by the ID it was registered under.
+    let label = item.label;
+    if (item.offlineTagId) {
+      const tag = await offlineTag(item.offlineTagId);
+      if (!tag || tag.sync === "failed") {
+        await mutate((items) => {
+          const current = items.find((i) => i.id === item.id);
+          if (!current) return;
+          current.status = "failed";
+          current.lastError = `Tag ${item.label} was not registered, so it could not be linked.`;
+        });
+        continue;
+      }
+      if (tag.sync !== "registered") continue; // not synced yet; next time
+      label = currentLabel(tag);
+    }
+
+    const result = await linkTagToPet(petId, label, options);
     if (result.kind === "offline") return; // try the rest next time
 
     await mutate((items) => {

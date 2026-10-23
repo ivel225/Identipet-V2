@@ -135,6 +135,19 @@ begin
      (select status::text from public.nfc_tags
        where client_operation_id = 'aaaaaaaa-0000-4000-8000-000000000003'));
 
+  -- Its read-back, sent later as the same operation, makes it active.
+  insert into results (persona, what, expected, actual) values
+    ('administrator', 'a later read-back upgrades it, as a replay',
+     'OFFT-0003|false|true',
+     pg_temp.as_user(admin, pg_temp.offline(
+       'aaaaaaaa-0000-4000-8000-000000000003', 'chip-three', 'OFFT-0003', true)));
+  -- Read in its own statement: one statement sees the rows as it began.
+  insert into results (persona, what, expected, actual) values
+    ('administrator', 'and it is now active and verified',
+     'active|true',
+     (select status || '|' || (verified_at is not null) from public.nfc_tags
+       where client_operation_id = 'aaaaaaaa-0000-4000-8000-000000000003'));
+
   insert into results (persona, what, expected, actual) values
     ('audit', 'one entry per registration, none for the replay or refusals',
      '3', (select count(*)::text from public.audit_events where action = 'tag.issued_offline')),
@@ -156,7 +169,7 @@ declare
   n_failed integer;
 begin
   select count(*), count(*) filter (where not passed) into n_total, n_failed from results;
-  if n_total < 12 then
+  if n_total < 14 then
     raise exception 'only % probes ran; this suite is not being exercised', n_total;
   end if;
   if n_failed > 0 then

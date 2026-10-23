@@ -12,7 +12,15 @@ import {
   type QueuedTagLink,
 } from "../tag-links";
 import { STATUS_TEXT, type OutboxState } from "../useOutbox";
+import {
+  acknowledgeRenumber,
+  currentLabel,
+  discardOfflineTag,
+  offlineTags,
+  type OfflineTag,
+} from "../offline-tags";
 import { useTheme } from "../use-theme";
+import { useSession } from "../use-session";
 import type { Theme } from "../theme";
 
 /**
@@ -23,6 +31,7 @@ import type { Theme } from "../theme";
  * noticing until an audit.
  */
 export function QueueScreen({ outbox }: { outbox: OutboxState }) {
+  const { session } = useSession();
   const styles = useStyles();
   const theme = useTheme();
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
@@ -34,9 +43,42 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 
   /* Collar tags chosen at registration, waiting for their animal to land. */
   const [links, setLinks] = useState<QueuedTagLink[]>([]);
+  /* Blank tags numbered here with no signal: waiting, refused, or renumbered. */
+  const [numbered, setNumbered] = useState<OfflineTag[]>([]);
   useEffect(() => {
     void tagLinks().then(setLinks);
+    void offlineTags().then(setNumbered);
   }, [snap]);
+  const renumbered = numbered.filter((tag) => tag.renumbered && !tag.acknowledged);
+  const waiting = numbered.filter((tag) => !(tag.renumbered && !tag.acknowledged));
+
+  /** Losing a numbering loses the code on its collar, so it is asked first. */
+  function confirmDiscardTag(tag: OfflineTag) {
+    Alert.alert(
+      `Discard tag ${tag.proposedLabel}?`,
+      tag.stage === "prepared"
+        ? "Nothing was written to a tag yet. This cannot be undone."
+        : "Its code is only on this phone. A collar already written with it will not scan until it is numbered again. This cannot be undone.",
+      [
+        { text: "Keep", style: "cancel" },
+        {
+          text: "Discard",
+          style: "destructive",
+          onPress: () => {
+            void discardOfflineTag(tag.id).then(async (dropped) => {
+              if (!dropped) {
+                setNote({
+                  ok: false,
+                  text: `Tag ${tag.proposedLabel} is being sent right now. Try again in a moment.`,
+                });
+              }
+              setNumbered(await offlineTags());
+            });
+          },
+        },
+      ],
+    );
+  }
 
   /*
     Discarding a capture before it is sent.
@@ -156,6 +198,32 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           <Hint>Nothing captured yet. Anything you save offline appears here.</Hint>
         ) : null}
 
+        {/*
+          First, and until acknowledged: a tag whose ID another phone synced
+          first now has a different one, and the plastic is wrong until
+          somebody writes the new ID on it. The chip is unaffected.
+        */}
+        {renumbered.map((tag) => (
+          <Banner
+            key={tag.id}
+            tone="warn"
+            title={`Write ${currentLabel(tag)} on tag ${tag.proposedLabel}`}
+          >
+            <Text style={styles.bodyText}>
+              Another phone registered {tag.proposedLabel} first, so this tag is now{" "}
+              {currentLabel(tag)}. Write {currentLabel(tag)} on the tag where it says{" "}
+              {tag.proposedLabel}. The chip does not change and scans as before.
+            </Text>
+            <Button
+              label={`I have written ${currentLabel(tag)} on it`}
+              variant="secondary"
+              onPress={() => {
+                void acknowledgeRenumber(tag.id).then(() => offlineTags().then(setNumbered));
+              }}
+            />
+          </Banner>
+        ))}
+
         {note ? (
           <Banner tone={note.ok ? "ok" : "warn"} title={note.ok ? "Discarded" : "Not discarded"}>
             <Text style={styles.bodyText}>{note.text}</Text>
@@ -200,6 +268,50 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                     void discardTagLink(link.id).then(() => tagLinks().then(setLinks));
                   }}
                 />
+              </View>
+            ))}
+          </>
+        ) : null}
+
+        {waiting.length > 0 ? (
+          <>
+            <Text style={rowStyles.sectionLabel}>Tags numbered offline</Text>
+            {waiting.map((tag) => (
+              <View key={tag.id} style={rowStyles.row}>
+                <View style={{ flex: 1 }}>
+                  <Text style={rowStyles.name}>{currentLabel(tag)}</Text>
+                  <Text
+                    style={[
+                      rowStyles.status,
+                      {
+                        color: tag.sync === "failed" ? theme.color.danger : theme.color.textMuted,
+                      },
+                    ]}
+                  >
+                    {tag.owner?.profileId !== session?.profileId
+                      ? `Numbered by ${tag.owner?.displayName ?? "another account"} · sends when they sign in`
+                      : tag.sync === "failed"
+                        ? "Not registered"
+                        : tag.stage === "prepared"
+                          ? "Not written to a tag"
+                          : tag.stage === "writing"
+                            ? "May have been written · sent as unconfirmed"
+                            : tag.stage === "written"
+                              ? "Written, not read back · waiting to send"
+                              : "Waiting to send"}
+                  </Text>
+                  {tag.lastError ? <Text style={rowStyles.error}>{tag.lastError}</Text> : null}
+                </View>
+                {tag.sync !== "registered" && tag.owner?.profileId === session?.profileId ? (
+                  <Button
+                    label="Discard"
+                    accessibilityLabel={`Discard tag ${tag.proposedLabel}`}
+                    variant="secondary"
+                    inline
+                    compact
+                    onPress={() => confirmDiscardTag(tag)}
+                  />
+                ) : null}
               </View>
             ))}
           </>

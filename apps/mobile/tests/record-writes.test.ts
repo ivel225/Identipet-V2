@@ -172,6 +172,10 @@ describe("acting on a tag", () => {
 
     const result = await actOnTag("tag-1", "deactivate", { reason: "Lost at the gate." }, IDENTITY);
 
-    expect(result).toEqual({ kind: "refused", message: "That tag is already inactive." });
+    expect(result).toEqual({
+      kind: "refused",
+      message: "That tag is already inactive.",
+      status: 422,
+    });
   });
 });

@@ -1,0 +1,320 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
+import { getRandomBytes, randomUUID } from "expo-crypto";
+import { formatTagPayload, type UserRole } from "@identipet/domain";
+import { serialise } from "./serial";
+import { registerOfflineTag, type RequestIdentity } from "./api";
+
+/**
+ * Blank tags numbered on this phone while it had no signal.
+ *
+ * Numbering online, the server picks the next free ID and makes the chip code.
+ * With no signal the phone does both: it makes the code (128 random bits, as
+ * the server would), proposes an ID, writes the chip and reads it back. The
+ * numbering waits here until the phone syncs, and is registered then.
+ *
+ * ## Two phones, one number
+ *
+ * Phones without signal cannot see each other's numbers, so two may propose
+ * the same ID. The office's rule: the first to sync keeps it, and the other is
+ * given the next free number by the server (migration 048). That tag's entry
+ * then says `renumbered`, and the Queue tells its user to write the new ID on
+ * the tag, and keeps saying so until they say they have. The chip itself is
+ * not affected — the ID was never written to it — so the tag scans as before.
+ *
+ * ## Nothing to lose
+ *
+ *   * The numbering is saved BEFORE the chip is written, so a phone that dies
+ *     between writing and saving still knows the code on that collar.
+ *   * The chip code is kept in the Android Keystore (SecureStore), not with the
+ *     rest of the queue, and deleted once the server has it. A stolen phone's
+ *     app storage does not list codes that would clone collars.
+ *   * Sending is safe to repeat: the same operation id and chip return the
+ *     same tag, so a lost answer is just asked again.
+ *
+ * A refusal the server will repeat (a malformed ID, a code registered twice)
+ * is final and shown with its reason; one that may pass (signed out, rate
+ * limited, a server error) is tried again on the next sync.
+ */
+
+const STORAGE_KEY = "identipet.offlinetags.v1";
+const tokenKey = (id: string) => `identipet.offlinetag.${id}`;
+
+/**
+ * Whose numbering this is, and for which server. Only sent while that person
+ * is signed in to that server: a queue left by one account on a shared phone
+ * must not register under the next one.
+ */
+export interface OfflineTagOwner {
+  profileId: string;
+  baseUrl: string;
+  displayName: string;
+}
+
+export interface OfflineTag {
+  /** The operation id: this numbering's identity on the server. */
+  id: string;
+  owner: OfflineTagOwner;
+  /** The ID the phone proposed, possibly corrected to what is on the plastic. */
+  proposedLabel: string;
+  /**
+   * How far the chip got: code made; being written (recorded BEFORE the write,
+   * so a crash mid-write is never mistaken for "nothing written"); written; or
+   * written and read back.
+   */
+  stage: "prepared" | "writing" | "written" | "confirmed";
+  sync: "pending" | "registered" | "failed";
+  /** The ID the server registered it under — the proposed one, or its replacement. */
+  label?: string;
+  /** The proposed ID was taken, so `label` is a different one. */
+  renumbered?: boolean;
+  /**
+   * The status the server holds. A tag synced before it was read back is
+   * `issued` there; its read-back is sent on a later sync to make it `active`,
+   * and the chip code is kept until then.
+   */
+  serverStatus?: "issued" | "active";
+  /** The person has seen the renumbering and written the new ID on the tag. */
+  acknowledged?: boolean;
+  lastError?: string;
+  createdAt: number;
+}
+
+/** The ID this tag goes by now: the registered one once synced, else the proposal. */
+export function currentLabel(tag: OfflineTag): string {
+  return tag.label ?? tag.proposedLabel;
+}
+
+async function read(): Promise<OfflineTag[]> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as OfflineTag[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function write(items: OfflineTag[]): Promise<void> {
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+
+const mutate = serialise(read, write);
+
+function newToken(): string {
+  return Array.from(getRandomBytes(16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Make a chip code and save the numbering, before anything is written.
+ * Returns the payload to write to the chip.
+ */
+export async function prepareOfflineTag(
+  proposedLabel: string,
+  owner: OfflineTagOwner,
+): Promise<{ id: string; payload: string }> {
+  const id = randomUUID();
+  const token = newToken();
+  await SecureStore.setItemAsync(tokenKey(id), token);
+  await mutate((items) => {
+    items.push({
+      id,
+      owner,
+      proposedLabel,
+      stage: "prepared",
+      sync: "pending",
+      createdAt: Date.now(),
+    });
+  });
+  return { id, payload: formatTagPayload(token) };
+}
+
+async function update(id: string, change: (tag: OfflineTag) => void): Promise<void> {
+  await mutate((items) => {
+    const tag = items.find((item) => item.id === id);
+    if (tag) change(tag);
+  });
+}
+
+/** Correct the proposed ID to what is printed on the plastic. Only before it is sent. */
+export async function setOfflineTagLabel(id: string, proposedLabel: string): Promise<void> {
+  await update(id, (tag) => {
+    if (tag.sync === "pending") tag.proposedLabel = proposedLabel;
+  });
+}
+
+/** Recorded before the chip is touched. See `stage`. */
+export async function markOfflineTagWriting(id: string): Promise<void> {
+  await update(id, (tag) => {
+    if (tag.stage === "prepared") tag.stage = "writing";
+  });
+}
+
+/** The write failed or was cancelled: nothing reached a chip. */
+export async function markOfflineTagNotWritten(id: string): Promise<void> {
+  await update(id, (tag) => {
+    if (tag.stage === "writing") tag.stage = "prepared";
+  });
+}
+
+export async function markOfflineTagWritten(id: string): Promise<void> {
+  await update(id, (tag) => {
+    if (tag.stage === "prepared" || tag.stage === "writing") tag.stage = "written";
+  });
+}
+
+export async function markOfflineTagConfirmed(id: string): Promise<void> {
+  await update(id, (tag) => {
+    tag.stage = "confirmed";
+  });
+}
+
+/** The person has written the new ID on a renumbered tag. */
+export async function acknowledgeRenumber(id: string): Promise<void> {
+  await update(id, (tag) => {
+    tag.acknowledged = true;
+  });
+}
+
+/**
+ * Every numbering still worth showing: waiting, refused, or renumbered and not
+ * yet acknowledged. A registration that kept its ID, or whose new ID has been
+ * written on the tag, has nothing left to say.
+ */
+export async function offlineTags(): Promise<OfflineTag[]> {
+  return (await read()).filter(
+    (tag) => !(tag.sync === "registered" && (!tag.renumbered || tag.acknowledged)),
+  );
+}
+
+/** One numbering, settled ones included, for resolving a queued link. */
+export async function offlineTag(id: string): Promise<OfflineTag | undefined> {
+  return (await read()).find((tag) => tag.id === id);
+}
+
+/**
+ * Drop a numbering that has not been registered. Its chip code goes with it, so
+ * a collar already written with it will not resolve until it is numbered again.
+ */
+export async function discardOfflineTag(id: string): Promise<boolean> {
+  // Being sent right now: the answer may carry a new ID that must be shown.
+  if (sending.has(id)) return false;
+  let dropped = false;
+  await mutate((items) => {
+    const index = items.findIndex((item) => item.id === id && item.sync !== "registered");
+    if (index >= 0) {
+      items.splice(index, 1);
+      dropped = true;
+    }
+  });
+  if (dropped) await SecureStore.deleteItemAsync(tokenKey(id)).catch(() => undefined);
+  return dropped;
+}
+
+/**
+ * The next ID to propose: one past the highest CDO number this phone knows of.
+ *
+ * `known` is everything the phone has seen — the saved Tag storage and its own
+ * offline numberings. It cannot know what other phones numbered meanwhile; a
+ * clash is settled when they sync (see above).
+ */
+export function nextProposedLabel(known: readonly string[]): string {
+  const highest = known.reduce((max, label) => {
+    const match = label.match(/^CDO-(\d{6})$/);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+  return `CDO-${String(highest + 1).padStart(6, "0")}`;
+}
+
+/** Statuses the server will answer the same way however often it is asked. */
+const FINAL = new Set([400, 409, 422]);
+
+/** Numberings with a request in flight, so a discard cannot pull one out from under it. */
+const sending = new Set<string>();
+let draining: Promise<number> | null = null;
+
+type DrainIdentity = RequestIdentity & { role: UserRole; profileId: string };
+
+/**
+ * Send this person's numberings. Returns how many were registered this time.
+ *
+ * Sends what has reached a chip and is not yet registered, and the read-back of
+ * one registered before it was confirmed. One drain at a time: a second call
+ * while one runs gets the same answer, so two syncs cannot both send a tag and
+ * then disagree about it.
+ */
+export function drainOfflineTags(options: DrainIdentity): Promise<number> {
+  draining ??= drain(options).finally(() => {
+    draining = null;
+  });
+  return draining;
+}
+
+async function drain(options: DrainIdentity): Promise<number> {
+  const mine = (tag: OfflineTag) =>
+    tag.owner?.profileId === options.profileId && tag.owner?.baseUrl === options.baseUrl;
+  const ready = (await read()).filter(
+    (tag) =>
+      mine(tag) &&
+      ((tag.sync === "pending" && tag.stage !== "prepared") ||
+        (tag.sync === "registered" && tag.stage === "confirmed" && tag.serverStatus !== "active")),
+  );
+  let registered = 0;
+
+  for (const tag of ready) {
+    sending.add(tag.id);
+    try {
+      const token = await SecureStore.getItemAsync(tokenKey(tag.id)).catch(() => null);
+      if (!token) {
+        await update(tag.id, (current) => {
+          if (current.sync !== "pending") return;
+          current.sync = "failed";
+          current.lastError = "This phone no longer has the tag's code. Number the tag again.";
+        });
+        continue;
+      }
+
+      const result = await registerOfflineTag(
+        {
+          operationId: tag.id,
+          payload: formatTagPayload(token),
+          proposedLabel: tag.proposedLabel,
+          confirmed: tag.stage === "confirmed",
+        },
+        options,
+      );
+      if (result.kind === "offline") return registered; // the rest next time
+
+      if (result.kind === "registered") {
+        if (tag.sync === "pending") registered += 1;
+        await mutate((items) => {
+          let current = items.find((item) => item.id === tag.id);
+          // Gone from the list while in flight: the server has it, so it comes
+          // back — its new ID may still need writing on the tag.
+          if (!current) {
+            current = { ...tag };
+            items.push(current);
+          }
+          current.sync = "registered";
+          current.label = result.label;
+          current.renumbered = result.renumbered;
+          current.serverStatus = result.status;
+          delete current.lastError;
+        });
+        // The code is kept until the server has the read-back, which needs it.
+        if (result.status === "active") {
+          await SecureStore.deleteItemAsync(tokenKey(tag.id)).catch(() => undefined);
+        }
+      } else {
+        const final = result.status !== undefined && FINAL.has(result.status);
+        await update(tag.id, (current) => {
+          if (final && current.sync === "pending") current.sync = "failed";
+          current.lastError = result.message;
+        });
+      }
+    } finally {
+      sending.delete(tag.id);
+    }
+  }
+  return registered;
+}

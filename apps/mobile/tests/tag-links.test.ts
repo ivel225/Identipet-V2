@@ -18,6 +18,12 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 let n = 0;
+const secure = new Map<string, string>();
+vi.mock("expo-secure-store", () => ({
+  setItemAsync: async (k: string, v: string) => void secure.set(k, v),
+  getItemAsync: async (k: string) => secure.get(k) ?? null,
+  deleteItemAsync: async (k: string) => void secure.delete(k),
+}));
 vi.mock("expo-crypto", () => ({ randomUUID: () => `link-${++n}` }));
 
 const linkTagToPet = vi.fn();

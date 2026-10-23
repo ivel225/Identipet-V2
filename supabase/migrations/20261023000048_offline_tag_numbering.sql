@@ -45,6 +45,12 @@ create unique index nfc_tags_client_operation_unique
 comment on column public.nfc_tags.client_operation_id is
   'Set for a tag numbered on a phone with no signal: the phone''s id for that numbering, so a retried sync returns the same tag.';
 
+-- Dropped first only so a database that ran an earlier draft of this migration
+-- takes the current return type; on any other database it is a no-op.
+drop function if exists public.register_offline_nfc_tag_audited(
+  uuid, text, text, boolean, text, text, jsonb, jsonb
+);
+
 create or replace function public.register_offline_nfc_tag_audited(
   p_client_operation_id uuid,
   p_token_hash text,
@@ -55,7 +61,7 @@ create or replace function public.register_offline_nfc_tag_audited(
   p_before jsonb,
   p_after jsonb
 )
-returns table (tag_id uuid, label text, renumbered boolean, replayed boolean)
+returns table (tag_id uuid, label text, renumbered boolean, replayed boolean, status text)
 language plpgsql
 volatile
 security invoker
@@ -65,6 +71,7 @@ declare
   v_id uuid;
   v_label text;
   v_existing_hash text;
+  v_status public.tag_status;
   v_proposed text := upper(btrim(coalesce(p_proposed_label, '')));
 begin
   if p_client_operation_id is null then
@@ -78,7 +85,7 @@ begin
   -- — the same chip code — gets that answer; the same operation id carrying a
   -- different code is a broken client, refused rather than mapped onto a tag
   -- whose chip it does not hold.
-  select t.id, t.label, t.token_hash into v_id, v_label, v_existing_hash
+  select t.id, t.label, t.token_hash, t.status into v_id, v_label, v_existing_hash, v_status
     from public.nfc_tags t
    where t.client_operation_id = p_client_operation_id;
   if found then
@@ -86,7 +93,24 @@ begin
       raise exception 'That offline numbering was already registered with a different chip.'
         using errcode = '23505';
     end if;
-    return query select v_id, v_label, v_label is distinct from v_proposed, true;
+    /*
+      A phone may sync a tag between writing it and reading it back, so the
+      first registration says unconfirmed. When the read-back follows, it is
+      sent as this same operation again: that upgrades the tag, as confirming
+      it online would, and nothing else about it changes.
+    */
+    if p_confirmed and v_status = 'issued' then
+      update public.nfc_tags t
+         set status = 'active', verified_at = now(), verified_by = auth.uid()
+       where t.id = v_id;
+      v_status := 'active';
+      perform public.record_audit(
+        'tag.verified', 'nfc_tags', v_id, null,
+        jsonb_build_object('status', 'issued'),
+        jsonb_build_object('status', 'active', 'numbered_offline', true)
+      );
+    end if;
+    return query select v_id, v_label, v_label is distinct from v_proposed, true, v_status::text;
     return;
   end if;
 
@@ -116,7 +140,7 @@ begin
     case when p_confirmed then now() end,
     case when p_confirmed then auth.uid() end
   )
-  returning id into v_id;
+  returning id, nfc_tags.status into v_id, v_status;
 
   perform public.record_audit(
     p_action, 'nfc_tags', v_id, p_reason, p_before,
@@ -128,7 +152,7 @@ begin
     )
   );
 
-  return query select v_id, v_label, v_label is distinct from v_proposed, false;
+  return query select v_id, v_label, v_label is distinct from v_proposed, false, v_status::text;
 end;
 $fn$;
 

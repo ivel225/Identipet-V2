@@ -18,6 +18,12 @@ export interface IssuedTag {
   /** The animal chosen while writing, linked after the tag is scanned back. */
   petId: string | null;
   petName: string | null;
+  /**
+   * Set when this tag was numbered on the phone with no signal (offline-tags.ts):
+   * its ID is a proposal until it syncs, and confirming it is recorded on the
+   * phone rather than sent.
+   */
+  offlineId?: string;
 }
 
 export type Stage =
