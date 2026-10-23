@@ -45,7 +45,7 @@ test.describe("owner registration", () => {
     await page.getByLabel("First name").fill("Rosario");
     await page.getByLabel("Last name").fill(last);
     await page.getByLabel("Contact number").fill("+63 917 555 0199");
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
@@ -55,7 +55,7 @@ test.describe("owner registration", () => {
     await page.goto("/owners/new");
     // Last name deliberately blank.
     await page.getByLabel("First name").fill("Rosario");
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     // .first() because Next renders its own role="alert" route announcer.
     await expect(page.getByRole("alert").first()).toContainText("Check the highlighted fields");
@@ -79,7 +79,7 @@ test.describe("owner registration", () => {
     await page.getByLabel("Contact number").fill("+63 917 555 0199");
     await page.getByLabel("Street address").fill("12 Max Suniel Street");
     // Last name deliberately blank, so the server refuses.
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page.getByText("Last name is required")).toBeVisible();
 
@@ -91,7 +91,7 @@ test.describe("owner registration", () => {
     // And correcting the one field is enough to save — nothing to retype.
     // Unique, so the duplicate-household check has nothing to stop it on.
     await page.getByLabel("Last name").fill(unique("Kept", testInfo));
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
   });
 
@@ -108,7 +108,7 @@ test.describe("owner registration", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Original");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
 
     await page.goto(`${page.url()}/edit`);
@@ -127,7 +127,7 @@ test.describe("owner registration", () => {
     await page.getByLabel("Last name").fill("Cruz");
     await page.getByLabel("Contact number").fill("abc");
     await page.getByLabel("Email").fill("not-an-email");
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(
       page.getByText("Enter a valid contact number, e.g. +63 917 555 0101"),
@@ -144,7 +144,7 @@ test.describe("owner registration", () => {
 
     await page.getByLabel("First name").fill("Benigno");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
     await expect(page.getByText("Verified", { exact: true })).toBeVisible();
@@ -160,7 +160,7 @@ test.describe("pet registration", () => {
     await page.getByLabel("Pet name").fill(name);
     await page.getByLabel("Species").selectOption("dog");
     await page.getByLabel("Breed").fill("Aspin");
-    await page.getByRole("button", { name: "Create pet" }).click();
+    await page.getByRole("button", { name: "Register pet" }).click();
 
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await expect(page).toHaveURL(/\/pets\/[0-9a-f-]{36}$/);
@@ -172,7 +172,7 @@ test.describe("pet registration", () => {
     await page.getByLabel("Pet name").fill("Timelord");
     await page.getByLabel("Species").selectOption("cat");
     await page.getByLabel("Birth date").fill("2099-01-01");
-    await page.getByRole("button", { name: "Create pet" }).click();
+    await page.getByRole("button", { name: "Register pet" }).click();
 
     await expect(page.getByText("Enter a real date that is not in the future")).toBeVisible();
   });
@@ -181,7 +181,7 @@ test.describe("pet registration", () => {
     await page.goto("/pets/new");
     await chooseFromCombo(page, "Owner");
     await page.getByLabel("Pet name").fill("Nameless");
-    await page.getByRole("button", { name: "Create pet" }).click();
+    await page.getByRole("button", { name: "Register pet" }).click();
 
     // Target the error element, not the identically-worded placeholder option.
     await expect(page.locator("#species-error")).toHaveText("Select a species");
@@ -219,7 +219,7 @@ test.describe("optimistic concurrency", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Concurrent");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
     const url = page.url();
 
@@ -266,7 +266,7 @@ test.describe("optimistic concurrency", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Reapply");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
     const url = page.url();
 
@@ -461,7 +461,7 @@ test.describe("registering a household that may already exist", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Ligaya");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     const warning = page.getByTestId("duplicate-warning");
     await expect(warning).toBeVisible();
@@ -472,7 +472,7 @@ test.describe("registering a household that may already exist", () => {
     await expect(page).toHaveURL(/\/owners\/new$/);
 
     await warning.getByLabel("Not the same household — save anyway").check();
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
     expect(page.url()).not.toContain(existingId);
   });

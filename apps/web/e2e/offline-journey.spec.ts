@@ -89,7 +89,7 @@ test.describe("saving offline", () => {
     await context.setOffline(true);
     await page.getByLabel("First name").fill("Signal");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page.getByText(BANNER)).toBeVisible({ timeout: 15_000 });
     // Still here, still holding what was typed.
@@ -117,7 +117,7 @@ test.describe("saving offline", () => {
     await context.setOffline(true);
     await page.getByLabel("First name").fill("Pending");
     await page.getByLabel("Last name").fill(unique(testInfo));
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page.getByText(BANNER)).toBeVisible({ timeout: 15_000 });
 
     let asked = "";

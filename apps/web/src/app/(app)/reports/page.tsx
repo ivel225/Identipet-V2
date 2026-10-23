@@ -186,7 +186,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
             type="submit"
             className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 rounded-lg px-4 py-2 text-sm font-medium"
           >
-            Apply
+            Apply filters
           </button>
         </form>
 
@@ -216,7 +216,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         {REPORTS.map((report) => (
           <li key={report.kind}>
             <Card>
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
                 <div className="min-w-0">
                   <h2 className="text-sm font-semibold">{report.name}</h2>
                   <p className="text-text-muted mt-1 text-sm">{report.description}</p>
@@ -228,6 +228,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
                     className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium"
                   >
                     Download CSV
+                    <span className="sr-only"> for {report.name}</span>
                   </a>
                 ) : null}
               </div>

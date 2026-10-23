@@ -270,7 +270,7 @@ export function OwnerLocationField({ errors }: { errors?: Record<string, string[
               id="locationConsent"
               name="locationConsent"
               type="checkbox"
-              className="mt-1 h-4 w-4 shrink-0"
+              className="mt-0.5 size-5 shrink-0"
             />
             <span>
               The household was asked and agreed to their location being recorded.

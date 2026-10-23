@@ -12,7 +12,7 @@ import type { NfcTag } from "@identipet/domain";
 /**
  * A pet's collar tag.
  *
- * Every collar comes from Tag Storage. Assigning links a stock tag by its ID;
+ * Every collar comes from Tag storage. Assigning links a stock tag by its ID;
  * replacing retires the current tag and puts a stock tag in its place. This
  * screen never mints a code of its own any more — new codes are created only
  * by scanning a blank tag, so every tag that reaches an animal has been written
@@ -64,8 +64,8 @@ export function TagSection({
 
   const storageHint =
     stockTagLabels.length > 0
-      ? `${stockTagLabels.length} ready in Tag Storage. Choose one, or type the ID on the tag.`
-      : "No tags are ready in Tag Storage. Scan a blank tag on the Scan page, or type the ID on a confirmed tag.";
+      ? `${stockTagLabels.length} ready in Tag storage. Choose one, or type the ID on the tag.`
+      : "No tags are ready in Tag storage. Scan a blank tag on the Scan page, or type the ID on a confirmed tag.";
 
   return (
     <section aria-labelledby="tags">
@@ -148,7 +148,7 @@ export function TagSection({
               }
               className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
             >
-              Verify
+              Confirm tag
             </button>
           </div>
         </Card>

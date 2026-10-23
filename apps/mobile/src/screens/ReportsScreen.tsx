@@ -155,7 +155,9 @@ export function ReportsScreen({ baseUrl, role }: { baseUrl: string; role: UserRo
           <CardTitle>{report.name}</CardTitle>
           <Hint>{report.description}</Hint>
           <Button
-            label="Download CSV"
+            // "Share", not "Download": the file goes to the share sheet, not to a folder.
+            label="Share CSV"
+            accessibilityLabel={`Share CSV for ${report.name}`}
             variant="secondary"
             onPress={() => void exportReport(report.kind)}
             busy={busy === report.kind}

@@ -333,7 +333,7 @@ test.describe("tag scanning", () => {
     await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
     await page.getByRole("button", { name: "Look up" }).click();
 
-    await expect(page.getByRole("heading", { name: "Tag not recognised" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No tag has this ID" })).toBeVisible();
   });
 
   test("reports a replaced tag as inactive", async ({ page }) => {
@@ -350,7 +350,8 @@ test.describe("tag scanning", () => {
     await page.getByLabel("Tag ID").fill("this-is-not-a-tag");
     await page.getByRole("button", { name: "Look up" }).click();
 
-    await expect(page.getByRole("heading", { name: "Unreadable tag" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Not a tag ID" })).toBeVisible();
+    await expect(page.getByText(/looks like CDO-000123/)).toBeVisible();
   });
 
   test("omits owner contact from the scan result for field personnel", async ({ page }) => {

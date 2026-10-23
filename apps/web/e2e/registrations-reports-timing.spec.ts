@@ -272,7 +272,7 @@ test.describe("report filters", () => {
     await page.getByLabel("Barangay").selectOption(CARMEN);
     await page.getByLabel("Year").selectOption("2026");
     await page.getByLabel("Month").selectOption("3");
-    await page.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("button", { name: "Apply filters", exact: true }).click();
 
     await expect(page.getByTestId("report-scope")).toContainText("Barangay Carmen");
     await expect(page.getByTestId("report-scope")).toContainText("March 2026");
@@ -395,7 +395,7 @@ test.describe("scan performance, collected automatically", () => {
     await page.goto("/scan");
     await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
     await page.getByRole("button", { name: "Look up" }).click();
-    await expect(page.getByText(/not recognised/i).first()).toBeVisible();
+    await expect(page.getByText(/no tag has this id/i).first()).toBeVisible();
 
     await expect.poll(count, { timeout: 15_000 }).toBeGreaterThan(before);
   });
@@ -496,7 +496,7 @@ test.describe("scan performance, collected automatically", () => {
 
     // The report filters and the overview's filters do not reset each other.
     await page.getByLabel("Year").selectOption("2026");
-    await page.getByRole("button", { name: "Apply" }).click();
+    await page.getByRole("button", { name: "Apply filters", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`label=${testLabel}`));
     await expect(page).toHaveURL(/year=2026/);
   });
@@ -570,7 +570,7 @@ test.describe("scan performance, collected automatically", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Timed");
     await page.getByLabel("Last name").fill(`Save${label(testInfo)}`);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/, { timeout: 30_000 });
 
     const fetchRows = async () =>

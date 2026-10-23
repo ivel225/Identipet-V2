@@ -5,7 +5,7 @@ import { can, type DeviceAuditLog } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
- * GET /api/audit — the console's Scan & Audit Log, for the field app.
+ * GET /api/audit — the console's Scan & audit log, for the field app.
  *
  * `view_audit_log`, as the page requires, and the same two reads in the same
  * sizes: the last hundred audit entries and the last fifty scans. Read-only;

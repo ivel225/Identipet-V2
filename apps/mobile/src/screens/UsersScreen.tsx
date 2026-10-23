@@ -84,7 +84,7 @@ export function UsersScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
 
   return (
     <View style={{ gap: 16 }}>
-      <PageHeader title="User Management">
+      <PageHeader title="User management">
         Roles, access and permission exceptions. Every change needs a reason and is audited.
       </PageHeader>
 
@@ -360,23 +360,28 @@ function StaffCard({
       ) : null}
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+        {/* Spoken with the person's name: every card carries these same four. */}
         <Chip
           label="Change role"
+          accessibilityLabel={`Change role for ${profile.displayName}`}
           active={panel === "role"}
           onPress={() => setPanel(panel === "role" ? "none" : "role")}
         />
         <Chip
           label={profile.active ? "Deactivate" : "Reactivate"}
+          accessibilityLabel={`${profile.active ? "Deactivate" : "Reactivate"} ${profile.displayName}`}
           active={panel === "activation"}
           onPress={() => setPanel(panel === "activation" ? "none" : "activation")}
         />
         <Chip
-          label="Permission exception"
+          label="Set permission exception"
+          accessibilityLabel={`Set permission exception for ${profile.displayName}`}
           active={panel === "capability"}
           onPress={() => setPanel(panel === "capability" ? "none" : "capability")}
         />
         <Chip
           label="Reset password"
+          accessibilityLabel={`Reset password for ${profile.displayName}`}
           active={panel === "password"}
           onPress={() => setPanel(panel === "password" ? "none" : "password")}
         />

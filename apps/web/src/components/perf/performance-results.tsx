@@ -228,7 +228,8 @@ export function ScanPerformanceOverview({
             type="submit"
             className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 rounded-lg px-4 py-2 text-sm font-medium"
           >
-            Show
+            Apply filters
+            <span className="sr-only"> for scan performance</span>
           </button>
         </form>
       </Card>
@@ -258,6 +259,7 @@ export function ScanPerformanceOverview({
                 className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium"
               >
                 Download CSV
+                <span className="sr-only"> for scan performance timings</span>
               </a>
             </div>
             <div

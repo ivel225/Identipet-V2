@@ -24,12 +24,16 @@ function Shell({
   title,
   children,
   tone = "neutral",
+  pageHeading = false,
 }: {
   icon: ComponentType<SVGProps<SVGSVGElement> & { size?: number }>;
   title: string;
   children?: ReactNode;
   tone?: "neutral" | "danger" | "warning";
+  /** The state IS the page (no page header above it), so its title is the h1. */
+  pageHeading?: boolean;
 }) {
+  const Heading = pageHeading ? "h1" : "h2";
   const ring =
     tone === "danger"
       ? "border-danger/35"
@@ -49,7 +53,7 @@ function Shell({
       <div className={`mx-auto grid size-11 place-items-center rounded-full ${disc}`}>
         <Glyph size={22} />
       </div>
-      <h2 className="mt-4 text-base font-semibold tracking-tight">{title}</h2>
+      <Heading className="mt-4 text-base font-semibold tracking-tight">{title}</Heading>
       <div className="text-text-muted mx-auto mt-1.5 max-w-[52ch] text-sm leading-relaxed">
         {children}
       </div>
@@ -93,7 +97,8 @@ export function NoResultsState({ query }: { query?: string }) {
 
 export function PermissionDeniedState({ what = "this page" }: { what?: string }) {
   return (
-    <Shell icon={LockMark} title="You do not have access" tone="warning">
+    // Every caller returns this in place of the whole page, so it carries the page's h1.
+    <Shell icon={LockMark} title="You do not have access" tone="warning" pageHeading>
       <p>
         Your account does not have permission to view {what}. If you believe this is wrong, ask an
         administrator to review your role.

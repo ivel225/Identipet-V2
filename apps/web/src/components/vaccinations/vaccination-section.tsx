@@ -181,6 +181,10 @@ export function VaccinationSection({
                             className="text-primary min-h-11 text-sm hover:underline"
                           >
                             Correct
+                            <span className="sr-only">
+                              {" "}
+                              {record.vaccineName}, {record.dateAdministered}
+                            </span>
                           </button>
                         ) : null}
                       </td>
@@ -239,6 +243,11 @@ function RecordCard({
             className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 shrink-0 items-center rounded-lg border px-3 text-sm font-medium"
           >
             Correct
+            {/* Spoken only: two records of one pet otherwise read as identical "Correct" buttons. */}
+            <span className="sr-only">
+              {" "}
+              {record.vaccineName}, {record.dateAdministered}
+            </span>
           </button>
         ) : null}
       </div>

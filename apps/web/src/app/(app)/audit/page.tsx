@@ -12,7 +12,7 @@ import {
   SCAN_RESULT_TONES,
 } from "@identipet/domain";
 
-export const metadata = { title: "Scan & Audit Log" };
+export const metadata = { title: "Scan & audit log" };
 
 const RESULT_TONE = SCAN_RESULT_TONES;
 const RESULT_LABEL = SCAN_RESULT_LABELS;

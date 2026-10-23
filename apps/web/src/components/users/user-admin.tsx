@@ -243,21 +243,25 @@ function UserCard({
       <div className="mt-3 flex flex-wrap gap-2">
         <PanelButton
           label="Change role"
+          subject={profile.displayName}
           active={panel === "role"}
           onClick={() => setPanel(panel === "role" ? "none" : "role")}
         />
         <PanelButton
           label={profile.active ? "Deactivate" : "Reactivate"}
+          subject={profile.displayName}
           active={panel === "activation"}
           onClick={() => setPanel(panel === "activation" ? "none" : "activation")}
         />
         <PanelButton
-          label="Permission exception"
+          label="Set permission exception"
+          subject={profile.displayName}
           active={panel === "capability"}
           onClick={() => setPanel(panel === "capability" ? "none" : "capability")}
         />
         <PanelButton
           label="Reset password"
+          subject={profile.displayName}
           active={panel === "password"}
           onClick={() => setPanel(panel === "password" ? "none" : "password")}
         />
@@ -315,7 +319,9 @@ function DeviceRow({ device, hidden }: { device: TrustedDevice; hidden: boolean 
         {device.lastSeenAt ? ` · last seen ${pilotDateOf(device.lastSeenAt)}` : ""}
         {device.revokedByName ? ` · by ${device.revokedByName}` : ""}
       </span>
-      {device.revokedAt ? null : <RevokeDeviceForm deviceId={device.id} />}
+      {device.revokedAt ? null : (
+        <RevokeDeviceForm deviceId={device.id} deviceLabel={device.label} />
+      )}
     </li>
   );
 }
@@ -340,7 +346,7 @@ function DeviceRow({ device, hidden }: { device: TrustedDevice; hidden: boolean 
  * The error path is different and does keep its message: a refused revocation
  * leaves the device live, so this stays mounted to say why.
  */
-function RevokeDeviceForm({ deviceId }: { deviceId: string }) {
+function RevokeDeviceForm({ deviceId, deviceLabel }: { deviceId: string; deviceLabel: string }) {
   const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(revokeTrustedDevice);
 
   return (
@@ -367,6 +373,7 @@ function RevokeDeviceForm({ deviceId }: { deviceId: string }) {
         className="text-danger min-h-11 text-xs hover:underline disabled:opacity-60"
       >
         {pending ? "Revoking…" : "Revoke device"}
+        <span className="sr-only"> {deviceLabel}</span>
       </button>
       {state.status === "error" && state.message ? (
         <p role="alert" className="text-danger w-full text-xs">
@@ -396,6 +403,7 @@ function ClearExceptionForm({
         className="text-primary min-h-11 text-xs hover:underline disabled:opacity-60"
       >
         {pending ? "Removing…" : "Remove exception"}
+        <span className="sr-only"> for {capability}</span>
       </button>
       {state.status === "error" && state.message ? (
         <p className="text-danger text-xs">{state.message}</p>
@@ -404,12 +412,21 @@ function ClearExceptionForm({
   );
 }
 
+/**
+ * `subject` is spoken, not shown: every card on this page carries the same four
+ * buttons, and a screen reader's list of controls would otherwise read
+ * "Change role" once per person with nothing to tell them apart. The visible
+ * label stays first, so a voice command of the words on screen still works.
+ */
 function PanelButton({
   label,
+  subject,
   active,
   onClick,
 }: {
   label: string;
+  /** Omitted for a one-off toggle such as "Add account". */
+  subject?: string;
   active: boolean;
   onClick: () => void;
 }) {
@@ -425,6 +442,7 @@ function PanelButton({
       }`}
     >
       {label}
+      {subject ? <span className="sr-only"> for {subject}</span> : null}
     </button>
   );
 }

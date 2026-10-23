@@ -240,8 +240,11 @@ export function Button({
   icon,
   inline,
   compact,
+  accessibilityLabel,
 }: {
   label: string;
+  /** A fuller spoken name, for a button repeated per item ("Correct Anti-Rabies, 10 May"). */
+  accessibilityLabel?: string;
   onPress: () => void;
   disabled?: boolean;
   busy?: boolean;
@@ -269,6 +272,9 @@ export function Button({
       onPress={onPress}
       disabled={isDisabled}
       accessibilityRole="button"
+      // Named explicitly: while busy the label is swapped for a spinner, and a
+      // Pressable with no label is read out by its state ("busy") instead.
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled: Boolean(isDisabled), busy: Boolean(busy) }}
       style={({ pressed }) => [
         styles.button,
@@ -386,15 +392,19 @@ export function Chip({
   label,
   active,
   onPress,
+  accessibilityLabel,
 }: {
   label: string;
   active: boolean;
   onPress: () => void;
+  /** A fuller spoken name, for chips repeated per item ("Change role for Ana Reyes"). */
+  accessibilityLabel?: string;
 }) {
   const styles = useStyles();
   return (
     <Pressable
       onPress={onPress}
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="radio"
       accessibilityState={{ selected: active }}
       style={[styles.chip, active && styles.chipActive]}

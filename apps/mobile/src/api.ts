@@ -1046,7 +1046,7 @@ async function writeJson(
   }
 }
 
-/** The console's Scan & Audit Log. `view_audit_log`, checked by the server. */
+/** The console's Scan & audit log. `view_audit_log`, checked by the server. */
 export async function fetchAudit(options: RequestIdentity): Promise<BrowseResult<DeviceAuditLog>> {
   return readJson(AUDIT_PATH, {}, options, "The audit log was refused.");
 }

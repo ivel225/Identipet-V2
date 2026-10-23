@@ -257,7 +257,7 @@ test.describe("registering a household with a pin", () => {
 
     await fillRequired(page, last);
     // The section is left alone entirely.
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
     await expect(page.getByText("No household location has been captured yet.")).toBeVisible();
@@ -288,7 +288,7 @@ test.describe("registering a household with a pin", () => {
     await expect(page.getByText(/Placed by hand at \d+\.\d{6}, \d+\.\d{6}/)).toBeVisible();
 
     await page.getByLabel(/household was asked and agreed/).check();
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
     /*
@@ -317,7 +317,7 @@ test.describe("registering a household with a pin", () => {
     await expect(page.getByText(/Placed by hand at 8\.474200, 124\.635500/)).toBeVisible();
 
     await page.getByLabel(/household was asked and agreed/).check();
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/);
     await expect(page.getByText("124.635500")).toBeVisible();
@@ -335,7 +335,7 @@ test.describe("registering a household with a pin", () => {
     await page.getByLabel("Longitude").fill("124.63");
     await page.getByLabel("Latitude").fill("124.63");
     await page.getByLabel(/household was asked and agreed/).check();
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(page.getByText("Latitude must be between -90 and 90")).toBeVisible();
     await expect(page).toHaveURL(/\/owners\/new$/);
@@ -361,7 +361,7 @@ test.describe("registering a household with a pin", () => {
     await expect(page.getByText(/Placed by hand at \d+\.\d{6}, \d+\.\d{6}/)).toBeVisible();
 
     // Consent deliberately left unticked.
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
 
     await expect(
       page.getByText("The household must agree before their location is recorded"),

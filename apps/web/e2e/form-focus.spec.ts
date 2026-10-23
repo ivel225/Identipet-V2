@@ -39,7 +39,7 @@ async function submitInvalidOwner(page: Page) {
   */
   await page.getByLabel("Contact number").fill("not a phone number");
 
-  await page.getByRole("button", { name: /create owner|save changes/i }).click();
+  await page.getByRole("button", { name: /register owner|save changes/i }).click();
 }
 
 test.describe("a refused registration", () => {
@@ -84,7 +84,7 @@ test.describe("a refused registration", () => {
     await page.getByLabel("First name").fill("Marisol");
     await page.getByLabel("Last name").fill(surname);
     await page.getByLabel("Contact number").fill("+63 917 555 0101");
-    await page.getByRole("button", { name: /create owner|save changes/i }).click();
+    await page.getByRole("button", { name: /register owner|save changes/i }).click();
 
     /*
       This form redirects to the new record on success, so there is no summary

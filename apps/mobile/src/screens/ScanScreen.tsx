@@ -73,6 +73,8 @@ export function ScanScreen({
   const [blank, setBlank] = useState(false);
   /** The payload of the last tag actually READ, for confirming a stock tag. */
   const [scanned, setScanned] = useState<string | null>(null);
+  /** Whether the shown result came from a typed code, which reads nothing. */
+  const [typed, setTyped] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const { session, token } = useSession();
@@ -158,6 +160,7 @@ export function ScanScreen({
           }
         }
         setOutcome(result);
+        setTyped(source === "code");
         /*
           Kept so an unconfirmed stock tag can be confirmed from the result.
           Only a READ payload counts — the confirmation is the proof that a
@@ -343,6 +346,7 @@ export function ScanScreen({
 
         <Outcome
           outcome={outcome}
+          typed={typed}
           onOpenPet={onOpenPet}
           onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
           confirming={confirming}
@@ -363,12 +367,14 @@ export function ScanScreen({
 
 function Outcome({
   outcome,
+  typed,
   onOpenPet,
   onConfirm,
   confirming,
   confirmed,
 }: {
   outcome: ScanRequestOutcome | null;
+  typed: boolean;
   onOpenPet: (petId: string) => void;
   /** Null unless a chip was READ and this person may manage tags. */
   onConfirm: (() => void) | null;
@@ -451,9 +457,11 @@ function Outcome({
 
     case "unknown":
       return (
-        <Banner tone="warn" title="Tag not recognised">
+        <Banner tone="warn" title={typed ? "No tag has this ID" : "Tag not recognised"}>
           <Text style={styles.bodyText}>
-            This tag is readable but is not registered in IdentiPet.
+            {typed
+              ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
+              : "This tag is readable but is not registered in IdentiPet."}
           </Text>
         </Banner>
       );
@@ -467,8 +475,13 @@ function Outcome({
 
     case "malformed":
       return (
-        <Banner tone="bad" title="Unreadable tag">
-          <Text style={styles.bodyText}>{r.detail}</Text>
+        // The resolver's detail describes the encoded token; a mistyped ID needs plain words.
+        <Banner tone="bad" title={typed ? "Not a tag ID" : "Unreadable tag"}>
+          <Text style={styles.bodyText}>
+            {typed
+              ? "That is not a tag ID. The ID is printed on the tag and looks like CDO-000123."
+              : r.detail}
+          </Text>
         </Banner>
       );
 

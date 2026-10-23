@@ -326,7 +326,7 @@ export function CaptureScreen({
             label="Barangay"
             value={form.barangayId}
             options={[
-              { id: "", label: barangays.data ? "Type or choose a barangay" : "No barangay" },
+              { id: "", label: barangays.data ? "Choose a barangay" : "No barangay" },
               ...(barangays.data?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
             ]}
             onChange={set("barangayId")}

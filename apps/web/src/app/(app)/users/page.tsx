@@ -5,7 +5,7 @@ import { listCapabilityGrants, listProfiles, listTrustedDevices } from "@/lib/da
 import { requireCapability } from "@/lib/session/guard";
 import { getViewer } from "@/lib/session/viewer";
 
-export const metadata = { title: "User Management" };
+export const metadata = { title: "User management" };
 
 export default async function UsersPage() {
   const { allowed } = await requireCapability("manage_users");

@@ -9,7 +9,7 @@ import type { NextRequest } from "next/server";
 /**
  * GET /api/tags/stock — blank tags waiting to be linked to an animal.
  *
- * The console's Tag Storage page, in the shape a phone can read. It exists
+ * The console's Tag storage page, in the shape a phone can read. It exists
  * because the field app could ISSUE a tag — from the scan screen, when a blank
  * one is tapped — without ever being able to see which ones the office has
  * written and numbered. Somebody holding a bag of collars had to guess.

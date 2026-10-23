@@ -278,7 +278,7 @@ export function VaccinationForm({
       ) : null}
 
       <Button
-        label={correcting ? "Save correction" : "Add vaccination"}
+        label={correcting ? "Record correction" : "Add vaccination"}
         onPress={() => void save()}
         busy={busy}
         disabled={correcting ? reason.trim().length < 10 : false}

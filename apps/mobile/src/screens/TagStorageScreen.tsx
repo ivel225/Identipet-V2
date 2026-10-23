@@ -93,7 +93,7 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
 
   return (
     <View style={{ gap: 12 }}>
-      <PageHeader title="Tag Storage">Blank collar tags, numbered and not yet linked.</PageHeader>
+      <PageHeader title="Tag storage">Blank collar tags, numbered and not yet linked.</PageHeader>
 
       {tags.problem ? (
         <Banner

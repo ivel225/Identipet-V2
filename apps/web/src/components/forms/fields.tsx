@@ -44,7 +44,8 @@ export function Wrapper({
             *
           </span>
         ) : (
-          <span className="text-text-subtle ml-1 text-xs font-normal">(optional)</span>
+          // The space is a real character: margin alone is invisible to the accessible name ("Breed(optional)").
+          <span className="text-text-subtle text-xs font-normal"> (optional)</span>
         )}
       </label>
 

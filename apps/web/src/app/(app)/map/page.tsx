@@ -8,7 +8,7 @@ import { requireCapability } from "@/lib/session/guard";
 import { getViewer } from "@/lib/session/viewer";
 import { can } from "@identipet/domain";
 
-export const metadata = { title: "Household Map" };
+export const metadata = { title: "Household map" };
 
 /**
  * The household map, optionally opened on one household.

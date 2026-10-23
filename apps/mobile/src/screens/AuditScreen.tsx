@@ -23,7 +23,7 @@ import { fetchAudit } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
 
 /**
- * The Scan & Audit Log, on the phone.
+ * The Scan & audit log, on the phone.
  *
  * The console's /audit page, from the same two reads in the same sizes — the
  * last hundred audit entries and the last fifty scans — in the same words,
@@ -59,7 +59,7 @@ export function AuditScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
 
   return (
     <View style={{ gap: 16 }}>
-      <PageHeader title="Scan & Audit Log">
+      <PageHeader title="Scan & audit log">
         Who changed what, and every collar scanned, most recent first.
       </PageHeader>
 

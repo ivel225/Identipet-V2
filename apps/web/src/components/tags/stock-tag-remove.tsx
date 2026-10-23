@@ -38,6 +38,7 @@ export function StockTagRemove({ tagId, label }: { tagId: string; label: string 
         className="text-danger min-h-11 text-sm hover:underline"
       >
         Remove
+        <span className="sr-only"> {label ?? "this tag"} from storage</span>
       </button>
     );
   }

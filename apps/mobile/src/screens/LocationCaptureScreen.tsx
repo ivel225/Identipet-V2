@@ -206,7 +206,7 @@ export function LocationCaptureScreen({
           busy={busy}
           disabled={!reading || !consent || saved}
         />
-        <Button label="Skip and finish" onPress={onDone} variant="secondary" />
+        <Button label={saved ? "Finish" : "Skip and finish"} onPress={onDone} variant="secondary" />
 
         {!consent ? (
           <Hint>

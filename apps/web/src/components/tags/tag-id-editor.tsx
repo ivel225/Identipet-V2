@@ -66,6 +66,8 @@ export function TagIdEditor({
           className="text-primary min-h-11 text-sm hover:underline"
         >
           Change ID
+          {/* Spoken with the tag: every row of storage has this button. */}
+          <span className="sr-only"> of {current}</span>
         </button>
         {notice ? (
           <p role="status" className="text-success w-full text-xs">
@@ -104,7 +106,7 @@ export function TagIdEditor({
           disabled={pending || !draft.trim()}
           className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
         >
-          {pending ? "Saving…" : "Save"}
+          {pending ? "Saving…" : "Save ID"}
         </button>
         <button
           type="button"

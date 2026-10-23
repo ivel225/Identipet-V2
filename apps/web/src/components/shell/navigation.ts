@@ -34,7 +34,7 @@ export type NavIcon =
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", label: "Dashboard", shortLabel: "Home", icon: "dashboard", primary: true },
-  { href: "/scan", label: "Scan Tag", shortLabel: "Scan", icon: "scan", primary: true },
+  { href: "/scan", label: "Scan tag", shortLabel: "Scan", icon: "scan", primary: true },
   /*
     One box across the whole register.
 
@@ -47,7 +47,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/owners", label: "Owners", shortLabel: "Owners", icon: "owners", primary: true },
   {
     href: "/map",
-    label: "Household Map",
+    label: "Household map",
     shortLabel: "Map",
     icon: "map",
     capability: "view_aggregate_map",
@@ -55,7 +55,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
   {
     href: "/tags",
-    label: "Tag Storage",
+    label: "Tag storage",
     shortLabel: "Tags",
     icon: "tags",
     capability: "manage_tags",
@@ -82,14 +82,14 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
   {
     href: "/audit",
-    label: "Scan & Audit Log",
+    label: "Scan & audit log",
     shortLabel: "Audit",
     icon: "audit",
     capability: "view_audit_log",
   },
   {
     href: "/users",
-    label: "User Management",
+    label: "User management",
     shortLabel: "Users",
     icon: "users",
     capability: "manage_users",

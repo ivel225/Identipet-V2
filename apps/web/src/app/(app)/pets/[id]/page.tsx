@@ -187,7 +187,10 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
 
       {owner ? (
         <p data-print="hide" className="mt-6 text-sm">
-          <Link href={`/owners/${owner.id}`} className="text-primary hover:underline">
+          <Link
+            href={`/owners/${owner.id}`}
+            className="text-primary inline-flex min-h-11 items-center hover:underline"
+          >
             View owner and household record →
           </Link>
         </p>

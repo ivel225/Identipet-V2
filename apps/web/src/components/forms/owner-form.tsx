@@ -68,7 +68,7 @@ export function OwnerForm({
             ))}
           </ul>
           <label className="mt-3 flex items-center gap-2">
-            <input type="checkbox" name="notDuplicate" value="yes" className="size-4" />
+            <input type="checkbox" name="notDuplicate" value="yes" className="size-5" />
             <span>Not the same household — save anyway</span>
           </label>
         </div>
@@ -183,7 +183,7 @@ export function OwnerForm({
           disabled={pending}
           className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium disabled:opacity-60"
         >
-          {pending ? "Saving…" : isEdit ? "Save changes" : "Create owner"}
+          {pending ? "Saving…" : isEdit ? "Save changes" : "Register owner"}
         </button>
         <Link
           href={owner ? `/owners/${owner.id}` : "/owners"}

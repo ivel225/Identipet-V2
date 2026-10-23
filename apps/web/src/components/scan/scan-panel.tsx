@@ -588,6 +588,7 @@ function ScanOutcome({
       return (
         <UnknownTagOutcome
           canReuse={canManageTags && phase.source === "nfc"}
+          typed={phase.source === "typed"}
           onReset={onReset}
           onChoosePet={onChoosePet}
         />
@@ -602,7 +603,20 @@ function ScanOutcome({
       );
 
     case "malformed":
-      return (
+      /*
+        A typed entry gets plain words. The resolver's detail describes the
+        encoded token ("not a valid 128-bit token"), which is right for a chip
+        that was read and meaningless to someone who mistyped a printed ID.
+      */
+      return phase.source === "typed" ? (
+        <Outcome tone="danger" title="Not a tag ID">
+          <p>
+            That is not a tag ID. The ID is printed on the tag and looks like CDO-000123. Check it
+            and try again.
+          </p>
+          <ResetButton onReset={onReset} />
+        </Outcome>
+      ) : (
         <Outcome tone="danger" title="Unreadable tag">
           <p>{resolution.detail}</p>
           <ResetButton onReset={onReset} />
@@ -645,10 +659,13 @@ function ScanOutcome({
  */
 function UnknownTagOutcome({
   canReuse,
+  typed,
   onReset,
   onChoosePet,
 }: {
   canReuse: boolean;
+  /** Nothing was read, so "this tag is readable" would be untrue. */
+  typed: boolean;
   onReset: () => void;
   onChoosePet: (choice: PetChoice | null) => void;
 }) {
@@ -656,10 +673,12 @@ function UnknownTagOutcome({
 
   return (
     <div className="space-y-3">
-      <Outcome tone="warning" title="Tag not recognised">
+      <Outcome tone="warning" title={typed ? "No tag has this ID" : "Tag not recognised"}>
         <p>
-          This tag is readable but is not registered in IdentiPet. If the animal is not yet
-          registered, you can start a new registration draft.
+          {typed
+            ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
+            : "This tag is readable but is not registered in IdentiPet."}{" "}
+          If the animal is not yet registered, you can start a new registration draft.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           {canReuse && !reusing ? (

@@ -5,7 +5,7 @@ import { DATA_SOURCE } from "@/lib/data/repository";
 import { getViewer } from "@/lib/session/viewer";
 import { can } from "@identipet/domain";
 
-export const metadata = { title: "Scan Tag" };
+export const metadata = { title: "Scan tag" };
 
 export default async function ScanPage() {
   /*

@@ -61,7 +61,7 @@ export default async function DuePage({
           type="submit"
           className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
         >
-          Show
+          Apply filter
         </button>
       </form>
 

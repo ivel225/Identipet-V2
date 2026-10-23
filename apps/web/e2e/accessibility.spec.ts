@@ -117,7 +117,7 @@ test.describe("WCAG 2.1 AA — forms in their error state", () => {
     // it is the state a stressed user is most likely to be looking at.
     await viewAs(page, "administrator");
     await page.goto("/owners/new");
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page.getByText("First name is required")).toBeVisible();
 
     const { violations } = await audit(page);

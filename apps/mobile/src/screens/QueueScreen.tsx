@@ -192,6 +192,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                 </View>
                 <Button
                   label="Discard"
+                  accessibilityLabel={`Discard tag link for ${link.label}`}
                   variant="secondary"
                   inline
                   compact
@@ -271,6 +272,7 @@ function QueueRow({
       {onDiscard ? (
         <Button
           label="Discard"
+          accessibilityLabel={`Discard ${label || "untitled capture"}`}
           variant="secondary"
           inline
           compact

@@ -141,7 +141,7 @@ test.describe("verification", () => {
     await page.goto(`/pets/${petId}`);
 
     await page.getByLabel("Scanned tag code").fill(payload);
-    await page.getByRole("button", { name: "Verify" }).click();
+    await page.getByRole("button", { name: "Confirm tag" }).click();
 
     await expect(page.getByText("Tag verified and active.")).toBeVisible();
     await expect(page.getByText("Active", { exact: true })).toBeVisible();
@@ -155,7 +155,7 @@ test.describe("verification", () => {
     await page.goto(`/pets/${petId}`);
 
     await page.getByLabel("Scanned tag code").fill("identipet:v1:" + "0".repeat(32));
-    await page.getByRole("button", { name: "Verify" }).click();
+    await page.getByRole("button", { name: "Confirm tag" }).click();
 
     await expect(
       page.getByText("That is a different tag. Scan the one you just wrote."),
@@ -178,7 +178,7 @@ test.describe("verification", () => {
     await page.goto(`/pets/${petId}`);
 
     await page.getByLabel("Scanned tag code").fill(payload.toUpperCase());
-    await page.getByRole("button", { name: "Verify" }).click();
+    await page.getByRole("button", { name: "Confirm tag" }).click();
 
     await expect(page.getByText("Tag verified and active.")).toBeVisible();
   });
@@ -200,7 +200,7 @@ test.describe("verification", () => {
     await page.goto(`/pets/${petId}`);
 
     await page.getByLabel("Scanned tag code").fill("identipet:v1:not-a-token");
-    await page.getByRole("button", { name: "Verify" }).click();
+    await page.getByRole("button", { name: "Confirm tag" }).click();
 
     await expect(page.getByText(/identifier is damaged or invalid/)).toBeVisible();
     await expect(page.getByText("That is a different tag.")).toHaveCount(0);
@@ -217,7 +217,7 @@ test.describe("the issued token actually resolves", () => {
     await page.goto(`/pets/${petId}`);
 
     await page.getByLabel("Scanned tag code").fill(payload);
-    await page.getByRole("button", { name: "Verify" }).click();
+    await page.getByRole("button", { name: "Confirm tag" }).click();
     await expect(page.getByText("Tag verified and active.")).toBeVisible();
 
     // End-to-end proof that only the hash is stored and lookup works: the
@@ -587,7 +587,7 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("button", { name: "Change ID" }).click();
     // Typed in lower case on a phone; stored as the one normalised ID.
     await page.getByLabel("New ID").fill(chosen.toLowerCase());
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save ID", exact: true }).click();
     await expect(idText).toHaveText(chosen);
 
     await page.goto("/tags");
@@ -620,7 +620,7 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
     await page.getByRole("button", { name: "Change ID" }).click();
     await page.getByLabel("New ID").fill(chosen);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Save ID", exact: true }).click();
     await expect(
       page.getByText("Another tag already has that ID.", { exact: false }),
     ).toBeVisible();
@@ -986,7 +986,7 @@ test.describe("assigning a blank tag", () => {
     await page.getByLabel("Pet name").fill(name);
     await page.getByLabel("Species").selectOption("dog");
     await page.getByLabel("Collar tag (optional)").selectOption(id);
-    await page.getByRole("button", { name: "Create pet" }).click();
+    await page.getByRole("button", { name: "Register pet" }).click();
 
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await expect(page.getByTestId("tag-label")).toHaveText(id);

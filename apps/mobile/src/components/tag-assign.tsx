@@ -432,7 +432,7 @@ export function TagAssign({
             <Hint>Already has a live tag. Replace it from the web app first.</Hint>
           ) : (
             <Button
-              label={`Write for ${pet.name}`}
+              label={`Prepare tag for ${pet.name}`}
               variant="secondary"
               onPress={() => void issue(pet)}
               {...assignControl(stage.kind === "issuing" ? stage.petId : null, pet.id)}

@@ -485,7 +485,7 @@ export async function deactivateTag(tagId: string, reason: string): Promise<TagA
   const tag = deactivated.value;
 
   if (tag.petId) revalidatePath(`/pets/${tag.petId}`);
-  // A stock tag leaves Tag Storage when it is deactivated.
+  // A stock tag leaves Tag storage when it is deactivated.
   revalidatePath("/tags");
 
   return {
@@ -506,7 +506,7 @@ const REPLACE_FROM_STORAGE_MESSAGES: Record<string, string> = {
 };
 
 /**
- * Replace a pet's tag with one from Tag Storage.
+ * Replace a pet's tag with one from Tag storage.
  *
  * The current tag is retired — never returned to storage, so a collar taken off
  * one animal cannot quietly end up on another — and the storage tag takes its
@@ -576,7 +576,7 @@ export async function replaceTagFromStorage(
 }
 
 /**
- * Take a tag out of Tag Storage, with or without a reason.
+ * Take a tag out of Tag storage, with or without a reason.
  *
  * A deactivation, not a delete: the brief rules out hard deletion, and a tag
  * whose code may still be on a chip in a drawer has to stay explainable. The

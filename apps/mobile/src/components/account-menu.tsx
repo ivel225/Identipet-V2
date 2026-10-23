@@ -12,8 +12,8 @@ import type { Theme } from "../theme";
  * The console's account menu, on a phone.
  *
  * The web app's bottom bar holds five destinations and its account menu holds
- * the rest: Search, Tag Storage, Archive, Reports, the Scan & Audit log and
- * User Management, each shown only to somebody who holds the capability for
+ * the rest: Search, Tag storage, Archive, Reports, the Scan & Audit log and
+ * User management, each shown only to somebody who holds the capability for
  * it. The field app had five tabs and nothing else, so those six simply did
  * not exist on the phone — which is most of what "there are still missing
  * buttons" meant.
@@ -23,7 +23,7 @@ import type { Theme } from "../theme";
  * Because the honest answer differs per destination, and hiding the ones a
  * phone cannot do would repeat exactly the mistake that hid tap-to-scan.
  *
- * Search and Tag Storage are here and work — the device endpoints behind them
+ * Search and Tag storage are here and work — the device endpoints behind them
  * exist. Reports, Archive, the audit log and user management are not screens
  * on this device: an export is a file, restoring an archived record needs the
  * reasons and the trail that go with it, and creating a member of staff is not
@@ -64,7 +64,7 @@ const ENTRIES: Entry[] = [
   { action: "search", label: "Search", meta: "Owners and pets at once", icon: "search" },
   {
     action: "tags",
-    label: "Tag Storage",
+    label: "Tag storage",
     meta: "Blank tags waiting to be linked",
     icon: "tags",
     capability: "manage_tags",
@@ -100,14 +100,14 @@ const ENTRIES: Entry[] = [
   },
   {
     action: "audit",
-    label: "Scan & Audit Log",
+    label: "Scan & audit log",
     meta: "Who changed what, and every scan",
     icon: "alert",
     capability: "view_audit_log",
   },
   {
     action: "users",
-    label: "User Management",
+    label: "User management",
     meta: "Roles, access and accounts",
     icon: "owners",
     capability: "manage_users",
@@ -130,7 +130,7 @@ export function AccountMenu({
   /*
     Signed out, only the entries with no capability are shown. The development
     role does not stand in for one here: it selects which seeded person a
-    request is attributed to, and pretending it grants Tag Storage would put a
+    request is attributed to, and pretending it grants Tag storage would put a
     door on screen that the server then refuses.
   */
   const visible = ENTRIES.filter((e) => !e.capability || sessionCan(session, e.capability));
