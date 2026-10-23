@@ -463,7 +463,13 @@ function DeviceRow({
           <Button label="Cancel" variant="secondary" onPress={() => setOpen(false)} />
         </>
       ) : (
-        <Button label="Revoke" variant="secondary" onPress={() => setOpen(true)} />
+        <Button
+          label="Revoke"
+          // Every device row has one; say which device.
+          accessibilityLabel={`Revoke ${device.label}`}
+          variant="secondary"
+          onPress={() => setOpen(true)}
+        />
       )}
     </View>
   );
