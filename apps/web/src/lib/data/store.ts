@@ -38,6 +38,12 @@ interface MutableStore {
   vaccinations: VaccinationRecord[];
   tags: NfcTag[];
   /**
+   * Tags numbered on a phone with no signal: the phone's operation id to the
+   * tag it created. The database keeps this as `nfc_tags.client_operation_id`
+   * (migration 048); a retried sync is answered from it.
+   */
+  offlineTagOperations: Map<string, string>;
+  /**
    * Precise household coordinates, keyed by owner id.
    *
    * Held SEPARATELY from the owner records on purpose. In the database these
@@ -101,6 +107,7 @@ function createStore(): MutableStore {
     pets: PETS.map((p) => ({ ...p })),
     vaccinations: VACCINATIONS.map((v) => ({ ...v })),
     tags: TAGS.map((t) => ({ ...t })),
+    offlineTagOperations: new Map(),
     scanEvents: SCAN_EVENTS.map((e) => ({ ...e })),
     performanceAttempts: [],
     auditEvents: [],

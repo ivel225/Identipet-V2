@@ -23,6 +23,8 @@ import type {
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
+  OfflineTagInput,
+  OfflineTagRegistered,
   OwnerWriteInput,
   PetWriteInput,
   StaffAccountCreated,
@@ -361,6 +363,75 @@ export async function issueTag(
     throw error;
   }
   return { ok: true, value: tag };
+}
+
+/**
+ * A stock tag numbered offline. Mirrors `register_offline_nfc_tag_audited`:
+ * a retry returns the same tag, the same operation with another chip is
+ * refused, and a proposed ID that is taken or unusable gets the next free one.
+ */
+export async function registerOfflineTag(
+  input: OfflineTagInput,
+  audit: AuditSpec,
+): Promise<WriteOutcome<OfflineTagRegistered>> {
+  const proposed = input.proposedLabel.trim().toUpperCase();
+
+  const priorId = store().offlineTagOperations.get(input.clientOperationId);
+  if (priorId) {
+    const prior = store().tags.find((tag) => tag.id === priorId);
+    if (!prior || prior.tokenHash !== input.tokenHash) {
+      return {
+        ok: false,
+        reason: "refused",
+        message: "That offline numbering was already registered with a different chip.",
+      };
+    }
+    const label = prior.label ?? "";
+    return {
+      ok: true,
+      value: { tagId: prior.id, label, renumbered: label !== proposed, replayed: true },
+    };
+  }
+
+  if (store().tags.some((tag) => tag.tokenHash === input.tokenHash)) {
+    return { ok: false, reason: "refused", message: "That chip code is already registered." };
+  }
+
+  const usable =
+    /^[A-Z0-9][A-Z0-9-]*$/.test(proposed) &&
+    proposed.length <= 24 &&
+    !store().tags.some((tag) => tag.label === proposed);
+  const label = usable ? proposed : nextTagLabel();
+  const now = new Date().toISOString();
+
+  const tag: NfcTag = {
+    id: newId(),
+    petId: null,
+    tokenHash: input.tokenHash,
+    status: input.confirmed ? "active" : "issued",
+    issuedAt: now,
+    verifiedAt: input.confirmed ? now : null,
+    revokedAt: null,
+    revokedReason: null,
+    replacedTagId: null,
+    label,
+  };
+  store().tags.push(tag);
+  store().offlineTagOperations.set(input.clientOperationId, tag.id);
+  await audited("nfc_tags", tag.id, {
+    ...audit,
+    changes: [
+      ...(audit.changes ?? []),
+      { field: "label", before: null, after: label },
+      { field: "proposed_label", before: null, after: proposed || null },
+      { field: "renumbered", before: null, after: label !== proposed ? "yes" : "no" },
+    ],
+  });
+
+  return {
+    ok: true,
+    value: { tagId: tag.id, label, renumbered: label !== proposed, replayed: false },
+  };
 }
 
 export async function markTagVerified(

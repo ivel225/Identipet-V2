@@ -18,6 +18,8 @@ import type {
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
+  OfflineTagInput,
+  OfflineTagRegistered,
   OwnerWriteInput,
   PetWriteInput,
   StaffAccountCreated,
@@ -123,6 +125,14 @@ export async function markTagVerified(
   audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
   return backend().markTagVerified(tagId, audit);
+}
+
+/** A stock tag numbered offline, on sync. First to sync keeps a number. */
+export async function registerOfflineTag(
+  input: OfflineTagInput,
+  audit: AuditSpec,
+): Promise<WriteOutcome<OfflineTagRegistered>> {
+  return backend().registerOfflineTag(input, audit);
 }
 
 /** Link a verified stock tag, by its ID, to a live animal with no live tag. */

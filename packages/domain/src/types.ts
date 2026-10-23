@@ -242,6 +242,7 @@ export type AuditAction =
   | "vaccination.created"
   | "vaccination.corrected"
   | "tag.issued"
+  | "tag.issued_offline"
   | "tag.verified"
   | "tag.replaced"
   | "tag.deactivated"

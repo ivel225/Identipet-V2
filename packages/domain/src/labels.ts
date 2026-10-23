@@ -38,6 +38,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "vaccination.created": "Vaccination recorded",
   "vaccination.corrected": "Vaccination corrected",
   "tag.issued": "Tag issued",
+  "tag.issued_offline": "Tag numbered offline",
   "tag.verified": "Tag verified",
   "tag.replaced": "Tag replaced",
   "tag.deactivated": "Tag deactivated",

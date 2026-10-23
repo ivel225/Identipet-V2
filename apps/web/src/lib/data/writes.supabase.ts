@@ -23,6 +23,8 @@ import type {
   VaccinationRecord,
 } from "@identipet/domain";
 import type {
+  OfflineTagInput,
+  OfflineTagRegistered,
   OwnerWriteInput,
   PetWriteInput,
   StaffAccountCreated,
@@ -533,6 +535,45 @@ export async function issueTag(
     .single();
   if (readError) return { ok: false, reason: "refused", message: readError.message };
   return { ok: true, value: toTag(data as unknown as TagReturned) };
+}
+
+/**
+ * A stock tag numbered offline, on sync. The number decision — keep the
+ * proposed ID, or the next free one if another phone synced it first — is made
+ * inside `register_offline_nfc_tag_audited`, under the numbering lock, so two
+ * phones syncing together cannot both keep the same ID. See migration 048.
+ */
+export async function registerOfflineTag(
+  input: OfflineTagInput,
+  audit: AuditSpec,
+): Promise<WriteOutcome<OfflineTagRegistered>> {
+  const supabase = await createClient();
+  const { before, after } = snapshots(audit.changes);
+
+  const { data, error } = await supabase.rpc("register_offline_nfc_tag_audited", {
+    p_client_operation_id: input.clientOperationId,
+    p_token_hash: input.tokenHash,
+    p_proposed_label: input.proposedLabel,
+    p_confirmed: input.confirmed,
+    p_action: audit.action,
+    p_reason: audit.reason ?? null,
+    p_before: before,
+    p_after: after,
+  });
+  if (error) return { ok: false, reason: "refused", message: error.message };
+
+  const row = (Array.isArray(data) ? data[0] : data) as
+    { tag_id: string; label: string; renumbered: boolean; replayed: boolean } | undefined;
+  if (!row) return { ok: false, reason: "refused", message: "No tag was registered." };
+  return {
+    ok: true,
+    value: {
+      tagId: row.tag_id,
+      label: row.label,
+      renumbered: row.renumbered,
+      replayed: row.replayed,
+    },
+  };
 }
 
 export async function assignTagToPet(

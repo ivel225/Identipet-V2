@@ -110,6 +110,34 @@ export interface TagIssueInput {
 }
 
 /**
+ * A stock tag numbered on a phone with no signal, arriving when it syncs.
+ *
+ * Unlike `TagIssueInput` the ID is proposed by the caller, because the phone
+ * had to print or write one before it could ask. Whether it is kept is the
+ * backend's decision: first to sync keeps a number, and a later one is given
+ * the next free number instead (migration 048).
+ */
+export interface OfflineTagInput {
+  /** The phone's id for this numbering. The same id again is a retry. */
+  clientOperationId: string;
+  tokenHash: string;
+  proposedLabel: string;
+  /** The phone read the chip back and it carried this code. */
+  confirmed: boolean;
+}
+
+/** What registering it did. */
+export interface OfflineTagRegistered {
+  tagId: string;
+  /** The tag's ID now — the proposed one, or the number it was given instead. */
+  label: string;
+  /** The proposed ID was taken (or unusable), so this is a different one. */
+  renumbered: boolean;
+  /** This operation had already been registered; nothing new was written. */
+  replayed: boolean;
+}
+
+/**
  * What linking a stock tag to an animal did. One word per sentence the caller
  * says, mirroring `assign_nfc_tag_audited`.
  */
