@@ -1,3 +1,4 @@
+import { LiveSearchInput } from "@/components/ui/live-search-input";
 import { OpenPetTiming } from "@/components/perf/open-pet-timing";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -159,7 +160,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         <label htmlFor="pet-search" className="sr-only">
           Search pets by name, breed, colour or distinguishing marks
         </label>
-        <input
+        <LiveSearchInput
           id="pet-search"
           name="q"
           type="search"

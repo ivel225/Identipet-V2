@@ -1,3 +1,4 @@
+import { LiveSearchInput } from "@/components/ui/live-search-input";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui/primitives";
@@ -141,7 +142,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         <label htmlFor="owner-search" className="sr-only">
           Search owners by name, contact number or address
         </label>
-        <input
+        <LiveSearchInput
           id="owner-search"
           name="q"
           type="search"

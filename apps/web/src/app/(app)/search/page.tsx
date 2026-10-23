@@ -1,3 +1,4 @@
+import { LiveSearchInput } from "@/components/ui/live-search-input";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Card, PageHeader, RegistrationBadge, TagBadge } from "@/components/ui/primitives";
@@ -234,7 +235,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         <label htmlFor="global-search" className="sr-only">
           Search households, animals and collar tags
         </label>
-        <input
+        <LiveSearchInput
           id="global-search"
           name="q"
           type="search"

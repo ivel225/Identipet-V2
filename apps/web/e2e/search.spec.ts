@@ -88,3 +88,58 @@ test.describe("searching the whole register", () => {
     }
   });
 });
+
+/**
+ * Results follow the typing: no Enter, no button.
+ *
+ * The URL still carries the query, so these also pin what moves with it — the
+ * other filters stay, the page number goes, and Back leaves the page rather
+ * than stepping back through every letter.
+ */
+test.describe("searching as you type", () => {
+  test("results appear without pressing Enter", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/search");
+
+    const box = page.getByRole("searchbox", { name: /Search households/ });
+    await box.pressSequentially("Bant");
+
+    await expect(page).toHaveURL(/\/search\?q=Bant$/);
+    await expect(page.getByTestId("search-pets").getByRole("link").first()).toContainText("Bantay");
+    // Still typing into the same box: focus and what was typed both survive.
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue("Bant");
+  });
+
+  test("a letter at a time narrows the list as it goes", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/owners");
+
+    const box = page.getByRole("searchbox", { name: /Search owners/ });
+    await box.pressSequentially("Aqu");
+    await expect(page).toHaveURL(/\/owners\?q=Aqu$/);
+    await expect(page.getByRole("link", { name: /Aquino/ }).first()).toBeVisible();
+  });
+
+  test("keeps the other filters and starts again on page one", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/pets?species=dog&page=2");
+
+    await page.getByRole("searchbox", { name: /Search pets/ }).pressSequentially("Ban");
+
+    await expect(page).toHaveURL(/\/pets\?species=dog&q=Ban$/);
+    await expect(page.getByRole("link", { name: /Bantay/ }).first()).toBeVisible();
+  });
+
+  test("Back leaves the page instead of stepping through each letter", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/");
+    await page.goto("/search");
+
+    await page.getByRole("searchbox", { name: /Search households/ }).pressSequentially("Bantay");
+    await expect(page).toHaveURL(/q=Bantay$/);
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+  });
+});
