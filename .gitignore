@@ -87,3 +87,7 @@ apps/web/certificates/
 # own; this stops the root's from being committed by an `add -A`.
 /android
 /ios
+
+# Local tooling and unrelated files, never part of IdentiPet
+.impeccable/
+artifacts/
