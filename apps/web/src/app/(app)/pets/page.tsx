@@ -18,6 +18,10 @@ import { Pagination } from "@/components/ui/pagination";
 import { formatAge, missingPetInfo, vaccinationStanding } from "@identipet/domain";
 import { MissingInfo } from "@/components/ui/missing-info";
 import type { PetSpecies } from "@identipet/domain";
+import { AnnounceResults, ResultStatus } from "@/components/ui/result-announcer";
+import { matchSentence } from "@/components/ui/result-sentence";
+
+const STATUS_ID = "pet-search-status";
 
 export const metadata = { title: "Pets" };
 
@@ -73,9 +77,20 @@ async function PetResults({
     })),
   );
 
+  // Said only for a typed search; see owners/page.tsx.
+  const announce = query ? (
+    <AnnounceResults
+      target={STATUS_ID}
+      message={matchSentence(result.total, "animal", "animals", query)}
+    />
+  ) : null;
+
   if (result.total === 0) {
     return query || species ? (
-      <NoResultsState query={query} />
+      <>
+        {announce}
+        <NoResultsState query={query} />
+      </>
     ) : (
       <EmptyState
         title="No pets registered yet"
@@ -86,6 +101,7 @@ async function PetResults({
 
   return (
     <>
+      {announce}
       {/* One list, rules between records — see the note in owners/page.tsx. */}
       <Card className="!p-0" elevation="resting">
         <ul data-testid="register-list" className="divide-border-base divide-y">
@@ -192,6 +208,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
           Search
         </button>
       </form>
+      <ResultStatus id={STATUS_ID} />
 
       {/*
         Keyed on the query, so changing the search re-suspends and shows the

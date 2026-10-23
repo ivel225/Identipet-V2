@@ -10,6 +10,10 @@ import { missingOwnerInfo } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
+import { AnnounceResults, ResultStatus } from "@/components/ui/result-announcer";
+import { matchSentence } from "@/components/ui/result-sentence";
+
+const STATUS_ID = "owner-search-status";
 
 /** Same filter, same reason as pets/page.tsx — see the note there. */
 export const metadata = { title: "Owners" };
@@ -36,10 +40,20 @@ async function OwnerResults({
 }) {
   const result = await listOwnersPage({ search: query }, { page, pageSize });
   const owners = result.rows;
+  // Said only for a search: the bare register on arrival needs no announcing.
+  const announce = query ? (
+    <AnnounceResults
+      target={STATUS_ID}
+      message={matchSentence(result.total, "household", "households", query)}
+    />
+  ) : null;
 
   if (result.total === 0) {
     return query ? (
-      <NoResultsState query={query} />
+      <>
+        {announce}
+        <NoResultsState query={query} />
+      </>
     ) : (
       <EmptyState
         title="No owners registered yet"
@@ -50,6 +64,7 @@ async function OwnerResults({
 
   return (
     <>
+      {announce}
       {/*
         One container, rules between the records — not one card each.
 
@@ -157,6 +172,7 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
           Search
         </button>
       </form>
+      <ResultStatus id={STATUS_ID} />
 
       {/*
         Keyed on the query, so a new search re-suspends and shows the skeleton.

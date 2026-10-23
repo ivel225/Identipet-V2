@@ -1,4 +1,5 @@
 import { LiveSearchInput } from "@/components/ui/live-search-input";
+import { AnnounceResults, ResultStatus } from "@/components/ui/result-announcer";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Card, PageHeader, RegistrationBadge, TagBadge } from "@/components/ui/primitives";
@@ -42,6 +43,7 @@ export const metadata = { title: "Search" };
  */
 
 const PER_KIND = 5;
+const STATUS_ID = "global-search-status";
 
 /** Enough to tell a household from an animal from a tag at a glance. */
 function Section({
@@ -98,7 +100,9 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
     listPetsPage({ search: query }, { pageSize: PER_KIND }),
     mayManageTags
       ? Promise.all([listUnassignedTags(), listActiveTags()]).then(([stock, active]) =>
-          [...stock, ...active].filter((tag) =>
+          // By id: a confirmed tag still in storage is in both lists, and would
+          // otherwise be shown and counted twice.
+          [...new Map([...stock, ...active].map((tag) => [tag.id, tag])).values()].filter((tag) =>
             (tag.label ?? "").toLowerCase().includes(query.toLowerCase()),
           ),
         )
@@ -109,9 +113,27 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
   const shownTags = tags.slice(0, PER_KIND);
   const nothing = owners.total === 0 && pets.total === 0 && shownTags.length === 0;
 
+  // One sentence for all three kinds: "2 households and 1 animal match “Aquino”."
+  const counts = [
+    [owners.total, "household", "households"],
+    [pets.total, "animal", "animals"],
+    [tags.length, "collar tag", "collar tags"],
+  ] as const;
+  const found = counts
+    .filter(([n]) => n > 0)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  const listed =
+    found.length > 1 ? `${found.slice(0, -1).join(", ")} and ${found.at(-1)}` : found[0];
+  const total = counts.reduce((sum, [n]) => sum + n, 0);
+  const sentence = nothing
+    ? `No households, animals or collar tags match “${query}”.`
+    : `${listed} ${total === 1 ? "matches" : "match"} “${query}”.`;
+  const announce = <AnnounceResults target={STATUS_ID} message={sentence} />;
+
   if (nothing) {
     return (
       <Card>
+        {announce}
         <p className="text-sm font-medium">Nothing matches “{query}”.</p>
         <p className="text-text-muted mt-1 text-sm">
           Households and animals are matched on name, and households also on contact number and
@@ -124,6 +146,7 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
 
   return (
     <>
+      {announce}
       {owners.total > 0 ? (
         <Section
           title={`Households · ${owners.total}`}
@@ -253,6 +276,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
           Search
         </button>
       </form>
+      <ResultStatus id={STATUS_ID} />
 
       {raw === "" ? (
         <Card>

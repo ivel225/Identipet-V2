@@ -143,3 +143,55 @@ test.describe("searching as you type", () => {
     await expect(page).toHaveURL(/\/$/);
   });
 });
+
+/**
+ * A screen reader hears what the typing found.
+ *
+ * The status region is the page's own, outside the results, so it is already
+ * known to assistive technology when the sentence is written into it.
+ */
+test.describe("announcing results", () => {
+  test("the whole-register search says what it found, by kind", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/search");
+    const status = page.locator("#global-search-status");
+    await expect(status).toHaveAttribute("role", "status");
+
+    await page.getByRole("searchbox", { name: /Search households/ }).pressSequentially("Bantay");
+    await expect(status).toHaveText(/^1 animal matches “Bantay”\.$/);
+  });
+
+  test("says so when nothing matches", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/owners");
+    await page.getByRole("searchbox", { name: /Search owners/ }).pressSequentially("zzzzqq");
+    await expect(page.locator("#owner-search-status")).toHaveText("No households match “zzzzqq”.");
+  });
+
+  test("the pets list counts its matches", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/pets");
+    await page.getByRole("searchbox", { name: /Search pets/ }).pressSequentially("Bantay");
+    await expect(page.locator("#pet-search-status")).toHaveText("1 animal matches “Bantay”.");
+  });
+
+  test("emptying the box empties what is said", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/owners");
+    const box = page.getByRole("searchbox", { name: /Search owners/ });
+    const status = page.locator("#owner-search-status");
+
+    await box.pressSequentially("Aqu");
+    await expect(status).toHaveText(/match(es)? “Aqu”\.$/);
+    await box.clear();
+    await expect(page).toHaveURL(/\/owners$/);
+    await expect(status).toHaveText("");
+  });
+
+  test("an arrival with no search says nothing", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/owners");
+    await expect(page.getByTestId("register-list")).toBeVisible();
+    await expect(page.locator("#owner-search-status")).toHaveText("");
+  });
+});
