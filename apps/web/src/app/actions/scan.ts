@@ -2,6 +2,8 @@
 
 import { resolveScan, type ScanResolution } from "@/lib/scan/resolve";
 import { getExplicitViewer } from "@/lib/session/viewer";
+import { ServerTiming } from "@/lib/perf/server-timing";
+import type { ServerSplit } from "@identipet/domain";
 
 export type { ScanResolution, ScannedPetSummary } from "@/lib/scan/resolve";
 
@@ -12,7 +14,16 @@ export type { ScanResolution, ScannedPetSummary } from "@/lib/scan/resolve";
  * /api/scan/resolve endpoint used by the mobile app cannot drift apart. This
  * file is only responsible for turning a web session into a viewer.
  */
-export async function resolveTagPayload(payload: string): Promise<ScanResolution> {
+/**
+ * The answer, and the server's share of producing it for scan performance. A
+ * Server Action cannot set a `Server-Timing` header the browser can read, so
+ * the split travels in the result instead. It times the action's own work —
+ * Next's handling either side of it falls into the network share.
+ */
+export type TimedScanResolution = ScanResolution & { serverTiming?: ServerSplit };
+
+export async function resolveTagPayload(payload: string): Promise<TimedScanResolution> {
+  const timing = new ServerTiming();
   /*
     getExplicitViewer, not getViewer.
 
@@ -25,9 +36,12 @@ export async function resolveTagPayload(payload: string): Promise<ScanResolution
     A real browser always has the cookie by the time it can submit anything:
     proxy.ts mints it on the navigation that delivered the form.
   */
-  const viewer = await getExplicitViewer();
-  return resolveScan(
-    payload,
-    viewer ? { id: viewer.profile.id, role: viewer.role, active: viewer.active } : null,
+  const viewer = await timing.db(getExplicitViewer());
+  const resolution = await timing.db(
+    resolveScan(
+      payload,
+      viewer ? { id: viewer.profile.id, role: viewer.role, active: viewer.active } : null,
+    ),
   );
+  return { ...resolution, serverTiming: timing.split() };
 }

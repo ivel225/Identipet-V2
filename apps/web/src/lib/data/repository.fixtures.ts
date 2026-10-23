@@ -31,6 +31,7 @@ import type {
   PageRequest,
   PetFilters,
 } from "./repository.types";
+import type { PerformanceQuery } from "./repository";
 
 /** One feature of `barangay-boundaries.json`, which is plain GeoJSON. */
 interface BoundaryFeature {
@@ -413,10 +414,16 @@ export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> 
 }
 
 export async function listPerformanceAttempts(
-  testId: string | null = null,
+  query: PerformanceQuery = {},
 ): Promise<PerformanceAttemptRecord[]> {
   return store()
-    .performanceAttempts.filter((a) => testId === null || a.testId === testId)
-    .map(({ recordedBy: _recordedBy, ...attempt }) => attempt)
+    .performanceAttempts.filter(
+      (a) =>
+        (!query.since || a.occurredAt >= query.since) &&
+        (!query.platform || a.platform === query.platform) &&
+        (!query.operation || a.operation === query.operation) &&
+        (!query.label || a.testId === query.label),
+    )
+    .map((attempt) => ({ ...attempt }))
     .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
 }

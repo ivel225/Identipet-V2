@@ -1,3 +1,4 @@
+import { ServerTiming } from "@/lib/perf/server-timing";
 import {
   getOwner,
   getPet,
@@ -36,14 +37,16 @@ import type { NextRequest } from "next/server";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-  const viewer = await getApiViewer(request);
+  // The server's share of this request, for performance timing (`Server-Timing`).
+  const timing = new ServerTiming();
+  const viewer = await timing.db(getApiViewer(request));
 
   if (!viewer || !viewer.active) {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const { id } = await context.params;
-  const pet = await getPet(id);
+  const pet = await timing.db(getPet(id));
 
   if (!pet) {
     /*
@@ -55,11 +58,13 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     return Response.json({ error: "not_found", message: "No such animal." }, { status: 404 });
   }
 
-  const [owner, vaccinations, tags] = await Promise.all([
-    getOwner(pet.ownerId),
-    listVaccinationHistoryForPet(pet.id),
-    listTagsForPet(pet.id),
-  ]);
+  const [owner, vaccinations, tags] = await timing.db(
+    Promise.all([
+      getOwner(pet.ownerId),
+      listVaccinationHistoryForPet(pet.id),
+      listTagsForPet(pet.id),
+    ]),
+  );
 
   const body: DevicePetDetail = {
     id: pet.id,
@@ -108,5 +113,5 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     })),
   };
 
-  return Response.json(body, { headers: { "Cache-Control": "no-store, private" } });
+  return timing.apply(Response.json(body, { headers: { "Cache-Control": "no-store, private" } }));
 }

@@ -5,16 +5,16 @@ import { Button, Card, CardTitle, Field, Hint, useStyles } from "./ui";
 import { loadPerfSettings, queuedPerformanceCount, savePerfSettings } from "../perf";
 
 /**
- * Settings → Performance testing: the console's switch, on the phone.
+ * Settings → Scan performance: the console's optional test-run label.
  *
- * While it is on, every scan on this phone is timed and sent under the test
- * ID, with the outbox. Per phone, so a tester's phone can be on while the
- * others stay off. Results are read on the website, under Reports.
+ * Every scan is timed automatically; nothing here switches that on or off.
+ * A label only groups this phone's scans as one formal test run, so the
+ * website's Reports page can show that run on its own.
  */
 export function PerformanceCard() {
   const styles = useStyles();
-  const [enabled, setEnabled] = useState(false);
-  const [testId, setTestId] = useState("");
+  const [stored, setStored] = useState("");
+  const [label, setLabel] = useState("");
   const [queued, setQueued] = useState(0);
   const [saved, setSaved] = useState(false);
 
@@ -22,8 +22,8 @@ export function PerformanceCard() {
     let live = true;
     void loadPerfSettings().then((settings) => {
       if (!live) return;
-      setEnabled(settings.enabled);
-      setTestId(settings.testId);
+      setStored(settings.label);
+      setLabel(settings.label);
     });
     void queuedPerformanceCount().then((count) => live && setQueued(count));
     return () => {
@@ -31,45 +31,42 @@ export function PerformanceCard() {
     };
   }, []);
 
-  const validId = PERFORMANCE_TEST_ID.test(testId.trim());
+  const trimmed = label.trim();
+  const valid = PERFORMANCE_TEST_ID.test(trimmed);
 
-  async function save(next: boolean) {
-    if (next && !validId) return;
-    await savePerfSettings({ enabled: next, testId });
-    setEnabled(next);
-    setTestId(testId.trim());
+  async function save(next: string) {
+    await savePerfSettings({ label: next });
+    setStored(next.trim());
+    setLabel(next.trim());
     setSaved(true);
   }
 
   return (
     <Card>
-      <CardTitle>Performance testing</CardTitle>
+      <CardTitle>Scan performance</CardTitle>
       <Hint>
-        While this is on, every scan on this phone is timed — how long each request to the register
-        takes, and how long until the pet&apos;s information is on screen — and sent under the test
-        ID below. Nothing about the pet or its owner is recorded.
+        Every scan is timed automatically, and the results are on the website&apos;s Reports page.
+        Nothing about the pet, its owner or you is recorded. To group this phone&apos;s scans as one
+        formal test run, give them a label; clear it when the run is over.
       </Hint>
       <Field
-        label="Test ID"
-        value={testId}
+        label="Test run label (optional)"
+        value={label}
         onChangeText={(value) => {
-          setTestId(value);
+          setLabel(value);
           setSaved(false);
         }}
         placeholder="e.g. T-01"
         autoCapitalize="none"
         hint="Letters, numbers, spaces, dots, dashes and underscores; up to 40."
-        error={
-          testId.trim() && !validId ? "That test ID has a character it cannot use." : undefined
-        }
+        error={trimmed && !valid ? "That label has a character it cannot use." : undefined}
       />
-      {enabled ? (
-        <Button label="Turn off" variant="secondary" onPress={() => void save(false)} />
-      ) : (
-        <Button label="Turn on" onPress={() => void save(true)} disabled={!validId} />
-      )}
+      <Button label="Use label" onPress={() => void save(trimmed)} disabled={!valid} />
+      {stored ? (
+        <Button label="Clear label" variant="secondary" onPress={() => void save("")} />
+      ) : null}
       <Text style={styles.bodyText} accessibilityLiveRegion="polite">
-        {enabled ? `On — scans are recorded under ${testId.trim()}.` : "Off — scans are not timed."}
+        {stored ? `Scans here are labelled ${stored}.` : "Scans here are measured without a label."}
         {saved ? " Saved." : ""}
         {queued > 0 ? ` ${queued} waiting to be sent.` : ""}
       </Text>

@@ -1,3 +1,4 @@
+import { ServerTiming } from "@/lib/perf/server-timing";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -43,17 +44,21 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
   const { id } = await params;
   // Set by the scan screen when a collar read opened this record.
   const { scanned } = await searchParams;
+  // This page's share of the request that opened it, for performance timing.
+  const timing = new ServerTiming();
 
-  const [viewer, pet] = await Promise.all([getViewer(), getPet(id)]);
+  const [viewer, pet] = await timing.db(Promise.all([getViewer(), getPet(id)]));
   if (!pet) notFound();
   if (!viewer) return null;
 
-  const [owner, tags, vaccinations, vaccinationHistory] = await Promise.all([
-    getOwner(pet.ownerId),
-    listTagsForPet(pet.id),
-    listVaccinationsForPet(pet.id),
-    listVaccinationHistoryForPet(pet.id),
-  ]);
+  const [owner, tags, vaccinations, vaccinationHistory] = await timing.db(
+    Promise.all([
+      getOwner(pet.ownerId),
+      listTagsForPet(pet.id),
+      listVaccinationsForPet(pet.id),
+      listVaccinationHistoryForPet(pet.id),
+    ]),
+  );
 
   const standing = vaccinationStanding(vaccinations);
   const mayManageVaccinations = can(viewer, "manage_vaccinations");
@@ -65,7 +70,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
     somebody who may manage tags.
   */
   const stockTagLabels = mayManageTags
-    ? (await listUnassignedTags())
+    ? (await timing.db(listUnassignedTags()))
         .filter((tag) => tag.status === "active" && tag.label)
         .map((tag) => tag.label!)
     : [];
@@ -73,7 +78,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
   return (
     <>
       {/* Closes a performance-testing scan, if one is waiting for this pet. */}
-      <PerfDisplayMarker petId={pet.id} />
+      <PerfDisplayMarker petId={pet.id} serverTiming={timing.split()} />
       <PageHeader
         parent={{ href: "/pets", label: "Pets" }}
         title={pet.name}

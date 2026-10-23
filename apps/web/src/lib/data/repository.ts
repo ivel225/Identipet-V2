@@ -270,9 +270,19 @@ export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> 
   return backend().getPetByPhotoPath(photoPath);
 }
 
-/** Performance test results, oldest first; one test ID, or every one. */
+/** What `listPerformanceAttempts` narrows to. Absent means all. */
+export interface PerformanceQuery {
+  /** Only attempts at or after this instant. */
+  since?: string;
+  platform?: PerformanceAttemptRecord["platform"] | null;
+  operation?: PerformanceAttemptRecord["operation"] | null;
+  /** A test label; null for every attempt. */
+  label?: string | null;
+}
+
+/** Scan performance attempts (kept 30 days), oldest first. */
 export async function listPerformanceAttempts(
-  testId: string | null = null,
+  query: PerformanceQuery = {},
 ): Promise<PerformanceAttemptRecord[]> {
-  return backend().listPerformanceAttempts(testId);
+  return backend().listPerformanceAttempts(query);
 }

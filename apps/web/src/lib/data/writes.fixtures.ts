@@ -4,7 +4,7 @@ import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
 import { record } from "@/lib/audit/record";
 import type { AuditSpec, RemovalAuditSpec } from "./writes";
-import type { PerformanceAttemptRecord } from "@identipet/domain";
+import { PERFORMANCE_RETENTION_DAYS, type PerformanceAttemptRecord } from "@identipet/domain";
 import {
   generateTemporaryPassword,
   grantExpiryInstant,
@@ -967,15 +967,20 @@ export async function changeOwnPassword(_newPassword: string): Promise<WriteOutc
 
 export async function recordPerformanceAttempts(
   attempts: readonly PerformanceAttemptRecord[],
-  recordedBy: string,
+  recorderRole: UserRole,
 ): Promise<number> {
+  // As `record_performance_attempts`: the role, never the person; thirty days.
+  const cutoff = new Date(Date.now() - PERFORMANCE_RETENTION_DAYS * 86_400_000).toISOString();
   const known = new Set(store().performanceAttempts.map((a) => a.attemptId));
   let added = 0;
   for (const attempt of attempts) {
-    if (known.has(attempt.attemptId)) continue;
+    if (known.has(attempt.attemptId) || attempt.occurredAt < cutoff) continue;
     known.add(attempt.attemptId);
-    store().performanceAttempts.push({ ...attempt, recordedBy });
+    store().performanceAttempts.push({ ...attempt, recorderRole });
     added += 1;
   }
+  const kept = store().performanceAttempts.filter((a) => a.occurredAt >= cutoff);
+  store().performanceAttempts.length = 0;
+  store().performanceAttempts.push(...kept);
   return added;
 }

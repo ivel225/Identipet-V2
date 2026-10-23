@@ -173,7 +173,31 @@ declare
   admin uuid := '11111111-1111-4111-8111-111111111111';
   vet   uuid := '22222222-2222-4222-8222-222222222222';
   gone  uuid := '44444444-4444-4444-8444-444444444444';
+  unlabelled text := format($j$[{
+    "attempt_id": "dddddddd-0000-4000-8000-000000000010",
+    "test_id": null, "platform": "web", "operation": "lookup_typed",
+    "status": "no_pet", "error_code": "unknown", "occurred_at": %s,
+    "app_version": "web 0.1.0", "interrupted": true
+  }]$j$, to_json(now()));
+  synced text := format($j$[{
+    "attempt_id": "dddddddd-0000-4000-8000-000000000013",
+    "test_id": null, "platform": "android", "operation": "sync_batch",
+    "status": "success", "error_code": null, "occurred_at": %s,
+    "write_start": %s, "write_end": %s, "write_ms": 250.5,
+    "write_server_ms": 80.25, "write_db_ms": 50, "batch_size": 4,
+    "lookup_server_ms": null, "nfc_wait_ms": 1200
+  }]$j$, to_json(now()), to_json(now()), to_json(now()));
+  stale text := format($j$[{
+    "attempt_id": "dddddddd-0000-4000-8000-000000000011",
+    "test_id": null, "platform": "web", "operation": "lookup_typed",
+    "status": "success", "error_code": null, "occurred_at": %s
+  }]$j$, to_json(now() - interval '31 days'));
 begin
+  -- A row already past retention, as if left from long ago.
+  insert into public.performance_attempts (attempt_id, platform, operation, status, occurred_at)
+  values ('dddddddd-0000-4000-8000-000000000012', 'web', 'scan_nfc', 'success',
+          now() - interval '40 days');
+
   insert into results (persona, what, expected, actual) values
     ('field_personnel', 'records a batch of two', '2',
      pg_temp.as_user(field, format('select public.record_performance_attempts(%L::jsonb)::text', batch))),
@@ -194,13 +218,35 @@ begin
      pg_temp.as_user(field, $q$select count(*)::text from public.performance_attempts$q$)),
     ('veterinary_staff', 'cannot read results back', '0',
      pg_temp.as_user(vet, $q$select count(*)::text from public.performance_attempts$q$)),
-    ('administrator', 'reads them, recorded as the field officer', '2 by field',
-     pg_temp.as_user(admin, $q$select count(*)::text || ' by ' ||
-        case when bool_and(recorded_by = '33333333-3333-4333-8333-333333333333') then 'field' else 'someone else' end
+    ('administrator', 'reads them, stamped with the sender''s role only', '2 by field_personnel',
+     pg_temp.as_user(admin, $q$select count(*)::text || ' by ' || string_agg(distinct recorder_role::text, ',')
         from public.performance_attempts where test_id = 'T-01'$q$)),
     ('administrator', 'cannot change a measurement', 'RAISED 42501',
      pg_temp.as_user(admin, $q$update public.performance_attempts set response_ms = 1
-        where test_id = 'T-01' returning 'updated'$q$));
+        where test_id = 'T-01' returning 'updated'$q$)),
+    ('veterinary_staff', 'an ordinary scan needs no label', '1',
+     pg_temp.as_user(vet, format('select public.record_performance_attempts(%L::jsonb)::text', unlabelled))),
+    ('administrator', 'and keeps its app version and interrupted flag', 'web 0.1.0 true veterinary_staff',
+     pg_temp.as_user(admin, $q$select app_version || ' ' || interrupted || ' ' || recorder_role
+        from public.performance_attempts where attempt_id = 'dddddddd-0000-4000-8000-000000000010'$q$)),
+    ('veterinary_staff', 'an attempt older than thirty days is not stored', '0',
+     pg_temp.as_user(vet, format('select public.record_performance_attempts(%L::jsonb)::text', stale))),
+    ('field_personnel', 'a phone sync is recorded, with the server''s split', '1',
+     pg_temp.as_user(field, format('select public.record_performance_attempts(%L::jsonb)::text', synced))),
+    ('administrator', 'and keeps its request, split, batch size and NFC wait',
+     'sync_batch 250.50 80.25 50.00 4 1200.00',
+     pg_temp.as_user(admin, $q$select operation || ' ' || write_ms || ' ' || write_server_ms || ' '
+        || write_db_ms || ' ' || batch_size || ' ' || nfc_wait_ms
+        from public.performance_attempts where attempt_id = 'dddddddd-0000-4000-8000-000000000013'$q$)),
+    ('administrator', 'rows past thirty days are deleted on the next upload', '0',
+     pg_temp.as_user(admin, $q$select count(*)::text from public.performance_attempts
+        where occurred_at < now() - interval '30 days'$q$));
+
+  insert into results (persona, what, expected, actual) values
+    ('schema', 'no column names the member of staff', '0',
+     (select count(*)::text from information_schema.columns
+       where table_schema = 'public' and table_name = 'performance_attempts'
+         and column_name in ('recorded_by', 'profile_id', 'actor_id')));
 end $$;
 
 -- ---------------------------------------------------------------------------
@@ -217,7 +263,7 @@ declare
   n_failed int;
 begin
   select count(*), count(*) filter (where not passed) into n_total, n_failed from results;
-  if n_total < 15 then
+  if n_total < 22 then
     raise exception 'only % probes ran; this suite is not being exercised', n_total;
   end if;
   if n_failed > 0 then

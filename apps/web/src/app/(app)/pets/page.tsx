@@ -1,3 +1,4 @@
+import { OpenPetTiming } from "@/components/perf/open-pet-timing";
 import Link from "next/link";
 import { Suspense } from "react";
 import {
@@ -145,6 +146,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
 
   return (
     <>
+      {/* Times opening a pet from this list, for performance timing. */}
+      <OpenPetTiming />
       <PageHeader
         title="Pets"
         description="Registered animals in the pilot area."

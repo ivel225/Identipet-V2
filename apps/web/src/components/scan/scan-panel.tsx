@@ -130,8 +130,9 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
   }, [phase]);
 
   const resolve = useCallback(
-    async (payload: string, source: "nfc" | "typed") => {
+    async (payload: string, source: "nfc" | "typed", nfcWaitMs: number | null = null) => {
       const attempt = beginAttempt(source === "nfc" ? "scan_nfc" : "lookup_typed");
+      attempt?.setNfcWait(nfcWaitMs);
       // Held offline, a server action waits for the signal; say so in the row.
       const startedOffline = typeof navigator !== "undefined" && !navigator.onLine;
       setPhase({ kind: "resolving" });
@@ -139,6 +140,8 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
         attempt?.startLookup();
         const resolution = await resolveTagPayload(payload);
         attempt?.endLookup();
+        // The server's own share of the lookup, returned with the answer.
+        attempt?.setServerSplit("lookup", resolution.serverTiming ?? null);
         if (attempt) {
           const outcome = performanceOutcomeFor(resolution.result);
           if (source === "nfc" && resolution.result === "known") {
@@ -209,55 +212,65 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
    * button, and the press is what asks for permission. Once the site holds
    * that permission Chrome allows it without one — see `armIfPermitted`.
    */
-  const startScan = useCallback(async () => {
-    setPhase({ kind: "arming" });
+  /**
+   * `pressed` is true when somebody pressed "Start NFC scan": from that press
+   * to the tag being read is the NFC wait. Armed on arrival, there is no press
+   * to measure from, so there is no wait to report.
+   */
+  const startScan = useCallback(
+    async (pressed: boolean) => {
+      const pressedAt = pressed ? performance.now() : null;
+      setPhase({ kind: "arming" });
 
-    try {
-      const reader = new NDEFReader();
-      const controller = new AbortController();
-      abortRef.current?.abort();
-      abortRef.current = controller;
+      try {
+        const reader = new NDEFReader();
+        const controller = new AbortController();
+        abortRef.current?.abort();
+        abortRef.current = controller;
 
-      reader.addEventListener("readingerror", () => {
-        // A lingering collar misread after the result is shown is not news.
-        if (!acceptingRef.current) return;
-        acceptingRef.current = false;
-        setPhase({
-          kind: "read_error",
-          message: "The tag could not be read. Reposition the phone over the collar and try again.",
+        reader.addEventListener("readingerror", () => {
+          // A lingering collar misread after the result is shown is not news.
+          if (!acceptingRef.current) return;
+          acceptingRef.current = false;
+          setPhase({
+            kind: "read_error",
+            message:
+              "The tag could not be read. Reposition the phone over the collar and try again.",
+          });
         });
-      });
 
-      reader.addEventListener("reading", (event) => {
-        // One tag per press. The session stays open — see `acceptingRef`.
-        if (!acceptingRef.current) return;
-        acceptingRef.current = false;
-        const text = readTextRecord(event.message);
+        reader.addEventListener("reading", (event) => {
+          // One tag per press. The session stays open — see `acceptingRef`.
+          if (!acceptingRef.current) return;
+          acceptingRef.current = false;
+          const text = readTextRecord(event.message);
 
-        if (text === null) {
-          void blank();
-          return;
+          if (text === null) {
+            void blank();
+            return;
+          }
+
+          void resolve(text, "nfc", pressedAt === null ? null : performance.now() - pressedAt);
+        });
+
+        acceptingRef.current = true;
+        await reader.scan({ signal: controller.signal });
+        setPhase({ kind: "listening" });
+      } catch (error) {
+        const name = error instanceof DOMException ? error.name : "";
+        if (name === "NotAllowedError") {
+          setPhase({ kind: "permission_denied" });
+        } else {
+          setPhase({
+            kind: "read_error",
+            message:
+              "NFC could not be started. Check that NFC is switched on in your phone settings.",
+          });
         }
-
-        void resolve(text, "nfc");
-      });
-
-      acceptingRef.current = true;
-      await reader.scan({ signal: controller.signal });
-      setPhase({ kind: "listening" });
-    } catch (error) {
-      const name = error instanceof DOMException ? error.name : "";
-      if (name === "NotAllowedError") {
-        setPhase({ kind: "permission_denied" });
-      } else {
-        setPhase({
-          kind: "read_error",
-          message:
-            "NFC could not be started. Check that NFC is switched on in your phone settings.",
-        });
       }
-    }
-  }, [resolve, blank]);
+    },
+    [resolve, blank],
+  );
 
   /*
     Listen straight away when the site already holds NFC permission.
@@ -271,7 +284,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
   */
   const armIfPermitted = useCallback(async () => {
     if (support !== "supported") return;
-    if (await nfcPermissionGranted()) void startScan();
+    if (await nfcPermissionGranted()) void startScan(false);
   }, [support, startScan]);
 
   const armedOnArrival = useRef(false);
@@ -336,7 +349,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
               </p>
               <button
                 type="button"
-                onClick={startScan}
+                onClick={() => void startScan(true)}
                 disabled={phase.kind === "listening" || phase.kind === "resolving"}
                 className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover shadow-resting mt-4 flex min-h-14 w-full items-center justify-center rounded-md px-4 text-[0.9375rem] font-medium transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.99] disabled:opacity-60"
               >

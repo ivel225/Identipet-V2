@@ -1,3 +1,4 @@
+import { ServerTiming } from "@/lib/perf/server-timing";
 import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
 import { applyBatch } from "@/lib/sync/apply";
 import { getApiViewer } from "@/lib/session/viewer";
@@ -30,6 +31,8 @@ import type { NextRequest } from "next/server";
   checklist carries the move to a shared store.
 */
 export async function POST(request: NextRequest) {
+  // The server's share of this request, for performance timing (`Server-Timing`).
+  const timing = new ServerTiming();
   const csrfRefusal = rejectCrossSiteMutation(request.headers);
   if (csrfRefusal) return csrfRefusal;
 
@@ -54,7 +57,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const viewer: ScanViewer | null = toScanViewer(await getApiViewer(request));
+  const viewer: ScanViewer | null = toScanViewer(await timing.db(getApiViewer(request)));
 
   if (!viewer) {
     return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });
@@ -74,7 +77,7 @@ export async function POST(request: NextRequest) {
     this limit retries rather than losing a household somebody walked to.
   */
   const cost = parsed.data.operations.length;
-  const budget = await spendRateLimit("sync", viewer.id, cost);
+  const budget = await timing.db(spendRateLimit("sync", viewer.id, cost));
   if (!budget.allowed) {
     return Response.json(
       {
@@ -92,7 +95,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const outcomes = await applyBatch(parsed.data.operations, viewer);
+  const outcomes = await timing.db(applyBatch(parsed.data.operations, viewer));
 
-  return Response.json({ outcomes }, { status: 200, headers: { "Cache-Control": "no-store" } });
+  return timing.apply(
+    Response.json({ outcomes }, { status: 200, headers: { "Cache-Control": "no-store" } }),
+  );
 }

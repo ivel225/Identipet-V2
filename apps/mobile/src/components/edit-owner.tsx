@@ -1,3 +1,4 @@
+import { saveOutcome, timeSave } from "../perf";
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
@@ -81,7 +82,12 @@ export function EditOwnerForm({
     setProblem(null);
     setBusy(true);
     try {
-      const result = await updateOwnerRecord(record.id, form, baseVersion, await identity());
+      const identityNow = await identity();
+      // Timed as a save, for performance timing.
+      const result = await timeSave(
+        (timing) => updateOwnerRecord(record.id, form, baseVersion, { ...identityNow, timing }),
+        saveOutcome,
+      );
 
       if (result.kind === "saved") {
         onSaved(result.message);

@@ -1,4 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AppState } from "react-native";
+import Constants from "expo-constants";
 import { randomUUID } from "expo-crypto";
 import {
   PERFORMANCE_PATH,
@@ -12,39 +14,47 @@ import { identityHeaders, type RequestIdentity, type RequestTiming } from "./api
 import { serialise } from "./serial";
 
 /**
- * Performance testing on the phone — the console's, with the same rules.
+ * Scan performance on the phone — the console's, with the same rules,
+ * collected automatically on every scan (no switch).
  *
- * Off unless switched on in Settings, with a test ID. While on, the Scan
- * screen times each scan: the attempt starts when the collar is read (or a
- * typed code is looked up), the LOOKUP request is one retrieval span, the pet
- * RECORD request is another, and the response ends once the pet's record (or
- * the scan's answer) has been laid out on screen. See `PerformanceAttempt`.
+ * The Scan screen times each scan: the attempt starts when the collar is read
+ * (or a typed code is looked up), the LOOKUP request is one retrieval span,
+ * the pet RECORD request is another, and the response ends once the pet's
+ * record (or the scan's answer) has been drawn. See `PerformanceAttempt`.
+ * An attempt during which the app went to the background is marked
+ * interrupted: kept and counted, but not timed in the overview.
  *
  * Finished attempts are queued on the phone and sent with the outbox, so a
  * scan made in a dead spot is reported when there is signal, failures
- * included. The queue holds timings only — no pet, owner or tag.
+ * included. The queue holds timings only — no pet, owner, tag or person — and
+ * is capped, so a phone offline for weeks keeps the newest results. Telemetry
+ * never blocks a scan: every step here fails quietly.
+ *
+ * An optional LABEL (Settings) groups scans as one formal test run.
  */
 
-const SETTINGS_KEY = "identipet.perf.settings.v1";
+const SETTINGS_KEY = "identipet.perf.label.v2";
 const QUEUE_KEY = "identipet.perf.queue.v1";
 const BATCH = 50;
+const QUEUE_LIMIT = 500;
+const APP_VERSION = `android ${Constants.expoConfig?.version ?? "unknown"}`;
 
 export interface PerfSettings {
-  enabled: boolean;
-  testId: string;
+  /** The test-run label, or "" for none. */
+  label: string;
 }
 
-let settings: PerfSettings = { enabled: false, testId: "" };
+let settings: PerfSettings = { label: "" };
 
-/** Read the switch from storage. Called once at start-up. */
+/** Read the label from storage. Called once at start-up. */
 export async function loadPerfSettings(): Promise<PerfSettings> {
   try {
     const raw = await AsyncStorage.getItem(SETTINGS_KEY);
     const stored = raw ? (JSON.parse(raw) as Partial<PerfSettings>) : {};
-    const testId = typeof stored.testId === "string" ? stored.testId : "";
-    settings = { enabled: Boolean(stored.enabled) && PERFORMANCE_TEST_ID.test(testId), testId };
+    const label = typeof stored.label === "string" ? stored.label : "";
+    settings = { label: PERFORMANCE_TEST_ID.test(label) ? label : "" };
   } catch {
-    settings = { enabled: false, testId: "" };
+    settings = { label: "" };
   }
   return settings;
 }
@@ -53,33 +63,123 @@ export function perfSettings(): PerfSettings {
   return settings;
 }
 
+/** Set or clear ("") the label. An unusable label is refused, not half-saved. */
 export async function savePerfSettings(next: PerfSettings): Promise<void> {
-  const testId = next.testId.trim();
-  settings = { enabled: next.enabled && PERFORMANCE_TEST_ID.test(testId), testId };
+  const label = next.label.trim();
+  if (label && !PERFORMANCE_TEST_ID.test(label)) return;
+  settings = { label };
   await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-/** A new attempt, if testing is on; otherwise null and nothing is measured. */
+/** Attempts still open, so the app going to the background can mark them interrupted. */
+const open = new Set<PerformanceAttempt>();
+
+AppState.addEventListener?.("change", (state) => {
+  if (state === "active") return;
+  for (const attempt of open) attempt.markInterrupted();
+});
+
+/** A new attempt — always; every real scan is measured. */
 export function beginAttempt(operation: PerformanceOperation): PerformanceAttempt | null {
-  if (!settings.enabled) return null;
-  return new PerformanceAttempt(settings.testId, "android", operation, randomUUID(), {
-    monotonic: () => performance.now(),
-    wall: () => Date.now(),
-  });
+  try {
+    const attempt = new PerformanceAttempt(
+      settings.label || null,
+      "android",
+      operation,
+      randomUUID(),
+      { monotonic: () => performance.now(), wall: () => Date.now() },
+      APP_VERSION,
+    );
+    open.add(attempt);
+    return attempt;
+  } catch {
+    return null;
+  }
 }
 
-/** The lookup span as a request timing hook. */
+/** The lookup span as a request timing hook, with the server's split. */
 export function lookupTiming(attempt: PerformanceAttempt | null): RequestTiming | undefined {
   return attempt
-    ? { start: () => attempt.startLookup(), end: () => attempt.endLookup() }
+    ? {
+        start: () => attempt.startLookup(),
+        end: (split) => {
+          attempt.endLookup();
+          attempt.setServerSplit("lookup", split ?? null);
+        },
+      }
     : undefined;
 }
 
-/** The record span as a request timing hook. */
+/** The record span as a request timing hook, with the server's split. */
 export function recordTiming(attempt: PerformanceAttempt | null): RequestTiming | undefined {
   return attempt
-    ? { start: () => attempt.startRecord(), end: () => attempt.endRecord() }
+    ? {
+        start: () => attempt.startRecord(),
+        end: (split) => {
+          attempt.endRecord();
+          attempt.setServerSplit("record", split ?? null);
+        },
+      }
     : undefined;
+}
+
+/** A save's or a sync's request as a timing hook, with the server's split. */
+export function writeTiming(attempt: PerformanceAttempt | null): RequestTiming | undefined {
+  return attempt
+    ? {
+        start: () => attempt.startWrite(),
+        end: (split) => {
+          attempt.endWrite();
+          attempt.setServerSplit("write", split ?? null);
+        },
+      }
+    : undefined;
+}
+
+/**
+ * Time a save made straight to the server: the request, and until its answer
+ * has been drawn. `outcome` maps the save's result to how the attempt ended.
+ */
+export async function timeSave<T>(
+  run: (timing: RequestTiming | undefined) => Promise<T>,
+  outcome: (result: T) => { status: PerformanceStatus; errorCode: string | null },
+): Promise<T> {
+  const attempt = beginAttempt("save_record");
+  let result: T;
+  try {
+    result = await run(writeTiming(attempt));
+  } catch (error) {
+    // A save that threw is still a save that was tried.
+    complete(attempt, "failed_error", "save_error");
+    throw error;
+  }
+  if (attempt) {
+    const { status, errorCode } = outcome(result);
+    afterPaint(() => complete(attempt, status, errorCode));
+  }
+  return result;
+}
+
+/** How a phone save's result ends its attempt. */
+export function saveOutcome<T extends { kind: string }>(
+  result: T,
+): {
+  status: PerformanceStatus;
+  errorCode: string | null;
+} {
+  switch (result.kind) {
+    case "saved":
+    case "recorded":
+      return { status: "success", errorCode: null };
+    case "offline":
+      return { status: "failed_offline", errorCode: null };
+    case "invalid":
+      return { status: "refused", errorCode: "invalid" };
+    case "conflict":
+      return { status: "refused", errorCode: "conflict" };
+    default:
+      return { status: "refused", errorCode: "refused" };
+  }
 }
 
 /*
@@ -152,11 +252,13 @@ export function complete(
   errorCode: string | null = null,
 ): void {
   if (!attempt) return;
+  open.delete(attempt);
   const finished = attempt.finish(status, errorCode);
   if (!finished) return;
   void mutate((items) => {
     items.push(finished);
-  });
+    if (items.length > QUEUE_LIMIT) items.splice(0, items.length - QUEUE_LIMIT);
+  }).catch(() => undefined);
 }
 
 /** How many attempts are waiting to be sent. */
@@ -175,15 +277,21 @@ export async function drainPerformance(identity: RequestIdentity): Promise<void>
     if (batch.length === 0) return;
 
     let status: number;
+    // Bounded: telemetry must never hold anything up for long.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
       const response = await fetch(`${identity.baseUrl.replace(/\/$/, "")}${PERFORMANCE_PATH}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...identityHeaders(identity) },
         body: JSON.stringify({ attempts: batch }),
+        signal: controller.signal,
       });
       status = response.status;
     } catch {
       return;
+    } finally {
+      clearTimeout(timeout);
     }
     if (status === 401 || status >= 500) return;
 

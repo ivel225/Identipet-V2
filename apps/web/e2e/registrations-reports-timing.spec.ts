@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { PERFORMANCE_CSV_HEADERS } from "@identipet/domain";
 import { APP_ORIGIN } from "./support/origins";
 
 /**
@@ -275,7 +276,7 @@ test.describe("report filters", () => {
 
     await expect(page.getByTestId("report-scope")).toContainText("Barangay Carmen");
     await expect(page.getByTestId("report-scope")).toContainText("March 2026");
-    for (const link of await page.getByRole("link", { name: "Download CSV" }).all()) {
+    for (const link of await page.locator('a[href^="/api/reports/"]').all()) {
       await expect(link).toHaveAttribute(
         "href",
         new RegExp(`barangay=${CARMEN}&year=2026&month=3`),
@@ -284,8 +285,8 @@ test.describe("report filters", () => {
   });
 });
 
-test.describe("performance testing", () => {
-  function attempt(testId: string, status = "success") {
+test.describe("scan performance, collected automatically", () => {
+  function attempt(testId: string | null, status = "success") {
     const at = new Date().toISOString();
     return {
       attemptId: crypto.randomUUID(),
@@ -298,7 +299,19 @@ test.describe("performance testing", () => {
       response: { start: at, end: at, ms: 310.25 },
       lookup: { start: at, end: at, ms: 120.5 },
       record: { start: at, end: at, ms: 150 },
+      appVersion: "android 0.1.0",
+      interrupted: false,
     };
+  }
+
+  const exportFor = (request: APIRequestContext, query: string) =>
+    request.get(`/api/performance/export?${query}`, { headers: ADMIN });
+
+  /** Scans in this browser are labelled, so a test can find its own. */
+  function labelScans(page: Page, testLabel: string) {
+    return page.addInitScript((value) => {
+      window.localStorage.setItem("identipet.perf.label.v2", JSON.stringify({ label: value }));
+    }, testLabel);
   }
 
   test("anyone signed in may send results; resending one is not counted twice", async ({
@@ -321,7 +334,7 @@ test.describe("performance testing", () => {
 
   test("refuses no session, and anything outside the fixed shape", async ({ request }) => {
     expect((await request.post("/api/performance", { data: { attempts: [] } })).status()).toBe(401);
-    const smuggled = { ...attempt("T-shape"), errorCode: "Owner Maria Santos" };
+    const smuggled = { ...attempt(null), errorCode: "Owner Maria Santos" };
     const response = await request.post("/api/performance", {
       headers: STAFF,
       data: { attempts: [smuggled] },
@@ -329,98 +342,116 @@ test.describe("performance testing", () => {
     expect(response.status()).toBe(400);
   });
 
-  test("results export as CSV for those who may export, and are audited", async ({
+  test("the export is for exporters, filtered like the overview, with a role and no person", async ({
     request,
   }, testInfo) => {
-    const testId = `EXP-${label(testInfo)}`;
+    const testLabel = `EXP-${label(testInfo)}`;
     await request.post("/api/performance", {
-      headers: STAFF,
-      data: { attempts: [attempt(testId), attempt(testId, "failed_offline")] },
+      headers: { [ROLE]: "field_personnel" },
+      data: { attempts: [attempt(testLabel), attempt(testLabel, "failed_offline")] },
     });
 
     expect((await request.get("/api/performance/export", { headers: STAFF })).status()).toBe(403);
 
-    const response = await request.get(`/api/performance/export?test=${testId}`, {
-      headers: ADMIN,
-    });
+    const response = await exportFor(request, `days=1&label=${testLabel}`);
     expect(response.status()).toBe(200);
     expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(response.headers()["content-disposition"]).toContain(
+      `identipet-scan-performance-1d-${testLabel.toLowerCase()}-`,
+    );
     const [headers, ...rows] = rowsOf(await response.text());
     expect(headers).toEqual(
       expect.arrayContaining([
-        "test_id",
+        "date_time",
+        "role",
+        "app_version",
+        "interrupted",
+        "test_label",
         "lookup_retrieval_ms",
         "record_retrieval_ms",
         "response_ms",
         "status",
       ]),
     );
+    // Exactly the defined columns: nothing naming a member of staff can ride along.
+    expect(headers).toEqual([...PERFORMANCE_CSV_HEADERS]);
     expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row[headers!.indexOf("role")])).toEqual([
+      "field_personnel",
+      "field_personnel",
+    ]);
     expect(rows.map((row) => row[headers!.indexOf("status")]).sort()).toEqual([
       "failed_offline",
       "success",
     ]);
   });
 
+  test("a scan is measured with no switch and no label at all", async ({ page, request }) => {
+    const count = async () =>
+      rowsOf(await (await exportFor(request, "days=1&operation=lookup_typed")).text()).length - 1;
+    const before = await count();
+
+    await viewAs(page, "veterinary_staff");
+    await page.goto("/scan");
+    await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
+    await page.getByRole("button", { name: "Look up" }).click();
+    await expect(page.getByText(/not recognised/i).first()).toBeVisible();
+
+    await expect.poll(count, { timeout: 15_000 }).toBeGreaterThan(before);
+  });
+
   test("a real NFC scan in the console is timed through to the pet's page", async ({
     page,
     request,
   }, testInfo) => {
-    const testId = `NFC-${label(testInfo)}`;
+    const testLabel = `NFC-${label(testInfo)}`;
     await viewAs(page, "veterinary_staff");
-    await page.addInitScript(
-      ([id, tag]) => {
-        window.localStorage.setItem(
-          "identipet.perf.settings.v1",
-          JSON.stringify({ enabled: true, testId: id }),
-        );
-        class FakeNDEFReader {
-          private handlers: Record<string, ((event: unknown) => void)[]> = {};
-          addEventListener(type: string, handler: (event: unknown) => void) {
-            (this.handlers[type] ??= []).push(handler);
-          }
-          removeEventListener() {}
-          async write() {}
-          async scan() {
-            setTimeout(() => {
-              const data = new TextEncoder().encode(`identipet:v1:${tag}`);
-              for (const handler of this.handlers.reading ?? []) {
-                handler({
-                  message: { records: [{ recordType: "text", encoding: "utf-8", data }] },
-                });
-              }
-            }, 50);
-          }
+    await labelScans(page, testLabel);
+    await page.addInitScript((tag) => {
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
         }
-        (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
-      },
-      [testId, KNOWN_TAG] as const,
-    );
+        removeEventListener() {}
+        async write() {}
+        async scan() {
+          setTimeout(() => {
+            const data = new TextEncoder().encode(`identipet:v1:${tag}`);
+            for (const handler of this.handlers.reading ?? []) {
+              handler({ message: { records: [{ recordType: "text", encoding: "utf-8", data }] } });
+            }
+          }, 50);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    }, KNOWN_TAG);
 
     await page.goto("/scan");
     await page.getByRole("button", { name: "Start NFC scan" }).click();
     await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();
 
-    await expect
-      .poll(
-        async () => {
-          const csv = await (
-            await request.get(`/api/performance/export?test=${testId}`, { headers: ADMIN })
-          ).text();
-          return rowsOf(csv).length - 1;
-        },
-        { timeout: 15_000 },
-      )
-      .toBe(1);
+    const fetchRows = async () =>
+      rowsOf(await (await exportFor(request, `days=1&label=${testLabel}`)).text());
+    await expect.poll(async () => (await fetchRows()).length - 1, { timeout: 15_000 }).toBe(1);
 
-    const [headers, row] = rowsOf(
-      await (
-        await request.get(`/api/performance/export?test=${testId}`, { headers: ADMIN })
-      ).text(),
-    );
+    const [headers, row] = await fetchRows();
     const at = (name: string) => row![headers!.indexOf(name)]!;
     expect(at("platform")).toBe("web");
     expect(at("status")).toBe("success");
+    expect(at("app_version")).toMatch(/^web /);
+    expect(at("interrupted")).toBe("no");
+    // The button was pressed and the fake reader answered 50 ms later.
+    expect(Number(at("nfc_wait_ms"))).toBeGreaterThanOrEqual(40);
+    // Each retrieval split into server, database and network.
+    for (const request of ["lookup", "record"]) {
+      const server = Number(at(`${request}_server_ms`));
+      const database = Number(at(`${request}_database_ms`));
+      const network = Number(at(`${request}_network_ms`));
+      expect(server, request).toBeGreaterThan(0);
+      expect(database, request).toBeLessThanOrEqual(server);
+      expect(network, request).toBeGreaterThanOrEqual(0);
+    }
     const lookup = Number(at("lookup_retrieval_ms"));
     const record = Number(at("record_retrieval_ms"));
     const response = Number(at("response_ms"));
@@ -433,48 +464,125 @@ test.describe("performance testing", () => {
     expect(row!.join(",")).not.toContain(KNOWN_TAG);
   });
 
-  test("a typed lookup that finds nothing is still recorded", async ({
+  test("the Reports page shows the overview for a period, platform and label", async ({
     page,
     request,
   }, testInfo) => {
-    const testId = `TYP-${label(testInfo)}`;
-    await viewAs(page, "veterinary_staff");
-    await page.addInitScript((id) => {
-      window.localStorage.setItem(
-        "identipet.perf.settings.v1",
-        JSON.stringify({ enabled: true, testId: id }),
-      );
-    }, testId);
+    const testLabel = `OVR-${label(testInfo)}`;
+    await request.post("/api/performance", {
+      headers: STAFF,
+      data: {
+        attempts: [attempt(testLabel), attempt(testLabel), attempt(testLabel, "failed_offline")],
+      },
+    });
 
-    await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
-    await page.getByRole("button", { name: "Look up" }).click();
+    await viewAs(page, "administrator");
+    await page.goto(`/reports?days=7&label=${testLabel}`);
+    const section = page.getByTestId("scan-performance");
+    await expect(
+      section.getByRole("heading", { name: "System performance overview" }),
+    ).toBeVisible();
+    const tiles = section.getByTestId("perf-tiles");
+    await expect(tiles).toContainText(/Operations\s*3/);
+    await expect(tiles).toContainText(/Completed\s*2/);
+    await expect(tiles).toContainText(/Technical failures\s*1/);
+    await expect(
+      section.getByTestId("perf-timings").getByRole("row", { name: /^Response Action/ }),
+    ).toContainText("310.3 ms");
+    await expect(section.getByRole("link", { name: "Download CSV" })).toHaveAttribute(
+      "href",
+      `/api/performance/export?days=7&label=${testLabel}`,
+    );
 
-    await expect
-      .poll(
-        async () => {
-          const csv = await (
-            await request.get(`/api/performance/export?test=${testId}`, { headers: ADMIN })
-          ).text();
-          const [headers, row] = rowsOf(csv);
-          return row
-            ? `${row[headers!.indexOf("operation")]}|${row[headers!.indexOf("status")]}`
-            : "";
-        },
-        { timeout: 15_000 },
-      )
-      .toBe("Typed tag lookup|no_pet");
+    // The report filters and the overview's filters do not reset each other.
+    await page.getByLabel("Year").selectOption("2026");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(new RegExp(`label=${testLabel}`));
+    await expect(page).toHaveURL(/year=2026/);
   });
 
-  test("the switch is on the account page", async ({ page }) => {
+  test("the account page offers an optional test-run label, not a switch", async ({ page }) => {
     await viewAs(page, "field_personnel");
     await page.goto("/account");
     const card = page.getByTestId("performance-testing");
-    await expect(card.getByTestId("performance-state")).toContainText("Off");
-    await card.getByLabel("Test ID").fill("Field T-02");
-    await card.getByRole("button", { name: "Turn on" }).click();
+    await expect(card.getByRole("heading", { name: "Scan performance" })).toBeVisible();
+    await expect(card.getByTestId("performance-state")).toContainText("without a label");
+    await expect(card.getByRole("button", { name: /turn on/i })).toHaveCount(0);
+    await card.getByLabel("Test run label (optional)").fill("Field T-02");
+    await card.getByRole("button", { name: "Use label" }).click();
     await expect(card.getByTestId("performance-state")).toContainText("Field T-02");
     await page.reload();
-    await expect(page.getByTestId("performance-state")).toContainText("On");
+    await expect(page.getByTestId("performance-state")).toContainText("labelled Field T-02");
+    await page.getByRole("button", { name: "Clear label" }).click();
+    await expect(page.getByTestId("performance-state")).toContainText("without a label");
+  });
+
+  test("the device routes say what the server spent, in a Server-Timing header", async ({
+    request,
+  }) => {
+    const scan = await request.post("/api/scan/resolve", {
+      headers: STAFF,
+      data: { payload: `identipet:v1:${KNOWN_TAG}` },
+    });
+    const pet = await request.get("/api/pets/d0000000-0000-4000-8000-000000000001", {
+      headers: STAFF,
+    });
+    for (const response of [scan, pet]) {
+      expect(response.headers()["server-timing"]).toMatch(/app;dur=[\d.]+, db;dur=[\d.]+/);
+    }
+  });
+
+  test("opening a pet from the Pets list is timed, with its request split", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const testLabel = `OPN-${label(testInfo)}`;
+    await viewAs(page, "veterinary_staff");
+    await labelScans(page, testLabel);
+    await page.goto("/pets");
+    await page
+      .getByRole("link", { name: /Bantay/ })
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();
+
+    const fetchRows = async () =>
+      rowsOf(
+        await (await exportFor(request, `days=1&operation=open_pet&label=${testLabel}`)).text(),
+      );
+    await expect.poll(async () => (await fetchRows()).length - 1, { timeout: 15_000 }).toBe(1);
+    const [headers, row] = await fetchRows();
+    const at = (name: string) => row![headers!.indexOf(name)]!;
+    expect(at("operation")).toBe("Open pet from list");
+    expect(at("status")).toBe("success");
+    expect(Number(at("record_retrieval_ms"))).toBeGreaterThan(0);
+    expect(Number(at("record_server_ms"))).toBeGreaterThan(0);
+    expect(at("lookup_retrieval_ms")).toBe("");
+  });
+
+  test("saving a record is timed from Save to the saved record on screen", async ({
+    page,
+    request,
+  }, testInfo) => {
+    const testLabel = `SAV-${label(testInfo)}`;
+    await viewAs(page, "veterinary_staff");
+    await labelScans(page, testLabel);
+    await page.goto("/owners/new");
+    await page.getByLabel("First name").fill("Timed");
+    await page.getByLabel("Last name").fill(`Save${label(testInfo)}`);
+    await page.getByRole("button", { name: "Create owner" }).click();
+    await expect(page).toHaveURL(/\/owners\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+
+    const fetchRows = async () =>
+      rowsOf(
+        await (await exportFor(request, `days=1&operation=save_record&label=${testLabel}`)).text(),
+      );
+    await expect.poll(async () => (await fetchRows()).length - 1, { timeout: 15_000 }).toBe(1);
+    const [headers, row] = await fetchRows();
+    const at = (name: string) => row![headers!.indexOf(name)]!;
+    expect(at("operation")).toBe("Save a record");
+    expect(at("status")).toBe("success");
+    expect(Number(at("write_request_ms"))).toBeGreaterThan(0);
+    expect(Number(at("response_ms"))).toBeGreaterThanOrEqual(Number(at("write_request_ms")));
   });
 });

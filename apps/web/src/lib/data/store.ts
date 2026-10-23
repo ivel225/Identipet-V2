@@ -225,4 +225,5 @@ export function newId(): string {
 }
 
 /** A performance attempt as stored: the attempt, and who sent it. */
-export type StoredPerformanceAttempt = PerformanceAttemptRecord & { recordedBy: string };
+/** As stored: no person, the sender's role only (migration 047). */
+export type StoredPerformanceAttempt = PerformanceAttemptRecord;

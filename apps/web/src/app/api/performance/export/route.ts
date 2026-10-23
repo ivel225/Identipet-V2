@@ -5,16 +5,19 @@ import { getApiViewer } from "@/lib/session/viewer";
 import {
   can,
   PERFORMANCE_CSV_HEADERS,
-  PERFORMANCE_TEST_ID,
+  parsePerformanceFilters,
+  performanceSince,
   performanceCsvRow,
 } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
- * GET /api/performance/export[?test=T-01] — performance results as CSV.
+ * GET /api/performance/export[?days=7&platform=&operation=&label=] — the
+ * scan performance overview's attempts as CSV.
  *
- * One row per attempt, failures included, oldest first. `export_reports`
- * only, and audited like every other export.
+ * One row per attempt behind the overview's figures, with the same filters,
+ * failures and interrupted attempts included, oldest first. `export_reports`
+ * only, and audited like every other export. Raw attempts are kept 30 days.
  *
  * Instants are written in the pilot city's time to the millisecond
  * ("2026-10-22 14:03:07.512"), because a spreadsheet reading a test run
@@ -44,12 +47,17 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const test = request.nextUrl.searchParams.get("test")?.trim() || null;
-  if (test !== null && !PERFORMANCE_TEST_ID.test(test)) {
-    return Response.json({ error: "bad_filter", message: "Unknown test ID." }, { status: 400 });
-  }
+  // The overview's own filters, so the file holds exactly the attempts behind its figures.
+  const filters = parsePerformanceFilters(request.nextUrl.searchParams);
+  const now = new Date();
+  const since = performanceSince(filters.days, now.getTime());
 
-  const attempts = await listPerformanceAttempts(test);
+  const attempts = await listPerformanceAttempts({
+    since,
+    platform: filters.platform,
+    operation: filters.operation,
+    label: filters.label,
+  });
   const rows = attempts.map((attempt) => performanceCsvRow(attempt, pilotInstant));
 
   await record({
@@ -57,17 +65,26 @@ export async function GET(request: NextRequest) {
     action: "report.exported",
     entityTable: "reports",
     entityId: null,
-    reason: "Exported performance results",
+    reason: "Exported scan performance",
     changes: [
       { field: "report", before: null, after: "performance" },
       { field: "rows", before: null, after: String(rows.length) },
-      { field: "test", before: null, after: test ?? "all" },
+      { field: "period", before: null, after: `last ${filters.days} days` },
+      { field: "platform", before: null, after: filters.platform ?? "all" },
+      { field: "operation", before: null, after: filters.operation ?? "all" },
+      { field: "label", before: null, after: filters.label ?? "all" },
     ],
   });
 
-  const now = new Date();
-  const slug = test ? `-${test.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : "";
-  const filename = `identipet-performance${slug}-${stampFor(now)}.csv`;
+  const slug = [
+    `${filters.days}d`,
+    filters.platform,
+    filters.operation,
+    filters.label?.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+  ]
+    .filter(Boolean)
+    .join("-");
+  const filename = `identipet-scan-performance-${slug}-${stampFor(now)}.csv`;
 
   return new Response(toCsv([...PERFORMANCE_CSV_HEADERS], rows), {
     status: 200,

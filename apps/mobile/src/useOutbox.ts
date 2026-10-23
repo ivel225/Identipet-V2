@@ -4,7 +4,7 @@ import type { SyncStatusLabel, UserRole } from "@identipet/domain";
 import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
 import { drainPhotos, pendingPhotoCount } from "./photos";
 import { drainTagLinks } from "./tag-links";
-import { drainPerformance } from "./perf";
+import { beginAttempt, complete, drainPerformance } from "./perf";
 import { useReachable } from "./connectivity";
 
 /**
@@ -91,7 +91,43 @@ export function useOutbox(options: {
       */
       const identity = optionsRef.current;
       const accessToken = (await identity.getToken?.(identity.baseUrl)) ?? null;
-      const result = await drain({ ...identity, accessToken });
+      /*
+        Timed as a sync, for performance timing — only when a batch is
+        actually sent: the attempt starts with the request, so a drain with
+        nothing due records nothing.
+      */
+      const sync: { attempt: ReturnType<typeof beginAttempt> } = { attempt: null };
+      let result: Awaited<ReturnType<typeof drain>>;
+      try {
+        result = await drain({
+          ...identity,
+          accessToken,
+          timing: {
+            start: () => {
+              sync.attempt = beginAttempt("sync_batch");
+              sync.attempt?.startWrite();
+            },
+            end: (split) => {
+              sync.attempt?.endWrite();
+              sync.attempt?.setServerSplit("write", split ?? null);
+            },
+          },
+        });
+      } catch (error) {
+        // A drain that threw after sending is still a sync that was tried.
+        complete(sync.attempt, "failed_error", "sync_error");
+        throw error;
+      }
+      if (sync.attempt) {
+        const attempt = sync.attempt;
+        attempt.setBatchSize(result.attempted);
+        const landed = result.applied + result.duplicate;
+        if (result.offline) complete(attempt, "failed_offline");
+        else if (landed > 0) complete(attempt, "success");
+        else if (result.failed > 0) complete(attempt, "failed_error", "sync_failed");
+        else if (result.rejected > 0) complete(attempt, "refused", "sync_rejected");
+        else complete(attempt, "success");
+      }
       // Only a drain that changed the server moves the revision. The poll
       // runs every 15 seconds, and reloading every list on every empty poll
       // would spend a field connection on answers that cannot have changed.
@@ -120,7 +156,10 @@ export function useOutbox(options: {
       });
 
       // Performance test results, if any are waiting. Timings only.
-      await drainPerformance({ baseUrl: identity.baseUrl, role: identity.role, accessToken });
+      // Not awaited: a slow telemetry upload must not hold the sync open.
+      void drainPerformance({ baseUrl: identity.baseUrl, role: identity.role, accessToken }).catch(
+        () => undefined,
+      );
     } catch (error) {
       // Even after a pass that threw, the count on screen is what is stored.
       await refresh();

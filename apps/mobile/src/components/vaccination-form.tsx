@@ -1,3 +1,4 @@
+import { saveOutcome, timeSave } from "../perf";
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
@@ -130,9 +131,22 @@ export function VaccinationForm({
     setProblem(null);
     setBusy(true);
     try {
-      const result = correcting
-        ? await correctVaccinationRecord(correcting.id, { ...fields, reason }, await identity())
-        : await recordVaccination(petId, fields, await identity());
+      const identityNow = await identity();
+      // Timed as a save, for performance timing.
+      type SaveResult =
+        | Awaited<ReturnType<typeof recordVaccination>>
+        | Awaited<ReturnType<typeof correctVaccinationRecord>>;
+      const result = await timeSave<SaveResult>(
+        (timing) =>
+          correcting
+            ? correctVaccinationRecord(
+                correcting.id,
+                { ...fields, reason },
+                { ...identityNow, timing },
+              )
+            : recordVaccination(petId, fields, { ...identityNow, timing }),
+        saveOutcome,
+      );
 
       if (result.kind === "recorded" || result.kind === "saved") {
         onRecorded(result.message);

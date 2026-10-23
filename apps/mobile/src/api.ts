@@ -1,4 +1,5 @@
 import Constants from "expo-constants";
+import { parseServerTiming, type ServerSplit } from "@identipet/domain";
 import {
   DEV_ROLE_HEADER,
   OWNERS_SEARCH_PATH,
@@ -147,7 +148,17 @@ export interface RequestIdentity {
 
 export interface RequestTiming {
   start(): void;
-  end(): void;
+  /** With what the server said about the request (`Server-Timing`), if it said. */
+  end(split?: ServerSplit | null): void;
+}
+
+/** The server's account of a response, if it gave one. */
+function splitOf(response: Response | undefined): ServerSplit | null {
+  try {
+    return parseServerTiming(response?.headers?.get?.("server-timing"));
+  } catch {
+    return null;
+  }
 }
 
 /** Authorization when there is a token, the dev role header otherwise. */
@@ -174,6 +185,7 @@ export async function resolveTag(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
 
+  let served: Response | undefined;
   try {
     options.timing?.start();
     const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${SCAN_RESOLVE_PATH}`, {
@@ -185,6 +197,7 @@ export async function resolveTag(
       body: JSON.stringify({ payload }),
       signal: controller.signal,
     });
+    served = response;
 
     /*
       401 means this device is no longer signed in — the session was revoked,
@@ -246,7 +259,7 @@ export async function resolveTag(
         : "Could not reach the server. Check the address and that you are on the same Wi-Fi.",
     };
   } finally {
-    options.timing?.end();
+    options.timing?.end(splitOf(served));
     clearTimeout(timeout);
   }
 }
@@ -366,6 +379,7 @@ async function readJson<T>(
 ): Promise<BrowseResult<T>> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+  let served: Response | undefined;
 
   try {
     const search = new URLSearchParams();
@@ -381,6 +395,7 @@ async function readJson<T>(
       headers: identityHeaders(options),
       signal: controller.signal,
     });
+    served = response;
 
     if (!response.ok) {
       return { kind: "refused", message: await problemMessage(response, refusalFallback) };
@@ -391,7 +406,7 @@ async function readJson<T>(
     return { kind: "offline", message: "Could not reach the server." };
   } finally {
     // After the body has been read: received means received, not "headers arrived".
-    options.timing?.end();
+    options.timing?.end(splitOf(served));
     clearTimeout(timeout);
   }
 }
@@ -570,8 +585,10 @@ export async function recordVaccination(
 > {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
+  let served: Response | undefined;
 
   try {
+    options.timing?.start();
     const response = await fetch(
       `${options.baseUrl.replace(/\/$/, "")}/api/pets/${encodeURIComponent(petId)}/vaccinations`,
       {
@@ -582,6 +599,7 @@ export async function recordVaccination(
       },
     );
 
+    served = response;
     if (response.status === 400) {
       const body = (await response.json().catch(() => ({}))) as {
         message?: string;
@@ -609,6 +627,7 @@ export async function recordVaccination(
       message: "Recording a vaccination needs a connection. Try again when there is signal.",
     };
   } finally {
+    options.timing?.end(splitOf(served));
     clearTimeout(timeout);
   }
 }
@@ -976,14 +995,17 @@ async function writeJson(
 ): Promise<WriteResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000);
+  let served: Response | undefined;
 
   try {
+    options.timing?.start();
     const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...identityHeaders(options) },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    served = response;
 
     if (response.ok) {
       const parsed = (await response.json().catch(() => ({}))) as { message?: string };
@@ -1019,6 +1041,7 @@ async function writeJson(
       message: "Could not reach the server. Try again when there is signal.",
     };
   } finally {
+    options.timing?.end(splitOf(served));
     clearTimeout(timeout);
   }
 }

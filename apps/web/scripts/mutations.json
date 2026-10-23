@@ -326,8 +326,8 @@
     "spec": "e2e/rate-limit.spec.ts",
     "edits": [
       {
-        "find": "await spendRateLimit(\"scan\", viewer.id)",
-        "replace": "await spendRateLimit(\"scan\", \"everyone\")",
+        "find": "spendRateLimit(\"scan\", viewer.id)",
+        "replace": "spendRateLimit(\"scan\", \"everyone\")",
         "occurrences": 1
       }
     ]
@@ -340,8 +340,8 @@
     "spec": "e2e/rate-limit.spec.ts",
     "edits": [
       {
-        "find": "if (budget.isFirstRefusalInWindow) await recordRateLimitedScan(viewer.id);",
-        "replace": "recordRateLimitedScan(viewer.id);",
+        "find": "if (budget.isFirstRefusalInWindow) await timing.db(recordRateLimitedScan(viewer.id));",
+        "replace": "await timing.db(recordRateLimitedScan(viewer.id));",
         "occurrences": 1
       }
     ]
@@ -355,8 +355,8 @@
     "grep": "charges per operation and refuses past the budget",
     "edits": [
       {
-        "find": "  const budget = await spendRateLimit(\"sync\", viewer.id, cost);",
-        "replace": "  const budget = await spendRateLimit(\"sync\", viewer.id); /* MUTANT: per request, not per operation */",
+        "find": "  const budget = await timing.db(spendRateLimit(\"sync\", viewer.id, cost));",
+        "replace": "  const budget = await timing.db(spendRateLimit(\"sync\", viewer.id)); /* MUTANT: per request, not per operation */",
         "occurrences": 1
       }
     ]

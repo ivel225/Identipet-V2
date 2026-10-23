@@ -5,7 +5,7 @@ import {
   listPerformanceAttempts,
   listRegistrationCounts,
 } from "@/lib/data/repository";
-import { PerformanceResults } from "@/components/perf/performance-results";
+import { ScanPerformanceOverview } from "@/components/perf/performance-results";
 import { parseReportFilters } from "@/lib/reports/filters";
 import { requireCapability } from "@/lib/session/guard";
 import { getViewer } from "@/lib/session/viewer";
@@ -15,7 +15,9 @@ import {
   pilotToday,
   REPORT_KINDS,
   sortByBarangayName,
-  summarisePerformance,
+  parsePerformanceFilters,
+  performanceSince,
+  summariseOverview,
   summariseRegistrations,
 } from "@identipet/domain";
 
@@ -48,11 +50,33 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   const filters = parsed.ok ? parsed.filters : { barangayId: null, year: null, month: null };
   const suffix = parsed.ok && query.size > 0 ? `?${query.toString()}` : "";
 
+  // The scan performance overview's own filters, independent of the reports'.
+  const perfQuery = new URLSearchParams();
+  for (const key of ["days", "platform", "operation", "label"] as const) {
+    const value = params[key];
+    if (typeof value === "string" && value !== "") perfQuery.set(key, value);
+  }
+  const perfFilters = parsePerformanceFilters(perfQuery);
+  const since = performanceSince(perfFilters.days);
+
   const [barangays, registrationRows, performanceAttempts] = await Promise.all([
     listBarangays(),
     listRegistrationCounts(),
-    listPerformanceAttempts(),
+    // Every label in the period, for the label filter; the label itself is applied below.
+    listPerformanceAttempts({
+      since,
+      platform: perfFilters.platform,
+      operation: perfFilters.operation,
+    }),
   ]);
+  const perfLabels = [
+    ...new Set(performanceAttempts.map((a) => a.testId).filter((l): l is string => l !== null)),
+  ].sort();
+  const overview = summariseOverview(
+    perfFilters.label
+      ? performanceAttempts.filter((a) => a.testId === perfFilters.label)
+      : performanceAttempts,
+  );
 
   // Every year anything was registered, this year, and next year — a
   // vaccination can fall due next year, and that is a month worth planning.
@@ -101,6 +125,9 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
 
       <Card>
         <form className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end">
+          {[...perfQuery.entries()].map(([name, value]) => (
+            <input key={name} type="hidden" name={name} value={value} />
+          ))}
           <div>
             <label htmlFor="report-barangay" className="text-sm font-medium">
               Barangay
@@ -209,7 +236,12 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
         ))}
       </ul>
 
-      <PerformanceResults tests={summarisePerformance(performanceAttempts)} />
+      <ScanPerformanceOverview
+        overview={overview}
+        filters={perfFilters}
+        labels={perfLabels}
+        keep={Object.fromEntries(query.entries())}
+      />
     </>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import type { PerformanceAttempt } from "@identipet/domain";
+import { afterPaint, beginAttempt, complete } from "@/lib/perf/client";
 import { startTransition, useActionState, useEffect, useRef, type FormEvent } from "react";
 import {
   IDLE_FORM_STATE,
@@ -55,12 +57,79 @@ export function useKeptFormAction(
      * the record forms that opt in. Off for sign-in and one-click panels.
      */
     warnOnLeave?: boolean;
+    /**
+     * Time each submission as a "save a record" attempt, for performance
+     * timing: from pressing Save until the answer is shown — or, when the save
+     * redirects to the record, until that page replaces this form.
+     */
+    timeSaves?: boolean;
   } = {},
 ) {
   const [state, formAction, pending] = useActionState<FormState, FormData>(action, IDLE_FORM_STATE);
   const formRef = useRef<HTMLFormElement>(null);
   const dirty = useRef(false);
   const warnOnLeave = options.warnOnLeave ?? false;
+  const timeSaves = options.timeSaves ?? false;
+  /** The save being timed, from Save pressed to its answer on screen. */
+  const saving = useRef<{
+    attempt: PerformanceAttempt;
+    startedOffline: boolean;
+    /** The person left by a link or Back before the answer came. */
+    leftByHand: boolean;
+  } | null>(null);
+
+  /*
+    A save that is still waiting when this form unmounts either redirected to
+    the record it saved (success) or was left by the person — a link, or Back.
+    The second is noticed here, so it is recorded as abandoned, not as saved.
+  */
+  useEffect(() => {
+    if (!timeSaves) return;
+    const left = () => {
+      if (saving.current) saving.current.leftByHand = true;
+    };
+    const onClick = (event: MouseEvent) => {
+      if ((event.target as Element | null)?.closest?.("a[href]")) left();
+    };
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("popstate", left);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("popstate", left);
+    };
+  }, [timeSaves]);
+
+  useEffect(() => {
+    const timed = saving.current;
+    if (timed && (state.status === "success" || state.status === "error")) {
+      saving.current = null;
+      timed.attempt.endWrite();
+      const offline = timed.startedOffline ? "sent_after_offline" : null;
+      afterPaint(() =>
+        state.status === "success"
+          ? complete(timed.attempt, "success", offline)
+          : complete(timed.attempt, "refused", "not_saved"),
+      );
+    }
+  }, [state]);
+
+  // A save that redirected: this form is replaced by the record it saved.
+  useEffect(
+    () => () => {
+      const timed = saving.current;
+      if (!timed) return;
+      saving.current = null;
+      timed.attempt.endWrite();
+      if (timed.leftByHand) {
+        complete(timed.attempt, "abandoned");
+        return;
+      }
+      afterPaint(() =>
+        complete(timed.attempt, "success", timed.startedOffline ? "sent_after_offline" : null),
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     if (state.status === "success") {
@@ -149,6 +218,13 @@ ${UNSAVED_CHANGES_MESSAGE}`)
       throw away. A successful redirect is a programmatic navigation, which
       neither the link guard nor beforeunload sees, so it is never asked about.
     */
+    if (timeSaves && !saving.current) {
+      const attempt = beginAttempt("save_record");
+      if (attempt) {
+        attempt.startWrite();
+        saving.current = { attempt, startedOffline: !navigator.onLine, leftByHand: false };
+      }
+    }
     startTransition(() => formAction(data));
   }
 

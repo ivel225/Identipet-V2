@@ -25,7 +25,7 @@ export default async function AccountPage() {
       <PageHeader
         parent={{ href: "/", label: "Dashboard" }}
         title="Your account"
-        description="Who you are signed in as, your password, and performance testing."
+        description="Who you are signed in as, your password, and a label for scan performance test runs."
       />
 
       <dl className="border-border-base bg-surface-raised shadow-resting mb-3 grid gap-x-6 gap-y-2 rounded-md border p-4 text-sm sm:grid-cols-2 sm:p-5">

@@ -1,3 +1,4 @@
+import { ServerTiming } from "@/lib/perf/server-timing";
 import { z } from "zod";
 import {
   recordRateLimitedScan,
@@ -55,6 +56,8 @@ const bodySchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  // The server's share of this request, for scan performance (`Server-Timing`).
+  const timing = new ServerTiming();
   const csrfRefusal = rejectCrossSiteMutation(request.headers);
   if (csrfRefusal) return csrfRefusal;
 
@@ -81,7 +84,7 @@ export async function POST(request: NextRequest) {
   // getExplicitViewer(), NOT getViewer(): the latter defaults to administrator
   // when no cookie is set, which would serve every unauthenticated caller as
   // an admin. This endpoint must fail closed.
-  const viewer: ScanViewer | null = toScanViewer(await getApiViewer(request));
+  const viewer: ScanViewer | null = toScanViewer(await timing.db(getApiViewer(request)));
 
   if (!viewer) {
     return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });
@@ -100,7 +103,7 @@ export async function POST(request: NextRequest) {
     row. Writing one would let the flood being limited fill the audit trail
     anyway, which is most of what the limit is for.
   */
-  const budget = await spendRateLimit("scan", viewer.id);
+  const budget = await timing.db(spendRateLimit("scan", viewer.id));
   if (!budget.allowed) {
     /*
       One audit row per staff member per window, not one per refused request.
@@ -111,36 +114,40 @@ export async function POST(request: NextRequest) {
       at all, which is not acceptable in a register whose value is that it is
       auditable. The limiter decides which refusals earn a row.
     */
-    if (budget.isFirstRefusalInWindow) await recordRateLimitedScan(viewer.id);
+    if (budget.isFirstRefusalInWindow) await timing.db(recordRateLimitedScan(viewer.id));
 
-    return Response.json(
-      { result: "rate_limited", retryAfterSeconds: budget.retryAfterSeconds } satisfies Extract<
-        ScanResolution,
-        { result: "rate_limited" }
-      >,
-      {
-        status: 429,
-        headers: {
-          // The header is what a well-behaved HTTP client obeys automatically;
-          // the body field is what the scan panel renders to a person.
-          "Retry-After": String(budget.retryAfterSeconds),
-          "Cache-Control": "no-store",
+    return timing.apply(
+      Response.json(
+        { result: "rate_limited", retryAfterSeconds: budget.retryAfterSeconds } satisfies Extract<
+          ScanResolution,
+          { result: "rate_limited" }
+        >,
+        {
+          status: 429,
+          headers: {
+            // The header is what a well-behaved HTTP client obeys automatically;
+            // the body field is what the scan panel renders to a person.
+            "Retry-After": String(budget.retryAfterSeconds),
+            "Cache-Control": "no-store",
+          },
         },
-      },
+      ),
     );
   }
 
-  const resolution = await resolveScan(body.data.payload, viewer);
+  const resolution = await timing.db(resolveScan(body.data.payload, viewer));
 
   // `unauthorized` is the only outcome that is an HTTP-level refusal. The
   // others are successful answers to "what is this tag" — including "unknown",
   // which the client must be able to distinguish from a network failure.
   const status = resolution.result === "unauthorized" ? 403 : 200;
 
-  return Response.json(resolution, {
-    status,
-    // Never cache a scan result: it is per-viewer and its permitted fields
-    // differ by role.
-    headers: { "Cache-Control": "no-store" },
-  });
+  return timing.apply(
+    Response.json(resolution, {
+      status,
+      // Never cache a scan result: it is per-viewer and its permitted fields
+      // differ by role.
+      headers: { "Cache-Control": "no-store" },
+    }),
+  );
 }

@@ -1307,15 +1307,15 @@ export async function changeOwnPassword(newPassword: string): Promise<WriteOutco
 }
 
 /**
- * Through `record_performance_attempts` (migration 046), not an insert: an
- * INSERT returning its rows is checked against the SELECT policy, which only
- * exporters pass — so field staff, who do the testing, could not have sent
- * theirs. The function stamps the caller, skips an attempt already stored,
- * and returns how many were new.
+ * Through `record_performance_attempts` (migrations 046, 047), not an insert:
+ * an INSERT returning its rows is checked against the SELECT policy, which
+ * only exporters pass. The function stamps the caller's ROLE (from their
+ * profile — the argument here is the fixtures' stand-in), skips an attempt
+ * already stored, keeps thirty days, and returns how many were new.
  */
 export async function recordPerformanceAttempts(
   attempts: readonly PerformanceAttemptRecord[],
-  _recordedBy: string,
+  _recorderRole: string,
 ): Promise<number> {
   const supabase = await createClient();
   const rows = attempts.map((a) => ({
@@ -1335,6 +1335,19 @@ export async function recordPerformanceAttempts(
     record_start: a.record.start,
     record_end: a.record.end,
     record_ms: a.record.ms,
+    app_version: a.appVersion,
+    interrupted: a.interrupted,
+    nfc_wait_ms: a.nfcWaitMs ?? null,
+    batch_size: a.batchSize ?? null,
+    lookup_server_ms: a.lookup.serverMs ?? null,
+    lookup_db_ms: a.lookup.dbMs ?? null,
+    record_server_ms: a.record.serverMs ?? null,
+    record_db_ms: a.record.dbMs ?? null,
+    write_start: a.write?.start ?? null,
+    write_end: a.write?.end ?? null,
+    write_ms: a.write?.ms ?? null,
+    write_server_ms: a.write?.serverMs ?? null,
+    write_db_ms: a.write?.dbMs ?? null,
   }));
   const { data, error } = await supabase.rpc("record_performance_attempts", {
     p_attempts: rows,

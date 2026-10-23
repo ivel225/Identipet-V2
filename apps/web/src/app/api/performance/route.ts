@@ -5,12 +5,12 @@ import { performanceUploadSchema } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
- * POST /api/performance — timed scan attempts from performance testing.
+ * POST /api/performance — timed scan attempts, collected automatically.
  *
- * The console and the field app time a scan only while performance testing is
- * switched on (with a test ID), and send each finished attempt here in small
- * batches. Any ACTIVE member of staff may send their own; reading them back
- * is `export_reports`, through `/api/performance/export`.
+ * The console and the field app time every real scan and send each finished
+ * attempt here in small batches. Any ACTIVE member of staff's device may send
+ * them; the server stamps the sender's ROLE, never the person. Reading them
+ * back is `export_reports`, on the Reports page and `/api/performance/export`.
  *
  * The body is validated field by field against a fixed schema — timestamps,
  * durations, a status, a short error code — so nothing else can ride in on
@@ -49,7 +49,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const stored = await recordPerformanceAttempts(parsed.data.attempts, viewer.profile.id);
+  // The sender's role only — never the person (migration 047).
+  const stored = await recordPerformanceAttempts(parsed.data.attempts, viewer.role);
   return Response.json(
     { received: parsed.data.attempts.length, stored },
     { status: 200, headers: NO_STORE },

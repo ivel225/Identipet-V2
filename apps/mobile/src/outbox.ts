@@ -8,8 +8,9 @@ import {
   type SyncOperationOutcome,
   type UserRole,
 } from "@identipet/domain";
-import { identityHeaders } from "./api";
+import { identityHeaders, type RequestTiming } from "./api";
 import { serialise } from "./serial";
+import { parseServerTiming, type ServerSplit } from "@identipet/domain";
 
 /**
  * The offline outbox.
@@ -295,6 +296,8 @@ export async function drain(options: {
   timeoutMs?: number;
   /** Real credential when signed in; the dev role header is used otherwise. */
   accessToken?: string | null;
+  /** Performance timing: the batch's request, with the server's split. */
+  timing?: RequestTiming;
 }): Promise<DrainResult> {
   const items = await read();
   const now = Date.now();
@@ -318,14 +321,22 @@ export async function drain(options: {
 /** One POST of a batch, and its outcomes applied to the queue as it is by then. */
 async function sendBatch(
   due: QueueItem[],
-  options: { baseUrl: string; role: UserRole; timeoutMs?: number; accessToken?: string | null },
+  options: {
+    baseUrl: string;
+    role: UserRole;
+    timeoutMs?: number;
+    accessToken?: string | null;
+    timing?: RequestTiming;
+  },
 ): Promise<DrainResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
 
   let outcomes: SyncOperationOutcome[];
+  let served: Response | undefined;
 
   try {
+    options.timing?.start();
     const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${SYNC_PATH}`, {
       method: "POST",
       headers: {
@@ -335,6 +346,7 @@ async function sendBatch(
       body: JSON.stringify({ operations: due.map((i) => i.operation) }),
       signal: controller.signal,
     });
+    served = response;
 
     if (!response.ok) {
       // The server answered but refused the batch — treat as transient for the
@@ -348,6 +360,13 @@ async function sendBatch(
     await backOffAll(due, "Could not reach the server.");
     return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length, offline: true };
   } finally {
+    let split: ServerSplit | null = null;
+    try {
+      split = parseServerTiming(served?.headers?.get?.("server-timing"));
+    } catch {
+      split = null;
+    }
+    options.timing?.end(split);
     clearTimeout(timeout);
   }
 

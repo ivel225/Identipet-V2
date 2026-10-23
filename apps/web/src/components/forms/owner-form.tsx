@@ -38,6 +38,7 @@ export function OwnerForm({
 
   const { state, formAction, pending, formRef, onSubmit } = useKeptFormAction(action, {
     warnOnLeave: true,
+    timeSaves: true,
   });
 
   const errors = state.fieldErrors ?? {};

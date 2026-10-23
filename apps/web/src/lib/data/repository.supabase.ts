@@ -33,6 +33,7 @@ import type {
   PageRequest,
   PetFilters,
 } from "./repository.types";
+import type { PerformanceQuery } from "./repository";
 
 /**
  * Read-side data access, backed by PostgreSQL through Supabase.
@@ -1296,7 +1297,10 @@ export async function getPetByPhotoPath(photoPath: string): Promise<Pet | null> 
 
 interface PerformanceRow {
   attempt_id: string;
-  test_id: string;
+  test_id: string | null;
+  app_version: string | null;
+  interrupted: boolean;
+  recorder_role: PerformanceAttemptRecord["recorderRole"];
   platform: PerformanceAttemptRecord["platform"];
   operation: PerformanceAttemptRecord["operation"];
   status: PerformanceAttemptRecord["status"];
@@ -1311,18 +1315,29 @@ interface PerformanceRow {
   record_start: string | null;
   record_end: string | null;
   record_ms: number | string | null;
+  nfc_wait_ms: number | string | null;
+  batch_size: number | null;
+  lookup_server_ms: number | string | null;
+  lookup_db_ms: number | string | null;
+  record_server_ms: number | string | null;
+  record_db_ms: number | string | null;
+  write_start: string | null;
+  write_end: string | null;
+  write_ms: number | string | null;
+  write_server_ms: number | string | null;
+  write_db_ms: number | string | null;
 }
 
 const PERFORMANCE_COLUMNS =
-  "attempt_id, test_id, platform, operation, status, error_code, occurred_at, response_start, response_end, response_ms, lookup_start, lookup_end, lookup_ms, record_start, record_end, record_ms";
+  "attempt_id, test_id, app_version, interrupted, recorder_role, platform, operation, status, error_code, occurred_at, response_start, response_end, response_ms, lookup_start, lookup_end, lookup_ms, record_start, record_end, record_ms, nfc_wait_ms, batch_size, lookup_server_ms, lookup_db_ms, record_server_ms, record_db_ms, write_start, write_end, write_ms, write_server_ms, write_db_ms";
 
 /**
  * Readable only with `export_reports` (the select policy, migration 046).
- * Paged through `fetchEveryPage`, because a long test run passes the
+ * Paged through `fetchEveryPage`, because thirty days of scans passes the
  * thousand-row cap.
  */
 export async function listPerformanceAttempts(
-  testId: string | null = null,
+  filters: PerformanceQuery = {},
 ): Promise<PerformanceAttemptRecord[]> {
   const supabase = await createClient();
   const rows = (await fetchEveryPage("listPerformanceAttempts", (from, to) => {
@@ -1332,7 +1347,10 @@ export async function listPerformanceAttempts(
       .order("occurred_at", { ascending: true })
       .order("attempt_id", { ascending: true })
       .range(from, to);
-    if (testId !== null) query = query.eq("test_id", testId);
+    if (filters.since) query = query.gte("occurred_at", filters.since);
+    if (filters.platform) query = query.eq("platform", filters.platform);
+    if (filters.operation) query = query.eq("operation", filters.operation);
+    if (filters.label) query = query.eq("test_id", filters.label);
     return query;
   })) as unknown as PerformanceRow[];
   // numeric arrives as a string; a millisecond count is safe as a number.
@@ -1346,7 +1364,31 @@ export async function listPerformanceAttempts(
     errorCode: row.error_code,
     occurredAt: row.occurred_at,
     response: { start: row.response_start, end: row.response_end, ms: num(row.response_ms) },
-    lookup: { start: row.lookup_start, end: row.lookup_end, ms: num(row.lookup_ms) },
-    record: { start: row.record_start, end: row.record_end, ms: num(row.record_ms) },
+    lookup: {
+      start: row.lookup_start,
+      end: row.lookup_end,
+      ms: num(row.lookup_ms),
+      serverMs: num(row.lookup_server_ms),
+      dbMs: num(row.lookup_db_ms),
+    },
+    record: {
+      start: row.record_start,
+      end: row.record_end,
+      ms: num(row.record_ms),
+      serverMs: num(row.record_server_ms),
+      dbMs: num(row.record_db_ms),
+    },
+    write: {
+      start: row.write_start,
+      end: row.write_end,
+      ms: num(row.write_ms),
+      serverMs: num(row.write_server_ms),
+      dbMs: num(row.write_db_ms),
+    },
+    nfcWaitMs: num(row.nfc_wait_ms),
+    batchSize: row.batch_size,
+    appVersion: row.app_version,
+    interrupted: Boolean(row.interrupted),
+    recorderRole: row.recorder_role ?? null,
   }));
 }

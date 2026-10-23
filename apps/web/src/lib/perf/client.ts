@@ -6,30 +6,37 @@ import {
   type PerformanceOperation,
   type PerformanceStatus,
 } from "@identipet/domain";
+import pkg from "../../../package.json";
 
 /**
- * Performance testing in the browser.
+ * Scan performance in the browser, collected automatically.
  *
- * Off unless somebody switches it on, with a test ID, under Account. While on,
- * the scan page times each scan (see `PerformanceAttempt` for what is measured
- * and why the two durations are never added), the pet page closes the attempt
- * once the record is on screen, and the result is sent to
- * `/api/performance` — queued in this browser first, so an attempt made with
- * no signal is sent when there is some rather than lost.
+ * Every scan on the scan page is timed (see `PerformanceAttempt` for what is
+ * measured and why the two durations are never added); the pet page closes
+ * the attempt once the record is on screen; the result is queued in this
+ * browser and sent to `/api/performance` in small batches, so a scan made with
+ * no signal is reported when there is some. Telemetry never blocks a scan:
+ * every step here fails quietly.
+ *
+ * An optional LABEL (under Account) tags scans as part of a formal test run.
+ * Without one, scans are still measured — they are simply unlabelled.
  *
  * The queue holds timings only; there is nothing personal in it to leak.
  */
 
-const SETTINGS_KEY = "identipet.perf.settings.v1";
+const SETTINGS_KEY = "identipet.perf.label.v2";
 const QUEUE_KEY = "identipet.perf.queue.v1";
 const BATCH = 50;
+/** A browser offline for weeks keeps the newest results, not an endless list. */
+const QUEUE_LIMIT = 500;
+const APP_VERSION = `web ${pkg.version}`;
 
 export interface PerfSettings {
-  enabled: boolean;
-  testId: string;
+  /** The test-run label, or "" for none. */
+  label: string;
 }
 
-const OFF: PerfSettings = { enabled: false, testId: "" };
+const NONE: PerfSettings = { label: "" };
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -40,21 +47,20 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
-function write(key: string, value: unknown): void {
+/** True if it was stored. Storage full or blocked loses a result, never a scan. */
+function write(key: string, value: unknown): boolean {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // Storage full or blocked: testing quietly stays off rather than breaking the page.
+    return false;
   }
 }
 
 export function getPerfSettings(): PerfSettings {
-  if (typeof window === "undefined") return OFF;
-  const stored = read<PerfSettings>(SETTINGS_KEY, OFF);
-  return {
-    enabled: Boolean(stored.enabled) && PERFORMANCE_TEST_ID.test(stored.testId ?? ""),
-    testId: stored.testId ?? "",
-  };
+  if (typeof window === "undefined") return NONE;
+  const label = read<PerfSettings>(SETTINGS_KEY, NONE).label ?? "";
+  return { label: PERFORMANCE_TEST_ID.test(label) ? label : "" };
 }
 
 export function setPerfSettings(settings: PerfSettings): void {
@@ -84,18 +90,29 @@ export function subscribePerf(onChange: () => void): () => void {
 
 /** The settings as one comparable string — a stable snapshot. */
 export function perfSettingsSnapshot(): string {
-  const settings = getPerfSettings();
-  return JSON.stringify(settings);
+  return JSON.stringify(getPerfSettings());
 }
 
-/** A new attempt, if testing is on; otherwise null and nothing is measured. */
+/** Attempts still open, so a tab hidden mid-scan can mark them interrupted. */
+const open = new Set<PerformanceAttempt>();
+
+/** A new attempt — always; every real scan is measured. */
 export function beginAttempt(operation: PerformanceOperation): PerformanceAttempt | null {
-  const settings = getPerfSettings();
-  if (!settings.enabled) return null;
-  return new PerformanceAttempt(settings.testId, "web", operation, crypto.randomUUID(), {
-    monotonic: () => performance.now(),
-    wall: () => Date.now(),
-  });
+  try {
+    const label = getPerfSettings().label;
+    const attempt = new PerformanceAttempt(
+      label || null,
+      "web",
+      operation,
+      crypto.randomUUID(),
+      { monotonic: () => performance.now(), wall: () => Date.now() },
+      APP_VERSION,
+    );
+    open.add(attempt);
+    return attempt;
+  } catch {
+    return null;
+  }
 }
 
 /*
@@ -255,11 +272,26 @@ export function complete(
   endedAt?: number,
 ): void {
   if (!attempt) return;
+  open.delete(attempt);
   const finished = attempt.finish(status, errorCode, endedAt);
   if (!finished) return;
-  write(QUEUE_KEY, [...read<PerformanceAttemptRecord[]>(QUEUE_KEY, []), finished]);
+  write(
+    QUEUE_KEY,
+    [...read<PerformanceAttemptRecord[]>(QUEUE_KEY, []), finished].slice(-QUEUE_LIMIT),
+  );
   notify();
-  void flushPerformance();
+  scheduleFlush();
+}
+
+let flushTimer: number | null = null;
+
+/** Send soon, in one batch for whatever finishes meanwhile. */
+function scheduleFlush(): void {
+  if (flushTimer !== null) return;
+  flushTimer = window.setTimeout(() => {
+    flushTimer = null;
+    void flushPerformance();
+  }, 2_000);
 }
 
 let flushing = false;
@@ -287,11 +319,13 @@ export async function flushPerformance(): Promise<void> {
       if (response.status === 401 || response.status >= 500) return; // Try again later.
       // Sent (200), or refused for its shape (400) — either way, not sent again.
       const sent = new Set(batch.map((a) => a.attemptId));
-      write(
+      const removed = write(
         QUEUE_KEY,
         read<PerformanceAttemptRecord[]>(QUEUE_KEY, []).filter((a) => !sent.has(a.attemptId)),
       );
       notify();
+      // A queue that cannot be shortened would be sent again and again: stop.
+      if (!removed) return;
     }
   } finally {
     flushing = false;
@@ -304,7 +338,15 @@ export function queuedPerformanceCount(): number {
   return read<PerformanceAttemptRecord[]>(QUEUE_KEY, []).length;
 }
 
-// A queue left by a scan made with no signal goes as soon as there is some.
 if (typeof window !== "undefined") {
+  // A queue left by a scan made with no signal goes as soon as there is some.
   window.addEventListener("online", () => void flushPerformance());
+  /*
+    A tab hidden mid-scan: the attempt is kept, but its duration now measures
+    the person, not the system, so the overview leaves it out of the timings.
+  */
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "hidden") return;
+    for (const attempt of open) attempt.markInterrupted();
+  });
 }

@@ -335,7 +335,7 @@ export async function setPetPhotoPath(
  */
 export async function recordPerformanceAttempts(
   attempts: readonly PerformanceAttemptRecord[],
-  recordedBy: string,
+  recorderRole: UserRole,
 ): Promise<number> {
-  return backend().recordPerformanceAttempts(attempts, recordedBy);
+  return backend().recordPerformanceAttempts(attempts, recorderRole);
 }

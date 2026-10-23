@@ -1,3 +1,4 @@
+import { beginAttempt, handOver } from "../perf";
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
@@ -164,7 +165,12 @@ export function PetsScreen({
                     <MissingInfo items={pet.missing} />
                   </>
                 }
-                onPress={() => onOpen(pet.id)}
+                onPress={() => {
+                  // Timed as opening a pet, for performance timing; the record closes it.
+                  const attempt = beginAttempt("open_pet");
+                  if (attempt) handOver(pet.id, attempt);
+                  onOpen(pet.id);
+                }}
               />
             ))}
           </List>

@@ -120,9 +120,10 @@ export function ScanScreen({
   }, [outcome]);
 
   const look = useCallback(
-    async (payload: string, source: "nfc" | "code") => {
+    async (payload: string, source: "nfc" | "code", nfcWaitMs: number | null = null) => {
       // The user's action: the collar was just read, or the code submitted.
       const attempt = beginAttempt(source === "nfc" ? "scan_nfc" : "lookup_typed");
+      attempt?.setNfcWait(nfcWaitMs);
       setBusy(true);
       setOutcome(null);
       try {
@@ -221,6 +222,8 @@ export function ScanScreen({
     setOutcome(null);
     setBlank(false);
 
+    // Pressing Scan to the tag being read: the NFC wait, for performance timing.
+    const pressedAt = performance.now();
     try {
       const result = await readTagPayload(NFC_PROMPT);
 
@@ -231,7 +234,7 @@ export function ScanScreen({
           client that pre-judged it would either refuse a tag the server would
           have accepted or quietly rewrite one into something else.
         */
-        await look(result.payload, "nfc");
+        await look(result.payload, "nfc", performance.now() - pressedAt);
         return;
       }
 
