@@ -15,7 +15,8 @@ import {
   PageHeader,
   useStyles,
 } from "../components/ui";
-import { actOnTag, fetchStockTags, renameTagId } from "../api";
+import { actOnTag, renameTagId } from "../api";
+import { fetchStockAndKeep } from "../stock-cache";
 import { useBrowse, useIdentity } from "../use-register";
 
 /**
@@ -42,7 +43,8 @@ import { useBrowse, useIdentity } from "../use-register";
 export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const tags = useBrowse(async () => fetchStockTags(await identity()), [identity]);
+  // Every read is also saved, for choosing a tag while registering offline.
+  const tags = useBrowse(async () => fetchStockAndKeep(await identity()), [identity]);
 
   /* The tag being taken out of storage, and why. */
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null);

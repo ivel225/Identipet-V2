@@ -263,7 +263,8 @@ export function ScanScreen({
   return (
     <View style={{ gap: 16 }}>
       <PageHeader title="Scan a collar tag">
-        Identify a registered pet by tapping its NTAG215 collar tag, or by entering the tag code.
+        Identify a registered pet by tapping its NTAG215 collar tag, or by entering the ID printed
+        on it.
       </PageHeader>
 
       {/*

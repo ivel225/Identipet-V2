@@ -8,7 +8,7 @@ import { petOwnerFields, type OwnerRef } from "../owner-ref";
 import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
 import { useScrollTop } from "../scroll-top";
 import { enqueueTagLink } from "../tag-links";
-import { fetchStockTags } from "../api";
+import { savedAgo, stockWithSavedCopy } from "../stock-cache";
 import { Select } from "../components/select";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
@@ -115,12 +115,17 @@ export function PetCaptureScreen({
   const identity = useIdentity(baseUrl, role);
   const stock = useBrowse(
     async () =>
-      canTag ? fetchStockTags(await identity()) : { kind: "ok" as const, data: { rows: [] } },
+      // With no signal, the copy of Tag storage last saved on this phone.
+      canTag
+        ? stockWithSavedCopy(await identity())
+        : { kind: "ok" as const, data: { rows: [], savedAt: null } },
     [identity, canTag],
   );
   const [tagLabel, setTagLabel] = useState("");
   const [usedLabels, setUsedLabels] = useState<string[]>([]);
-  const tagOptions = (stock.data?.rows ?? []).filter(
+  // Nothing offered on a failed load: the browse hook keeps the previous list,
+  // which may be the one that just expired.
+  const tagOptions = (stock.problem ? [] : (stock.data?.rows ?? [])).filter(
     (tag) => tag.status === "active" && !usedLabels.includes(tag.label),
   );
   const [form, setForm] = useState(EMPTY);
@@ -357,9 +362,13 @@ export function PetCaptureScreen({
               onChange={setTagLabel}
             />
             <Hint>
-              {stock.problem
-                ? "Tag storage needs a connection. Link a tag from the animal's record later."
-                : "Linked once the animal reaches the office."}
+              {stock.problem?.kind === "offline"
+                ? "No connection, and no recent copy of Tag storage is saved on this phone. Link a tag from the animal's record later."
+                : stock.problem
+                  ? stock.problem.message
+                  : stock.data?.savedAt
+                    ? `No connection: Tag storage as saved on this phone ${savedAgo(stock.data.savedAt)} ago. Linked once the animal reaches the office; if another phone links the same tag first, the Queue will say so.`
+                    : "Linked once the animal reaches the office."}
             </Hint>
           </View>
         ) : null}

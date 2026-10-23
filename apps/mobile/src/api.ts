@@ -359,7 +359,8 @@ export async function issueTagForPet(
  */
 export type BrowseResult<T> =
   | { kind: "ok"; data: T }
-  | { kind: "refused"; message: string }
+  /** `status` when the server answered: a 403 and a 500 are both refusals, and mean different things. */
+  | { kind: "refused"; message: string; status?: number }
   | { kind: "offline"; message: string };
 
 /**
@@ -398,7 +399,11 @@ async function readJson<T>(
     served = response;
 
     if (!response.ok) {
-      return { kind: "refused", message: await problemMessage(response, refusalFallback) };
+      return {
+        kind: "refused",
+        message: await problemMessage(response, refusalFallback),
+        status: response.status,
+      };
     }
 
     return { kind: "ok", data: (await response.json()) as T };

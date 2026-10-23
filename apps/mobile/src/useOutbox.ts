@@ -3,7 +3,8 @@ import { AppState } from "react-native";
 import type { SyncStatusLabel, UserRole } from "@identipet/domain";
 import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
 import { drainPhotos, pendingPhotoCount } from "./photos";
-import { drainTagLinks } from "./tag-links";
+import { drainTagLinks, tagLinks } from "./tag-links";
+import { refreshStockQuietly } from "./stock-cache";
 import { beginAttempt, complete, drainPerformance } from "./perf";
 import { useReachable } from "./connectivity";
 
@@ -148,12 +149,22 @@ export function useOutbox(options: {
       });
 
       // Collar tags chosen at registration, linked once their animal exists.
+      const hadTagLinks = (await tagLinks()).some((link) => link.status === "pending");
       await drainTagLinks({
         baseUrl: identity.baseUrl,
         role: identity.role,
         accessToken,
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
+
+      // Tag storage, saved on the phone for registering offline. After the
+      // tag links, so a tag just linked is no longer offered — at once when
+      // there were links to send, otherwise throttled. Not awaited, for the
+      // same reason as the timings below.
+      void refreshStockQuietly(
+        { baseUrl: identity.baseUrl, role: identity.role, accessToken },
+        { force: hadTagLinks },
+      );
 
       // Performance test results, if any are waiting. Timings only.
       // Not awaited: a slow telemetry upload must not hold the sync open.

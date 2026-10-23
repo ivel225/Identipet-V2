@@ -1814,8 +1814,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "          if (endsTheSession(outcome)) apply(null);",
-        "replace": "          if (outcome.kind === \"refused\") apply(null); /* MUTANT: the provider decides for itself again */",
+        "find": "          if (endsTheSession(outcome)) {",
+        "replace": "          if (outcome.kind === \"refused\") { /* MUTANT: the provider decides for itself again */",
         "occurrences": 1
       }
     ],

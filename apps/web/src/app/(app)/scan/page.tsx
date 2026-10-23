@@ -23,7 +23,7 @@ export default async function ScanPage() {
     <>
       <PageHeader
         title="Scan a collar tag"
-        description="Identify a registered pet by tapping its NTAG215 collar tag, or by entering the tag code."
+        description="Identify a registered pet by tapping its NTAG215 collar tag, or by entering the ID printed on it."
       />
 
       <ScanPanel canManageTags={canManageTags} />

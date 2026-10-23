@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { forgetAllRecords } from "./record-cache";
+import { forgetStock } from "./stock-cache";
 import type { ReactNode } from "react";
 import {
   endsTheSession,
@@ -55,7 +56,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true;
-    void loadSession().then((stored) => {
+    void loadSession().then(async (stored) => {
+      // Nobody is signed in, so nobody's Tag storage should be on the phone.
+      if (!stored) await forgetStock();
       if (!live) return;
       current.current = stored;
       setSession(stored);
@@ -78,6 +81,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         // Whoever signed in last may not be who is signing in now. Their saved
         // records go, before this person can open anything.
         await forgetAllRecords();
+        await forgetStock();
         apply(outcome.session);
       }
       return outcome;
@@ -88,6 +92,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     await clearSession();
     await forgetAllRecords();
+    await forgetStock();
     apply(null);
   }, [apply]);
 
@@ -122,7 +127,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             talking about the token — and for the 200 that carries a body this
             build cannot read, which is not the credential's fault either.
           */
-          if (endsTheSession(outcome)) apply(null);
+          if (endsTheSession(outcome)) {
+            // Ended by the server (revoked, expired): the same wipe as signing out.
+            await forgetStock();
+            apply(null);
+          }
           return null;
         } finally {
           inFlight.current = null;
