@@ -1,4 +1,5 @@
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { signOutWithWarning } from "../unsent";
 import { Text } from "./text";
 import { useMemo } from "react";
 import { ROLE_LABELS, type Capability } from "@identipet/domain";
@@ -190,7 +191,7 @@ export function AccountMenu({
               <Pressable
                 onPress={() => {
                   onClose();
-                  void signOut();
+                  signOutWithWarning(signOut);
                 }}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}

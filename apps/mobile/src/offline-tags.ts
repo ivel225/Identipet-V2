@@ -4,6 +4,7 @@ import { getRandomBytes, randomUUID } from "expo-crypto";
 import { formatTagPayload, type UserRole } from "@identipet/domain";
 import { serialise } from "./serial";
 import { registerOfflineTag, type RequestIdentity } from "./api";
+import type { QueueOwner } from "./queue-owner";
 
 /**
  * Blank tags numbered on this phone while it had no signal.
@@ -45,11 +46,7 @@ const tokenKey = (id: string) => `identipet.offlinetag.${id}`;
  * is signed in to that server: a queue left by one account on a shared phone
  * must not register under the next one.
  */
-export interface OfflineTagOwner {
-  profileId: string;
-  baseUrl: string;
-  displayName: string;
-}
+export type OfflineTagOwner = QueueOwner;
 
 export interface OfflineTag {
   /** The operation id: this numbering's identity on the server. */

@@ -147,7 +147,13 @@ export function useOutbox(options: {
       */
       const applied = await appliedEntityIds();
       await drainPhotos({
-        ...optionsRef.current,
+        // The identity this sync started with, not the latest options: a
+        // sign-in change mid-sync must not pair one person's token with
+        // another's photographs, or send a token to a different server.
+        ...identity,
+        // Without this the upload carried only the development role header,
+        // which a deployed server refuses: field photographs never arrived.
+        accessToken,
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
 
@@ -169,6 +175,7 @@ export function useOutbox(options: {
         baseUrl: identity.baseUrl,
         role: identity.role,
         accessToken,
+        profileId: identity.profileId,
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
 

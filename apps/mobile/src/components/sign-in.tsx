@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { View } from "react-native";
+import { signOutWithWarning } from "../unsent";
 import { Text } from "./text";
 import { ROLE_LABELS } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint } from "./ui";
@@ -84,7 +85,7 @@ export function SignInCard({ baseUrl }: { baseUrl: string }) {
           Requests from this phone are made as you. What you may do is decided by the server on
           every request, not by this app.
         </Hint>
-        <Button label="Sign out" variant="secondary" onPress={() => void signOut()} />
+        <Button label="Sign out" variant="secondary" onPress={() => signOutWithWarning(signOut)} />
       </Card>
     );
   }

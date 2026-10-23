@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 import { randomUUID } from "expo-crypto";
 import { serialise } from "./serial";
 import { File, Paths } from "expo-file-system";
@@ -31,6 +32,8 @@ const PHOTO_DIR = "identipet-photos";
 
 export interface QueuedPhoto {
   id: string;
+  /** Who took it; only uploaded while they are signed in. See queue-owner.ts. */
+  owner?: QueueOwner;
   /**
    * The pet_draft operation this belongs to, for an animal captured in the
    * field. It has no server id yet, so the drain resolves one later.
@@ -160,9 +163,11 @@ export async function enqueuePhoto(input: {
   fileUri: string;
   byteLength: number;
 }): Promise<void> {
+  const owner = queueOwner(); // now, before the queued write; see outbox.enqueue
   await mutate((items) => {
     items.push({
       id: randomUUID(),
+      owner,
       petClientOperationId: input.petClientOperationId,
       petId: input.petId,
       fileUri: input.fileUri,
@@ -206,6 +211,10 @@ export async function drainPhotos(options: {
   role: UserRole;
   resolvePetId: (clientOperationId: string) => string | undefined;
   timeoutMs?: number;
+  /** The signed-in person's credential. */
+  accessToken?: string | null;
+  /** Who is signed in. Only their photographs, and ownerless ones, are sent. */
+  profileId?: string | null;
 }): Promise<PhotoDrainResult> {
   const items = await read();
   const now = Date.now();
@@ -213,6 +222,7 @@ export async function drainPhotos(options: {
 
   for (const item of items) {
     if (item.status === "done") continue;
+    if (!sendableBy(item.owner, options)) continue;
     /*
       `failed` is terminal, and this is what makes it so.
 
@@ -378,6 +388,11 @@ export async function discardPhotosFor(petOperationIds: readonly string[]): Prom
 
 export async function pendingPhotoCount(): Promise<number> {
   return (await read()).filter((i) => i.status !== "done").length;
+}
+
+/** Photographs that have not reached the office: waiting, or refused. */
+export async function pendingPhotos(): Promise<QueuedPhoto[]> {
+  return (await read()).filter((i) => i.status !== "done");
 }
 
 /**

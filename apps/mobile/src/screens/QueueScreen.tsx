@@ -21,6 +21,7 @@ import {
 } from "../offline-tags";
 import { useTheme } from "../use-theme";
 import { useSession } from "../use-session";
+import { queueOwner, sendableBy, type QueueOwner } from "../queue-owner";
 import type { Theme } from "../theme";
 
 /**
@@ -50,15 +51,21 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
     void offlineTags().then(setNumbered);
   }, [snap]);
   const renumbered = numbered.filter((tag) => tag.renumbered && !tag.acknowledged);
+  /** Queued while this person was signed in here, or before owners were recorded. */
+  const isMine = (owner: QueueOwner | undefined) =>
+    sendableBy(owner, { profileId: session?.profileId, baseUrl: queueOwner()?.baseUrl ?? "" });
   const waiting = numbered.filter((tag) => !(tag.renumbered && !tag.acknowledged));
 
   /** Losing a numbering loses the code on its collar, so it is asked first. */
   function confirmDiscardTag(tag: OfflineTag) {
     Alert.alert(
       `Discard tag ${tag.proposedLabel}?`,
-      tag.stage === "prepared"
-        ? "Nothing was written to a tag yet. This cannot be undone."
-        : "Its code is only on this phone. A collar already written with it will not scan until it is numbered again. This cannot be undone.",
+      (isMine(tag.owner)
+        ? ""
+        : `It was numbered by ${tag.owner?.displayName}. Discard it only if they can no longer sign in on this phone. `) +
+        (tag.stage === "prepared"
+          ? "Nothing was written to a tag yet. This cannot be undone."
+          : "Its code is only on this phone. A collar already written with it will not scan until it is numbered again. This cannot be undone."),
       [
         { text: "Keep", style: "cancel" },
         {
@@ -94,11 +101,16 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
         (other.operation as { ownerClientOperationId?: string }).ownerClientOperationId === id,
     ).length;
 
+    // Somebody else's: say whose, so it is only discarded if they cannot come back.
+    const foreign = isMine(item.owner)
+      ? ""
+      : `It was captured by ${item.owner?.displayName}. Discard it only if they can no longer sign in on this phone. `;
     Alert.alert(
       `Discard ${label}?`,
-      dependents > 0
-        ? `It has not been sent. Its ${dependents} queued ${dependents === 1 ? "item goes" : "items go"} too. This cannot be undone.`
-        : "It has not been sent. This cannot be undone.",
+      foreign +
+        (dependents > 0
+          ? `It has not been sent. Its ${dependents} queued ${dependents === 1 ? "item goes" : "items go"} too. This cannot be undone.`
+          : "It has not been sent. This cannot be undone."),
       [
         { text: "Keep", style: "cancel" },
         {
@@ -121,6 +133,11 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                 setNote({
                   ok: false,
                   text: "That is being sent right now. Try again in a moment.",
+                });
+              } else if (result.kind === "others_depend") {
+                setNote({
+                  ok: false,
+                  text: `${result.owner} queued something for this household. They need to sign in and send or discard it first.`,
                 });
               } else if (result.kind === "sent") {
                 setNote({
@@ -234,6 +251,8 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           <QueueRow
             key={item.operation.clientOperationId}
             item={item}
+            // Another account's capture waits for them; it is not this person's to discard.
+            foreignOwner={isMine(item.owner) ? undefined : item.owner?.displayName}
             onDiscard={(label) => confirmDiscard(item, label)}
           />
         ))}
@@ -245,6 +264,11 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
               <View key={link.id} style={rowStyles.row}>
                 <View style={{ flex: 1 }}>
                   <Text style={rowStyles.name}>{link.label}</Text>
+                  {isMine(link.owner) ? null : (
+                    <Text style={rowStyles.status}>
+                      Chosen by {link.owner?.displayName} · links when they sign in
+                    </Text>
+                  )}
                   <Text
                     style={[
                       rowStyles.status,
@@ -288,7 +312,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                       },
                     ]}
                   >
-                    {tag.owner?.profileId !== session?.profileId
+                    {!isMine(tag.owner)
                       ? `Numbered by ${tag.owner?.displayName ?? "another account"} · sends when they sign in`
                       : tag.sync === "failed"
                         ? "Not registered"
@@ -302,7 +326,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                   </Text>
                   {tag.lastError ? <Text style={rowStyles.error}>{tag.lastError}</Text> : null}
                 </View>
-                {tag.sync !== "registered" && tag.owner?.profileId === session?.profileId ? (
+                {tag.sync !== "registered" ? (
                   <Button
                     label="Discard"
                     accessibilityLabel={`Discard tag ${tag.proposedLabel}`}
@@ -333,8 +357,11 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 function QueueRow({
   item,
   onDiscard,
+  foreignOwner,
 }: {
   item: QueueItem;
+  /** Set when another account queued it: it waits for them to sign in. */
+  foreignOwner?: string;
   /** Offered on anything not yet sent. */
   onDiscard?: (label: string) => void;
 }) {
@@ -379,6 +406,9 @@ function QueueRow({
       <View style={{ flex: 1 }}>
         <Text style={rowStyles.name}>{label || "Untitled capture"}</Text>
         <Text style={[rowStyles.status, { color: tone }]}>{statusText}</Text>
+        {foreignOwner ? (
+          <Text style={rowStyles.status}>Captured by {foreignOwner} · sends when they sign in</Text>
+        ) : null}
         {item.lastError ? <Text style={rowStyles.error}>{item.lastError}</Text> : null}
       </View>
       {onDiscard ? (

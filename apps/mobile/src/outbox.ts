@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 import { randomUUID } from "expo-crypto";
 import {
   SYNC_PATH,
@@ -37,6 +38,8 @@ export type QueueItemStatus = "pending" | "failed" | "rejected" | "done";
 
 export interface QueueItem {
   operation: SyncOperation;
+  /** Who queued it; only sent while they are signed in. See queue-owner.ts. */
+  owner?: QueueOwner;
   status: QueueItemStatus;
   attempts: number;
   /** Earliest time this may be retried, from the shared backoff schedule. */
@@ -147,7 +150,9 @@ export type DiscardResult =
   | { kind: "discarded"; count: number; petOperationIds: string[] }
   | { kind: "sending" }
   | { kind: "sent" }
-  | { kind: "not_found" };
+  | { kind: "not_found" }
+  /** Another account queued something that depends on it. Nothing was discarded. */
+  | { kind: "others_depend"; owner: string };
 
 /**
  * Throw away a capture that has not reached the server, with what depends on it.
@@ -183,6 +188,24 @@ export async function discard(clientOperationId: string): Promise<DiscardResult>
 
     if ([...doomed].some((id) => sending.has(id))) {
       result = { kind: "sending" };
+      return;
+    }
+
+    /*
+      A dependent queued by somebody else is theirs to send or discard. Taking
+      it down with this household would delete another officer's unsent work
+      without their knowing; refusing says whose it is instead.
+    */
+    const discarder = queueOwner();
+    const otherOwner = items.find(
+      (i) =>
+        i !== target &&
+        doomed.has(i.operation.clientOperationId) &&
+        i.owner !== undefined &&
+        (discarder === undefined || !sendableBy(i.owner, discarder)),
+    )?.owner;
+    if (otherOwner) {
+      result = { kind: "others_depend", owner: otherOwner.displayName };
       return;
     }
 
@@ -240,6 +263,9 @@ type CapturePayload =
  * The id is minted here, once. Callers must not create their own.
  */
 export async function enqueue(capture: CapturePayload): Promise<string> {
+  // Read now, not inside the queued write: a sign-in change while the write
+  // waits its turn must not hand this capture to the next person.
+  const owner = queueOwner();
   const clientOperationId = randomUUID();
 
   const operation = {
@@ -249,7 +275,13 @@ export async function enqueue(capture: CapturePayload): Promise<string> {
   } as SyncOperation;
 
   await mutate((items) => {
-    items.push({ operation, status: "pending", attempts: 0, nextAttemptAt: 0 });
+    items.push({
+      operation,
+      owner,
+      status: "pending",
+      attempts: 0,
+      nextAttemptAt: 0,
+    });
   });
 
   return clientOperationId;
@@ -298,14 +330,37 @@ export async function drain(options: {
   accessToken?: string | null;
   /** Performance timing: the batch's request, with the server's split. */
   timing?: RequestTiming;
+  /** Who is signed in. Only their captures, and ownerless ones, are sent. */
+  profileId?: string | null;
 }): Promise<DrainResult> {
   const items = await read();
   const now = Date.now();
 
   // Only pending items whose backoff has elapsed. Order is capture order, so a
   // pet queued after its owner is sent after it.
+  /*
+    Captures this person may not send yet (another account's), and so anything
+    that points at one of them: a pet or location whose household is still
+    another officer's unsent capture would reach the server ahead of it and be
+    rejected for good. It waits until that household has gone.
+  */
+  const held = new Set(
+    items
+      .filter((i) => i.status !== "done" && !sendableBy(i.owner, options))
+      .map((i) => i.operation.clientOperationId),
+  );
+  const dependsOnHeld = (i: QueueItem) => {
+    const ref = (i.operation as { ownerClientOperationId?: string }).ownerClientOperationId;
+    return ref !== undefined && held.has(ref);
+  };
   const due = items
-    .filter((i) => (i.status === "pending" || i.status === "failed") && i.nextAttemptAt <= now)
+    .filter(
+      (i) =>
+        (i.status === "pending" || i.status === "failed") &&
+        i.nextAttemptAt <= now &&
+        sendableBy(i.owner, options) &&
+        !dependsOnHeld(i),
+    )
     .slice(0, MAX_BATCH);
 
   if (due.length === 0) return EMPTY_DRAIN;

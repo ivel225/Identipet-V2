@@ -4,6 +4,7 @@ import type { UserRole } from "@identipet/domain";
 import { serialise } from "./serial";
 import { linkTagToPet, type RequestIdentity } from "./api";
 import { currentLabel, offlineTag } from "./offline-tags";
+import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 
 /**
  * Collar tags chosen while registering an animal on the phone.
@@ -35,6 +36,8 @@ export interface QueuedTagLink {
    * — so the link waits for that, and uses the ID it was registered under.
    */
   offlineTagId?: string;
+  /** Who chose it; only linked while they are signed in. See queue-owner.ts. */
+  owner?: QueueOwner;
   status: "pending" | "failed" | "done";
   lastError?: string;
 }
@@ -60,8 +63,9 @@ export async function enqueueTagLink(input: {
   label: string;
   offlineTagId?: string;
 }): Promise<void> {
+  const owner = queueOwner(); // now, before the queued write; see outbox.enqueue
   await mutate((items) => {
-    items.push({ id: randomUUID(), ...input, status: "pending" });
+    items.push({ id: randomUUID(), ...input, owner, status: "pending" });
   });
 }
 
@@ -105,10 +109,15 @@ export async function drainTagLinks(
   options: RequestIdentity & {
     role: UserRole;
     resolvePetId: (clientOperationId: string) => string | undefined;
+    /** Who is signed in. Only their links, and ownerless ones, are made. */
+    profileId?: string | null;
   },
 ): Promise<void> {
   const ready = (await read()).filter(
-    (item) => item.status === "pending" && options.resolvePetId(item.petClientOperationId),
+    (item) =>
+      item.status === "pending" &&
+      sendableBy(item.owner, options) &&
+      options.resolvePetId(item.petClientOperationId),
   );
 
   for (const item of ready) {

@@ -58,6 +58,7 @@ import { ThemeProvider, useTheme, useThemeChoice } from "./src/use-theme";
 import { greetingName, ROLE_SHORT } from "./src/greeting-name";
 import { SessionProvider, useSession } from "./src/use-session";
 import { SignInCard } from "./src/components/sign-in";
+import { setQueueOwner } from "./src/queue-owner";
 import type { Theme } from "./src/theme";
 
 const ROLES: UserRole[] = ["administrator", "veterinary_staff", "field_personnel"];
@@ -251,6 +252,16 @@ function FieldApp() {
   const [role, setRole] = useState<UserRole>("field_personnel");
 
   const { session, loading: sessionLoading, token } = useSession();
+  /*
+    Whoever is signed in, and where, is stamped on everything queued from now
+    on, and only their items are sent. Set before the outbox below, and in an
+    effect so it follows a sign-in, sign-out or server change. See queue-owner.ts.
+  */
+  useEffect(() => {
+    setQueueOwner(
+      session ? { profileId: session.profileId, baseUrl, displayName: session.displayName } : null,
+    );
+  }, [session, baseUrl]);
   const outbox = useOutbox({ baseUrl, role, getToken: token, profileId: session?.profileId });
 
   /*
