@@ -1216,6 +1216,51 @@ export async function listActiveTags(): Promise<NfcTag[]> {
 }
 
 /**
+ * Tags whose printed ID contains `search`, for the whole-register search.
+ *
+ * The same set the search page used to build by reading every active tag and
+ * every stock tag and filtering them here — live tags plus tags in storage —
+ * but asked of the database, so a search reads at most `limit` rows however
+ * large the register grows. Search runs on every pause in typing; reading the
+ * whole tag table each time was the cost worth removing.
+ *
+ * "In storage" is `pet_id is null`; "live" is `active`. Issued tags written for
+ * an animal but not yet confirmed are neither, as before.
+ */
+export async function searchTagsByLabel(
+  search: string,
+  limit: number,
+): Promise<{ rows: NfcTag[]; total: number }> {
+  const supabase = await createClient();
+  const { data, error, count } = await supabase
+    .from("nfc_tags")
+    .select(TAG_COLUMNS, { count: "exact" })
+    .ilike("label", likePattern(search))
+    .in("status", ["issued", "active"])
+    .or("status.eq.active,pet_id.is.null")
+    .order("label")
+    .limit(limit);
+  if (error) throw new Error(`searchTagsByLabel: ${error.message}`);
+
+  const rows = (data ?? []) as unknown as TagRow[];
+  return {
+    total: count ?? rows.length,
+    rows: rows.map((r) => ({
+      id: r.id,
+      petId: r.pet_id,
+      tokenHash: r.token_hash,
+      status: r.status,
+      issuedAt: r.issued_at,
+      verifiedAt: r.verified_at,
+      revokedAt: r.revoked_at,
+      revokedReason: r.revoked_reason,
+      replacedTagId: r.replaced_tag_id,
+      label: r.label,
+    })),
+  };
+}
+
+/**
  * Stock: tags with an ID and no animal yet, issued or confirmed, by ID.
  *
  * Not paged. This is a drawer of tags waiting for collars, not the register;

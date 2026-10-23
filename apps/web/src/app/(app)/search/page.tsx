@@ -5,13 +5,7 @@ import { Suspense } from "react";
 import { Card, PageHeader, RegistrationBadge, TagBadge } from "@/components/ui/primitives";
 import { ListSkeleton } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
-import {
-  getOwner,
-  listActiveTags,
-  listOwnersPage,
-  listPetsPage,
-  listUnassignedTags,
-} from "@/lib/data/repository";
+import { getOwner, listOwnersPage, listPetsPage, searchTagsByLabel } from "@/lib/data/repository";
 import { getViewer } from "@/lib/session/viewer";
 import { can } from "@identipet/domain";
 
@@ -98,26 +92,19 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
   const [owners, pets, tags] = await Promise.all([
     listOwnersPage({ search: query }, { pageSize: PER_KIND }),
     listPetsPage({ search: query }, { pageSize: PER_KIND }),
-    mayManageTags
-      ? Promise.all([listUnassignedTags(), listActiveTags()]).then(([stock, active]) =>
-          // By id: a confirmed tag still in storage is in both lists, and would
-          // otherwise be shown and counted twice.
-          [...new Map([...stock, ...active].map((tag) => [tag.id, tag])).values()].filter((tag) =>
-            (tag.label ?? "").toLowerCase().includes(query.toLowerCase()),
-          ),
-        )
-      : Promise.resolve([]),
+    // Matched by the database, five at a time: this runs on every pause in typing.
+    mayManageTags ? searchTagsByLabel(query, PER_KIND) : Promise.resolve({ rows: [], total: 0 }),
   ]);
 
   const petOwners = await Promise.all(pets.rows.map((pet) => getOwner(pet.ownerId)));
-  const shownTags = tags.slice(0, PER_KIND);
+  const shownTags = tags.rows;
   const nothing = owners.total === 0 && pets.total === 0 && shownTags.length === 0;
 
   // One sentence for all three kinds: "2 households and 1 animal match “Aquino”."
   const counts = [
     [owners.total, "household", "households"],
     [pets.total, "animal", "animals"],
-    [tags.length, "collar tag", "collar tags"],
+    [tags.total, "collar tag", "collar tags"],
   ] as const;
   const found = counts
     .filter(([n]) => n > 0)
@@ -208,7 +195,7 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
       ) : null}
 
       {shownTags.length > 0 ? (
-        <Section title={`Collar tags · ${tags.length}`}>
+        <Section title={`Collar tags · ${tags.total}`}>
           <Card className="!p-0" elevation="resting">
             <ul data-testid="search-tags" className="divide-border-base divide-y">
               {shownTags.map((tag) => (

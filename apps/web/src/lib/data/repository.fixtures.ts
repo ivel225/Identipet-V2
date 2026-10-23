@@ -395,6 +395,22 @@ export async function listActiveTags(): Promise<NfcTag[]> {
   return store().tags.filter((t) => t.status === "active");
 }
 
+/** Live tags and tags in storage whose printed ID contains `search`. See the Supabase twin. */
+export async function searchTagsByLabel(
+  search: string,
+  limit: number,
+): Promise<{ rows: NfcTag[]; total: number }> {
+  const term = search.trim().toLowerCase();
+  const matches = store()
+    .tags.filter(
+      (t) =>
+        (t.status === "active" || (t.status === "issued" && t.petId === null)) &&
+        (t.label ?? "").toLowerCase().includes(term),
+    )
+    .sort((a, b) => (a.label ?? "").localeCompare(b.label ?? ""));
+  return { rows: matches.slice(0, limit), total: matches.length };
+}
+
 /** Stock: tags with an ID and no animal yet, issued or confirmed, by ID. */
 export async function listUnassignedTags(): Promise<NfcTag[]> {
   return store()

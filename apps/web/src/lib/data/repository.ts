@@ -257,6 +257,14 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
   return backend().listUnassignedTags();
 }
 
+/** Live and stock tags whose printed ID contains `search`: the first `limit`, and how many in all. */
+export async function searchTagsByLabel(
+  search: string,
+  limit: number,
+): Promise<{ rows: NfcTag[]; total: number }> {
+  return backend().searchTagsByLabel(search, limit);
+}
+
 /**
  * Tags removed from storage: never on a pet, deactivated. Most recent first.
  * Kept listable so a removal made by mistake can be undone.
