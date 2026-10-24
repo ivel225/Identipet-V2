@@ -586,3 +586,31 @@ test.describe("scan performance, collected automatically", () => {
     expect(Number(at("response_ms"))).toBeGreaterThanOrEqual(Number(at("write_request_ms")));
   });
 });
+
+test.describe("the timings table", () => {
+  test("folds each request's network, server and database times away until asked", async ({
+    page,
+  }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/reports");
+    const timings = page.getByTestId("perf-timings");
+    const toggle = timings.getByRole("button", {
+      name: "Show network, server and database times for Pet record",
+    });
+
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(timings.getByRole("row", { name: /^Network/ })).toHaveCount(0);
+    await page.screenshot({ path: "test-results/timings-folded.png", fullPage: true });
+
+    await toggle.click();
+    await expect(
+      timings.getByRole("button", {
+        name: "Hide network, server and database times for Pet record",
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+    // Only that request's breakdown opens.
+    await expect(timings.getByRole("row", { name: /^Network/ })).toHaveCount(1);
+    await expect(timings.getByRole("row", { name: /^Database/ })).toHaveCount(1);
+    await page.screenshot({ path: "test-results/timings-open.png", fullPage: true });
+  });
+});

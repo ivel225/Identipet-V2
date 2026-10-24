@@ -1,4 +1,6 @@
 import { Card } from "@/components/ui/primitives";
+import { SplitRows } from "./split-rows";
+import { ms, TimingRow } from "./timing-row";
 import {
   PERFORMANCE_DAY_CHOICES,
   PERFORMANCE_OPERATION_LABELS,
@@ -12,8 +14,6 @@ import {
   performanceFilterQuery,
   type PerformanceFilters,
   type PerformanceOverview,
-  type SplitStats,
-  type TimingStats,
 } from "@identipet/domain";
 
 /**
@@ -34,68 +34,8 @@ import {
  * and `relative` contains any absolutely positioned screen-reader text.
  */
 
-const SMALL_SAMPLE = 20;
 const SELECT =
   "border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 py-2 text-sm";
-const NUM = "py-2.5 pr-3 text-right tabular-nums";
-
-const ms = (value: number | null) => (value === null ? "—" : `${value.toFixed(1)} ms`);
-
-/** A request's total, then the network, server and database shares beneath it. */
-function SplitRows({ name, note, split }: { name: string; note: string; split: SplitStats }) {
-  return (
-    <>
-      <TimingRow name={name} note={note} stats={split.total} />
-      <TimingRow
-        part
-        name="Network"
-        note="Device to server and back (the total less the server)"
-        stats={split.network}
-      />
-      <TimingRow part name="Server" note="The server's whole handling" stats={split.server} />
-      <TimingRow
-        part
-        name="Database"
-        note="Part of the server's time: queries and the hop to them"
-        stats={split.database}
-      />
-    </>
-  );
-}
-
-function TimingRow({
-  name,
-  note,
-  stats,
-  part = false,
-}: {
-  name: string;
-  note?: string;
-  stats: TimingStats;
-  /** A share of the request above it: indented, lighter. */
-  part?: boolean;
-}) {
-  return (
-    <tr className={part ? "text-text-muted" : ""}>
-      <th
-        scope="row"
-        className={`py-2.5 pr-3 text-left ${part ? "pl-5 font-normal" : "font-medium"}`}
-      >
-        {part ? <span aria-hidden="true">↳ </span> : null}
-        {name}
-        {note ? <span className="text-text-muted block text-xs font-normal">{note}</span> : null}
-      </th>
-      <td className={NUM}>
-        {stats.count}
-        {stats.count > 0 && stats.count < SMALL_SAMPLE ? (
-          <span className="text-warning block text-xs font-medium">few scans</span>
-        ) : null}
-      </td>
-      <td className={NUM}>{ms(stats.p50)}</td>
-      <td className={NUM}>{ms(stats.p95)}</td>
-    </tr>
-  );
-}
 
 function Tile({ label, value, warn = false }: { label: string; value: number; warn?: boolean }) {
   return (
