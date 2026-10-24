@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 import { randomUUID } from "expo-crypto";
 import { serialise } from "./serial";
-import { File, Paths } from "expo-file-system";
+import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { sanitiseImage, type UserRole } from "@identipet/domain";
 import { identityHeaders } from "./api";
@@ -79,8 +79,22 @@ async function write(items: QueuedPhoto[]): Promise<void> {
  */
 const mutate = serialise(read, write);
 
-function directory() {
-  return new File(Paths.cache, PHOTO_DIR);
+/**
+ * The folder photographs wait in, made if it is missing.
+ *
+ * It used to be made as a FILE: `new File(...).create()` where a `Directory`
+ * was meant. The first photograph on a phone created an empty file with the
+ * folder's name, every save into it failed after that, and the screen said
+ * nothing — the photograph was simply never queued. A stray file left at that
+ * path by such a build is removed here; `Paths.info` is asked first, so only a
+ * file is ever deleted, never a folder.
+ */
+function photoDirectory(): Directory {
+  const dir = new Directory(Paths.cache, PHOTO_DIR);
+  const info = Paths.info(dir.uri);
+  if (info.exists && info.isDirectory === false) new File(Paths.cache, PHOTO_DIR).delete();
+  dir.create({ intermediates: true, idempotent: true });
+  return dir;
 }
 
 export interface CaptureResult {
@@ -140,11 +154,8 @@ export async function capturePhoto(source: "camera" | "library"): Promise<Captur
   const sanitised = sanitiseImage(raw);
   if (!sanitised.ok) return { ok: false, reason: sanitised.reason };
 
-  const dir = directory();
-  if (!dir.exists) new File(Paths.cache, PHOTO_DIR).create({ intermediates: true });
-
-  const target = new File(Paths.cache, PHOTO_DIR, `${randomUUID()}.${sanitised.format}`);
-  target.create({ overwrite: true, intermediates: true });
+  const target = new File(photoDirectory(), `${randomUUID()}.${sanitised.format}`);
+  target.create({ overwrite: true });
   target.write(sanitised.bytes);
 
   return {

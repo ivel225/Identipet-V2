@@ -168,7 +168,14 @@ export function PetCaptureScreen({
 
   async function takePhoto(source: "camera" | "library") {
     setPhotoProblem(null);
-    const result = await capturePhoto(source);
+    let result: Awaited<ReturnType<typeof capturePhoto>>;
+    try {
+      result = await capturePhoto(source);
+    } catch {
+      // Said, not swallowed: see RecordScreens' addPhoto.
+      setPhotoProblem("The photograph could not be saved on this phone. Try again.");
+      return;
+    }
 
     if (result.ok) {
       setPhoto(result);

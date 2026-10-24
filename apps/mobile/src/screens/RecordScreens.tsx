@@ -203,6 +203,13 @@ export function PetRecordScreen({
       } else if (!("cancelled" in result)) {
         setPhotoNote({ ok: false, text: result.reason });
       }
+    } catch {
+      // Said, not swallowed: a failure here once left the photograph unsaved
+      // with nothing on screen to show it.
+      setPhotoNote({
+        ok: false,
+        text: "The photograph could not be saved on this phone. Try again.",
+      });
     } finally {
       setPhotoBusy(false);
     }

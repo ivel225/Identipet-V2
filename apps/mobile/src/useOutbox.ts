@@ -146,7 +146,7 @@ export function useOutbox(options: {
         waiting a whole cycle behind the animal it belongs to.
       */
       const applied = await appliedEntityIds();
-      await drainPhotos({
+      const photos = await drainPhotos({
         // The identity this sync started with, not the latest options: a
         // sign-in change mid-sync must not pair one person's token with
         // another's photographs, or send a token to a different server.
@@ -156,6 +156,8 @@ export function useOutbox(options: {
         accessToken,
         resolvePetId: (clientOperationId) => applied.get(clientOperationId),
       });
+      // A photograph that landed changes its record: reload, as for records.
+      if (photos.uploaded > 0) setRevision((n) => n + 1);
 
       // Blank tags numbered on this phone with no signal. Before the tag links,
       // so a link to one of them uses the ID it was actually registered under
