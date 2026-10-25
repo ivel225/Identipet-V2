@@ -1,6 +1,6 @@
 import { listVaccinationsForPet } from "@/lib/data/repository";
 import { findTagByLabel, findTagByTokenHash, getOwner, getPet } from "@/lib/data/repository";
-import { recordScanRefusal, resolveTagDigest } from "@/lib/data/writes";
+import { recordScanRefusal, resolveTagToken } from "@/lib/data/writes";
 import { hashTagToken } from "@/lib/tags/token";
 import {
   looksLikeTagLabel,
@@ -144,7 +144,7 @@ export async function resolveScan(
     so nothing a device can reach may assert them. See migration 010.
   */
   const tokenHash = hashTagToken(parsed.token);
-  const outcome = await resolveTagDigest(tokenHash, viewer.id);
+  const outcome = await resolveTagToken(parsed.token, viewer.id);
 
   if (outcome.result === "unknown") return { result: "unknown" };
 

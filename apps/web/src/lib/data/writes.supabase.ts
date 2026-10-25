@@ -1212,7 +1212,7 @@ export async function revokeDevice(
 }
 
 /**
- * Resolve a tag digest and record the scan.
+ * Resolve a scanned tag token and record the scan.
  *
  * One RPC, and it has to be. `scan_events` has no INSERT policy: the
  * application talks to PostgREST as the signed-in user, so a policy permissive
@@ -1221,19 +1221,23 @@ export async function revokeDevice(
  * reads exactly those rows to decide whether field personnel may see a
  * household's address. One forged row would be any door in the city.
  *
- * `resolve_scan` therefore decides the outcome from the digest it is given and
- * records the row itself. A caller presents a token; it cannot assert what
- * that token resolved to.
+ * `resolve_scan_token` therefore decides the outcome from the token it is
+ * given and records the row itself. A caller presents a token; it cannot
+ * assert what that token resolved to.
+ *
+ * The TOKEN goes over the wire, not its digest. Every staff member can read
+ * the stored digests, so a function that accepted one would accept a value
+ * copied out of the table in place of a scan (migration 049).
  *
  * `actorId` is not passed: the function uses `auth.uid()`, which is the only
  * value it will attribute a row to.
  */
-export async function resolveTagDigest(
-  tokenHash: string,
+export async function resolveTagToken(
+  token: string,
   _actorId: string | null,
 ): Promise<{ result: ScanResult; petId: string | null }> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("resolve_scan", { p_token_hash: tokenHash });
+  const { data, error } = await supabase.rpc("resolve_scan_token", { p_token: token });
 
   /*
     A failed resolution is `unknown`, not an exception.

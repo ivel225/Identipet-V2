@@ -131,15 +131,16 @@ exception when others then
 end $$;
 
 /**
- * Resolve a tag digest as a persona, reporting the outcome and whether the
- * recorded row named a pet.
+ * Resolve a scanned tag token as a persona, reporting the outcome and whether
+ * the recorded row named a pet. A token, not its digest: since migration 049
+ * the digest is not something an account can present.
  *
  * The two travel together because they are the pair that matters: `known` is
  * only an entitlement if the row carries the pet id, and a probe comparing
  * only the word would pass against a resolver that recorded nothing usable —
  * or against one that named a pet on an outcome that must not.
  */
-create or replace function pg_temp.scan(p_uid uuid, p_hash text)
+create or replace function pg_temp.scan(p_uid uuid, p_token text)
 returns text
 language plpgsql
 as $$
@@ -150,7 +151,7 @@ begin
   perform set_config('request.jwt.claims',
                      json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
   execute 'set local role authenticated';
-  select r.result::text, r.pet_id into v_result, v_pet from public.resolve_scan(p_hash) r;
+  select r.result::text, r.pet_id into v_result, v_pet from public.resolve_scan_token(p_token) r;
   execute 'reset role';
   return coalesce(v_result, 'NOTHING')
          || case when v_pet is null then ' anonymous' else ' petnamed' end;
@@ -416,9 +417,9 @@ values ('cccccccc-0000-4000-8000-000000000001',
 insert into public.nfc_tags (pet_id, token_hash, status, verified_at,
                              revoked_at, revoked_reason)
 values ('cccccccc-0000-4000-8000-000000000001',
-        repeat('a', 64), 'active', now(), null, null),
+        encode(sha256(convert_to('tok-a', 'UTF8')), 'hex'), 'active', now(), null, null),
        ('cccccccc-0000-4000-8000-000000000001',
-        repeat('b', 64), 'revoked', now(), now(), 'Collar lost during a barangay visit.');
+        encode(sha256(convert_to('tok-b', 'UTF8')), 'hex'), 'revoked', now(), now(), 'Collar lost during a barangay visit.');
 
 /*
   An ARCHIVED animal wearing an active tag.
@@ -440,7 +441,7 @@ values ('cccccccc-0000-4000-8000-000000000002',
         now(), 'Owner moved out of the city.');
 
 insert into public.nfc_tags (pet_id, token_hash, status, verified_at)
-values ('cccccccc-0000-4000-8000-000000000002', repeat('c', 64), 'active', now());
+values ('cccccccc-0000-4000-8000-000000000002', encode(sha256(convert_to('tok-c', 'UTF8')), 'hex'), 'active', now());
 
 insert into results (persona, what, expected, actual) values
   /*
@@ -472,11 +473,11 @@ insert into results (persona, what, expected, actual) values
 
 insert into results (persona, what, expected, actual) values
   ('field_personnel', 'resolve an active tag', 'known petnamed',
-     pg_temp.scan(:field, repeat('a', 64))),
+     pg_temp.scan(:field, 'tok-a')),
   ('field_personnel', 'resolve a revoked tag', 'inactive petnamed',
-     pg_temp.scan(:field, repeat('b', 64))),
-  ('field_personnel', 'resolve a digest nothing matches', 'unknown anonymous',
-     pg_temp.scan(:field, repeat('f', 64))),
+     pg_temp.scan(:field, 'tok-b')),
+  ('field_personnel', 'resolve a token nothing matches', 'unknown anonymous',
+     pg_temp.scan(:field, 'tok-nobody')),
   /*
     The branch the TypeScript mirror of this rule is unit-tested on, probed
     here against the function that actually runs. `unknown`, not `inactive`,
@@ -484,14 +485,14 @@ insert into results (persona, what, expected, actual) values
     animal to somebody holding its old collar.
   */
   ('field_personnel', 'resolve an active tag on an archived animal', 'unknown anonymous',
-     pg_temp.scan(:field, repeat('c', 64))),
+     pg_temp.scan(:field, 'tok-c')),
   /*
     A deactivated account resolves nothing. The profile row still exists and
     the credential may still be valid, which is exactly why this is the case
     worth recording rather than the case worth ignoring.
   */
   ('deactivated', 'resolve an active tag', 'unauthorized anonymous',
-     pg_temp.scan(:gone, repeat('a', 64)));
+     pg_temp.scan(:gone, 'tok-a'));
 
 /*
   The case the earlier location probes could not cover, because they run

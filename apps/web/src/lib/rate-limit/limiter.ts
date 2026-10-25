@@ -1,6 +1,6 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import {
   AUTH_RATE_LIMIT,
   PET_SEARCH_RATE_LIMIT,
@@ -86,9 +86,26 @@ function inMemory(bucket: RateLimitBucket): SlidingWindowRateLimiter {
  * four people with predictable addresses is a disclosure in its own right — and
  * it would sit in a table that outlives the attempt. The SQL checks the shape,
  * so a caller cannot pass an address instead.
+ *
+ * KEYED with a server-only secret. `rate_limit_signin` has to be callable
+ * before anyone has signed in, so anybody holding the public key can call it.
+ * With a plain SHA-256 of a guessable address, that let a stranger spend a
+ * named person's budget and lock them out without ever trying a password. An
+ * HMAC under a secret only the server holds means an outsider can spend only
+ * keys that belong to nobody.
+ *
+ * The secret is the service-role key, which production refuses to start
+ * without (lib/deploy/preflight.ts) and which never leaves the server. The
+ * label keeps this use of it separate from any other. Rotating that key
+ * resets every sign-in budget, which is harmless. Without it — a developer
+ * machine on fixtures — the plain digest is used.
  */
+const SIGNIN_KEY_LABEL = "identipet:rate-limit:signin:v1";
+
 function digest(subject: string): string {
-  return createHash("sha256").update(subject).digest("hex");
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) return createHash("sha256").update(subject).digest("hex");
+  return createHmac("sha256", `${SIGNIN_KEY_LABEL}:${secret}`).update(subject).digest("hex");
 }
 
 /**

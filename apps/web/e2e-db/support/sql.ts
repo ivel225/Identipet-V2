@@ -1,5 +1,6 @@
 import { execFileSync, execSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
 /**
  * Run a statement against the local database, for the state a request cannot
@@ -67,16 +68,29 @@ export function sql(statement: string): string {
 /**
  * Empty an address's sign-in budget.
  *
- * The key is a SHA-256 of the lowercased address, matching what
- * `lib/rate-limit/limiter.ts` sends — the table never holds an address, so it
- * cannot become a list of who has tried to sign in. Reproduced here rather than
- * imported because the limiter is `server-only` and will not load in a test
- * process; the digest is one line and the SQL suite covers the shape check that
- * refuses anything else.
+ * The key is an HMAC of the lowercased address under the service-role key,
+ * matching what `lib/rate-limit/limiter.ts` sends — the table never holds an
+ * address, and an outsider cannot work out which key is whose. Reproduced here
+ * rather than imported because the limiter is `server-only` and will not load
+ * in a test process. The secret is read the way the server under test reads it
+ * (Next's own env loader), and the plain digest is cleared too, for a server
+ * started without the key.
  */
 export function forgetSignInBudget(email: string): void {
-  const digest = createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
-  sql(`delete from public.rate_limit_windows where key = 'signin:${digest}';`);
+  const subject = email.trim().toLowerCase();
+  // Playwright runs from apps/web, as playwright.db.config.ts assumes.
+  loadEnvConfig(process.cwd());
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const digests = [createHash("sha256").update(subject).digest("hex")];
+  if (secret) {
+    digests.push(
+      createHmac("sha256", `identipet:rate-limit:signin:v1:${secret}`)
+        .update(subject)
+        .digest("hex"),
+    );
+  }
+  const keys = digests.map((d) => `'signin:${d}'`).join(", ");
+  sql(`delete from public.rate_limit_windows where key in (${keys});`);
 }
 
 /**

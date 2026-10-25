@@ -310,18 +310,18 @@ export async function revokeDevice(
 }
 
 /**
- * Resolve a tag digest and record the scan.
+ * Resolve a scanned tag token and record the scan.
  *
  * The outcome is decided by the backend, never by the caller. In Supabase mode
- * that is `resolve_scan`, which is the only writer of `scan_events` — see
+ * that is `resolve_scan_token`, the only route to `scan_events` — see
  * migration 010 for why an INSERT policy there would hand any device any
- * household's address.
+ * household's address, and 049 for why it takes the token and not the digest.
  */
-export async function resolveTagDigest(
-  tokenHash: string,
+export async function resolveTagToken(
+  token: string,
   actorId: string | null,
 ): Promise<{ result: ScanResult; petId: string | null }> {
-  return backend().resolveTagDigest(tokenHash, actorId);
+  return backend().resolveTagToken(token, actorId);
 }
 
 /** Records a scan refused before any lookup. Never carries a pet. */

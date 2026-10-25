@@ -3,6 +3,7 @@ import "server-only";
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
 import { record } from "@/lib/audit/record";
+import { hashTagToken } from "@/lib/tags/token";
 import type { AuditSpec, RemovalAuditSpec } from "./writes";
 import { PERFORMANCE_RETENTION_DAYS, type PerformanceAttemptRecord } from "@identipet/domain";
 import {
@@ -1002,16 +1003,18 @@ export async function setPetPhotoPath(
 }
 
 /**
- * Resolve a tag digest and record the scan, in memory.
+ * Resolve a scanned tag token and record the scan, in memory.
  *
- * Mirrors `resolve_scan` in migration 010: the OUTCOME is decided here, not
- * accepted from the caller, so both backends have the same property — a caller
+ * Mirrors `resolve_scan_token` in migration 049: the OUTCOME is decided here,
+ * not accepted from the caller, and the token is hashed here rather than a
+ * digest being accepted, so both backends have the same property — a caller
  * presents a token and cannot assert what it resolved to.
  */
-export async function resolveTagDigest(
-  tokenHash: string,
+export async function resolveTagToken(
+  token: string,
   actorId: string | null,
 ): Promise<{ result: ScanResult; petId: string | null }> {
+  const tokenHash = hashTagToken(token);
   const tag = store().tags.find((t) => t.tokenHash === tokenHash);
 
   /*
