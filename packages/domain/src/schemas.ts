@@ -321,6 +321,11 @@ export const passwordResetSchema = z.object({
  */
 export const passwordChangeSchema = z
   .object({
+    // Asked because a signed-in session is not proof of who is holding it.
+    currentPassword: z
+      .string()
+      .min(1, "Enter your current password")
+      .max(200, "Must be 200 characters or fewer"),
     newPassword: z
       .string()
       .min(

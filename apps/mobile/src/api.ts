@@ -1024,15 +1024,20 @@ export async function actOnTag(
   );
 }
 
-/** Change your own password. Signs out this account on other devices. */
+/**
+ * Change your own password. Signs out this account on other devices. The
+ * current password is required: the server will not take a session alone as
+ * proof of who is holding the phone.
+ */
 export async function changeOwnPassword(
+  currentPassword: string,
   newPassword: string,
   confirmPassword: string,
   options: RequestIdentity,
 ): Promise<WriteResult> {
   return writeJson(
     "/api/account/password",
-    { newPassword, confirmPassword },
+    { currentPassword, newPassword, confirmPassword },
     options,
     "That password could not be set.",
   );

@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { changeOwnPassword } from "@/lib/data/writes";
 import { actorFrom, record } from "@/lib/audit/record";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { getApiViewer } from "@/lib/session/viewer";
@@ -53,17 +53,38 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: Record<string, unknown>;
+  let parsedJson: unknown;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    parsedJson = await request.json();
   } catch {
+    parsedJson = undefined;
+  }
+  // `null`, a number or a string is valid JSON but not a request.
+  if (typeof parsedJson !== "object" || parsedJson === null || Array.isArray(parsedJson)) {
     return Response.json(
-      { error: "invalid_json", message: "Request body must be JSON." },
+      { error: "invalid_json", message: "Request body must be a JSON object." },
       { status: 400 },
+    );
+  }
+  const body = parsedJson as Record<string, unknown>;
+
+  /*
+    A phone app from before the current password was asked for sends no such
+    field, and has no box to show an error against. Tell it plainly what to do.
+  */
+  if (!("currentPassword" in body)) {
+    return Response.json(
+      {
+        error: "refused",
+        message:
+          "Update the IdentiPet app to change your password here, or change it on the website.",
+      },
+      { status: 422 },
     );
   }
 
   const parsed = passwordChangeSchema.safeParse({
+    currentPassword: typeof body.currentPassword === "string" ? body.currentPassword : "",
     newPassword: typeof body.newPassword === "string" ? body.newPassword : "",
     confirmPassword: typeof body.confirmPassword === "string" ? body.confirmPassword : "",
   });
@@ -79,21 +100,18 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supabase = await createClient(token);
-  const { error } = await supabase.auth.updateUser({ password: parsed.data.newPassword });
+  /*
+    The same write the web form uses, so the current-password check and the
+    refusal wording cannot drift between the two doors. It acts as the bearer
+    token checked above: createClient reads it from this request.
+  */
+  const changed = await changeOwnPassword(parsed.data.currentPassword, parsed.data.newPassword);
 
-  if (error) {
-    /*
-      Keyed on the code, not the sentence: the auth service commits to
-      `same_password`, and is free to reword the message in any release.
-    */
-    const same = error.code === "same_password";
+  if (!changed.ok) {
     return Response.json(
       {
         error: "refused",
-        message: same
-          ? "That is already your password. Choose a different one."
-          : "That password could not be set.",
+        message: changed.reason === "refused" ? changed.message : "That password could not be set.",
       },
       { status: 422 },
     );

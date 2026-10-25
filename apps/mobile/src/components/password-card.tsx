@@ -23,6 +23,7 @@ import { useIdentity } from "../use-register";
 export function PasswordCard({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
+  const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -32,6 +33,7 @@ export function PasswordCard({ baseUrl, role }: { baseUrl: string; role: UserRol
 
   async function save() {
     const parsed = passwordChangeSchema.safeParse({
+      currentPassword: current,
       newPassword: password,
       confirmPassword: confirm,
     });
@@ -46,11 +48,12 @@ export function PasswordCard({ baseUrl, role }: { baseUrl: string; role: UserRol
     setDone(null);
     setBusy(true);
     try {
-      const result = await changeOwnPassword(password, confirm, await identity());
+      const result = await changeOwnPassword(current, password, confirm, await identity());
 
       if (result.kind === "saved") {
         // Cleared on success, not kept for a second attempt. There is nothing
         // to retry, and a password left in a text field is a password on screen.
+        setCurrent("");
         setPassword("");
         setConfirm("");
         setDone(result.message);
@@ -86,6 +89,14 @@ export function PasswordCard({ baseUrl, role }: { baseUrl: string; role: UserRol
       ) : null}
 
       <Field
+        label="Current password"
+        value={current}
+        onChangeText={setCurrent}
+        secureTextEntry
+        autoCapitalize="none"
+        error={errors.currentPassword?.join(" ")}
+      />
+      <Field
         label="New password"
         value={password}
         onChangeText={setPassword}
@@ -106,7 +117,7 @@ export function PasswordCard({ baseUrl, role }: { baseUrl: string; role: UserRol
         label="Change password"
         onPress={() => void save()}
         busy={busy}
-        disabled={password === "" || confirm === ""}
+        disabled={current === "" || password === "" || confirm === ""}
       />
     </Card>
   );

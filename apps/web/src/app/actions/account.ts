@@ -34,6 +34,7 @@ export async function changePassword(_prev: FormState, formData: FormData): Prom
   }
 
   const parsed = passwordChangeSchema.safeParse({
+    currentPassword: String(formData.get("currentPassword") ?? ""),
     newPassword: String(formData.get("newPassword") ?? ""),
     confirmPassword: String(formData.get("confirmPassword") ?? ""),
   });
@@ -46,7 +47,7 @@ export async function changePassword(_prev: FormState, formData: FormData): Prom
     };
   }
 
-  const changed = await changeOwnPassword(parsed.data.newPassword);
+  const changed = await changeOwnPassword(parsed.data.currentPassword, parsed.data.newPassword);
   if (!changed.ok) {
     return {
       status: "error",

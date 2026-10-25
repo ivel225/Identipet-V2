@@ -44,5 +44,9 @@ export function passwordChangeRefusal(error: AuthRefusal | null | undefined): st
   if (error?.code === "weak_password") {
     return "That password is too weak. Choose a longer one.";
   }
+  // "Secure password change" asks for a recent sign-in before a change.
+  if (error?.code === "reauthentication_needed") {
+    return "For your security, sign out and sign in again, then change your password.";
+  }
   return "That password could not be set. Try again.";
 }

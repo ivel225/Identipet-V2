@@ -39,6 +39,15 @@ export function ChangePasswordForm() {
         <FormMessage status={state.status} message={state.message} />
 
         <PasswordField
+          id="current-password"
+          name="currentPassword"
+          label="Current password"
+          hint="The one you signed in with, or the one-time password you were given."
+          autoComplete="current-password"
+          errors={state.fieldErrors?.currentPassword}
+        />
+
+        <PasswordField
           id="new-password"
           name="newPassword"
           label="New password"

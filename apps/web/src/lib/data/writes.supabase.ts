@@ -6,8 +6,9 @@ import {
 } from "@/lib/auth/refusals";
 import { logServerError } from "@/lib/log/server";
 
-import { createClient } from "@/lib/supabase/server";
+import { bearerToken, createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkCurrentPassword, setOwnPassword } from "@/lib/auth/current-password";
 import type { AuditChange, PerformanceAttemptRecord } from "@identipet/domain";
 import type { AuditSpec, RemovalAuditSpec } from "./writes";
 import { generateTemporaryPassword, grantExpiryInstant } from "@identipet/domain";
@@ -1328,12 +1329,52 @@ export async function setPetPhotoPath(
  * doing it stays signed in where they are, and a second device holding the old
  * password's session is cut off.
  */
-export async function changeOwnPassword(newPassword: string): Promise<WriteOutcome<null>> {
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<WriteOutcome<null>> {
   const supabase = await createClient();
 
-  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  /*
+    The session alone does not prove who is holding it, so the current
+    password is checked first (lib/auth/current-password.ts). The address
+    comes from the auth service for this session, never from the request.
+  */
+  const { data: who } = await supabase.auth.getUser();
+  const email = who.user?.email;
+  if (!email) {
+    return { ok: false, reason: "refused", message: "Your session is not active. Sign in again." };
+  }
 
-  if (error) {
+  const check = await checkCurrentPassword(email, currentPassword);
+  if (check !== "correct") {
+    return {
+      ok: false,
+      reason: "refused",
+      message:
+        check === "wrong"
+          ? "Your current password is not correct."
+          : check === "limited"
+            ? "Too many attempts. Wait a few minutes and try again."
+            : "That password could not be set.",
+    };
+  }
+
+  /*
+    The phone's bearer token if this request carries one, else the website
+    session's own token. Either way the auth service, not this code, decides
+    whose password it is.
+  */
+  const accessToken =
+    (await bearerToken()) ?? (await supabase.auth.getSession()).data.session?.access_token;
+  if (!accessToken) {
+    return { ok: false, reason: "refused", message: "Your session is not active. Sign in again." };
+  }
+
+  const set = await setOwnPassword(accessToken, newPassword);
+
+  if (!set.ok) {
+    const error = { code: set.code, message: set.message };
     /*
       Supabase refuses a password identical to the current one. Worth naming,
       because "nothing happened" after typing a password twice reads as the

@@ -1047,7 +1047,10 @@ export async function recordScanRefusal(actorId: string | null, result: ScanResu
  * only fixtures give it. It refuses in the same words the device sign-in route
  * uses for the same situation, so the answer is at least consistent.
  */
-export async function changeOwnPassword(_newPassword: string): Promise<WriteOutcome<null>> {
+export async function changeOwnPassword(
+  _currentPassword: string,
+  _newPassword: string,
+): Promise<WriteOutcome<null>> {
   return {
     ok: false,
     reason: "refused",

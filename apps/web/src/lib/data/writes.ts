@@ -221,10 +221,14 @@ export async function resetStaffPassword(profileId: string): Promise<WriteOutcom
  * Change the signed-in person's own password.
  *
  * Takes no id: the backends act as whoever the request is, so this cannot
- * reach another account even if a caller wanted it to.
+ * reach another account even if a caller wanted it to. Takes the CURRENT
+ * password too: a signed-in session is not proof of who is holding it.
  */
-export async function changeOwnPassword(newPassword: string): Promise<WriteOutcome<null>> {
-  return backend().changeOwnPassword(newPassword);
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<WriteOutcome<null>> {
+  return backend().changeOwnPassword(currentPassword, newPassword);
 }
 
 /**

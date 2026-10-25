@@ -853,24 +853,24 @@ insert into results (area, what, expected, actual) values
   object without losing the prior photograph.
 */
 select public.set_pet_photo_path_audited(
-  (select id from public.pets where name = 'Atomic Pet'), 'atomic-photo.jpg',
+  (select id from public.pets where name = 'Atomic Pet'), '0123456789abcdef0123456789abcdef.jpeg',
   'pet.updated', 'photo atomic update probe', null,
-  '{"photoPath":"atomic-photo.jpg"}'::jsonb
+  '{"photoPath":"0123456789abcdef0123456789abcdef.jpeg"}'::jsonb
 );
 
 insert into results (area, what, expected, actual) values
   ('atomicity', 'setting a photo path writes its audit entry', '1',
      (select count(*)::text from public.audit_events where reason = 'photo atomic update probe')),
-  ('atomicity', 'and the photo path changes with it', 'atomic-photo.jpg',
+  ('atomicity', 'and the photo path changes with it', '0123456789abcdef0123456789abcdef.jpeg',
      (select photo_path from public.pets where name = 'Atomic Pet')),
   ('atomicity', 'a failed photo audit takes the pointer update with it', 'REJECTED',
      pg_temp.accepted(
        $q$select public.set_pet_photo_path_audited(
-            (select id from public.pets where name = 'Atomic Pet'), 'failed-photo.jpg',
+            (select id from public.pets where name = 'Atomic Pet'), 'fedcba9876543210fedcba9876543210.jpeg',
             repeat('x', 81), 'photo failed audit probe',
-            '{"photoPath":"atomic-photo.jpg"}'::jsonb,
-            '{"photoPath":"failed-photo.jpg"}'::jsonb)$q$)),
-  ('atomicity', 'so the prior photo path remains reachable', 'atomic-photo.jpg',
+            '{"photoPath":"0123456789abcdef0123456789abcdef.jpeg"}'::jsonb,
+            '{"photoPath":"fedcba9876543210fedcba9876543210.jpeg"}'::jsonb)$q$)),
+  ('atomicity', 'so the prior photo path remains reachable', '0123456789abcdef0123456789abcdef.jpeg',
      (select photo_path from public.pets where name = 'Atomic Pet')),
   ('atomicity', 'and no photo audit entry survives the failed update', '0',
      (select count(*)::text from public.audit_events where reason = 'photo failed audit probe'));

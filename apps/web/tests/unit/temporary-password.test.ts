@@ -142,14 +142,32 @@ describe("MIN_PASSWORD_LENGTH against the auth service's own minimum", () => {
 describe("passwordChangeSchema", () => {
   it("accepts a long passphrase typed identically twice", () => {
     const result = passwordChangeSchema.safeParse({
+      currentPassword: "K7QM-4XPA-9TRW-2HDN",
       newPassword: "sampaguita morning 2026",
       confirmPassword: "sampaguita morning 2026",
     });
     expect(result.success).toBe(true);
   });
 
+  /**
+   * A signed-in session is not proof of who is holding it. Without the
+   * current password, a phone left signed in would let anyone change the
+   * password and keep the account.
+   */
+  it("refuses a change without the current password, and says which field", () => {
+    const result = passwordChangeSchema.safeParse({
+      currentPassword: "",
+      newPassword: "sampaguita morning 2026",
+      confirmPassword: "sampaguita morning 2026",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["currentPassword"]);
+  });
+
   it("refuses a mismatch, and blames the confirmation field", () => {
     const result = passwordChangeSchema.safeParse({
+      currentPassword: "K7QM-4XPA-9TRW-2HDN",
       newPassword: "sampaguita-morning-2026",
       confirmPassword: "sampaguita-mornlng-2026",
     });
@@ -161,11 +179,13 @@ describe("passwordChangeSchema", () => {
   it("refuses anything shorter than the stated minimum", () => {
     const short = "a".repeat(MIN_PASSWORD_LENGTH - 1);
     const result = passwordChangeSchema.safeParse({
+      currentPassword: "K7QM-4XPA-9TRW-2HDN",
       newPassword: short,
       confirmPassword: short,
     });
 
     expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["newPassword"]);
   });
 
   /**
@@ -177,11 +197,13 @@ describe("passwordChangeSchema", () => {
   it("refuses a password longer than bcrypt will actually use", () => {
     const long = "x".repeat(73);
     const result = passwordChangeSchema.safeParse({
+      currentPassword: "K7QM-4XPA-9TRW-2HDN",
       newPassword: long,
       confirmPassword: long,
     });
 
     expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["newPassword"]);
   });
 });
 
