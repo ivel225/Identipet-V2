@@ -1,4 +1,5 @@
-import { createClient } from "@/lib/supabase/server";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { DATA_SOURCE } from "@/lib/data/source";
 import { getSupabaseViewer } from "@/lib/session/supabase-session";
 import { mayAttemptSignIn, recordFailedSignIn } from "@/lib/auth/attempts";
@@ -52,6 +53,16 @@ export const dynamic = "force-dynamic";
 /** One message for every failure. See the note above. */
 const REFUSED = "That email address and password do not match an account.";
 
+/** An auth client with no storage: tokens go back in the body, never into cookies. */
+function deviceAuthClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) return null;
+  return createSupabaseClient(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
+
 function refuse(status: number, message: string) {
   return Response.json(
     { error: "unauthorized", message },
@@ -60,6 +71,14 @@ function refuse(status: number, message: string) {
 }
 
 export async function POST(request: NextRequest) {
+  /*
+    A browser on another site must not be able to drive this. The phone sends
+    no Origin header and passes; a cross-site form post is refused, so no page
+    can sign a visitor's browser in as somebody else.
+  */
+  const csrfRefusal = rejectCrossSiteMutation(request.headers);
+  if (csrfRefusal) return csrfRefusal;
+
   /*
     Fixtures mode has no auth service to ask. Saying so plainly beats failing
     inside the Supabase client with a message about a missing URL, which reads
@@ -94,7 +113,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const supabase = await createClient();
+  /*
+    A client that keeps nothing. This route hands tokens to a device in the
+    response body; it must never also set browser session cookies, which the
+    cookie-backed server client would do on every successful sign-in.
+  */
+  const supabase = deviceAuthClient();
+  if (!supabase) return refuse(503, "Sign-in is not available right now. Try again shortly.");
 
   if (parsed.data.grant === "refresh") {
     /*

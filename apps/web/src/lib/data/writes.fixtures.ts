@@ -4,7 +4,7 @@ import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
 import { record } from "@/lib/audit/record";
 import { hashTagToken } from "@/lib/tags/token";
-import type { AuditSpec, RemovalAuditSpec } from "./writes";
+import type { AuditSpec, PasswordReset, RemovalAuditSpec } from "./writes";
 import { PERFORMANCE_RETENTION_DAYS, type PerformanceAttemptRecord } from "@identipet/domain";
 import {
   generateTemporaryPassword,
@@ -783,11 +783,12 @@ export async function createStaffAccount(
  * credentials. Returning one anyway keeps the two backends the same shape,
  * which is what `backend-parity.test.ts` is for.
  */
-export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<string>> {
+export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<PasswordReset>> {
   const profile = store().profiles.find((p) => p.id === profileId);
   if (!profile) return { ok: false, reason: "not_found" };
 
-  return { ok: true, value: generateTemporaryPassword() };
+  // No sessions exist in this backend, so there are none left open.
+  return { ok: true, value: { password: generateTemporaryPassword(), signedOutEverywhere: true } };
 }
 
 /**

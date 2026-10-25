@@ -212,8 +212,17 @@ export async function createStaffAccount(
   return backend().createStaffAccount(input);
 }
 
+/**
+ * A reset password, and whether every existing sign-in of that person was
+ * actually ended. The screen says "signed out everywhere" only when it was.
+ */
+export interface PasswordReset {
+  password: string;
+  signedOutEverywhere: boolean;
+}
+
 /** Replace somebody's password with a fresh one-time password. */
-export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<string>> {
+export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<PasswordReset>> {
   return backend().resetStaffPassword(profileId);
 }
 

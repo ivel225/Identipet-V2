@@ -52,8 +52,17 @@ function stripComments(sql) {
  * addresses somebody has tried to sign in as, which in an office of four people
  * with predictable addresses is a disclosure in itself. RLS with no policy plus
  * a revoke is the closed door; the functions are the only way in.
+ *
+ * `trusted_device_sessions` links each device to every sign-in made on it, so
+ * revoking the device can end them all. It is written only by a trigger and
+ * read only by the revocation trigger. A client that could delete a link could
+ * keep a sign-in alive past its device's revocation, and one that could read
+ * them would learn session ids; so nobody gets either.
  */
-const DELIBERATELY_DENY_ALL = new Set(["public.rate_limit_windows"]);
+const DELIBERATELY_DENY_ALL = new Set([
+  "public.rate_limit_windows",
+  "public.trusted_device_sessions",
+]);
 
 const RULES = [
   {

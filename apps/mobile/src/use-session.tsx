@@ -57,8 +57,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let live = true;
     void loadSession().then(async (stored) => {
-      // Nobody is signed in, so nobody's Tag storage should be on the phone.
-      if (!stored) await forgetStock();
+      // Nobody is signed in, so nobody's Tag storage or saved households
+      // should be on the phone.
+      if (!stored) {
+        await forgetAllRecords();
+        await forgetStock();
+      }
       if (!live) return;
       current.current = stored;
       setSession(stored);
@@ -128,7 +132,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
             build cannot read, which is not the credential's fault either.
           */
           if (endsTheSession(outcome)) {
-            // Ended by the server (revoked, expired): the same wipe as signing out.
+            // Ended by the server (revoked, expired): the same wipe as signing
+            // out, saved households included — a deactivated officer's phone
+            // must not keep showing them offline to whoever holds it next.
+            await forgetAllRecords();
             await forgetStock();
             apply(null);
           }

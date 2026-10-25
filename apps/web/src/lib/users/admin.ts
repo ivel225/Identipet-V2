@@ -369,15 +369,13 @@ export async function adminCreateAccount(viewer: SessionViewer, input: Input): P
  * Reset somebody else's password.
  *
  * For the ordinary case — a staff member who cannot get in — and the urgent
- * one, where somebody else may have had the old password. Supabase Auth
- * revokes the account's existing sessions when the password changes, so this
- * also signs that person out of every device they are on, which is the
- * behaviour the urgent case needs.
+ * one, where somebody else may have had the old password. The reset ends every
+ * existing sign-in of that person (`end_user_sessions`, migration 051), which
+ * is the behaviour the urgent case needs.
  *
- * An administrator may reset their own password here too. There is no
- * self-guard on this one, unlike demotion and deactivation: resetting your own
- * password locks nobody out, because the new one is on the screen in front of
- * you.
+ * Not for your own account. Ending every sign-in includes the one showing you
+ * the new password, so the page would sign you out before you could read it.
+ * Your own password is changed on the account page, with your current one.
  */
 export async function adminResetPassword(viewer: SessionViewer, input: Input): Promise<FormState> {
   const parsed = passwordResetSchema.safeParse({
@@ -394,6 +392,14 @@ export async function adminResetPassword(viewer: SessionViewer, input: Input): P
   }
 
   const { profileId, reason } = parsed.data;
+
+  // Compared case-insensitively: an id in capitals names the same account.
+  if (viewer.profile.id.toLowerCase() === profileId.toLowerCase()) {
+    return {
+      status: "error",
+      message: "To change your own password, use Change your password on your account page.",
+    };
+  }
 
   const profile = await getProfile(profileId);
   if (!profile) return { status: "error", message: "That staff record could not be found." };
@@ -418,10 +424,12 @@ export async function adminResetPassword(viewer: SessionViewer, input: Input): P
 
   return {
     status: "success",
-    message: `${profile.displayName} has been signed out everywhere and needs the password below.`,
+    message: reset.value.signedOutEverywhere
+      ? `${profile.displayName} has been signed out everywhere and needs the password below.`
+      : `${profile.displayName} needs the password below. Their other sign-ins could not be ended — deactivate the account if someone else may be using it.`,
     oneTimeSecret: {
       label: `One-time password for ${profile.displayName}`,
-      value: reset.value,
+      value: reset.value.password,
     },
   };
 }

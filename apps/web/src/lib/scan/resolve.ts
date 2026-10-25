@@ -146,6 +146,9 @@ export async function resolveScan(
   const tokenHash = hashTagToken(parsed.token);
   const outcome = await resolveTagToken(parsed.token, viewer.id);
 
+  // The database's own backstop budget (migration 051) answered first.
+  if (outcome.result === "rate_limited") return { result: "rate_limited", retryAfterSeconds: 60 };
+
   if (outcome.result === "unknown") return { result: "unknown" };
 
   if (outcome.result === "unassigned") {

@@ -10,7 +10,7 @@ import { bearerToken, createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkCurrentPassword, setOwnPassword } from "@/lib/auth/current-password";
 import type { AuditChange, PerformanceAttemptRecord } from "@identipet/domain";
-import type { AuditSpec, RemovalAuditSpec } from "./writes";
+import type { AuditSpec, PasswordReset, RemovalAuditSpec } from "./writes";
 import { generateTemporaryPassword, grantExpiryInstant } from "@identipet/domain";
 import type {
   Capability,
@@ -972,8 +972,21 @@ export async function createStaffAccount(
  * behaviour wanted when the reason for the reset is that somebody else may
  * have had the old one.
  */
-export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<string>> {
+export async function resetStaffPassword(profileId: string): Promise<WriteOutcome<PasswordReset>> {
   const supabase = await createClient();
+
+  /*
+    The database decides whether the caller may do this, before the service
+    role is used. The app's own adminGuard already asked; this makes the
+    database's answer the one that counts, as it is for every other write.
+  */
+  const { data: mayManage, error: capabilityError } = await supabase.rpc("has_capability", {
+    target: "manage_users",
+  });
+  if (capabilityError || mayManage !== true) {
+    if (capabilityError) logServerError("resetStaffPassword", capabilityError);
+    return { ok: false, reason: "refused", message: PASSWORD_RESET_REFUSAL };
+  }
 
   const { data: profile, error } = await supabase
     .from("profiles")
@@ -999,7 +1012,24 @@ export async function resetStaffPassword(profileId: string): Promise<WriteOutcom
     return { ok: false, reason: "refused", message: PASSWORD_RESET_REFUSAL };
   }
 
-  return { ok: true, value: temporaryPassword };
+  /*
+    A reset is for when somebody else may have had the old password, so
+    whoever is signed in with it has to be cut off too. The new password is
+    returned even if this fails — the administrator still needs it — but the
+    screen is told, so it does not claim a sign-out that did not happen.
+  */
+  const { data: ended, error: endError } = await supabase.rpc("end_user_sessions", {
+    p_profile: profileId,
+  });
+  if (endError) logServerError("resetStaffPassword", endError);
+
+  return {
+    ok: true,
+    value: {
+      password: temporaryPassword,
+      signedOutEverywhere: !endError && typeof ended === "number" && ended >= 0,
+    },
+  };
 }
 
 /** The columns both profile writes read back, named once. */
