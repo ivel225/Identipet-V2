@@ -4,16 +4,12 @@ A pet registry for a City Veterinary Office, built for a pilot in **Cagayan de O
 register households and their animals, issue NFC collar tags, record vaccinations, and identify a
 found animal by tapping its tag.
 
-> ## Do not deploy this.
+> ## Deployment status
 >
-> This is a localhost-only MVP. It creates no cloud resources, and it is not to be deployed,
-> published, or pointed at real personal data.
->
-> `HANDOFF.md` §12 holds a deployment checklist explicitly labelled **DO NOT RUN UNTIL APPROVED**.
-> It is a description of what would have to be true before anyone deploys — not an invitation.
->
-> _(This section replaced the `create-next-app` "Deploy on Vercel" boilerplate, which offered a
-> one-click deploy button on the front page of a project whose first constraint is not to deploy.)_
+> Deployment was approved on **2026-09-12**. See [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the live
+> runbook (Vercel + Supabase + Android release builds) and [`HANDOFF.md`](./HANDOFF.md) §12 for the
+> reasoning and preflight safety gates. Complete the pilot owner policy sign-offs in
+> `DEPLOYMENT.md` §1 before entering real citizen data.
 
 ## What state it is in
 
@@ -34,9 +30,10 @@ application decides who may create staff.
 
 ### What is NOT verified
 
-- **Anything that touches NFC hardware.** Read, write and lock are implemented and unproven. The
-  claim is not being made until someone has held an Android phone and an NTAG215 tag. `HANDOFF.md`
-  §8 is the checklist.
+- **Permanent tag locking and broad device coverage.** Physical NTAG215 NFC read, write, and
+  offline blank-tag numbering have been verified on an Android Galaxy A53 against a real tag (both
+  the web scan path and the native field app). Permanent tag locking remains intentionally untested
+  and off by default until the pilot owner decides whether tags should be locked.
 - **The real `expo-secure-store` path**, camera, gallery and GPS prompts. The field app ran in
   `expo start --web`, where a browser substitutes `localStorage` and its own permission model.
 - **Password recovery a staff member can start themselves.** There is no email in this deployment,

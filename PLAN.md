@@ -1,7 +1,7 @@
 # IdentiPet — Implementation Plan
 
 **Project root:** `C:\Users\imelm\Documents\IdentiPet`
-**Scope:** Localhost-only pilot MVP for a City Veterinary Office. No deployment, no cloud resources, no real personal data.
+**Scope:** Pilot MVP for a City Veterinary Office (originally localhost-only; deployment approved 2026-09-12 — see `DEPLOYMENT.md` and `HANDOFF.md` §12).
 **Plan status:** approved chunk breakdown — execution starts at Chunk 0.
 
 ---
@@ -312,11 +312,10 @@ trigger is actually present — six of which it found and which are fixed:
 6. `created_by` / `updated_by` were populated or empty depending on which door a record came
    through.
 
-**The remaining blocker is hardware, and it is unchanged:** physical NFC needs an Android custom dev
-build (Android Studio + `expo run:android`). Expo Go cannot reach NFC hardware, so the tag workflow is
-verified in software only and the NTAG215 checklist in HANDOFF.md section 8 has never been performed.
-Nothing in this repository may be read as a claim that NFC has been proven on a physical tag.
+**The physical NFC hardware blocker is cleared.** Both the web NFC scan path and the native field
+app's NTAG215 read, write, and offline blank-tag numbering workflows have been exercised on a real
+Android Galaxy A53 with a physical tag (leaving tags rewritable while locking stays off by default).
 
-Two smaller verification gaps sit alongside it, for the same reason — no device: the real
-`expo-secure-store` Keychain/Keystore path, and the camera, gallery and location permission prompts as
-the operating system actually presents them.
+Remaining operational items before entering real citizen data live in `DEPLOYMENT.md` (pilot owner
+policy sign-offs, backup/restore rehearsal, survey-precision barangay boundaries, and pilot-network
+latency measurements).

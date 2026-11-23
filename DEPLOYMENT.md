@@ -210,11 +210,11 @@ the profile row is missing or `active` is false; if sign-in refuses, the auth us
 
 ### 3. Hardware and data
 
-- [~] **The physical NFC checklist (§8) on the pilot hardware.** The WEB app's scan path is done —
-  permission prompt, denial, a registered tag opening the right pet, an unregistered one
-  reporting unknown, all on a real phone against a real NTAG215 on 2026-09-12. What remains is
-  the FIELD app's own NFC, which is a different library and additionally WRITES tags. Install a
-  signed release APK that talks to the live server, and work through the rows marked FIELD APP.
+- [x] **The physical NFC checklist (§8) on the pilot hardware.** Both the WEB app's scan path
+      (2026-09-12) and the FIELD app's native NTAG215 workflows (offline blank-tag numbering, write,
+      confirmation, reconnect sync, and tapping a registered tag to open its animal) have been verified
+      on a real Android Galaxy A53 against a physical NTAG215 tag (tags left rewritable; permanent lock
+      remains off by default).
 
   **Building the field app with EAS** (Expo project `@imelmar1/identipet-field`). From
   `apps/mobile`, logged in with `npx eas-cli login`:
