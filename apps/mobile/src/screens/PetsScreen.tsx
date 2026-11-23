@@ -34,7 +34,7 @@ import { projectPet, saveCopies } from "../record-cache";
 import { useSession } from "../use-session";
 
 const SPECIES: { id: PetSpecies | "all"; label: string }[] = [
-  { id: "all", label: "All species" },
+  { id: "all", label: "Any species" },
   { id: "dog", label: "Dogs" },
   { id: "cat", label: "Cats" },
   { id: "other", label: "Other" },

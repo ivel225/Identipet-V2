@@ -9,7 +9,7 @@ export const STATUS_OPTIONS = [
 ] as const;
 
 export const SPECIES_OPTIONS = [
-  { value: "", label: "All species" },
+  { value: "", label: "Any species" },
   { value: "dog", label: "Dogs" },
   { value: "cat", label: "Cats" },
   { value: "other", label: "Other" },

@@ -36,6 +36,27 @@ function respondWith(status: number, body: unknown) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("resolving a tag", () => {
+  it("sends a printed tag ID to the server rather than refusing it as a code", async () => {
+    respondWith(200, { result: "unknown" });
+
+    const outcome = await resolveTag("CDO-000001", { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome).toEqual({ kind: "resolved", resolution: { result: "unknown" } });
+    const sent = JSON.parse((vi.mocked(fetch).mock.calls[0]![1] as { body: string }).body) as {
+      payload: string;
+    };
+    expect(sent.payload).toBe("CDO-000001");
+  });
+
+  it("still refuses a garbled code without a round trip", async () => {
+    respondWith(200, { result: "unknown" });
+
+    const outcome = await resolveTag("identipet:v1:zz", { baseUrl: BASE, role: "field_personnel" });
+
+    expect(outcome.kind === "resolved" && outcome.resolution.result).toBe("malformed");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("returns the resolution the server sent", async () => {
     respondWith(200, { result: "unknown" });
 

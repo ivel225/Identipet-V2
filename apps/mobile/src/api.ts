@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { parseServerTiming, type ServerSplit } from "@identipet/domain";
+import { looksLikeTagLabel, parseServerTiming, type ServerSplit } from "@identipet/domain";
 import {
   DEV_ROLE_HEADER,
   OWNERS_SEARCH_PATH,
@@ -172,13 +172,20 @@ export async function resolveTag(
   input: string,
   options: RequestIdentity & { clientEventId?: string },
 ): Promise<ScanRequestOutcome> {
-  const payload = toTagPayload(input);
+  /*
+    A printed tag ID (CDO-000001), typed by staff, goes to the server as typed:
+    it resolves by label there (lib/scan/resolve.ts), the same as on the
+    console. It used to be checked here as if it were a chip's code, and so was
+    refused as "not a tag ID" without ever being looked up.
+  */
+  const typedLabel = looksLikeTagLabel(input.trim());
+  const payload = typedLabel ? input.trim() : toTagPayload(input);
 
-  // Reject locally-invalid payloads before spending a round trip. The server
+  // Reject locally-invalid codes before spending a round trip. The server
   // re-validates regardless — this is a courtesy, not a control, and it means
   // a malformed tag still reports instantly with no signal.
-  const parsed = parseTagPayload(payload);
-  if (!parsed.ok) {
+  const parsed = typedLabel ? null : parseTagPayload(payload);
+  if (parsed && !parsed.ok) {
     return { kind: "resolved", resolution: { result: "malformed", detail: parsed.detail } };
   }
 
