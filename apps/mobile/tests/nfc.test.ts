@@ -230,15 +230,44 @@ describe("writing a tag", () => {
     expect(tag.holds).toBe(PAYLOAD);
   });
 
-  it("refuses a tag carrying somebody else's data", async () => {
+  it("refuses a tag carrying somebody else's data and returns its payload for checking", async () => {
     // The office buys blank tags, so anything already there is another
     // animal's or another system's. Overwriting orphans whatever pointed at
-    // it.
-    tag.holds = "identipet:v1:0000000000000000000000000000beef";
+    // it unless the caller proves that exact payload is unrecognised.
+    const foreign = "identipet:v1:0000000000000000000000000000beef";
+    tag.holds = foreign;
 
     const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
 
-    expect(outcome).toEqual({ kind: "occupied" });
+    expect(outcome).toEqual({ kind: "occupied", existingPayload: foreign });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("rewrites an unrecognised tag when allowOverwritePayload matches what is on the chip", async () => {
+    const foreign = "identipet:v1:0000000000000000000000000000beef";
+    tag.holds = foreign;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", {
+      lock: false,
+      allowOverwritePayload: foreign,
+    });
+
+    expect(outcome).toEqual({ kind: "written", locked: false });
+    expect(tag.holds).toBe(PAYLOAD);
+    expect(tag.writes).toBe(1);
+  });
+
+  it("still refuses if the user taps a different tag than the unrecognised one checked", async () => {
+    const checkedForeign = "identipet:v1:0000000000000000000000000000beef";
+    const anotherCollar = "identipet:v1:0000000000000000000000000000cafe";
+    tag.holds = anotherCollar;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", {
+      lock: false,
+      allowOverwritePayload: checkedForeign,
+    });
+
+    expect(outcome).toEqual({ kind: "occupied", existingPayload: anotherCollar });
     expect(tag.writes).toBe(0);
   });
 

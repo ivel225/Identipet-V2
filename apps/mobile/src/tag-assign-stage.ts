@@ -8,6 +8,8 @@
  * annotation. Logic that only lives beside a `View` is logic nothing can check.
  */
 
+import type { ScanResolution } from "@identipet/domain";
+
 /** A numbered blank tag: its printed ID, and the code to put on the chip. */
 export interface IssuedTag {
   tagId: string;
@@ -65,4 +67,38 @@ export function assignControl(
   petId: string,
 ): { busy: boolean; disabled: boolean } {
   return { busy: issuingPetId === petId, disabled: issuingPetId !== null };
+}
+
+/**
+ * Only tags the register does NOT recognise may be overwritten.
+ *
+ * Known, stored, or inactive IdentiPet tags are never overwritten — even when
+ * the caller explicitly wants to reuse a chip.
+ */
+export function canRewriteResolution(result: ScanResolution["result"]): boolean {
+  return result === "unknown" || result === "malformed";
+}
+
+/**
+ * Explain why an already-written tag was refused, or return null when the
+ * server confirmed the tag is unrecognised and safe to overwrite.
+ */
+export function occupiedTagReason(resolution: ScanResolution): string | null {
+  if (canRewriteResolution(resolution.result)) return null;
+  if (resolution.result === "known") {
+    return `This tag is already registered to ${resolution.pet.name}, so it was left alone. Use a blank or unrecognised tag.`;
+  }
+  if (resolution.result === "unassigned") {
+    return `This tag${resolution.label ? ` (${resolution.label})` : ""} is already in IdentiPet tag storage, so it was left alone. Use a blank or unrecognised tag.`;
+  }
+  if (resolution.result === "inactive") {
+    return "This tag is an inactive IdentiPet tag, so it was left alone. Use a blank or unrecognised tag.";
+  }
+  return "This tag already belongs to IdentiPet or could not be checked, so it was left alone.";
+}
+
+/** Whether the Tag ID input differs from the tag's current saved label. */
+export function idNeedsSave(draft: string, currentLabel: string | null): boolean {
+  const trimmed = draft.trim();
+  return trimmed !== "" && trimmed !== (currentLabel ?? "");
 }

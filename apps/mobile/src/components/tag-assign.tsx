@@ -14,51 +14,53 @@ import {
   setOfflineTagLabel,
 } from "../offline-tags";
 import { savedStock } from "../stock-cache";
-import { assignControl, STOCK_ROW, type IssuedTag, type Stage } from "../tag-assign-stage";
+import {
+  assignControl,
+  canRewriteResolution,
+  idNeedsSave,
+  occupiedTagReason,
+  STOCK_ROW,
+  type IssuedTag,
+  type Stage,
+} from "../tag-assign-stage";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./ui";
-import { confirmWrittenTag, issueStockTag, renameTagId, searchPets } from "../api";
-import { readTagPayload, writeTagPayload } from "../nfc";
+import { confirmWrittenTag, issueStockTag, renameTagId, resolveTag, searchPets } from "../api";
+import { writeTagPayload } from "../nfc";
 import { useSession } from "../use-session";
 import { useTheme } from "../use-theme";
 import { useUnsavedChanges } from "../unsaved";
 
 /**
- * Number a blank tag, write it, and confirm it — on the phone.
+ * Number a blank or unrecognised tag, write it, and confirm it — on the phone.
  *
- * This is the console's blank-tag flow, which the app could not do. It could
- * only issue a code already bound to an animal, so a bag of blank collars
- * could not be numbered, the printed ID could not be set at all, and nothing
- * could be confirmed: a tag written here stayed `issued` for ever, because
- * `active` means a chip was READ carrying the code.
+ * One button ("Write to tag" / "Rewrite tag") runs the whole sequence after
+ * the tag is prepared:
  *
- * The order matters and is the console's:
+ *   1. Save the edited Tag ID if the staff member changed it.
+ *   2. Write the code to the NFC chip and read it back from the chip.
+ *   3. Confirm the verified read-back with IdentiPet (or save confirmation
+ *      offline), so no second tap or extra button is needed.
  *
- *   1. Number the tag — for a chosen animal, or for stock with no animal yet.
- *   2. Correct the printed ID if the plastic says something else. The chip is
- *      untouched by that: the ID was never written to it.
- *   3. Write the code to the chip.
- *   4. Tap the tag again. The read-back is what makes it active, and only then
- *      is the chosen animal linked — so a choice made for one tag can never
- *      land on another one scanned by mistake.
- *
- * ## Locking is offered, not assumed
- *
- * NTAG215 lock bits are one-way in silicon. A locked collar can never be
- * rewritten, so a tag recovered from a deregistered animal becomes scrap. For
- * tags bought in bulk that may be the wrong trade, so it is a choice, OFF by
- * default, with the consequence stated beside it.
+ * If the chip already holds different data, the app asks the register whether
+ * that payload belongs to IdentiPet. Only unrecognised tags (unknown/malformed)
+ * can be rewritten; active, stored, or inactive IdentiPet tags are refused.
  */
 
-const PROMPT = "Hold the blank tag against the top of your phone.";
-const CONFIRM_PROMPT = "Hold the tag against the phone again to confirm it.";
+const PROMPT = "Hold the tag steady against the top back of your phone.";
 
 export function TagAssign({
   baseUrl,
   role,
+  overwritePayload = null,
+  onOfflineConfirmed,
   onDone,
 }: {
   baseUrl: string;
   role: UserRole;
+  /** Exact unrecognised payload already checked on Scan tab, if rewriting. */
+  overwritePayload?: string | null;
+  /** Called when an offline tag is written and confirmed so Queue updates. */
+  onOfflineConfirmed?: () => void;
   onDone: () => void;
 }) {
   const theme = useTheme();
@@ -69,26 +71,24 @@ export function TagAssign({
   const [matches, setMatches] = useState<DeviceTaggablePet[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [statusLine, setStatusLine] = useState<string | null>(null);
   const [lock, setLock] = useState(false);
   const [idDraft, setIdDraft] = useState("");
+  /** Exact unrecognised chip payload that the user may overwrite on retry. */
+  const [pendingOverwrite, setPendingOverwrite] = useState<string | null>(overwritePayload);
 
   /* The issued code lives here and on the chip only. Leaving early loses it. */
   useUnsavedChanges(
     stage.kind === "ready" || stage.kind === "writing"
       ? "This tag's code has not been written yet. If you leave now it cannot be shown again."
       : stage.kind === "written" || stage.kind === "confirming"
-        ? "The tag is written but not confirmed, so it does not resolve yet. Confirm it before leaving, or scan it on the Scan tab later."
+        ? "The tag is written but not confirmed yet. Retry confirmation before leaving, or scan it on the Scan tab later."
         : null,
   );
-  const [savingId, setSavingId] = useState(false);
 
   /*
     A ref, not the `busy` state, because state is the thing that has not
-    updated yet.
-
-    `disabled` on a Pressable only takes effect on the next render, so two taps
-    inside one frame both fire and both mint a payload. That window is small
-    and the loss inside it is permanent, which is the combination a ref is for.
+    updated yet. Two taps inside one frame must never mint two payloads.
   */
   const issuing = useRef(false);
 
@@ -109,7 +109,7 @@ export function TagAssign({
     }
   }
 
-  /** Number this blank tag — for one animal, or for stock with none. */
+  /** Number this tag — for one animal, or for stock with none. */
   async function issue(pet: DeviceTaggablePet | null) {
     if (issuing.current) return;
     issuing.current = true;
@@ -129,27 +129,21 @@ export function TagAssign({
         };
         setIdDraft(issued.label ?? "");
         setStage({ kind: "ready", issued });
-      } else if (result.kind === "offline" && pet === null) {
+      } else if (result.kind === "offline" && pet === null && !pendingOverwrite) {
         await numberOffline();
+      } else if (result.kind === "offline" && pendingOverwrite) {
+        setStage({ kind: "searching" });
+        setNote("Rewriting an unrecognised tag needs a connection. Connect and try again.");
       } else if (result.kind === "offline") {
         setStage({ kind: "searching" });
         setNote(
           "Numbering a tag for an animal needs a connection. Number it as stock instead, then choose it when registering the animal.",
         );
       } else {
-        // Back to the results, so the buttons come back and another pet can be
-        // tried. Staying in `issuing` would leave every row refused with
-        // nothing in flight.
         setStage({ kind: "searching" });
         setNote(result.message);
       }
     } catch {
-      /*
-        The numbering could not be saved on this phone (storage or Keystore
-        refused). Nothing was written to the chip — the write only starts from
-        `ready` — so say so and give the buttons back for another try, rather
-        than leaving every row disabled under a stage with nothing in flight.
-      */
       setStage({ kind: "searching" });
       setNote(
         "This phone could not save the tag's numbering, so nothing was written to the tag. Try again.",
@@ -162,9 +156,7 @@ export function TagAssign({
 
   /**
    * No signal: make the chip code here and propose the next ID this phone knows
-   * of. It is saved before anything is written (offline-tags.ts), and
-   * registered when the phone next syncs — keeping this ID unless another
-   * phone synced it first, in which case it is given the next free one.
+   * of. It is saved before anything is written (offline-tags.ts).
    */
   async function numberOffline() {
     const known = [
@@ -194,144 +186,164 @@ export function TagAssign({
     setStage({ kind: "ready", issued });
   }
 
-  /** Correct the ID printed on the plastic. The chip is not rewritten. */
-  async function saveId(issued: IssuedTag) {
-    if (savingId || idDraft.trim() === "" || idDraft.trim() === (issued.label ?? "")) return;
+  /**
+   * Step 1–3 in one press: save edited Tag ID if changed, write & read back
+   * over NFC, then confirm automatically.
+   */
+  async function writeAndConfirm(issued: IssuedTag) {
     setNote(null);
+    let current = issued;
 
-    // Numbered offline: the ID is a proposal kept on the phone until it syncs.
-    if (issued.offlineId) {
-      const parsed = parseTagLabel(idDraft);
-      if (!parsed.ok || parsed.label === null) {
-        setNote(parsed.ok ? "The tag needs an ID." : parsed.message);
-        return;
-      }
-      try {
-        await setOfflineTagLabel(issued.offlineId, parsed.label);
-      } catch {
-        setNote(
-          "This phone could not save the corrected ID. The tag keeps its earlier ID; try again.",
-        );
-        return;
-      }
-      setStage({ kind: "ready", issued: { ...issued, label: parsed.label } });
-      setIdDraft(parsed.label);
-      return;
-    }
+    // Step 1: Save edited Tag ID automatically before touching the chip.
+    if (idNeedsSave(idDraft, current.label)) {
+      setStage({ kind: "writing", issued: current });
+      setStatusLine("Step 1 of 3 · Saving Tag ID…");
 
-    setSavingId(true);
-    try {
-      const result = await renameTagId(issued.tagId, idDraft.trim(), await identity());
-      if (result.kind === "renamed") {
-        setStage({ kind: "ready", issued: { ...issued, label: result.label } });
-        setIdDraft(result.label);
+      if (current.offlineId) {
+        const parsed = parseTagLabel(idDraft);
+        if (!parsed.ok || parsed.label === null) {
+          setStage({ kind: "ready", issued: current });
+          setStatusLine(null);
+          setNote(parsed.ok ? "The tag needs an ID." : parsed.message);
+          return;
+        }
+        try {
+          await setOfflineTagLabel(current.offlineId, parsed.label);
+        } catch {
+          setStage({ kind: "ready", issued: current });
+          setStatusLine(null);
+          setNote("This phone could not save the Tag ID. The tag was not written; try again.");
+          return;
+        }
+        current = { ...current, label: parsed.label };
+        setIdDraft(parsed.label);
       } else {
-        setNote(result.message);
+        const renamed = await renameTagId(current.tagId, idDraft.trim(), await identity());
+        if (renamed.kind !== "renamed") {
+          setStage({ kind: "ready", issued: current });
+          setStatusLine(null);
+          setNote(renamed.message);
+          return;
+        }
+        current = { ...current, label: renamed.label };
+        setIdDraft(renamed.label);
       }
-    } finally {
-      setSavingId(false);
     }
-  }
 
-  async function write(issued: IssuedTag) {
-    setStage({ kind: "writing", issued });
-    setNote(null);
+    // Step 2: Write to the chip and read it back to verify it landed.
+    setStage({ kind: "writing", issued: current });
+    setStatusLine(
+      pendingOverwrite
+        ? "Step 2 of 3 · Hold the unrecognised tag steady against the top back of your phone…"
+        : "Step 2 of 3 · Hold the tag steady against the top back of your phone…",
+    );
 
-    // Recorded before the chip is touched: a crash mid-write must not read later
-    // as "nothing was written" while a collar carries this code.
-    if (issued.offlineId) await markOfflineTagWriting(issued.offlineId);
+    if (current.offlineId) await markOfflineTagWriting(current.offlineId);
 
-    const result = await writeTagPayload(issued.payload, PROMPT, { lock });
+    const result = await writeTagPayload(current.payload, PROMPT, {
+      lock,
+      allowOverwritePayload: pendingOverwrite ?? undefined,
+    });
 
-    /*
-      Back to "not written" only when nothing can have reached a chip: the tag
-      already held data and was left alone, or the person cancelled. An error
-      can come AFTER the write (the read-back check fails, the tag is pulled
-      away), so it keeps "writing", which syncs as unconfirmed rather than
-      leaving a collar carrying a code nobody will ever register.
-    */
-    if (issued.offlineId && (result.kind === "occupied" || result.kind === "cancelled")) {
-      await markOfflineTagNotWritten(issued.offlineId);
+    if (current.offlineId && (result.kind === "occupied" || result.kind === "cancelled")) {
+      await markOfflineTagNotWritten(current.offlineId);
     }
 
     if (result.kind === "written") {
-      if (issued.offlineId) await markOfflineTagWritten(issued.offlineId);
-      setStage({ kind: "written", issued, locked: result.locked, lockFailed: result.lockFailed });
+      setPendingOverwrite(null);
+      if (current.offlineId) await markOfflineTagWritten(current.offlineId);
+      await confirmAfterWrite(current, result.locked, result.lockFailed);
       return;
     }
 
-    /*
-      Back to `ready`, never back to the search.
-
-      The payload has been issued and exists nowhere else — losing this screen
-      would leave a numbered tag with nothing written to any collar, which can
-      only be recovered by deactivating it and starting again.
-    */
-    setStage({ kind: "ready", issued });
+    setStatusLine(null);
+    setStage({ kind: "ready", issued: current });
 
     if (result.kind === "occupied") {
-      setNote("That tag already carries data, so it was left alone. Use a blank tag.");
+      await handleOccupiedTag(current, result.existingPayload);
     } else if (result.kind === "error") {
       setNote(result.message);
     }
-    // A cancellation says nothing: the person who cancelled knows.
   }
 
-  /** Read the chip back. This is the step that makes the tag active. */
-  async function confirm(issued: IssuedTag) {
+  /**
+   * Check whether an occupied tag belongs to IdentiPet. Unrecognised tags can
+   * be rewritten with one tap; IdentiPet tags are refused.
+   */
+  async function handleOccupiedTag(issued: IssuedTag, existingPayload: string) {
+    if (issued.offlineId) {
+      setNote(
+        "That tag already carries data. Connect to check if it is unrecognised before rewriting, or use a blank tag.",
+      );
+      return;
+    }
+
+    const check = await resolveTag(existingPayload, await identity());
+    if (check.kind === "resolved") {
+      if (canRewriteResolution(check.resolution.result)) {
+        setPendingOverwrite(existingPayload);
+        setNote(
+          `This tag is not recognised by IdentiPet. Tap "Rewrite tag" below to overwrite it as ${issued.label ?? "this tag"}.`,
+        );
+        return;
+      }
+      setPendingOverwrite(null);
+      setNote(occupiedTagReason(check.resolution));
+      return;
+    }
+
+    setNote(
+      "That tag already carries data and could not be checked right now. Connect and try again, or use a blank tag.",
+    );
+  }
+
+  /**
+   * Step 3: Confirm the written & hardware-verified payload with IdentiPet
+   * (or record offline confirmation) without asking for a second tap.
+   */
+  async function confirmAfterWrite(issued: IssuedTag, locked: boolean, lockFailed?: boolean) {
     setStage({ kind: "confirming", issued });
+    setStatusLine("Step 3 of 3 · Confirming with IdentiPet…");
     setNote(null);
 
-    const read = await readTagPayload(CONFIRM_PROMPT);
-
-    if (read.kind !== "read") {
-      setStage({ kind: "written", issued, locked: lock });
-      if (read.kind === "empty") setNote("That tag is blank. Write it before confirming.");
-      else if (read.kind === "error") setNote(read.message);
-      return;
-    }
-
-    /*
-      The tag under the phone must be the one just written. Confirming whatever
-      is read would mark a different collar active — and, with an animal
-      chosen, link that animal to somebody else's tag.
-    */
-    if (read.payload !== issued.payload) {
-      setStage({ kind: "written", issued, locked: lock });
-      setNote("That is a different tag. Hold the one just written against the phone.");
-      return;
-    }
-
-    // Numbered offline: the read-back is recorded here and sent when it syncs.
     if (issued.offlineId) {
       await markOfflineTagConfirmed(issued.offlineId);
+      onOfflineConfirmed?.();
+      setStatusLine(null);
       setStage({
         kind: "confirmed",
-        message: `Saved on this phone as ${issued.label}. It is registered when the phone next has a signal. If another phone registered ${issued.label} first, this tag gets the next free number, and the Queue tells you what to write on it.`,
+        message: `Saved on this phone as ${issued.label}. It will register when the phone next has a signal.`,
       });
       return;
     }
 
     const result = await confirmWrittenTag(
-      read.payload,
+      issued.payload,
       await identity(),
       issued.petId ?? undefined,
     );
 
+    setStatusLine(null);
+
     if (result.kind === "confirmed") {
-      setStage({ kind: "confirmed", message: result.message });
+      const lockNote = lockFailed
+        ? " (Written and active, though permanent lock did not take.)"
+        : locked
+          ? " The tag is permanently locked."
+          : "";
+      setStage({ kind: "confirmed", message: `${result.message}${lockNote}` });
       return;
     }
 
-    setStage({ kind: "written", issued, locked: lock });
+    setStage({ kind: "written", issued, locked, lockFailed });
     setNote(result.message);
   }
 
   if (stage.kind === "confirmed") {
     return (
       <Card>
-        <CardTitle>Tag confirmed</CardTitle>
-        <Banner tone="ok" title="Confirmed">
+        <CardTitle>Tag ready</CardTitle>
+        <Banner tone="ok" title="Written and confirmed">
           <Text style={{ fontSize: 13, lineHeight: 19 }}>{stage.message}</Text>
         </Banner>
         <Button label="Done" onPress={onDone} />
@@ -345,76 +357,67 @@ export function TagAssign({
 
     return (
       <Card>
-        <CardTitle>Written to the tag</CardTitle>
-        <Banner
-          tone={lockFailed ? "warn" : "ok"}
-          title={
-            lockFailed
-              ? "Written, but not locked"
-              : stage.kind === "written" && stage.locked
-                ? "Written and locked"
-                : "Written"
-          }
-        >
-          <Text style={{ fontSize: 13, lineHeight: 19 }}>
-            {stage.issued.label ? `Tag ${stage.issued.label}. ` : ""}
-            {stage.issued.petName
-              ? `It is linked to ${stage.issued.petName} once confirmed.`
-              : "It belongs to no animal yet."}
-            {lockFailed
-              ? " The code is on the tag and was read back, but the lock did not take. The tag works and can still be rewritten."
-              : ""}
-          </Text>
-        </Banner>
-
-        <Hint>
-          Tap the tag once more. Until that read succeeds it stays issued, not active — an
-          unconfirmed tag may never have reached hardware.
-        </Hint>
-
+        <CardTitle>{confirming ? "Confirming tag…" : "Written — needs confirmation"}</CardTitle>
         {confirming ? (
-          <Banner tone="info" title="Waiting for the tag">
-            <Text style={{ fontSize: 13, lineHeight: 19 }}>{CONFIRM_PROMPT}</Text>
+          <Banner tone="info" title="Step 3 of 3">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>
+              {statusLine ?? "Confirming with IdentiPet…"}
+            </Text>
           </Banner>
         ) : (
-          <Button
-            label="Tap the tag to confirm"
-            icon="nfc"
-            onPress={() => void confirm(stage.issued)}
-          />
+          <>
+            <Banner tone={lockFailed ? "warn" : "ok"} title="Written to chip">
+              <Text style={{ fontSize: 13, lineHeight: 19 }}>
+                {stage.issued.label ? `Tag ${stage.issued.label} is written on the chip. ` : ""}
+                Confirmation with the server did not finish yet.
+              </Text>
+            </Banner>
+
+            {note ? (
+              <Banner tone="warn" title="Not confirmed yet">
+                <Text style={{ fontSize: 13, lineHeight: 19 }}>{note}</Text>
+              </Banner>
+            ) : null}
+
+            <Button
+              label="Retry confirmation"
+              onPress={() => void confirmAfterWrite(stage.issued, stage.locked, stage.lockFailed)}
+            />
+            <Button label="Finish without confirming" variant="secondary" onPress={onDone} />
+          </>
         )}
-
-        {note ? (
-          <Banner tone="warn" title="Not confirmed">
-            <Text style={{ fontSize: 13, lineHeight: 19 }}>{note}</Text>
-          </Banner>
-        ) : null}
-
-        <Button label="Finish without confirming" variant="secondary" onPress={onDone} />
       </Card>
     );
   }
 
   if (stage.kind === "ready" || stage.kind === "writing") {
     const writing = stage.kind === "writing";
+    const rewriting = pendingOverwrite !== null;
 
     return (
       <Card>
         <CardTitle>
-          {stage.issued.petName ? `Write the tag for ${stage.issued.petName}` : "Write this tag"}
+          {rewriting
+            ? stage.issued.petName
+              ? `Rewrite tag for ${stage.issued.petName}`
+              : "Rewrite this tag"
+            : stage.issued.petName
+              ? `Write tag for ${stage.issued.petName}`
+              : "Write this tag"}
         </CardTitle>
+
         {stage.issued.offlineId ? (
-          <Banner tone="info" title="No connection: numbered on this phone">
+          <Banner tone="info" title="Offline mode">
             <Text style={{ fontSize: 13, lineHeight: 19 }}>
-              The ID is registered when the phone next has a signal. If another phone registered the
-              same ID first, this tag is given the next free number, and the Queue tells you what to
-              write on it.
+              Saved on this phone and registered when you reconnect. If another phone used this ID
+              first, the Queue shows the new ID.
             </Text>
           </Banner>
         ) : (
           <Hint>
-            This code is shown once and is stored only as a hash, so it cannot be recovered. If it
-            is lost before it reaches a tag, deactivate the tag and issue another.
+            1. Check or edit the Tag ID below. 2. Tap{" "}
+            {rewriting ? '"Rewrite tag"' : '"Write to tag"'} and hold the tag steady until
+            confirmed.
           </Hint>
         )}
 
@@ -422,37 +425,12 @@ export function TagAssign({
           label="Tag ID"
           value={idDraft}
           onChangeText={setIdDraft}
-          hint="The ID printed on the plastic. Change it to match, then save."
+          hint="The ID printed on the tag. Saved automatically when you tap write."
           placeholder="e.g. CDO-000001"
           autoCapitalize="none"
         />
-        <Button
-          label="Save ID"
-          variant="secondary"
-          onPress={() => void saveId(stage.issued)}
-          busy={savingId}
-          disabled={
-            writing || idDraft.trim() === "" || idDraft.trim() === (stage.issued.label ?? "")
-          }
-        />
 
-        <Text
-          accessibilityLabel="Tag payload to write"
-          selectable
-          style={{
-            marginTop: theme.space(2),
-            padding: theme.space(3),
-            borderRadius: 10,
-            backgroundColor: theme.color.surfaceSunken,
-            color: theme.color.text,
-            fontFamily: "monospace",
-            fontSize: 12,
-          }}
-        >
-          {stage.issued.payload}
-        </Text>
-
-        <View style={{ marginTop: theme.space(3), gap: theme.space(2) }}>
+        <View style={{ marginTop: theme.space(2), gap: theme.space(2) }}>
           <Chip
             label={lock ? "Will lock permanently" : "Leave rewritable"}
             active={lock}
@@ -460,21 +438,25 @@ export function TagAssign({
           />
           <Hint>
             {lock
-              ? "Locking cannot be undone. This collar can never be reused for another animal."
-              : "The tag can be rewritten later. A rewritten tag stops resolving and reports as unknown, rather than resolving to the wrong animal."}
+              ? "Locking cannot be undone. This collar can never be reused."
+              : "Recommended: keeps the tag rewritable later."}
           </Hint>
         </View>
 
         {writing ? (
-          <Banner tone="info" title="Waiting for the tag">
-            <Text style={{ fontSize: 13, lineHeight: 19 }}>{PROMPT}</Text>
+          <Banner tone="info" title="Writing tag">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>{statusLine ?? PROMPT}</Text>
           </Banner>
         ) : (
-          <Button label="Write to tag" icon="nfc" onPress={() => void write(stage.issued)} />
+          <Button
+            label={rewriting ? "Rewrite tag" : "Write to tag"}
+            icon="nfc"
+            onPress={() => void writeAndConfirm(stage.issued)}
+          />
         )}
 
         {note ? (
-          <Banner tone="warn" title="Not written">
+          <Banner tone="warn" title={rewriting ? "Unrecognised tag" : "Not written"}>
             <Text style={{ fontSize: 13, lineHeight: 19 }}>{note}</Text>
           </Banner>
         ) : null}
@@ -482,22 +464,25 @@ export function TagAssign({
     );
   }
 
+  const isRewrite = pendingOverwrite !== null;
+
   return (
     <Card>
-      <CardTitle>Write this blank tag</CardTitle>
+      <CardTitle>{isRewrite ? "Rewrite unrecognised tag" : "Set up this blank tag"}</CardTitle>
       <Hint>
-        Number it for stock now and link it to an animal later, or find the animal it is for and
-        link it as the tag is written.
+        {isRewrite
+          ? "This tag is not registered in IdentiPet. Choose stock or an animal, check the Tag ID, then tap Rewrite tag — saving, writing, and confirmation happen automatically."
+          : "Choose stock or an animal, check the Tag ID, then tap Write to tag — saving, writing, and confirmation happen automatically."}
       </Hint>
 
       <Button
-        label="Number as stock"
+        label={isRewrite ? "Rewrite as stock tag" : "Number as stock"}
         onPress={() => void issue(null)}
         {...assignControl(stage.kind === "issuing" ? stage.petId : null, STOCK_ROW)}
       />
 
       <Field
-        label="Search pets"
+        label="Or link directly to a pet"
         value={query}
         onChangeText={setQuery}
         placeholder="Pet name, breed or markings"
@@ -505,14 +490,10 @@ export function TagAssign({
       />
 
       <Button
-        label="Search"
+        label="Search pets"
+        variant="secondary"
         onPress={() => void search()}
         busy={busy && stage.kind === "searching"}
-        /*
-          Refused while a code is being issued, because `search` refuses itself
-          in that state anyway — and a control that looks pressable and does
-          nothing reads as the app having frozen.
-        */
         disabled={query.trim().length < 2 || stage.kind === "issuing"}
       />
 
@@ -544,16 +525,11 @@ export function TagAssign({
             {pet.species} · {pet.ownerName}
           </Text>
 
-          {/*
-            A pet may hold only one live tag, enforced by a partial unique
-            index. Said here rather than discovered when the button fails, so
-            the answer arrives before a tag is against the phone.
-          */}
           {pet.hasLiveTag ? (
-            <Hint>Already has a live tag. Replace it from the web app first.</Hint>
+            <Hint>Already has a live tag. Open its profile to replace its tag.</Hint>
           ) : (
             <Button
-              label={`Prepare tag for ${pet.name}`}
+              label={isRewrite ? `Rewrite tag for ${pet.name}` : `Prepare tag for ${pet.name}`}
               variant="secondary"
               onPress={() => void issue(pet)}
               {...assignControl(stage.kind === "issuing" ? stage.petId : null, pet.id)}

@@ -24,6 +24,7 @@ import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../n
 import { sessionCan } from "../auth";
 import { useSession } from "../use-session";
 import { TagAssign } from "../components/tag-assign";
+import { canRewriteResolution } from "../tag-assign-stage";
 import { SyncBadge } from "../components/sync-badge";
 import { useOutboxSnapshot } from "../local-records";
 import { useReachable } from "../connectivity";
@@ -87,6 +88,8 @@ export function ScanScreen({
     offer to assign it rather than to report that nothing could be read.
   */
   const [blank, setBlank] = useState(false);
+  /** Exact unrecognised chip payload the staff member chose to rewrite. */
+  const [rewritePayload, setRewritePayload] = useState<string | null>(null);
   /** The payload of the last tag actually READ, for confirming a stock tag. */
   const [scanned, setScanned] = useState<string | null>(null);
   /** Whether the shown result came from a typed code, which reads nothing. */
@@ -156,6 +159,7 @@ export function ScanScreen({
       attempt?.setNfcWait(nfcWaitMs);
       setBusy(true);
       setOutcome(null);
+      setRewritePayload(null);
       setScanLog(null);
       /*
         A tapped collar gets its event id BEFORE the lookup. If the lookup
@@ -331,6 +335,7 @@ export function ScanScreen({
     setConfirmedTag(null);
     setOutcome(null);
     setBlank(false);
+    setRewritePayload(null);
 
     // Pressing Scan to the tag being read: the NFC wait, for performance timing.
     const pressedAt = performance.now();
@@ -414,14 +419,25 @@ export function ScanScreen({
 
       <Outcome
         outcome={
-          scanLog?.kind === "saved" &&
-          (outcome?.kind === "offline" || outcome?.kind === "server_error")
+          rewritePayload
             ? null
-            : outcome
+            : scanLog?.kind === "saved" &&
+                (outcome?.kind === "offline" || outcome?.kind === "server_error")
+              ? null
+              : outcome
         }
         typed={typed}
         onOpenPet={onOpenPet}
         onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
+        onRewrite={
+          canAssign &&
+          !typed &&
+          scanned &&
+          outcome?.kind === "resolved" &&
+          canRewriteResolution(outcome.resolution.result)
+            ? () => setRewritePayload(scanned)
+            : null
+        }
         confirming={confirming}
         confirmed={confirmed}
         link={canAssign && scanned ? { baseUrl, role } : null}
@@ -509,8 +525,20 @@ export function ScanScreen({
         The assignment flow, only where it can be honoured. The server checks
         `manage_tags` on both endpoints it uses — this decides what to offer.
       */}
-      {blank && canAssign ? (
-        <TagAssign baseUrl={baseUrl} role={role} onDone={() => setBlank(false)} />
+      {(blank || rewritePayload) && canAssign ? (
+        <TagAssign
+          key={rewritePayload ?? "blank"}
+          baseUrl={baseUrl}
+          role={role}
+          overwritePayload={rewritePayload}
+          onOfflineConfirmed={() => onScanLogged?.()}
+          onDone={() => {
+            setBlank(false);
+            setRewritePayload(null);
+            setOutcome(null);
+            setScanned(null);
+          }}
+        />
       ) : null}
 
       <Card>
@@ -555,6 +583,7 @@ function Outcome({
   typed,
   onOpenPet,
   onConfirm,
+  onRewrite,
   confirming,
   confirmed,
   link,
@@ -564,6 +593,8 @@ function Outcome({
   onOpenPet: (petId: string) => void;
   /** Null unless a chip was READ and this person may manage tags. */
   onConfirm: (() => void) | null;
+  /** Null unless an unrecognised chip was READ and this person may manage tags. */
+  onRewrite: (() => void) | null;
   confirming: boolean;
   confirmed: string | null;
   /** Null unless a chip was READ and this person may manage tags. */
@@ -649,8 +680,15 @@ function Outcome({
           <Text style={styles.bodyText}>
             {typed
               ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
-              : "This tag is readable but is not registered in IdentiPet."}
+              : onRewrite
+                ? "This tag is not registered in IdentiPet. You can rewrite it as a new IdentiPet tag."
+                : "This tag is readable but is not registered in IdentiPet."}
           </Text>
+          {onRewrite ? (
+            <View style={{ marginTop: 10 }}>
+              <Button label="Rewrite this tag" icon="nfc" onPress={onRewrite} />
+            </View>
+          ) : null}
         </Banner>
       );
 
@@ -668,8 +706,15 @@ function Outcome({
           <Text style={styles.bodyText}>
             {typed
               ? "That is not a tag ID. The ID is printed on the tag and looks like CDO-000123."
-              : r.detail}
+              : onRewrite
+                ? `${r.detail} You can rewrite it as a new IdentiPet tag.`
+                : r.detail}
           </Text>
+          {onRewrite ? (
+            <View style={{ marginTop: 10 }}>
+              <Button label="Rewrite this tag" icon="nfc" onPress={onRewrite} />
+            </View>
+          ) : null}
         </Banner>
       );
 

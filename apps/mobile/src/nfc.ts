@@ -202,8 +202,8 @@ export function isCancellation(error: unknown): boolean {
 
 export type NfcWriteOutcome =
   | { kind: "written"; locked: boolean; lockFailed?: boolean }
-  /** The tag already carried data and was left alone. */
-  | { kind: "occupied" }
+  /** The tag already carried different data and was left alone. */
+  | { kind: "occupied"; existingPayload: string }
   | { kind: "cancelled" }
   | { kind: "error"; message: string };
 
@@ -232,7 +232,7 @@ export type NfcWriteOutcome =
 export async function writeTagPayload(
   payload: string,
   alertMessage: string,
-  options: { lock: boolean },
+  options: { lock: boolean; allowOverwritePayload?: string },
 ): Promise<NfcWriteOutcome> {
   try {
     await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
@@ -251,9 +251,11 @@ export async function writeTagPayload(
       field worker will do regardless of what we intended.
     */
     const alreadyOurs = existing === payload;
+    const allowedToOverwrite =
+      options.allowOverwritePayload !== undefined && existing === options.allowOverwritePayload;
 
-    if (existing !== null && !alreadyOurs) {
-      return { kind: "occupied" };
+    if (existing !== null && !alreadyOurs && !allowedToOverwrite) {
+      return { kind: "occupied", existingPayload: existing };
     }
 
     if (!alreadyOurs) {

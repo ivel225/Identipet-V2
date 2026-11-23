@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { assignControl } from "../src/tag-assign-stage";
+import {
+  assignControl,
+  canRewriteResolution,
+  idNeedsSave,
+  occupiedTagReason,
+} from "../src/tag-assign-stage";
 
 /**
  * Pressing "Assign" twice must not mint two codes.
@@ -84,5 +89,43 @@ describe("the Stage union", () => {
       SCREEN.includes(`useState<Stage>({ kind: "${kind}"`);
 
     expect(constructed, `nothing ever sets Stage to "${kind}"`).toBe(true);
+  });
+});
+
+describe("rewriting unrecognised tags", () => {
+  it("allows rewriting only unknown and malformed resolutions", () => {
+    expect(canRewriteResolution("unknown")).toBe(true);
+    expect(canRewriteResolution("malformed")).toBe(true);
+    expect(canRewriteResolution("known")).toBe(false);
+    expect(canRewriteResolution("unassigned")).toBe(false);
+    expect(canRewriteResolution("inactive")).toBe(false);
+    expect(canRewriteResolution("unauthorized")).toBe(false);
+    expect(canRewriteResolution("rate_limited")).toBe(false);
+  });
+
+  it("explains why IdentiPet tags are refused and returns null for unrecognised tags", () => {
+    expect(occupiedTagReason({ result: "unknown" })).toBeNull();
+    expect(occupiedTagReason({ result: "malformed", detail: "Not a valid tag" })).toBeNull();
+    expect(
+      occupiedTagReason({
+        result: "unassigned",
+        label: "CDO-000017",
+        awaitingVerification: false,
+      }),
+    ).toContain("CDO-000017");
+    expect(
+      occupiedTagReason({
+        result: "inactive",
+        detail: "Replaced.",
+      }),
+    ).toContain("inactive");
+  });
+
+  it("detects when the Tag ID field needs to be saved before writing", () => {
+    expect(idNeedsSave("CDO-000018", "CDO-000018")).toBe(false);
+    expect(idNeedsSave("  CDO-000018  ", "CDO-000018")).toBe(false);
+    expect(idNeedsSave("   ", "CDO-000018")).toBe(false);
+    expect(idNeedsSave("CDO-000025", "CDO-000018")).toBe(true);
+    expect(idNeedsSave("CDO-000001", null)).toBe(true);
   });
 });

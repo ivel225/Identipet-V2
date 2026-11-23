@@ -3,9 +3,15 @@ import { View } from "react-native";
 import { Text } from "./text";
 import type { DeviceTagSummary } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "./ui";
-import { readTagPayload, writeTagPayload } from "../nfc";
-import { actOnTag, type RequestIdentity, type StockTagIssued } from "../api";
-import { useTheme } from "../use-theme";
+import { writeTagPayload } from "../nfc";
+import {
+  actOnTag,
+  renameTagId,
+  resolveTag,
+  type RequestIdentity,
+  type StockTagIssued,
+} from "../api";
+import { canRewriteResolution, idNeedsSave, occupiedTagReason } from "../tag-assign-stage";
 import { useUnsavedChanges } from "../unsaved";
 
 /**
@@ -24,8 +30,8 @@ import { useUnsavedChanges } from "../unsaved";
  * never actually written must not be able to pass for a live one.
  */
 
-const WRITE_PROMPT = "Hold the new tag against the top of your phone.";
-const CONFIRM_PROMPT = "Hold the new tag against the phone again to confirm it.";
+const WRITE_PROMPT = "Hold the tag steady against the top back of your phone.";
+const QUICK_REASONS = ["Lost collar tag", "Damaged collar tag", "Tag was overwritten"] as const;
 
 type Mode = "replace" | "storage" | "deactivate";
 
@@ -144,12 +150,23 @@ export function TagActions({
           />
         ) : null}
 
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+          {QUICK_REASONS.map((preset) => (
+            <Chip
+              key={preset}
+              label={preset}
+              active={reason === preset}
+              onPress={() => setReason(preset)}
+            />
+          ))}
+        </View>
+
         <Field
           label="Reason"
           value={reason}
           onChangeText={setReason}
           multiline
-          hint="At least 10 characters. This is what somebody reads months later."
+          hint="Pick a preset above or type at least 10 characters."
         />
 
         <Button label={TITLES[mode]} onPress={() => void run(mode)} busy={busy} disabled={!ready} />
@@ -220,10 +237,13 @@ export function ReplacementWriter({
   onConfirmed: (message: string) => void;
 }) {
   const styles = useStyles();
-  const theme = useTheme();
   const [lock, setLock] = useState(false);
+  const [label, setLabel] = useState(issued.label ?? "");
+  const [savedLabel, setSavedLabel] = useState(issued.label);
   const [busy, setBusy] = useState(false);
+  const [statusLine, setStatusLine] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [pendingOverwrite, setPendingOverwrite] = useState<string | null>(null);
   const [written, setWritten] = useState<{ locked: boolean; lockFailed?: boolean } | null>(null);
 
   /*
@@ -232,21 +252,88 @@ export function ReplacementWriter({
   */
   useUnsavedChanges(
     written
-      ? "The new tag is written but not confirmed, so it does not resolve yet. Confirm it before leaving, or scan it on the Scan tab later."
+      ? "The new tag is written but not confirmed yet. Retry confirmation before leaving, or scan it on the Scan tab later."
       : "The replacement code has not been written to a tag. If you leave now it cannot be shown again, and the new tag will have to be replaced.",
   );
 
-  async function write() {
+  async function confirmWithServer(locked: boolean, lockFailed?: boolean) {
+    setStatusLine("Step 3 of 3 · Confirming with IdentiPet…");
+    const result = await actOnTag(
+      issued.tagId,
+      "verify",
+      { payload: issued.payload },
+      await identity(),
+    );
+
+    setStatusLine(null);
+    if (result.kind === "done") {
+      const lockNote = lockFailed
+        ? " (Written and active, though permanent lock did not take.)"
+        : locked
+          ? " The tag is permanently locked."
+          : "";
+      onConfirmed(`${result.message}${lockNote}`);
+      return;
+    }
+
+    setWritten({ locked, lockFailed });
+    setProblem(result.message);
+  }
+
+  async function writeAndConfirm() {
     if (busy) return;
     setBusy(true);
     setProblem(null);
+
     try {
-      const result = await writeTagPayload(issued.payload, WRITE_PROMPT, { lock });
+      // Step 1: Save edited Tag ID automatically before touching the chip.
+      if (idNeedsSave(label, savedLabel)) {
+        setStatusLine("Step 1 of 3 · Saving Tag ID…");
+        const renamed = await renameTagId(issued.tagId, label.trim(), await identity());
+        if (renamed.kind !== "renamed") {
+          setStatusLine(null);
+          setProblem(renamed.message);
+          return;
+        }
+        setSavedLabel(renamed.label);
+        setLabel(renamed.label);
+      }
+
+      // Step 2: Write to chip and verify hardware read-back.
+      setStatusLine(
+        pendingOverwrite
+          ? "Step 2 of 3 · Hold the unrecognised tag steady against the top back of your phone…"
+          : "Step 2 of 3 · Hold the tag steady against the top back of your phone…",
+      );
+      const result = await writeTagPayload(issued.payload, WRITE_PROMPT, {
+        lock,
+        allowOverwritePayload: pendingOverwrite ?? undefined,
+      });
 
       if (result.kind === "written") {
-        setWritten({ locked: result.locked, lockFailed: result.lockFailed });
-      } else if (result.kind === "occupied") {
-        setProblem("That tag already carries data. Use a blank one.");
+        setPendingOverwrite(null);
+        await confirmWithServer(result.locked, result.lockFailed);
+        return;
+      }
+
+      setStatusLine(null);
+      if (result.kind === "occupied") {
+        const check = await resolveTag(result.existingPayload, await identity());
+        if (check.kind === "resolved") {
+          if (canRewriteResolution(check.resolution.result)) {
+            setPendingOverwrite(result.existingPayload);
+            setProblem(
+              `This tag is not recognised by IdentiPet. Tap "Rewrite tag" below to overwrite it as ${savedLabel ?? "this replacement"}.`,
+            );
+            return;
+          }
+          setPendingOverwrite(null);
+          setProblem(occupiedTagReason(check.resolution));
+          return;
+        }
+        setProblem(
+          "That tag already carries data and could not be checked right now. Connect and try again, or use a blank tag.",
+        );
       } else if (result.kind === "error") {
         setProblem(result.message);
       }
@@ -255,108 +342,87 @@ export function ReplacementWriter({
     }
   }
 
-  async function confirm() {
-    if (busy) return;
+  async function retryConfirm() {
+    if (busy || !written) return;
     setBusy(true);
     setProblem(null);
     try {
-      const read = await readTagPayload(CONFIRM_PROMPT);
-
-      if (read.kind === "cancelled") return;
-      if (read.kind !== "read") {
-        setProblem(
-          read.kind === "empty"
-            ? "That tag carries nothing this app can read. Write it first."
-            : read.message,
-        );
-        return;
-      }
-
-      if (read.payload !== issued.payload) {
-        setProblem("That is a different tag. Hold the one you just wrote.");
-        return;
-      }
-
-      const result = await actOnTag(
-        issued.tagId,
-        "verify",
-        { payload: read.payload },
-        await identity(),
-      );
-
-      if (result.kind === "done") {
-        onConfirmed(result.message);
-      } else {
-        setProblem(result.message);
-      }
+      await confirmWithServer(written.locked, written.lockFailed);
     } finally {
       setBusy(false);
     }
   }
 
+  const rewriting = pendingOverwrite !== null;
+
   return (
     <Card>
-      <CardTitle>Write the replacement</CardTitle>
+      <CardTitle>{rewriting ? "Rewrite replacement tag" : "Write replacement tag"}</CardTitle>
       <Hint>
-        {issued.label
-          ? `This is tag ${issued.label}. The old one is retired.`
-          : "The old tag is retired."}{" "}
-        The code below is shown once and is not stored anywhere else — write it to the collar before
-        leaving this screen.
+        The old tag is retired. 1. Check or edit the Tag ID below. 2. Tap{" "}
+        {rewriting ? '"Rewrite tag"' : '"Write to tag"'} and hold the tag steady until confirmed.
       </Hint>
-
-      {/* `monospace` is remapped to the bundled Geist Mono by `Text`. */}
-      <Text
-        selectable
-        style={{
-          marginTop: theme.space(2),
-          padding: theme.space(3),
-          borderRadius: 10,
-          backgroundColor: theme.color.surfaceSunken,
-          color: theme.color.text,
-          fontFamily: "monospace",
-          fontSize: 12,
-        }}
-      >
-        {issued.payload}
-      </Text>
-
-      {problem ? (
-        <Banner tone="bad" title="Not done">
-          <Text style={styles.bodyText}>{problem}</Text>
-        </Banner>
-      ) : null}
 
       {written ? (
         <>
-          <Banner
-            tone={written.lockFailed ? "warn" : "ok"}
-            title={written.lockFailed ? "Written, not locked" : "Written"}
-          >
+          <Banner tone={written.lockFailed ? "warn" : "ok"} title="Written to chip">
             <Text style={styles.bodyText}>
-              {written.lockFailed
-                ? "The code is on the tag but it could not be locked. It can still be confirmed."
-                : written.locked
-                  ? "The code is on the tag and the tag is locked."
-                  : "The code is on the tag."}
+              {savedLabel ? `Tag ${savedLabel} is written on the chip. ` : ""}
+              Confirmation with the server did not finish yet.
             </Text>
           </Banner>
-          <Hint>{CONFIRM_PROMPT}</Hint>
-          <Button label="Tap the tag to confirm" onPress={() => void confirm()} busy={busy} />
+          {problem ? (
+            <Banner tone="bad" title="Not confirmed yet">
+              <Text style={styles.bodyText}>{problem}</Text>
+            </Banner>
+          ) : null}
+          <Button label="Retry confirmation" onPress={() => void retryConfirm()} busy={busy} />
         </>
       ) : (
         <>
+          <Field
+            label="Tag ID"
+            value={label}
+            onChangeText={setLabel}
+            hint="Saved automatically when you tap write."
+            placeholder="e.g. CDO-000018"
+            autoCapitalize="none"
+          />
+
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
             <Chip
-              label={lock ? "Will be locked" : "Not locked"}
+              label={lock ? "Will lock permanently" : "Leave rewritable"}
               active={lock}
               onPress={() => setLock((on) => !on)}
             />
           </View>
           <Hint>
-            Locking is permanent and cannot be undone. A locked collar can never be rewritten.
+            {lock
+              ? "Locking is permanent and cannot be undone."
+              : "Recommended: keeps the tag rewritable later."}
           </Hint>
-          <Button label="Write to tag" onPress={() => void write()} busy={busy} />
+
+          {statusLine ? (
+            <Banner tone="info" title="Working">
+              <Text style={styles.bodyText}>{statusLine}</Text>
+            </Banner>
+          ) : null}
+
+          {problem ? (
+            <Banner
+              tone={rewriting ? "warn" : "bad"}
+              title={rewriting ? "Unrecognised tag" : "Not done"}
+            >
+              <Text style={styles.bodyText}>{problem}</Text>
+            </Banner>
+          ) : null}
+
+          <Button
+            label={rewriting ? "Rewrite tag" : "Write to tag"}
+            icon="nfc"
+            onPress={() => void writeAndConfirm()}
+            busy={busy}
+          />
         </>
       )}
     </Card>
