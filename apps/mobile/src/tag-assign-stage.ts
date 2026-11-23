@@ -102,3 +102,25 @@ export function idNeedsSave(draft: string, currentLabel: string | null): boolean
   const trimmed = draft.trim();
   return trimmed !== "" && trimmed !== (currentLabel ?? "");
 }
+
+/**
+ * What to say when the typed Tag ID could not be saved (taken, invalid, …).
+ *
+ * Nothing was written to the chip at that point, and the tag still holds the ID
+ * the register reserved for it, so the field goes back to that ID and the
+ * message says so — one more press of the same button then writes it. Leaving
+ * the refused ID in the field made every retry fail the same way, while the
+ * person held a tag to a phone that was not listening.
+ */
+export function idRefusedNote(
+  refusal: string,
+  typed: string,
+  kept: string | null,
+  buttonLabel: string,
+): string {
+  const reason = refusal.trim().replace(/\.$/, "");
+  const head = `${typed.trim()} was not used: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}. Nothing was written to the tag.`;
+  return kept
+    ? `${head} The Tag ID is back to ${kept} — tap "${buttonLabel}" to use it, or type a different unused ID.`
+    : `${head} Type a different unused ID and tap "${buttonLabel}" again.`;
+}

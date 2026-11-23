@@ -1,4 +1,5 @@
-import NfcManager, { Ndef, NfcTech, type NdefRecord } from "react-native-nfc-manager";
+import { Platform } from "react-native";
+import NfcManager, { Ndef, NfcEvents, NfcTech, type NdefRecord } from "react-native-nfc-manager";
 
 /**
  * Reading a collar tag over NFC.
@@ -84,6 +85,85 @@ export async function checkNfc(): Promise<NfcAvailability> {
   }
 }
 
+/*
+  Android reader-mode flags (android.nfc.NfcAdapter). NFC-A/B/F/V cover every
+  tag a phone can read. NO_PLATFORM_SOUNDS keeps an IGNORED tap silent, so a
+  tag brushed against the phone does not beep as if something was scanned.
+  SKIP_NDEF_CHECK is deliberately NOT set: it would hide the Ndef technology
+  that scanning and writing ask for.
+*/
+const FLAG_READER_NFC_A = 0x1;
+const FLAG_READER_NFC_B = 0x2;
+const FLAG_READER_NFC_F = 0x4;
+const FLAG_READER_NFC_V = 0x8;
+const FLAG_READER_NO_PLATFORM_SOUNDS = 0x100;
+export const IGNORE_TAGS_READER_FLAGS =
+  FLAG_READER_NFC_A |
+  FLAG_READER_NFC_B |
+  FLAG_READER_NFC_F |
+  FLAG_READER_NFC_V |
+  FLAG_READER_NO_PLATFORM_SOUNDS;
+/**
+ * The same reader WITH the phone's normal NFC beep, used only while "Scan a
+ * tag" or a write is actually waiting for a tag — so a real scan sounds like
+ * a scan, and a stray tap stays silent.
+ */
+export const SCAN_READER_FLAGS = IGNORE_TAGS_READER_FLAGS & ~FLAG_READER_NO_PLATFORM_SOUNDS;
+
+let guarding = false;
+
+/**
+ * Switch the held reader between silent (idle) and beeping (scan/write in
+ * progress). Re-registering replaces the reader-mode flags in place; when the
+ * guard never started (iOS, no NFC) there is nothing to switch.
+ */
+async function readerSound(on: boolean): Promise<void> {
+  if (!guarding) return;
+  try {
+    await NfcManager.registerTagEvent({
+      isReaderModeEnabled: true,
+      readerModeFlags: on ? SCAN_READER_FLAGS : IGNORE_TAGS_READER_FLAGS,
+    });
+  } catch {
+    // A missing beep is not worth failing a scan over.
+  }
+}
+
+/**
+ * While IdentiPet is open, a tag does nothing unless somebody pressed
+ * "Scan a tag" (or a write button) first.
+ *
+ * Without this, Android hands any tag touched to the phone to its own tag
+ * viewer, which jumps over the app with a "New tag collected" screen — even
+ * mid-way through a form. Holding the reader in reader mode for as long as
+ * the app is in front keeps every tap inside the app, and the listener below
+ * ignores it. A scan or write still works: `requestTechnology` sees the
+ * registration and waits on it, and `cancelTechnologyRequest` leaves it in
+ * place because it did not create it. The native module turns reader mode
+ * off when the app goes to the background and back on when it returns.
+ *
+ * Android only; iOS never reads a tag without an explicit system sheet.
+ */
+export async function ignoreTagsUnlessScanning(): Promise<boolean> {
+  if (guarding) return true;
+  if (Platform.OS !== "android") return false;
+  try {
+    if (!(await ensureStarted())) return false;
+    if (!(await NfcManager.isSupported())) return false;
+    // Taps with no scan in progress land here and are dropped on purpose.
+    NfcManager.setEventListener(NfcEvents.DiscoverTag, () => {});
+    await NfcManager.registerTagEvent({
+      isReaderModeEnabled: true,
+      readerModeFlags: IGNORE_TAGS_READER_FLAGS,
+    });
+    guarding = true;
+    return true;
+  } catch {
+    // Not fatal: the app still scans, Android just keeps its own viewer.
+    return false;
+  }
+}
+
 /**
  * The text carried by an NDEF message, if any.
  *
@@ -138,6 +218,7 @@ export function textFromNdef(records: NdefRecord[] | undefined): string | null {
  */
 export async function readTagPayload(alertMessage: string): Promise<NfcReadOutcome> {
   try {
+    await readerSound(true); // a real scan beeps like one
     await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
     const tag = await NfcManager.getTag();
     const text = textFromNdef(tag?.ndefMessage);
@@ -164,6 +245,8 @@ export async function readTagPayload(alertMessage: string): Promise<NfcReadOutco
     } catch {
       /* already closed */
     }
+    // Idle again: stray taps go back to being silent.
+    await readerSound(false);
   }
 }
 
@@ -204,6 +287,12 @@ export type NfcWriteOutcome =
   | { kind: "written"; locked: boolean; lockFailed?: boolean }
   /** The tag already carried different data and was left alone. */
   | { kind: "occupied"; existingPayload: string }
+  /**
+   * A REWRITE was asked for, but the tag held no data, so it was left alone.
+   * Rewriting is only for a tag that carries an ID IdentiPet does not
+   * recognise; an empty tag is written through the ordinary "Write to tag".
+   */
+  | { kind: "empty" }
   | { kind: "cancelled" }
   | { kind: "error"; message: string };
 
@@ -235,6 +324,7 @@ export async function writeTagPayload(
   options: { lock: boolean; allowOverwritePayload?: string },
 ): Promise<NfcWriteOutcome> {
   try {
+    await readerSound(true); // a real write beeps like one
     await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
 
     const existing = textFromNdef((await NfcManager.getTag())?.ndefMessage);
@@ -256,6 +346,11 @@ export async function writeTagPayload(
 
     if (existing !== null && !alreadyOurs && !allowedToOverwrite) {
       return { kind: "occupied", existingPayload: existing };
+    }
+
+    // Rewrite works only on a tag that has data. An empty tag is not rewritten.
+    if (existing === null && options.allowOverwritePayload !== undefined) {
+      return { kind: "empty" };
     }
 
     if (!alreadyOurs) {
@@ -321,5 +416,7 @@ export async function writeTagPayload(
     } catch {
       /* already closed */
     }
+    // Idle again: stray taps go back to being silent.
+    await readerSound(false);
   }
 }

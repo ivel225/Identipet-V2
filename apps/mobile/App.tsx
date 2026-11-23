@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PerformanceCard } from "./src/components/performance-card";
 import { loadPerfSettings } from "./src/perf";
+import { ignoreTagsUnlessScanning } from "./src/nfc";
 import {
   Alert,
   BackHandler,
@@ -222,6 +223,11 @@ function FieldApp() {
   // Performance testing's switch, read once so the first scan already knows it.
   useEffect(() => {
     void loadPerfSettings();
+  }, []);
+
+  // A tag touched to the phone does nothing unless "Scan a tag" was pressed.
+  useEffect(() => {
+    void ignoreTagsUnlessScanning();
   }, []);
 
   useEffect(() => {

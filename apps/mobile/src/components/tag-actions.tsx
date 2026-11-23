@@ -11,7 +11,12 @@ import {
   type RequestIdentity,
   type StockTagIssued,
 } from "../api";
-import { canRewriteResolution, idNeedsSave, occupiedTagReason } from "../tag-assign-stage";
+import {
+  canRewriteResolution,
+  idNeedsSave,
+  idRefusedNote,
+  occupiedTagReason,
+} from "../tag-assign-stage";
 import { useUnsavedChanges } from "../unsaved";
 
 /**
@@ -243,6 +248,7 @@ export function ReplacementWriter({
   const [busy, setBusy] = useState(false);
   const [statusLine, setStatusLine] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [problemTitle, setProblemTitle] = useState("Not done");
   const [pendingOverwrite, setPendingOverwrite] = useState<string | null>(null);
   const [written, setWritten] = useState<{ locked: boolean; lockFailed?: boolean } | null>(null);
 
@@ -289,10 +295,20 @@ export function ReplacementWriter({
       // Step 1: Save edited Tag ID automatically before touching the chip.
       if (idNeedsSave(label, savedLabel)) {
         setStatusLine("Step 1 of 3 · Saving Tag ID…");
+        const typed = label;
         const renamed = await renameTagId(issued.tagId, label.trim(), await identity());
         if (renamed.kind !== "renamed") {
           setStatusLine(null);
-          setProblem(renamed.message);
+          setLabel(savedLabel ?? "");
+          setProblemTitle("Tag ID not saved");
+          setProblem(
+            idRefusedNote(
+              renamed.message,
+              typed,
+              savedLabel,
+              pendingOverwrite ? "Rewrite tag" : "Write to tag",
+            ),
+          );
           return;
         }
         setSavedLabel(renamed.label);
@@ -322,19 +338,30 @@ export function ReplacementWriter({
         if (check.kind === "resolved") {
           if (canRewriteResolution(check.resolution.result)) {
             setPendingOverwrite(result.existingPayload);
+            setProblemTitle("Unrecognised tag");
             setProblem(
-              `This tag is not recognised by IdentiPet. Tap "Rewrite tag" below to overwrite it as ${savedLabel ?? "this replacement"}.`,
+              `This tag holds data IdentiPet does not recognise. Tap "Rewrite tag" and hold the same tag again to overwrite it as ${savedLabel ?? "this replacement"}.`,
             );
             return;
           }
           setPendingOverwrite(null);
+          setProblemTitle("Tag left alone");
           setProblem(occupiedTagReason(check.resolution));
           return;
         }
+        setProblemTitle("Tag already holds data");
         setProblem(
-          "That tag already carries data and could not be checked right now. Connect and try again, or use a blank tag.",
+          "That tag already carries data and could not be checked right now. Connect and try again, or use an empty tag.",
+        );
+      } else if (result.kind === "empty") {
+        // Rewrite never touches an empty tag; offer the ordinary write instead.
+        setPendingOverwrite(null);
+        setProblemTitle("Empty tag — not rewritten");
+        setProblem(
+          `This tag is empty, so nothing was rewritten. Rewrite only works on a tag that has an ID IdentiPet does not recognise. To give this empty tag ${savedLabel ?? "the new ID"}, tap "Write to tag".`,
         );
       } else if (result.kind === "error") {
+        setProblemTitle("Not written");
         setProblem(result.message);
       }
     } finally {
@@ -410,8 +437,8 @@ export function ReplacementWriter({
 
           {problem ? (
             <Banner
-              tone={rewriting ? "warn" : "bad"}
-              title={rewriting ? "Unrecognised tag" : "Not done"}
+              tone={problemTitle === "Unrecognised tag" ? "info" : "warn"}
+              title={problemTitle}
             >
               <Text style={styles.bodyText}>{problem}</Text>
             </Banner>

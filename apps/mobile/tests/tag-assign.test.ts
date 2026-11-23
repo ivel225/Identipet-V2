@@ -5,6 +5,7 @@ import {
   assignControl,
   canRewriteResolution,
   idNeedsSave,
+  idRefusedNote,
   occupiedTagReason,
 } from "../src/tag-assign-stage";
 
@@ -127,5 +128,39 @@ describe("rewriting unrecognised tags", () => {
     expect(idNeedsSave("   ", "CDO-000018")).toBe(false);
     expect(idNeedsSave("CDO-000025", "CDO-000018")).toBe(true);
     expect(idNeedsSave("CDO-000001", null)).toBe(true);
+  });
+});
+
+describe("a Tag ID that could not be saved", () => {
+  it("says the typed ID was refused, nothing was written, and which ID the tag keeps", () => {
+    const text = idRefusedNote(
+      "Another tag already has that ID.",
+      "CDO-000018",
+      "CDO-000020",
+      "Rewrite tag",
+    );
+    expect(text).toContain("CDO-000018 was not used: another tag already has that ID.");
+    expect(text).toContain("Nothing was written to the tag.");
+    expect(text).toContain("back to CDO-000020");
+    expect(text).toContain('tap "Rewrite tag"');
+  });
+
+  it("asks for a different ID when the tag has no reserved ID to fall back to", () => {
+    const text = idRefusedNote("That ID is not valid", " abc ", null, "Write to tag");
+    expect(text).toContain("abc was not used: that ID is not valid.");
+    expect(text).toContain("Type a different unused ID");
+  });
+});
+
+describe("the write screen", () => {
+  it("reserves a Tag ID as soon as it opens, so an empty tag goes straight to writing", () => {
+    expect(SCREEN).toContain('useState<Stage>({ kind: "issuing", petId: STOCK_ROW })');
+    expect(SCREEN).toMatch(/useEffect\(\(\) => \{\s*void prepare\(\);/);
+    // The old two-step start ("Number as stock" before any write button) is gone.
+    expect(SCREEN).not.toContain("Number as stock");
+  });
+
+  it("puts the reserved ID back in the field when a typed ID is refused", () => {
+    expect(SCREEN).toContain('setIdDraft(current.label ?? "")');
   });
 });

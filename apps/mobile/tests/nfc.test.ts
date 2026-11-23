@@ -30,7 +30,13 @@ const tag = vi.hoisted(() => ({
   lockThrows: false,
   locks: 0,
   writes: 0,
+  /** Every reader-mode registration the app asked for. */
+  registrations: [] as { isReaderModeEnabled?: boolean; readerModeFlags?: number }[],
+  /** The listener for taps that arrive with no scan in progress. */
+  listeners: {} as Record<string, (tag: unknown) => void>,
 }));
+
+vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
 vi.mock("react-native-nfc-manager", () => {
   const decodeText = (data: Uint8Array) => {
@@ -59,6 +65,17 @@ vi.mock("react-native-nfc-manager", () => {
 
   return {
     default: {
+      start: async () => undefined,
+      isSupported: async () => true,
+      setEventListener: (name: string, callback: (tag: unknown) => void) => {
+        tag.listeners[name] = callback;
+      },
+      registerTagEvent: async (options: {
+        isReaderModeEnabled?: boolean;
+        readerModeFlags?: number;
+      }) => {
+        tag.registrations.push(options);
+      },
       requestTechnology: async () => undefined,
       cancelTechnologyRequest: async () => undefined,
       getTag: async () => message(tag.holds),
@@ -75,6 +92,7 @@ vi.mock("react-native-nfc-manager", () => {
       },
     },
     NfcTech: { Ndef: "Ndef" },
+    NfcEvents: { DiscoverTag: "NfcManagerDiscoverTag" },
     Ndef: {
       TNF_WELL_KNOWN,
       RTD_TEXT: "T",
@@ -96,7 +114,14 @@ vi.mock("react-native-nfc-manager", () => {
   };
 });
 
-const { textFromNdef, isCancellation, writeTagPayload } = await import("../src/nfc");
+const {
+  textFromNdef,
+  isCancellation,
+  writeTagPayload,
+  ignoreTagsUnlessScanning,
+  IGNORE_TAGS_READER_FLAGS,
+  SCAN_READER_FLAGS,
+} = await import("../src/nfc");
 
 /*
   The records below are shaped by hand rather than built with the library's
@@ -257,6 +282,19 @@ describe("writing a tag", () => {
     expect(tag.writes).toBe(1);
   });
 
+  it("does not rewrite an EMPTY tag: rewriting is only for a tag that has data", async () => {
+    tag.holds = null;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", {
+      lock: false,
+      allowOverwritePayload: "identipet:v1:0000000000000000000000000000beef",
+    });
+
+    expect(outcome).toEqual({ kind: "empty" });
+    expect(tag.writes).toBe(0);
+    expect(tag.holds).toBeNull();
+  });
+
   it("still refuses if the user taps a different tag than the unrecognised one checked", async () => {
     const checkedForeign = "identipet:v1:0000000000000000000000000000beef";
     const anotherCollar = "identipet:v1:0000000000000000000000000000cafe";
@@ -331,5 +369,53 @@ describe("writing a tag", () => {
     const second = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: true });
 
     expect(second).toEqual({ kind: "written", locked: true });
+  });
+});
+
+describe("tags touched to the phone with no scan in progress", () => {
+  it("holds the reader in reader mode so Android's own tag viewer never opens", async () => {
+    expect(await ignoreTagsUnlessScanning()).toBe(true);
+
+    expect(tag.registrations).toHaveLength(1);
+    expect(tag.registrations[0]).toEqual({
+      isReaderModeEnabled: true,
+      readerModeFlags: IGNORE_TAGS_READER_FLAGS,
+    });
+  });
+
+  it("covers every tag type, stays silent, and does NOT skip the NDEF check scans rely on", () => {
+    expect(IGNORE_TAGS_READER_FLAGS & 0xf).toBe(0xf); // NFC-A, B, F, V
+    expect(IGNORE_TAGS_READER_FLAGS & 0x100).toBe(0x100); // no platform sound
+    expect(IGNORE_TAGS_READER_FLAGS & 0x80).toBe(0); // SKIP_NDEF_CHECK off
+  });
+
+  it("ignores a tap that arrives while nobody pressed Scan", () => {
+    const listener = tag.listeners.NfcManagerDiscoverTag;
+    expect(listener).toBeTypeOf("function");
+    const writesBefore = tag.writes;
+    expect(() => listener!({ id: "04AABBCC" })).not.toThrow();
+    // Nothing is written because of it.
+    expect(tag.writes).toBe(writesBefore);
+  });
+
+  it("registers once, however often it is called", async () => {
+    await ignoreTagsUnlessScanning();
+    await ignoreTagsUnlessScanning();
+    expect(tag.registrations).toHaveLength(1);
+  });
+});
+
+describe("the beep", () => {
+  it("is the phone's normal NFC sound while a scan or write waits, and silent again after", async () => {
+    await ignoreTagsUnlessScanning();
+    const before = tag.registrations.length;
+    tag.holds = null;
+
+    await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    const flags = tag.registrations.slice(before).map((r) => r.readerModeFlags);
+    expect(flags).toEqual([SCAN_READER_FLAGS, IGNORE_TAGS_READER_FLAGS]);
+    expect(SCAN_READER_FLAGS & 0x100).toBe(0); // sound on during the scan
+    expect(SCAN_READER_FLAGS & 0xf).toBe(0xf); // still every tag type
   });
 });
