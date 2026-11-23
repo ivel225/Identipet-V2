@@ -430,8 +430,8 @@
     "grep": "sends the skeleton ahead of its records",
     "edits": [
       {
-        "find": "      <Suspense key={`${query ?? \"\"}|${page ?? 1}`} fallback={<ListSkeleton />}>\n        <OwnerResults query={query} page={page} pageSize={pageSize} />\n      </Suspense>",
-        "replace": "      {/* MUTANT: awaited in the page body, so nothing streams */}\n      <OwnerResults query={query} page={page} pageSize={pageSize} />",
+        "find": "      <Suspense key={JSON.stringify([filters, page, pageSize])} fallback={<ListSkeleton />}>\n        <OwnerResults filters={filters} page={page} pageSize={pageSize} />\n      </Suspense>",
+        "replace": "      {/* MUTANT: awaited in the page body, so nothing streams */}\n      <OwnerResults filters={filters} page={page} pageSize={pageSize} />",
         "occurrences": 1
       }
     ]

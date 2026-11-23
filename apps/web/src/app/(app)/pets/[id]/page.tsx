@@ -61,7 +61,8 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
   );
 
   const standing = vaccinationStanding(vaccinations);
-  const mayManageVaccinations = can(viewer, "manage_vaccinations");
+  // An archived animal's history is read-only; the actions refuse it too.
+  const mayManageVaccinations = can(viewer, "manage_vaccinations") && !pet.archivedAt;
   const mayManageTags = can(viewer, "manage_tags");
 
   /*

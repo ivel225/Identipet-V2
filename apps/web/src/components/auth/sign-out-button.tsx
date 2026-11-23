@@ -1,6 +1,7 @@
 "use client";
 
 import { signOut } from "@/app/actions/auth";
+import { clearActivityOnSignOut } from "./recent-activity";
 import { purgeOfflineCaches } from "@/components/pwa/service-worker";
 import { Icon } from "@/components/shell/icons";
 
@@ -50,6 +51,7 @@ import { Icon } from "@/components/shell/icons";
  */
 export function SignOutButton({ inMenu = false }: { inMenu?: boolean } = {}) {
   async function handleSignOut() {
+    clearActivityOnSignOut();
     try {
       await purgeOfflineCaches();
     } catch {

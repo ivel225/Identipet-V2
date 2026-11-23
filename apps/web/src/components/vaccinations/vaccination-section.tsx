@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Badge, Card } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/states";
 import { VaccinationForm } from "./vaccination-form";
@@ -16,7 +16,7 @@ import type { PetSpecies, VaccinationRecord } from "@identipet/domain";
  *
  * Two presentations, one dataset. Below `sm` the records render as cards; a
  * five-column table needs ~44rem and would otherwise scroll horizontally,
- * pushing the "Correct" action off the right edge of a phone where field staff
+ * pushing the "View" action off the right edge of a phone where field staff
  * cannot reach it without sideways scrolling.
  */
 export function VaccinationSection({
@@ -35,19 +35,22 @@ export function VaccinationSection({
   canManage: boolean;
 }) {
   const [adding, setAdding] = useState(false);
-  const [correctingId, setCorrectingId] = useState<string | null>(null);
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [correcting, setCorrecting] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
 
   // Stable identities. The form calls these from an effect keyed on the
   // callback, so a fresh arrow each render would re-fire it every render.
   const closeAdd = useCallback(() => setAdding(false), []);
-  const closeCorrection = useCallback(() => setCorrectingId(null), []);
-
-  const startCorrection = useCallback((id: string) => {
-    setCorrectingId(id);
+  const closeRecord = useCallback(() => dialog.current?.close(), []);
+  const view = (id: string) => {
+    setViewingId(id);
+    setCorrecting(false);
     setAdding(false);
-  }, []);
-
-  const correcting = records.find((r) => r.id === correctingId);
+    dialog.current?.showModal();
+  };
+  const viewed = records.find((record) => record.id === viewingId);
+  const mayCorrect = canManage && viewed && !viewed.archivedAt;
   const supersededCount = records.filter((r) => r.archivedAt).length;
 
   return (
@@ -62,7 +65,6 @@ export function VaccinationSection({
             type="button"
             onClick={() => {
               setAdding((v) => !v);
-              setCorrectingId(null);
             }}
             aria-expanded={adding}
             className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-3.5 text-sm font-medium"
@@ -80,26 +82,58 @@ export function VaccinationSection({
         </Card>
       ) : null}
 
-      {correcting ? (
-        <Card className="border-warning/40 mb-3">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Correcting: {correcting.vaccineName}</h3>
+      <dialog
+        ref={dialog}
+        aria-labelledby="vaccination-detail-title"
+        className="bg-surface-raised text-text fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl p-5 shadow-xl backdrop:bg-black/40"
+        onClose={() => {
+          setViewingId(null);
+          setCorrecting(false);
+        }}
+      >
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h3 id="vaccination-detail-title" className="text-base font-semibold">
+            {correcting ? `Correcting: ${viewed?.vaccineName ?? ""}` : "Vaccination record"}
+          </h3>
+          <button
+            type="button"
+            onClick={closeRecord}
+            className="border-border-strong hover:bg-surface-sunken min-h-11 rounded-lg border px-3 text-sm"
+          >
+            Close
+          </button>
+        </div>
+        {viewed && correcting && canManage ? (
+          <>
+            <VaccinationForm
+              petId={petId}
+              species={species}
+              correcting={viewed}
+              onDone={closeRecord}
+            />
             <button
               type="button"
-              onClick={closeCorrection}
-              className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 shrink-0 items-center rounded-lg border px-3 text-sm"
+              onClick={() => setCorrecting(false)}
+              className="text-primary mt-2 min-h-11 px-3 text-sm hover:underline"
             >
-              Cancel
+              Cancel correction
             </button>
-          </div>
-          <VaccinationForm
-            petId={petId}
-            species={species}
-            correcting={correcting}
-            onDone={closeCorrection}
-          />
-        </Card>
-      ) : null}
+          </>
+        ) : viewed ? (
+          <>
+            <VaccinationDetails record={viewed} />
+            {mayCorrect ? (
+              <button
+                type="button"
+                className="text-primary mt-4 min-h-11 text-sm font-medium hover:underline"
+                onClick={() => setCorrecting(true)}
+              >
+                Correct this record
+              </button>
+            ) : null}
+          </>
+        ) : null}
+      </dialog>
 
       {records.length === 0 ? (
         <EmptyState
@@ -112,11 +146,7 @@ export function VaccinationSection({
           <ul className="space-y-2 sm:hidden">
             {records.map((record) => (
               <li key={record.id} data-testid="vaccination-record">
-                <RecordCard
-                  record={record}
-                  canManage={canManage}
-                  onCorrect={() => startCorrection(record.id)}
-                />
+                <RecordCard record={record} onView={() => view(record.id)} />
               </li>
             ))}
           </ul>
@@ -174,19 +204,7 @@ export function VaccinationSection({
                       <td className="px-4 py-2 tabular-nums">{record.nextDueDate ?? "—"}</td>
                       <td className="px-4 py-2">{record.batchLot ?? "—"}</td>
                       <td className="px-4 py-2 text-right">
-                        {canManage && !superseded ? (
-                          <button
-                            type="button"
-                            onClick={() => startCorrection(record.id)}
-                            className="text-primary min-h-11 text-sm hover:underline"
-                          >
-                            Correct
-                            <span className="sr-only">
-                              {" "}
-                              {record.vaccineName}, {record.dateAdministered}
-                            </span>
-                          </button>
-                        ) : null}
+                        <ViewButton record={record} onView={() => view(record.id)} />
                       </td>
                     </tr>
                   );
@@ -217,15 +235,7 @@ function RecordTags({ record }: { record: VaccinationRecord }) {
   );
 }
 
-function RecordCard({
-  record,
-  canManage,
-  onCorrect,
-}: {
-  record: VaccinationRecord;
-  canManage: boolean;
-  onCorrect: () => void;
-}) {
+function RecordCard({ record, onView }: { record: VaccinationRecord; onView: () => void }) {
   const superseded = Boolean(record.archivedAt);
 
   return (
@@ -236,20 +246,7 @@ function RecordCard({
           <RecordTags record={record} />
         </div>
 
-        {canManage && !superseded ? (
-          <button
-            type="button"
-            onClick={onCorrect}
-            className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 shrink-0 items-center rounded-lg border px-3 text-sm font-medium"
-          >
-            Correct
-            {/* Spoken only: two records of one pet otherwise read as identical "Correct" buttons. */}
-            <span className="sr-only">
-              {" "}
-              {record.vaccineName}, {record.dateAdministered}
-            </span>
-          </button>
-        ) : null}
+        <ViewButton record={record} onView={onView} />
       </div>
 
       <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">
@@ -273,5 +270,60 @@ function RecordCard({
         </p>
       ) : null}
     </Card>
+  );
+}
+
+function ViewButton({ record, onView }: { record: VaccinationRecord; onView: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onView}
+      className="border-border-strong hover:bg-surface-sunken inline-flex min-h-11 shrink-0 items-center rounded-lg border px-3 text-sm font-medium"
+    >
+      View
+      <span className="sr-only">{` ${record.vaccineName}, ${record.dateAdministered}`}</span>
+    </button>
+  );
+}
+
+function VaccinationDetails({ record }: { record: VaccinationRecord }) {
+  const fields = [
+    ["Vaccine", record.vaccineName],
+    ["Date given", record.dateAdministered],
+    ["Next due", record.nextDueDate],
+    ["Dose", record.dose],
+    ["Manufacturer", record.manufacturer],
+    ["Batch / lot", record.batchLot],
+    ["Administered by", record.administeredBy],
+    ["Facility", record.facility],
+    ["Notes", record.notes],
+  ];
+  if (record.archivedAt) {
+    fields.push(
+      [
+        "Corrected on",
+        new Intl.DateTimeFormat("en-PH", {
+          dateStyle: "medium",
+          timeStyle: "short",
+          timeZone: "Asia/Manila",
+        }).format(new Date(record.archivedAt)),
+      ],
+      ["Reason", record.archiveReason],
+    );
+  }
+  return (
+    <dl className="grid gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
+      {fields.map(([label, value]) => (
+        <div
+          key={label}
+          className={label === "Notes" || label === "Reason" ? "sm:col-span-2" : undefined}
+        >
+          <dt className="text-text-subtle text-xs">{label}</dt>
+          <dd className="wrap-break-word whitespace-pre-wrap">
+            {value && value.trim() ? value : "—"}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

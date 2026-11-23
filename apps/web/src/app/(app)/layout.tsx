@@ -10,6 +10,7 @@ import { BackToTop } from "@/components/shell/back-to-top";
 import { OfflineBanner } from "@/components/pwa/offline-banner";
 import { can, pilotToday, ROLE_LABELS, type UserRole } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
+import { RecentActivityScope } from "@/components/auth/recent-activity";
 import { greetingName } from "@/lib/session/greeting-name";
 import { deviceState } from "@/lib/session/device";
 
@@ -76,6 +77,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-full flex-col lg:flex-row lg:gap-4 lg:p-4">
+      <RecentActivityScope profileId={viewer.profile.id} />
       {/* Suspense: it reads the search params, which render only in the browser. */}
       <Suspense fallback={null}>
         <NavigationProgress />

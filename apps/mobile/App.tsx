@@ -794,6 +794,14 @@ function FieldApp() {
                       role={role}
                       onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
                       onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                      onGo={(destination) => {
+                        if (destination === "due") {
+                          setOverlay("due");
+                        } else {
+                          setOverlay(null);
+                          setTab(destination);
+                        }
+                      }}
                     />
                   ) : null}
                   {overlay === "tags" && record === null ? (

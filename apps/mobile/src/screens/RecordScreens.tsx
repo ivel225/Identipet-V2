@@ -8,6 +8,7 @@ import { PetPhoto } from "../components/pet-photo";
 import { OfflineTagLink } from "../components/offline-tag-link";
 import { OfflineRecordChange } from "../components/offline-record-change";
 import { VaccinationForm } from "../components/vaccination-form";
+import { VaccinationDetail } from "../components/vaccination-detail";
 import { Text } from "../components/text";
 import type { DeviceOwnerDetail, DevicePetDetail, UserRole } from "@identipet/domain";
 import {
@@ -22,6 +23,7 @@ import {
   ListRow,
   MissingInfo,
   PageHeader,
+  Badge,
   RegistrationBadge,
   SectionLabel,
   VaccinationBadge,
@@ -217,13 +219,17 @@ export function PetRecordScreen({
     afterPaint(() => complete(attempt, status));
   }, [pet.loading, pet.data, pet.problem, id]);
   const { session: petSession } = useSession();
-  const canVaccinate = sessionCan(petSession, "manage_vaccinations");
+  // An archived animal's history is read-only, as the server holds it.
+  const canVaccinate =
+    sessionCan(petSession, "manage_vaccinations") && !pet.data?.record.archivedAt;
   const canManageTags = sessionCan(petSession, "manage_tags");
   const canArchive = sessionCan(petSession, "edit_verified_records");
   const [adding, setAdding] = useState(false);
   const [recorded, setRecorded] = useState<string | null>(null);
   /* Which vaccination is being corrected, if any. */
   const [correcting, setCorrecting] = useState<string | null>(null);
+  /** The vaccination whose full record is open ("View"). */
+  const [viewing, setViewing] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const scrollTop = useScrollTop();
@@ -516,49 +522,56 @@ export function PetRecordScreen({
                 ]
                   .filter(Boolean)
                   .join(" · ")}
+                /*
+                  "View", not "Correct": opening a record to read it is the
+                  common case, and correcting is a step inside it for those who
+                  may. Dated in the label because a yearly rabies shot gives one
+                  row per year.
+                */
+                badges={
+                  <Badge tone="neutral" mark="ring">
+                    View
+                  </Badge>
+                }
+                onPress={() => {
+                  setRecorded(null);
+                  setAdding(false);
+                  setCorrecting(null);
+                  setViewing((current) => (current === shot.id ? null : shot.id));
+                }}
               />
             ))}
           </List>
         )}
 
-        {/* The console's "Correct", on each record that still stands. */}
-        {live && canVaccinate
-          ? record.vaccinations
-              .filter((shot) => shot.archivedAt === null)
-              .map((shot) =>
-                correcting === shot.id ? (
-                  <VaccinationForm
-                    key={shot.id}
-                    petId={record.id}
-                    species={record.species}
-                    identity={identity}
-                    correcting={shot}
-                    onCancel={() => setCorrecting(null)}
-                    onRecorded={(message) => {
-                      setCorrecting(null);
-                      setRecorded(message);
-                      pet.reload();
-                    }}
-                  />
-                ) : (
-                  <Button
-                    key={shot.id}
-                    /*
-                      Dated, because a dog vaccinated against rabies every year
-                      has one record per year, and two buttons both reading
-                      "Correct Rabies" leave nobody able to tell which is which.
-                    */
-                    label={`Correct ${shot.vaccineName} (${shot.dateAdministered})`}
-                    variant="secondary"
-                    onPress={() => {
-                      setRecorded(null);
-                      setAdding(false);
-                      setCorrecting(shot.id);
-                    }}
-                  />
-                ),
-              )
-          : null}
+        {record.vaccinations
+          .filter((shot) => shot.id === viewing || shot.id === correcting)
+          .map((shot) =>
+            correcting === shot.id && live && canVaccinate && shot.archivedAt === null ? (
+              <VaccinationForm
+                key={shot.id}
+                petId={record.id}
+                species={record.species}
+                identity={identity}
+                correcting={shot}
+                onCancel={() => setCorrecting(null)}
+                onRecorded={(message) => {
+                  setCorrecting(null);
+                  setViewing(null);
+                  setRecorded(message);
+                  pet.reload();
+                }}
+              />
+            ) : (
+              <VaccinationDetail
+                key={shot.id}
+                shot={shot}
+                canCorrect={live && canVaccinate}
+                onCorrect={() => setCorrecting(shot.id)}
+                onClose={() => setViewing(null)}
+              />
+            ),
+          )}
       </View>
 
       <View style={{ gap: 8 }}>

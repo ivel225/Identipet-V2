@@ -201,6 +201,11 @@ export async function correctVaccination(
   if (!original) {
     return { status: "error", message: "That vaccination record no longer exists." };
   }
+  // As for a new record: an archived animal's history is read-only.
+  const pet = await getPet(original.petId);
+  if (!pet || pet.archivedAt) {
+    return { status: "error", message: "That pet record could not be found." };
+  }
 
   /*
     Archiving the original and inserting its replacement is ONE operation. The

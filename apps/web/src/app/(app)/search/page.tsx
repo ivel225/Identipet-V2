@@ -1,4 +1,5 @@
 import { LiveSearchInput } from "@/components/ui/live-search-input";
+import { SearchOverview } from "@/components/ui/search-overview";
 import { AnnounceResults, ResultStatus } from "@/components/ui/result-announcer";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -264,16 +265,14 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         </button>
       </form>
       <ResultStatus id={STATUS_ID} />
+      <SearchOverview profileId={viewer.profile.id} term={raw} />
 
       {raw === "" ? (
-        <Card>
-          <p className="text-sm font-medium">Type a name, a number, an address or a tag ID.</p>
-          <p className="text-text-muted mt-1 text-sm">
-            This looks in households and animals at once
-            {mayManageTags ? ", and in the collar tags you manage" : ""}. Each result says which it
-            is, so a name that belongs to both does not have to be guessed at.
-          </p>
-        </Card>
+        <p className="text-text-muted mt-3 text-sm">
+          {mayManageTags
+            ? "Type a name, a number, an address or a tag ID."
+            : "Type a name, a number or an address."}
+        </p>
       ) : (
         <Suspense key={raw} fallback={<ListSkeleton />}>
           <Results query={raw} mayManageTags={mayManageTags} />

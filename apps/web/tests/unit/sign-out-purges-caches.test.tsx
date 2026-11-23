@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { activitySnapshot, rememberLookup, rememberSearch } from "@/lib/session/recent-activity";
 
 /**
  * Signing out must take the offline caches with it.
@@ -61,6 +62,21 @@ describe("signing out", () => {
     render(<SignOutButton />);
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
 
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears the tab's account histories before the session ends", async () => {
+    rememberSearch(sessionStorage, "officer", "Test household");
+    rememberLookup(sessionStorage, "officer", "typed", "123", { result: "unknown" });
+    expect(activitySnapshot(sessionStorage, "search", "officer")).not.toBe("[]");
+    expect(activitySnapshot(sessionStorage, "lookup", "officer")).not.toBe("[]");
+
+    signOut.mockImplementationOnce(async () => {
+      expect(activitySnapshot(sessionStorage, "search", "officer")).toBe("[]");
+      expect(activitySnapshot(sessionStorage, "lookup", "officer")).toBe("[]");
+    });
+    render(<SignOutButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 

@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { UserRole } from "@identipet/domain";
 import { Text } from "../components/text";
-import { Banner, EmptyState, PageHeader, useStyles } from "../components/ui";
+import { Banner, Button, EmptyState, PageHeader, useStyles } from "../components/ui";
 import { Select } from "../components/select";
 import {
   fetchBarangays,
@@ -346,6 +346,14 @@ function page(assets: string): string {
       if (ready) go(); else map.once("load", go);
       return;
     }
+    if (message.type === "fit") {
+      var box = message.data;
+      var fit = function () {
+        map.fitBounds([[box.west, box.south], [box.east, box.north]], { padding: 24, maxZoom: 16, duration: 400 });
+      };
+      if (ready) fit(); else map.once("load", fit);
+      return;
+    }
     if (message.type !== "households" && message.type !== "barangays" && message.type !== "groups") return;
     if (!ready) { pending[message.type] = message.data; return; }
     apply(message.type, message.data);
@@ -411,13 +419,18 @@ export function MapScreen({
     post("groups", groupByBarangay(householdsRef.current, placesRef.current));
   }, [post]);
 
+  const requestRef = useRef(0);
+
   const loadHouseholds = useCallback(async () => {
     const bounds = boundsRef.current;
     if (!bounds) return;
 
+    const request = ++requestRef.current;
     setLoading(true);
     const who = await identity();
     const households = await fetchHouseholds(bounds, who, filtersRef.current);
+    // A newer view or filter was asked for meanwhile; its answer wins.
+    if (request !== requestRef.current) return;
     setLoading(false);
 
     if (households.kind === "ok") {
@@ -463,6 +476,19 @@ export function MapScreen({
     filtersRef.current = filters;
     void loadHouseholds();
   }, [filters, loadHouseholds]);
+
+  /*
+    Choosing a barangay moves the map to it, so its households are the ones in
+    view rather than whatever was on screen. The places are keyed by name.
+  */
+  useEffect(() => {
+    if (!filters.barangayId) return;
+    const name = barangays.find((b) => b.id === filters.barangayId)?.label;
+    const place = name ? placesRef.current.get(name) : undefined;
+    if (!place) return;
+    const [west, south, east, north] = place.bounds;
+    post("fit", { west, south, east, north });
+  }, [filters.barangayId, barangays, post]);
 
   // A new page has no outlines until they are re-sent.
   useEffect(() => {
@@ -559,6 +585,15 @@ export function MapScreen({
   const set = (key: keyof HouseholdFilters) => (value: string) =>
     setFilters((current) => ({ ...current, [key]: value }));
 
+  const filtered =
+    filters.barangayId !== "" || filters.species !== "" || filters.vaccination !== "";
+  // The count says what it counts: "12 households in view · Carmen · Dogs · Overdue".
+  const named = [
+    barangays.find((b) => b.id === filters.barangayId)?.label,
+    SPECIES.find((o) => o.id === filters.species && o.id !== "")?.label,
+    VACCINATION.find((o) => o.id === filters.vaccination && o.id !== "")?.label,
+  ].filter((part): part is string => Boolean(part));
+
   return (
     <View style={{ flex: 1, gap: 12 }}>
       <PageHeader title="Household map">
@@ -613,8 +648,18 @@ export function MapScreen({
           ? "Loading households…"
           : count === null
             ? ""
-            : `${count} household${count === 1 ? "" : "s"} in view`}
+            : [`${count} household${count === 1 ? "" : "s"} in view`, ...named].join(" · ")}
       </Text>
+
+      {filtered ? (
+        <Button
+          label="Clear filters"
+          variant="secondary"
+          inline
+          compact
+          onPress={() => setFilters({ barangayId: "", species: "", vaccination: "" })}
+        />
+      ) : null}
 
       {problem ? (
         <Banner
@@ -654,15 +699,48 @@ export function MapScreen({
           />
         </View>
       )}
+
+      {Platform.OS === "web" ? null : (
+        <View style={own.legend} accessibilityLabel="Map legend">
+          {LEGEND.map((item) => (
+            <View key={item.label} style={own.legendItem}>
+              <View style={[own.swatch, { backgroundColor: item.color }]} />
+              <Text style={styles.hint}>{item.label}</Text>
+            </View>
+          ))}
+          <View style={own.legendItem}>
+            <View style={[own.swatch, own.bubble]} />
+            <Text style={styles.hint}>Barangay count bubbles</Text>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
+
+/** Pin colours, as the page draws them: by the household's worst vaccination standing. */
+const LEGEND = [
+  { label: "Overdue", color: "#b91c1c" },
+  { label: "Due soon", color: "#b45309" },
+  { label: "Up to date", color: "#15803d" },
+  { label: "No records", color: "#64748b" },
+];
 
 function makeMapStyles(theme: Theme) {
   return StyleSheet.create({
     filters: { gap: theme.space(2) },
     filter: { gap: 6 },
     filterLabel: { fontSize: 14, fontWeight: "600", color: theme.color.text },
+    legend: { flexDirection: "row", flexWrap: "wrap", columnGap: 14, rowGap: 6 },
+    legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+    swatch: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      borderWidth: 1.5,
+      borderColor: "#ffffff",
+    },
+    bubble: { width: 16, height: 16, borderRadius: 8, backgroundColor: "#295fd4" },
     frame: {
       /*
         A fixed share of the screen, as the console's `h-[60vh]`. The map now

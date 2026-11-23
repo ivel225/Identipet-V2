@@ -121,7 +121,22 @@ test.describe("permissions", () => {
 
     await expect(page.getByText("View only")).toBeVisible();
     await expect(page.getByRole("button", { name: "Add vaccination" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Correct" })).toHaveCount(0);
+    await page
+      .getByRole("button", { name: /^View / })
+      .first()
+      .click();
+    const details = page.getByRole("dialog", { name: "Vaccination record" });
+    for (const label of [
+      "Dose",
+      "Manufacturer",
+      "Batch / lot",
+      "Administered by",
+      "Facility",
+      "Notes",
+    ]) {
+      await expect(details.getByText(label, { exact: true })).toBeVisible();
+    }
+    await expect(details.getByRole("button", { name: "Correct this record" })).toHaveCount(0);
   });
 
   test("veterinary staff get the controls", async ({ page }) => {
@@ -129,7 +144,13 @@ test.describe("permissions", () => {
     await page.goto(BANTAY);
 
     await expect(page.getByRole("button", { name: "Add vaccination" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Correct" }).first()).toBeVisible();
+    await page
+      .getByRole("button", { name: /^View / })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("dialog").getByRole("button", { name: "Correct this record" }),
+    ).toBeVisible();
   });
 });
 
@@ -148,7 +169,8 @@ test.describe("corrections preserve history", () => {
     await expect(record(page, original)).toBeVisible();
 
     const row = record(page, original);
-    await row.getByRole("button", { name: "Correct" }).click();
+    await row.getByRole("button", { name: /^View / }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Correct this record" }).click();
 
     const form = page.locator("form").filter({ hasText: "Reason for the correction" });
     await fillOtherVaccine(form, corrected);
@@ -175,6 +197,11 @@ test.describe("corrections preserve history", () => {
       deletion", which is what the brief asks for.
     */
     await expect(record(page, corrected).getByText("Correction")).toBeVisible();
+    await supersededRow.getByRole("button", { name: /^View / }).click();
+    const archived = page.getByRole("dialog", { name: "Vaccination record" });
+    await expect(archived.getByText("Corrected on")).toBeVisible();
+    await expect(archived.getByText(reason)).toBeVisible();
+    await expect(archived.getByRole("button", { name: "Correct this record" })).toHaveCount(0);
   });
 
   test("a correction requires a substantive reason", async ({ page }, testInfo) => {
@@ -189,7 +216,8 @@ test.describe("corrections preserve history", () => {
     await expect(record(page, name)).toBeVisible();
 
     const row = record(page, name);
-    await row.getByRole("button", { name: "Correct" }).click();
+    await row.getByRole("button", { name: /^View / }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Correct this record" }).click();
 
     const form = page.locator("form").filter({ hasText: "Reason for the correction" });
     await form.getByLabel("Reason for the correction").fill("oops");
@@ -211,7 +239,8 @@ test.describe("corrections preserve history", () => {
     await expect(record(page, name)).toBeVisible();
 
     const row = record(page, name);
-    await row.getByRole("button", { name: "Correct" }).click();
+    await row.getByRole("button", { name: /^View / }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Correct this record" }).click();
 
     const form = page.locator("form").filter({ hasText: "Reason for the correction" });
     await form.getByLabel("Reason for the correction").fill("Recorded against the wrong animal.");

@@ -1,4 +1,10 @@
-import { LiveSearchInput } from "@/components/ui/live-search-input";
+import { RegisterFilterForm } from "@/components/ui/register-filter-form";
+import {
+  hasRegisterFilters,
+  parseRegisterFilters,
+  registerFilterParams,
+  type RegisterFilters,
+} from "@/lib/data/register-filters";
 import { OpenPetTiming } from "@/components/perf/open-pet-timing";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -11,30 +17,23 @@ import {
 } from "@/components/ui/primitives";
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
-import { getOwner, listPetsPage, listVaccinationsForPet } from "@/lib/data/repository";
+import {
+  getOwner,
+  listBarangays,
+  listPetsPage,
+  listVaccinationsForPet,
+} from "@/lib/data/repository";
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
 import { formatAge, missingPetInfo, vaccinationStanding } from "@identipet/domain";
 import { MissingInfo } from "@/components/ui/missing-info";
-import type { PetSpecies } from "@identipet/domain";
 import { AnnounceResults, ResultStatus } from "@/components/ui/result-announcer";
 import { matchSentence } from "@/components/ui/result-sentence";
 
 const STATUS_ID = "pet-search-status";
 
 export const metadata = { title: "Pets" };
-
-const SPECIES_OPTIONS: { value: PetSpecies | ""; label: string }[] = [
-  { value: "", label: "All species" },
-  { value: "dog", label: "Dogs" },
-  { value: "cat", label: "Cats" },
-  { value: "other", label: "Other" },
-];
-
-function asSpecies(value: unknown): PetSpecies | undefined {
-  return value === "dog" || value === "cat" || value === "other" ? value : undefined;
-}
 
 /**
  * The part of this page that waits on data.
@@ -50,13 +49,11 @@ function asSpecies(value: unknown): PetSpecies | undefined {
  * two-second budget exists to prevent.
  */
 async function PetResults({
-  query,
-  species,
+  filters,
   page,
   pageSize,
 }: {
-  query?: string;
-  species?: PetSpecies;
+  filters: RegisterFilters;
   page?: number;
   pageSize?: number;
 }) {
@@ -67,7 +64,11 @@ async function PetResults({
     the whole register was N+1 twice over across every household in the city.
     Fifty rows bounds that to something the two-second budget can hold.
   */
-  const result = await listPetsPage({ search: query, species }, { page, pageSize });
+  const { query, barangayId, status, species } = filters;
+  const result = await listPetsPage(
+    { search: query, barangayId, status, species },
+    { page, pageSize },
+  );
 
   const rows = await Promise.all(
     result.rows.map(async (pet) => ({
@@ -86,7 +87,7 @@ async function PetResults({
   ) : null;
 
   if (result.total === 0) {
-    return query || species ? (
+    return hasRegisterFilters(filters) ? (
       <>
         {announce}
         <NoResultsState query={query} />
@@ -143,7 +144,7 @@ async function PetResults({
       <Pagination
         page={result}
         base="/pets"
-        params={{ q: query, species, pageSize: pageSize ? String(pageSize) : undefined }}
+        params={registerFilterParams(filters, pageSize)}
         noun={{ one: "pet", many: "pets" }}
         matching={query}
       />
@@ -155,9 +156,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
   // Nobody signed in: let the layout's redirect answer. See owners/page.tsx.
   if (!(await getViewer())) return null;
 
-  const params = await searchParams;
-  const query = typeof params.q === "string" ? params.q : undefined;
-  const species = asSpecies(params.species);
+  const [params, barangays] = await Promise.all([searchParams, listBarangays()]);
+  const filters = parseRegisterFilters(params, barangays, true);
   const page = pageParam(params.page);
   const pageSize = pageSizeParam(params.pageSize);
 
@@ -171,43 +171,7 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         actions={<ButtonLink href="/pets/new">Register pet</ButtonLink>}
       />
 
-      {/* A row of its own for the search box on a phone. See owners/page.tsx. */}
-      <form role="search" className="mb-4 flex flex-wrap gap-2 sm:flex-nowrap">
-        <label htmlFor="pet-search" className="sr-only">
-          Search pets by name, breed, colour or distinguishing marks
-        </label>
-        <LiveSearchInput
-          id="pet-search"
-          name="q"
-          type="search"
-          defaultValue={query ?? ""}
-          placeholder="Search by name, breed or markings"
-          className="border-border-strong bg-surface-raised min-h-11 min-w-0 basis-full rounded-lg border px-3 py-2 text-sm sm:flex-1 sm:basis-auto"
-        />
-
-        <label htmlFor="pet-species" className="sr-only">
-          Filter by species
-        </label>
-        <select
-          id="pet-species"
-          name="species"
-          defaultValue={species ?? ""}
-          className="border-border-strong bg-surface-raised min-h-11 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:flex-none"
-        >
-          {SPECIES_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-
-        <button
-          type="submit"
-          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
-        >
-          Search
-        </button>
-      </form>
+      <RegisterFilterForm kind="pets" filters={filters} barangays={barangays} pageSize={pageSize} />
       <ResultStatus id={STATUS_ID} />
 
       {/*
@@ -216,8 +180,8 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
         screen for the whole of the next fetch, which reads as a search that
         silently ignored you.
       */}
-      <Suspense key={`${query ?? ""}|${species ?? ""}|${page ?? 1}`} fallback={<ListSkeleton />}>
-        <PetResults query={query} species={species} page={page} pageSize={pageSize} />
+      <Suspense key={JSON.stringify([filters, page, pageSize])} fallback={<ListSkeleton />}>
+        <PetResults filters={filters} page={page} pageSize={pageSize} />
       </Suspense>
     </>
   );

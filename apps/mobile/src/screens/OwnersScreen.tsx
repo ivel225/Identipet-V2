@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
 import type { DeviceBrowsePage, DeviceOwnerSummary, UserRole } from "@identipet/domain";
@@ -15,6 +15,14 @@ import {
   useStyles,
 } from "../components/ui";
 import { FieldPackCard } from "../components/field-pack-card";
+import {
+  ListFilters,
+  NO_FILTERS,
+  Pager,
+  useBarangayOptions,
+  filtersActive,
+  type ListFilterState,
+} from "../components/list-filters";
 import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
@@ -62,7 +70,11 @@ export function OwnersScreen({
   const { scope } = useSession();
 
   const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<ListFilterState>(NO_FILTERS);
+  const [page, setPage] = useState(1);
   const settled = useDebounced(query);
+  // A new search or filter starts again at the first page.
+  useEffect(() => setPage(1), [settled, filters]);
 
   const identity = useIdentity(baseUrl, role);
 
@@ -80,8 +92,17 @@ export function OwnersScreen({
   );
 
   const owners = useBrowse(
-    async () => fetchOwners({ q: settled.trim() || undefined }, await identity()),
-    [identity, settled],
+    async () =>
+      fetchOwners(
+        {
+          q: settled.trim() || undefined,
+          barangay: filters.barangay || undefined,
+          status: filters.status === "all" ? undefined : filters.status,
+          page,
+        },
+        await identity(),
+      ),
+    [identity, settled, filters, page],
     { poll: true, onLoaded: keep },
   );
 
@@ -89,8 +110,11 @@ export function OwnersScreen({
   const offline = owners.problem?.kind === "offline";
   const useSaved = offline && loaded.length === 0;
   const saved = useSavedRecords("owner", useSaved);
-  const savedRows = saved.records.filter((owner) =>
-    mentions(settled, owner.displayName, owner.barangayName),
+  const savedRows = saved.records.filter(
+    (owner) =>
+      (filters.status === "all" || owner.registrationStatus === filters.status) &&
+      (!filters.barangay || owner.barangayId === filters.barangay) &&
+      mentions(settled, owner.displayName, owner.barangayName),
   );
 
   const outbox = useOutboxSnapshot();
@@ -99,6 +123,13 @@ export function OwnersScreen({
   );
 
   const accessBlocked = useSaved && saved.access !== null && !saved.access.allowed;
+  // Offline, the barangays of the saved households stand in for the list.
+  const barangays = useBarangayOptions(
+    identity,
+    saved.records
+      .filter((owner) => owner.barangayId && owner.barangayName)
+      .map((owner) => ({ id: owner.barangayId!, name: owner.barangayName! })),
+  );
 
   return (
     <View style={{ gap: 12 }}>
@@ -114,6 +145,7 @@ export function OwnersScreen({
         autoCapitalize="none"
       />
 
+      <ListFilters state={filters} onChange={setFilters} barangays={barangays} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Button label="Refresh" onPress={owners.reload} inline compact />
       </View>
@@ -184,8 +216,8 @@ export function OwnersScreen({
         )
       ) : loaded.length === 0 ? (
         <EmptyState title="No households match">
-          {settled
-            ? "Try a shorter search."
+          {settled || filtersActive(filters)
+            ? "Try a shorter search, or clear the filters."
             : "Registered households appear here once staff or field personnel add them."}
         </EmptyState>
       ) : (
@@ -210,9 +242,10 @@ export function OwnersScreen({
 
           <Text style={styles.hint}>
             {owners.data && owners.data.pageCount > 1
-              ? `Showing ${loaded.length} of ${owners.data.total}. Narrow the search to see the rest.`
+              ? `${owners.data.total} match. Showing ${loaded.length} on this page.`
               : `${owners.data?.total ?? loaded.length} in the register.`}
           </Text>
+          <Pager page={page} pageCount={owners.data?.pageCount ?? 1} onPage={setPage} />
         </>
       )}
 

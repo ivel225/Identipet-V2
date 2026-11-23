@@ -1,10 +1,16 @@
-import { LiveSearchInput } from "@/components/ui/live-search-input";
+import { RegisterFilterForm } from "@/components/ui/register-filter-form";
+import {
+  hasRegisterFilters,
+  parseRegisterFilters,
+  registerFilterParams,
+  type RegisterFilters,
+} from "@/lib/data/register-filters";
 import Link from "next/link";
 import { Suspense } from "react";
 import { ButtonLink, Card, PageHeader, RegistrationBadge } from "@/components/ui/primitives";
 import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states";
 import { ChevronRightMark } from "@/components/ui/icons";
-import { listOwnersPage } from "@/lib/data/repository";
+import { listBarangays, listOwnersPage } from "@/lib/data/repository";
 import { MissingInfo } from "@/components/ui/missing-info";
 import { missingOwnerInfo } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
@@ -30,15 +36,16 @@ export const metadata = { title: "Owners" };
  * become quadratic. This is the page where the skeleton earns its keep.
  */
 async function OwnerResults({
-  query,
+  filters,
   page,
   pageSize,
 }: {
-  query?: string;
+  filters: RegisterFilters;
   page?: number;
   pageSize?: number;
 }) {
-  const result = await listOwnersPage({ search: query }, { page, pageSize });
+  const { query, barangayId, status } = filters;
+  const result = await listOwnersPage({ search: query, barangayId, status }, { page, pageSize });
   const owners = result.rows;
   // Said only for a search: the bare register on arrival needs no announcing.
   const announce = query ? (
@@ -49,7 +56,7 @@ async function OwnerResults({
   ) : null;
 
   if (result.total === 0) {
-    return query ? (
+    return hasRegisterFilters(filters) ? (
       <>
         {announce}
         <NoResultsState query={query} />
@@ -117,7 +124,7 @@ async function OwnerResults({
       <Pagination
         page={result}
         base="/owners"
-        params={{ q: query, pageSize: pageSize ? String(pageSize) : undefined }}
+        params={registerFilterParams(filters, pageSize)}
         noun={{ one: "owner", many: "owners" }}
         matching={query}
       />
@@ -134,9 +141,8 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
   */
   if (!(await getViewer())) return null;
 
-  const params = await searchParams;
-  const rawQuery = params.q;
-  const query = typeof rawQuery === "string" ? rawQuery : undefined;
+  const [params, barangays] = await Promise.all([searchParams, listBarangays()]);
+  const filters = parseRegisterFilters(params, barangays);
   const page = pageParam(params.page);
   const pageSize = pageSizeParam(params.pageSize);
 
@@ -148,30 +154,12 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         actions={<ButtonLink href="/owners/new">Register owner</ButtonLink>}
       />
 
-      {/*
-        On a phone the search box takes a row of its own and the filter and
-        button share the next one. Side by side at 390px the box shrank to
-        "Search by name," and could not show what was typed in it.
-      */}
-      <form role="search" className="mb-4 flex flex-wrap gap-2 sm:flex-nowrap">
-        <label htmlFor="owner-search" className="sr-only">
-          Search owners by name, contact number or address
-        </label>
-        <LiveSearchInput
-          id="owner-search"
-          name="q"
-          type="search"
-          defaultValue={query ?? ""}
-          placeholder="Search by name, number or address"
-          className="border-border-strong bg-surface-raised min-h-11 min-w-0 basis-full rounded-lg border px-3 py-2 text-sm sm:flex-1 sm:basis-auto"
-        />
-        <button
-          type="submit"
-          className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover min-h-11 shrink-0 rounded-lg px-4 py-2 text-sm font-medium"
-        >
-          Search
-        </button>
-      </form>
+      <RegisterFilterForm
+        kind="owners"
+        filters={filters}
+        barangays={barangays}
+        pageSize={pageSize}
+      />
       <ResultStatus id={STATUS_ID} />
 
       {/*
@@ -183,8 +171,8 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
         fetch, and leaving the previous fifty households on screen while it runs
         reads as a Next button that did nothing.
       */}
-      <Suspense key={`${query ?? ""}|${page ?? 1}`} fallback={<ListSkeleton />}>
-        <OwnerResults query={query} page={page} pageSize={pageSize} />
+      <Suspense key={JSON.stringify([filters, page, pageSize])} fallback={<ListSkeleton />}>
+        <OwnerResults filters={filters} page={page} pageSize={pageSize} />
       </Suspense>
     </>
   );

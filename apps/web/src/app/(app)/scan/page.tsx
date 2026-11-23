@@ -26,7 +26,7 @@ export default async function ScanPage() {
         description="Identify a registered pet by tapping its NTAG215 collar tag, or by entering the ID printed on it."
       />
 
-      <ScanPanel canManageTags={canManageTags} />
+      <ScanPanel canManageTags={canManageTags} profileId={viewer?.profile.id ?? ""} />
 
       {DATA_SOURCE === "fixtures" ? (
         <details className="border-border-base bg-surface-sunken mt-6 rounded-xl border p-4 text-sm">

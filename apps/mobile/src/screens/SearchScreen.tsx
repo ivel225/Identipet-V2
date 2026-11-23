@@ -16,6 +16,9 @@ import {
 } from "../components/ui";
 import { fetchOwners, fetchPets } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
+import { useSession } from "../use-session";
+import { rememberRecent } from "../recents";
+import { SearchStart } from "../components/search-start";
 
 /**
  * One box over both registers, as the console's /search is.
@@ -42,11 +45,14 @@ export function SearchScreen({
   role,
   onOpenPet,
   onOpenOwner,
+  onGo,
 }: {
   baseUrl: string;
   role: UserRole;
   onOpenPet: (id: string) => void;
   onOpenOwner: (id: string) => void;
+  /** Quick links on the empty page: a tab, or the due list on the dashboard. */
+  onGo?: (destination: "owners" | "pets" | "scan" | "due") => void;
 }) {
   const styles = useStyles();
   const [query, setQuery] = useState("");
@@ -54,6 +60,15 @@ export function SearchScreen({
   const identity = useIdentity(baseUrl, role);
 
   const term = settled.trim();
+  const { scope } = useSession();
+  /*
+    A search is remembered when one of its results is opened — not on every
+    keystroke, which would fill the history with half-typed names.
+  */
+  const opened = (open: (id: string) => void) => (id: string) => {
+    if (term.length >= 2) void rememberRecent(scope, "search", { text: term });
+    open(id);
+  };
 
   const owners = useBrowse(
     async () => fetchOwners({ q: term || undefined }, await identity()),
@@ -80,7 +95,17 @@ export function SearchScreen({
         autoCapitalize="none"
       />
 
-      {problem ? (
+      {term === "" ? (
+        <SearchStart
+          scope={scope}
+          onSearch={setQuery}
+          onGo={onGo}
+          onOpenPet={onOpenPet}
+          onOpenOwner={onOpenOwner}
+        />
+      ) : null}
+
+      {problem && term !== "" ? (
         <Banner
           tone={problem.kind === "offline" ? "warn" : "bad"}
           title={problem.kind === "offline" ? "No connection" : "Refused"}
@@ -89,52 +114,56 @@ export function SearchScreen({
         </Banner>
       ) : null}
 
-      <View style={{ gap: 8 }}>
-        <SectionLabel>Households</SectionLabel>
-        {ownerRows.length === 0 ? (
-          <EmptyState title="No households match" />
-        ) : (
-          <List>
-            {ownerRows.map((owner, index) => (
-              <ListRow
-                key={owner.id}
-                first={index === 0}
-                icon="owners"
-                title={owner.name}
-                meta={owner.address ?? "No address recorded"}
-                badges={<RegistrationBadge status={owner.registrationStatus} />}
-                onPress={() => onOpenOwner(owner.id)}
-              />
-            ))}
-          </List>
-        )}
-      </View>
+      {term === "" ? null : (
+        <>
+          <View style={{ gap: 8 }}>
+            <SectionLabel>Households</SectionLabel>
+            {ownerRows.length === 0 ? (
+              <EmptyState title="No households match" />
+            ) : (
+              <List>
+                {ownerRows.map((owner, index) => (
+                  <ListRow
+                    key={owner.id}
+                    first={index === 0}
+                    icon="owners"
+                    title={owner.name}
+                    meta={owner.address ?? "No address recorded"}
+                    badges={<RegistrationBadge status={owner.registrationStatus} />}
+                    onPress={() => opened(onOpenOwner)(owner.id)}
+                  />
+                ))}
+              </List>
+            )}
+          </View>
 
-      <View style={{ gap: 8 }}>
-        <SectionLabel>Pets</SectionLabel>
-        {petRows.length === 0 ? (
-          <EmptyState title="No pets match" />
-        ) : (
-          <List>
-            {petRows.map((pet, index) => (
-              <ListRow
-                key={pet.id}
-                first={index === 0}
-                icon="pets"
-                title={pet.name}
-                meta={`${[pet.breed, pet.age].filter(Boolean).join(" · ")}\nOwner: ${pet.ownerName}`}
-                badges={
-                  <>
-                    <RegistrationBadge status={pet.registrationStatus} />
-                    <VaccinationBadge standing={pet.vaccination} />
-                  </>
-                }
-                onPress={() => onOpenPet(pet.id)}
-              />
-            ))}
-          </List>
-        )}
-      </View>
+          <View style={{ gap: 8 }}>
+            <SectionLabel>Pets</SectionLabel>
+            {petRows.length === 0 ? (
+              <EmptyState title="No pets match" />
+            ) : (
+              <List>
+                {petRows.map((pet, index) => (
+                  <ListRow
+                    key={pet.id}
+                    first={index === 0}
+                    icon="pets"
+                    title={pet.name}
+                    meta={`${[pet.breed, pet.age].filter(Boolean).join(" · ")}\nOwner: ${pet.ownerName}`}
+                    badges={
+                      <>
+                        <RegistrationBadge status={pet.registrationStatus} />
+                        <VaccinationBadge standing={pet.vaccination} />
+                      </>
+                    }
+                    onPress={() => opened(onOpenPet)(pet.id)}
+                  />
+                ))}
+              </List>
+            )}
+          </View>
+        </>
+      )}
     </View>
   );
 }

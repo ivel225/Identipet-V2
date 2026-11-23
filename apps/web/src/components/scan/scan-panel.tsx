@@ -3,6 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { updateRecentActivity, useRecentActivity } from "@/components/auth/recent-activity";
+import {
+  clearRecentActivity,
+  lookupOutcomeWord,
+  normaliseTypedTagLabel,
+  readRecentLookups,
+  rememberLookup,
+} from "@/lib/session/recent-activity";
 import { resolveTagPayload, type ScanResolution } from "@/app/actions/scan";
 import { confirmScannedStockTag } from "@/app/actions/tags";
 import { afterPaint, beginAttempt, complete, handOver } from "@/lib/perf/client";
@@ -14,7 +22,7 @@ import {
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
 import { BlankTagAssign, type PetChoice } from "@/components/scan/blank-tag-assign";
 import { nfcPermissionGranted, useNfcSupport } from "@/lib/nfc/support";
-import { formatTagPayload, looksLikeTagLabel, toTagPayload } from "@identipet/domain";
+import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
 type ScanPhase =
   | { kind: "idle" }
@@ -58,12 +66,19 @@ function readTextRecord(message: NDEFMessage): string | null {
   return null;
 }
 
-export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }) {
+export function ScanPanel({
+  canManageTags = false,
+  profileId,
+}: {
+  canManageTags?: boolean;
+  profileId: string;
+}) {
   const support = useNfcSupport();
   // Either way the code entry is the only way through; only the reason differs.
   const noNfc = support === "unsupported" || support === "insecure";
   const [phase, setPhase] = useState<ScanPhase>({ kind: "idle" });
   const [manualToken, setManualToken] = useState("");
+  const lookups = readRecentLookups(useRecentActivity("lookup", profileId));
   const abortRef = useRef<AbortController | null>(null);
   /*
     Whether the next tag read is the one this press asked for.
@@ -139,6 +154,12 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
       try {
         attempt?.startLookup();
         const resolution = await resolveTagPayload(payload);
+        if (profileId) {
+          const label = source === "typed" ? normaliseTypedTagLabel(payload) : null;
+          updateRecentActivity((storage) =>
+            rememberLookup(storage, profileId, source, label, resolution),
+          );
+        }
         attempt?.endLookup();
         // The server's own share of the lookup, returned with the answer.
         attempt?.setServerSplit("lookup", resolution.serverTiming ?? null);
@@ -168,8 +189,21 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
         }
       } catch {
         attempt?.endLookup();
+        const offline = typeof navigator !== "undefined" && !navigator.onLine;
+        if (profileId) {
+          updateRecentActivity((storage) =>
+            rememberLookup(
+              storage,
+              profileId,
+              source,
+              source === "typed" ? normaliseTypedTagLabel(payload) : null,
+              {
+                result: offline ? "offline" : "server_error",
+              },
+            ),
+          );
+        }
         if (attempt) {
-          const offline = typeof navigator !== "undefined" && !navigator.onLine;
           awaitingPaintRef.current = {
             attempt,
             status: offline ? "failed_offline" : "failed_error",
@@ -182,7 +216,7 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
         });
       }
     },
-    [router],
+    [profileId, router],
   );
 
   /**
@@ -197,13 +231,18 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
   const blank = useCallback(async () => {
     setPhase({ kind: "resolving" });
     try {
-      await resolveTagPayload("");
+      const resolution = await resolveTagPayload("");
+      if (profileId) {
+        updateRecentActivity((storage) =>
+          rememberLookup(storage, profileId, "nfc", null, resolution),
+        );
+      }
     } catch {
       // The record is best-effort. Being unable to log it must not stop the
       // person in front of the tag from provisioning it.
     }
     setPhase({ kind: "blank" });
-  }, []);
+  }, [profileId]);
 
   /**
    * Start listening for a tag.
@@ -303,7 +342,9 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
         A printed tag ID (CDO-000001) goes to the resolver as typed; anything
         else is normalised as a tag code. The server decides either way.
       */
-      void resolve(looksLikeTagLabel(trimmed) ? trimmed : toTagPayload(trimmed), "typed");
+      const label = normaliseTypedTagLabel(trimmed);
+      if (label) setManualToken(label);
+      void resolve(label ?? toTagPayload(trimmed), "typed");
     },
     [manualToken, resolve],
   );
@@ -393,8 +434,12 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
+              aria-describedby="manual-tag-help"
               className="border-border-strong bg-surface-raised min-h-12 w-full rounded-md border px-3.5 font-mono text-[0.9375rem] tracking-[0.06em]"
             />
+            <p id="manual-tag-help" className="text-text-muted mt-2 text-xs">
+              Enter 123 for CDO-000123.
+            </p>
           </div>
 
           <button
@@ -442,6 +487,60 @@ export function ScanPanel({ canManageTags = false }: { canManageTags?: boolean }
         intended={intended}
         onChoosePet={setIntended}
       />
+      <Card>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Recent lookups</h2>
+          {lookups.length ? (
+            <button
+              type="button"
+              className="text-primary min-h-11 px-2 text-sm hover:underline"
+              onClick={() =>
+                updateRecentActivity((storage) =>
+                  clearRecentActivity(storage, { kind: "lookup", profileId }),
+                )
+              }
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+        {lookups.length ? (
+          <ul className="divide-border-base mt-2 divide-y text-sm">
+            {lookups.map(({ label, at, result }, index) => (
+              <li
+                key={`${at}-${index}`}
+                className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1"
+              >
+                {label && normaliseTypedTagLabel(label) === label ? (
+                  <button
+                    type="button"
+                    className="text-primary min-h-11 font-mono hover:underline"
+                    disabled={phase.kind === "resolving"}
+                    onClick={() => {
+                      setManualToken(label);
+                      void resolve(label, "typed");
+                    }}
+                  >
+                    {label}
+                  </button>
+                ) : (
+                  <span className={label ? "font-mono" : undefined}>{label ?? "NFC tag"}</span>
+                )}
+                <span>{lookupOutcomeWord(result)}</span>
+                <time dateTime={new Date(at).toISOString()} className="text-text-muted text-xs">
+                  {new Date(at).toLocaleString("en-PH", {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                    timeZone: "Asia/Manila",
+                  })}
+                </time>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-text-muted mt-2 text-sm">No recent lookups.</p>
+        )}
+      </Card>
     </div>
   );
 }

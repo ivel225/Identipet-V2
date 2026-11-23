@@ -29,6 +29,8 @@ import { useOutboxSnapshot } from "../local-records";
 import { useReachable } from "../connectivity";
 import { save } from "../outbox";
 import { tokenDigest } from "../scan-digest";
+import { NFC_READ, isPrintedId, normaliseTagId, rememberRecent } from "../recents";
+import { RecentChips } from "../components/search-start";
 import { IdentifiedLater } from "../components/identified-later";
 import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
@@ -88,6 +90,8 @@ export function ScanScreen({
   const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
   const { session, scope: staffScope, token } = useSession();
+  /** Moves when a lookup is remembered, so the recent list rereads. */
+  const [recentKey, setRecentKey] = useState(0);
   const online = useReachable();
   /** The durable scan log for an offline tap, kept apart from identification. */
   const [scanLog, setScanLog] = useState<
@@ -236,6 +240,26 @@ export function ScanScreen({
         setOutcome(result);
         setTyped(source === "code");
         /*
+          A typed lookup is remembered (the printed ID and what it found) so it
+          can be run again with one tap. A tap of a collar is remembered by its
+          outcome and time only — its code is never kept — unless the server
+          named the printed ID (a stock tag), which then stands in for it.
+        */
+        const remembered =
+          source === "code"
+            ? isPrintedId(payload)
+              ? payload
+              : null
+            : result.kind === "resolved" && result.resolution.result === "unassigned"
+              ? (result.resolution.label ?? NFC_READ)
+              : NFC_READ;
+        if (remembered) {
+          void rememberRecent(staffScope, "lookup", {
+            text: remembered,
+            outcome: lookupOutcome(result),
+          }).then(() => setRecentKey((n) => n + 1));
+        }
+        /*
           Kept so an unconfirmed stock tag can be confirmed from the result.
           Only a READ payload counts — the confirmation is the proof that a
           chip carries the code, and a typed one proves only that somebody has
@@ -285,10 +309,14 @@ export function ScanScreen({
     }
   }
 
-  async function lookUp() {
-    if (!code.trim() || busy) return;
-    // The printed tag ID (CDO-000001); the server also still accepts a tag code.
-    await look(code.trim(), "code");
+  async function lookUp(typedOverride?: string) {
+    const typedCode = (typedOverride ?? code).trim();
+    if (!typedCode || busy) return;
+    // The printed tag ID (CDO-000001), and "123" read as CDO-000123; the
+    // server also still accepts a tag code.
+    const id = normaliseTagId(typedCode);
+    setCode(id);
+    await look(id, "code");
   }
 
   async function scan() {
@@ -402,7 +430,18 @@ export function ScanScreen({
 
       <Card>
         <CardTitle>{nfc === "ready" ? "Or enter the tag ID" : "Enter the tag ID"}</CardTitle>
-        <Hint>The ID printed on the tag.</Hint>
+        <Hint>The ID printed on the tag. A number on its own is read as CDO-000123.</Hint>
+        <RecentChips
+          scope={staffScope}
+          kind="lookup"
+          title="Recent lookups"
+          refreshKey={recentKey}
+          showWhen
+          // A collar tap with no ID cannot be run again from here; tap the collar.
+          onPick={(entry) => {
+            if (isPrintedId(entry.text)) void lookUp(entry.text);
+          }}
+        />
 
         <Field
           label="Tag ID"
@@ -662,5 +701,32 @@ function Outcome({
         </Banner>
       );
     }
+  }
+}
+
+/**
+ * One word or phrase for what a lookup found, for the recent list. Never the
+ * animal's name: the history keeps the printed ID, the time and this only.
+ */
+function lookupOutcome(result: ScanRequestOutcome): string {
+  if (result.kind === "offline") return "no connection";
+  if (result.kind === "signed_out") return "signed out";
+  if (result.kind === "server_error") return "server error";
+  switch (result.resolution.result) {
+    case "known":
+      return "known";
+    case "unknown":
+      return "no such tag";
+    case "inactive":
+      return "inactive";
+    case "unassigned":
+      return "in storage";
+    case "malformed":
+      return "not a tag ID";
+    // The console's words for the same answers (apps/web recent-activity.ts).
+    case "unauthorized":
+      return "signed out";
+    case "rate_limited":
+      return "rate limited";
   }
 }

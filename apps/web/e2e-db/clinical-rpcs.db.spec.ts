@@ -52,7 +52,11 @@ test.describe("correcting a vaccination", () => {
 
     await expect(page.getByTestId("vaccination-record").filter({ visible: true })).toHaveCount(1);
 
-    await page.getByRole("button", { name: "Correct" }).first().click();
+    await page
+      .getByRole("button", { name: /^View / })
+      .first()
+      .click();
+    await page.getByRole("dialog").getByRole("button", { name: "Correct this record" }).click();
 
     /*
       Change something observable. The record has no batch/lot, so a value here
@@ -103,8 +107,11 @@ test.describe("correcting a vaccination", () => {
     */
     const corrected = page.getByRole("row").filter({ hasText: "Corrected" }).first();
 
-    // The archived row offers no Correct button; only the live one does.
-    await expect(corrected.getByRole("button", { name: "Correct" })).toHaveCount(0);
+    await corrected.getByRole("button", { name: /^View / }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(
+      page.getByRole("dialog").getByRole("button", { name: "Correct this record" }),
+    ).toHaveCount(0);
   });
 });
 

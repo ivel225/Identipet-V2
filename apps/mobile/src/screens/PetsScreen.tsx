@@ -1,5 +1,5 @@
 import { beginAttempt, handOver } from "../perf";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
 import type { DeviceBrowsePage, DevicePetSummary, PetSpecies, UserRole } from "@identipet/domain";
@@ -17,6 +17,14 @@ import {
   useStyles,
 } from "../components/ui";
 import { Select } from "../components/select";
+import {
+  ListFilters,
+  NO_FILTERS,
+  Pager,
+  useBarangayOptions,
+  filtersActive,
+  type ListFilterState,
+} from "../components/list-filters";
 import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchPets } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
@@ -55,7 +63,11 @@ export function PetsScreen({
 
   const [query, setQuery] = useState("");
   const [species, setSpecies] = useState<PetSpecies | "all">("all");
+  const [filters, setFilters] = useState<ListFilterState>(NO_FILTERS);
+  const [page, setPage] = useState(1);
   const settled = useDebounced(query);
+  // A new search or filter starts again at the first page.
+  useEffect(() => setPage(1), [settled, species, filters]);
 
   const identity = useIdentity(baseUrl, role);
 
@@ -78,10 +90,13 @@ export function PetsScreen({
         {
           q: settled.trim() || undefined,
           species: species === "all" ? undefined : species,
+          barangay: filters.barangay || undefined,
+          status: filters.status === "all" ? undefined : filters.status,
+          page,
         },
         await identity(),
       ),
-    [identity, settled, species],
+    [identity, settled, species, filters, page],
     { poll: true, onLoaded: keep },
   );
 
@@ -92,6 +107,8 @@ export function PetsScreen({
   const savedRows = saved.records.filter(
     (pet) =>
       (species === "all" || pet.species === species) &&
+      (filters.status === "all" || pet.registrationStatus === filters.status) &&
+      (!filters.barangay || pet.packBarangayId === filters.barangay) &&
       mentions(settled, pet.name, pet.breed, pet.markings, pet.ownerDisplayName),
   );
 
@@ -101,6 +118,15 @@ export function PetsScreen({
   );
 
   const accessBlocked = useSaved && saved.access !== null && !saved.access.allowed;
+  // Offline, the barangays of the saved field-visit copies stand in for the list.
+  const savedOwners = useSavedRecords("owner", useSaved);
+  const savedPacks = new Set(saved.records.map((pet) => pet.packBarangayId).filter(Boolean));
+  const barangays = useBarangayOptions(
+    identity,
+    savedOwners.records
+      .filter((owner) => owner.barangayId && owner.barangayName && savedPacks.has(owner.barangayId))
+      .map((owner) => ({ id: owner.barangayId!, name: owner.barangayName! })),
+  );
 
   return (
     <View style={{ gap: 12 }}>
@@ -116,8 +142,15 @@ export function PetsScreen({
         autoCapitalize="none"
       />
 
+      <ListFilters
+        state={filters}
+        onChange={setFilters}
+        barangays={barangays}
+        leading={<Select label="Species" value={species} options={SPECIES} onChange={setSpecies} />}
+        leadingActive={species !== "all"}
+        onClearLeading={() => setSpecies("all")}
+      />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Select label="Species" value={species} options={SPECIES} onChange={setSpecies} />
         <Button label="Refresh" onPress={pets.reload} inline compact />
       </View>
 
@@ -194,7 +227,7 @@ export function PetsScreen({
         )
       ) : loaded.length === 0 ? (
         <EmptyState title="No pets match">
-          {settled || species !== "all"
+          {settled || filtersActive(filters, species !== "all")
             ? "Try a shorter search, or clear the filters."
             : "Registered animals appear here once staff or field personnel add them."}
         </EmptyState>
@@ -230,9 +263,10 @@ export function PetsScreen({
 
           <Text style={styles.hint}>
             {pets.data && pets.data.pageCount > 1
-              ? `Showing ${loaded.length} of ${pets.data.total}. Narrow the search to see the rest.`
+              ? `${pets.data.total} match. Showing ${loaded.length} on this page.`
               : `${pets.data?.total ?? loaded.length} in the register.`}
           </Text>
+          <Pager page={page} pageCount={pets.data?.pageCount ?? 1} onPage={setPage} />
         </>
       )}
     </View>

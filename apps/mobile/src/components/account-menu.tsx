@@ -70,12 +70,10 @@ const ENTRIES: Entry[] = [
     icon: "tags",
     capability: "manage_tags",
   },
-  {
-    action: "due",
-    label: "Vaccinations due",
-    meta: "Overdue first, then due within 30 days",
-    icon: "clock",
-  },
+  /*
+    "Vaccinations due" is reached from the dashboard only, as on the console:
+    it is a daily list to start from, not a destination to navigate to.
+  */
   {
     action: "archive",
     label: "Archive",

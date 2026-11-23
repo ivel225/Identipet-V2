@@ -137,7 +137,8 @@ test.describe("the audit trail records changes", () => {
       .filter({ hasText: name })
       .filter({ visible: true });
     await expect(row).toBeVisible();
-    await row.getByRole("button", { name: "Correct" }).click();
+    await row.getByRole("button", { name: /^View / }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Correct this record" }).click();
 
     const form = page.locator("form").filter({ hasText: "Reason for the correction" });
     await form.getByLabel("Reason for the correction").fill(reason);

@@ -48,6 +48,19 @@ const GROUP_SOURCE = "barangay-groups";
  */
 const PIN_ZOOM = 14;
 const FADE = 0.5;
+const GROUP_COLOR = "#295fd4";
+const SPECIES_FILTERS = [
+  { value: "", label: "Any species" },
+  { value: "dog", label: "Dogs" },
+  { value: "cat", label: "Cats" },
+  { value: "other", label: "Other" },
+];
+const VACCINATION_STANDINGS = [
+  { value: "overdue", label: "Overdue", color: "#b91c1c" },
+  { value: "due_soon", label: "Due soon", color: "#b45309" },
+  { value: "current", label: "Up to date", color: "#15803d" },
+  { value: "none", label: "No records", color: "#64748b" },
+] as const;
 
 export interface MapFilters {
   barangayId: string;
@@ -89,12 +102,20 @@ export function HouseholdMap({
   const map = useRef<MapLibreMap | null>(null);
   const [filters, setFilters] = useState<MapFilters>(EMPTY_FILTERS);
   const [load, setLoad] = useState<LoadState>({ kind: "idle" });
+  const activeRequest = useRef<AbortController | null>(null);
 
   // Held in a ref so the moveend handler always reads current filters without
   // being torn down and rebound on every filter change. Written in an effect,
   // never during render — a render-phase ref write is unsafe under concurrent
   // rendering, where a render can be discarded and replayed.
   const filtersRef = useRef(filters);
+  const selectedBarangay = useRef("");
+  const barangayName = barangays.find(({ id }) => id === filters.barangayId)?.name ?? "";
+  const activeFilters = [
+    barangayName,
+    SPECIES_FILTERS.find(({ value }) => value && value === filters.species)?.label,
+    VACCINATION_STANDINGS.find(({ value }) => value === filters.vaccination)?.label,
+  ].filter(Boolean);
 
   /*
     The two halves of a barangay group, either of which can arrive first: the
@@ -125,6 +146,9 @@ export function HouseholdMap({
       const m = target ?? map.current;
       if (!m) return;
 
+      activeRequest.current?.abort();
+      const request = new AbortController();
+      activeRequest.current = request;
       setLoad({ kind: "loading" });
 
       try {
@@ -141,9 +165,11 @@ export function HouseholdMap({
         if (f.species) query.set("species", f.species);
         if (f.vaccination) query.set("vaccination", f.vaccination);
 
-        const response = await fetch(`/api/map/households?${query}`);
+        const response = await fetch(`/api/map/households?${query}`, { signal: request.signal });
+        if (request.signal.aborted) return;
         if (!response.ok) {
           const body = (await response.json().catch(() => null)) as { message?: string } | null;
+          if (request.signal.aborted) return;
           setLoad({
             kind: "error",
             message: body?.message ?? `The map data could not be loaded (${response.status}).`,
@@ -152,6 +178,7 @@ export function HouseholdMap({
         }
 
         const collection = await response.json();
+        if (request.signal.aborted) return;
         const source = m.getSource(SOURCE) as GeoJSONSource | undefined;
 
         /*
@@ -162,14 +189,16 @@ export function HouseholdMap({
         fast local connection.
       */
         await source?.setData(collection);
+        if (request.signal.aborted) return;
 
         // The same households, gathered by barangay for the zoomed-out view.
         householdsRef.current = collection.features;
         await regroup(m);
 
-        setLoad({ kind: "ready", count: collection.features.length });
+        if (!request.signal.aborted) setLoad({ kind: "ready", count: collection.features.length });
       } catch {
-        setLoad({ kind: "error", message: "The map data could not be loaded." });
+        if (!request.signal.aborted)
+          setLoad({ kind: "error", message: "The map data could not be loaded." });
       }
     },
     [regroup],
@@ -295,6 +324,7 @@ export function HouseholdMap({
         */
         placesRef.current = barangayPlaces(collection.features ?? []);
         void regroup(m);
+        zoomToBarangay(m, placesRef.current.get(selectedBarangay.current));
 
         /*
           Whether the districts are actually on the canvas, on the element.
@@ -334,7 +364,7 @@ export function HouseholdMap({
         filter: ["has", "point_count"],
         minzoom: PIN_ZOOM - FADE,
         paint: {
-          "circle-color": "#295fd4",
+          "circle-color": GROUP_COLOR,
           "circle-opacity": [
             "interpolate",
             ["linear"],
@@ -378,13 +408,13 @@ export function HouseholdMap({
           "circle-color": [
             "match",
             ["get", "worstVaccinationStanding"],
-            "overdue",
-            "#b91c1c",
-            "due_soon",
-            "#b45309",
-            "current",
-            "#15803d",
-            "#64748b",
+            VACCINATION_STANDINGS[0].value,
+            VACCINATION_STANDINGS[0].color,
+            VACCINATION_STANDINGS[1].value,
+            VACCINATION_STANDINGS[1].color,
+            VACCINATION_STANDINGS[2].value,
+            VACCINATION_STANDINGS[2].color,
+            VACCINATION_STANDINGS[3].color,
           ],
           "circle-radius": 8,
           "circle-stroke-width": 2,
@@ -664,6 +694,7 @@ export function HouseholdMap({
     */
 
     return () => {
+      activeRequest.current?.abort();
       m.remove();
       map.current = null;
     };
@@ -681,9 +712,14 @@ export function HouseholdMap({
 
   // Publish the current filters and re-query, without waiting for a pan.
   useEffect(() => {
+    const barangayChanged = selectedBarangay.current !== barangayName;
+    selectedBarangay.current = barangayName;
     filtersRef.current = filters;
-    if (map.current?.isStyleLoaded()) void refresh();
-  }, [filters, refresh]);
+    const m = map.current;
+    if (!m?.getSource(SOURCE)) return;
+    if (barangayChanged) zoomToBarangay(m, placesRef.current.get(barangayName));
+    void refresh(m);
+  }, [barangayName, filters, refresh]);
 
   return (
     <div className="space-y-3">
@@ -705,37 +741,60 @@ export function HouseholdMap({
           label="Species"
           value={filters.species}
           onChange={(v) => setFilters((s) => ({ ...s, species: v }))}
-          options={[
-            { value: "", label: "Any species" },
-            { value: "dog", label: "Dogs" },
-            { value: "cat", label: "Cats" },
-            { value: "other", label: "Other" },
-          ]}
+          options={SPECIES_FILTERS}
         />
         <Select
           id="filter-vaccination"
           label="Vaccination"
           value={filters.vaccination}
           onChange={(v) => setFilters((s) => ({ ...s, vaccination: v }))}
-          options={[
-            { value: "", label: "Any vaccination status" },
-            { value: "overdue", label: "Overdue" },
-            { value: "due_soon", label: "Due soon" },
-            { value: "current", label: "Up to date" },
-            { value: "none", label: "No records" },
-          ]}
+          options={[{ value: "", label: "Any vaccination status" }, ...VACCINATION_STANDINGS]}
         />
+        {activeFilters.length ? (
+          <button
+            type="button"
+            onClick={() => setFilters(EMPTY_FILTERS)}
+            className="border-border-strong hover:bg-surface-sunken min-h-11 self-end rounded-lg border px-3 text-sm"
+          >
+            Clear filters
+          </button>
+        ) : null}
       </fieldset>
 
       <p aria-live="polite" className="text-text-subtle text-xs">
         {load.kind === "loading"
           ? "Loading households…"
           : load.kind === "ready"
-            ? `${load.count} household${load.count === 1 ? "" : "s"} in view`
+            ? `${load.count} household${load.count === 1 ? "" : "s"} in view${activeFilters.length ? ` · ${activeFilters.join(" · ")}` : ""}`
             : load.kind === "error"
               ? load.message
               : ""}
       </p>
+      <ul
+        aria-label="Map legend"
+        className="text-text-muted flex flex-wrap gap-x-4 gap-y-2 text-xs"
+      >
+        {VACCINATION_STANDINGS.map(({ value, label, color }) => (
+          <li key={value} className="flex items-center gap-2">
+            <span
+              aria-hidden="true"
+              className="size-2.5 rounded-full"
+              style={{ backgroundColor: color }}
+            />
+            {label}
+          </li>
+        ))}
+        <li className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className="text-primary-fg inline-flex size-5 items-center justify-center rounded-full"
+            style={{ backgroundColor: GROUP_COLOR }}
+          >
+            3
+          </span>
+          Barangay count bubbles
+        </li>
+      </ul>
 
       <div
         ref={container}
@@ -745,6 +804,11 @@ export function HouseholdMap({
       />
     </div>
   );
+}
+
+function zoomToBarangay(map: MapLibreMap, place?: BarangayPlace) {
+  if (!place) return;
+  map.fitBounds(place.bounds, { padding: 40, maxZoom: 17, animate: false });
 }
 
 function Select({
