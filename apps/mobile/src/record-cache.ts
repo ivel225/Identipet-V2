@@ -1,236 +1,513 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
-import { AESEncryptionKey, AESSealedData, aesDecryptAsync, aesEncryptAsync } from "expo-crypto";
+import type {
+  DeviceOwnerDetail,
+  DeviceOwnerSummary,
+  DevicePetDetail,
+  DevicePetSummary,
+  PetSpecies,
+  RegistrationStatus,
+  VaccinationStanding,
+} from "@identipet/domain";
+import { isCurrentGeneration, offlineAccess, type OfflineAccess, type StaffScope } from "./scope";
+import { serialise } from "./serial";
+import { vaultRead, vaultScopes, vaultWipe, vaultWrite } from "./vault";
+import { DEVICE_SCOPE } from "./sealed-list";
+import { scopeId } from "./scope";
+
+export { base64Bytes, utf8Decode, utf8Encode } from "./text-bytes";
 
 /**
- * A saved copy of the records opened recently, for streets with no signal.
+ * Saved copies of register records, for streets with no signal.
  *
- * Record screens showed "No connection" in a dead spot even for the household
- * opened ten minutes earlier — the moment a field officer most needs it is the
- * moment the network is gone. This keeps the last records opened, so that one
- * still opens, clearly marked as a saved copy.
+ * ## What is kept (the allowlist)
  *
- * It is a privacy trade-off, and the limits are what make it acceptable:
+ * Only what a field officer needs to recognise a household or an animal and
+ * follow the link between them. Everything is copied field by field from the
+ * server's shape — never spread — so a field added to the API later is not
+ * saved by accident:
  *
- *   * ENCRYPTED. A household record carries a name and a phone number. Each
- *     entry is sealed with AES-256-GCM under a key held in the Android
- *     Keystore (SecureStore), so the copy in app storage is unreadable without
- *     this app on this phone. Coordinates are never in a record to begin with.
- *   * SMALL. The thirty most recently opened records, no more — a working
- *     memory of today's street, not a copy of the register.
- *   * SHORT-LIVED. Seven days, then it is dropped unread.
- *   * PER PERSON. Wiped on sign-out and on every sign-in, so the next person
- *     to use a shared phone never sees the last one's households.
+ *   * Owner: id, display name, barangay (id and name), registration status,
+ *     and the ids of its animals.
+ *   * Pet: id, name, species, sex, breed, colour, markings, formatted age,
+ *     registration status, owner id and display name, and the vaccination
+ *     STANDING (current / due soon / overdue / none) with the time it was read.
  *
- * Only an OFFLINE failure falls back to it. A refusal or a 404 means the record
- * is gone or no longer this person's to see, and the saved copy is evicted.
+ * NOT kept: phone number, email, street address, coordinates (never in these
+ * shapes anyway), photographs, vaccination rows, tag labels or tokens,
+ * credentials, row versions.
+ *
+ * ## Limits
+ *
+ *   * Recently opened: the 30 most recent entries (owners and pets together),
+ *     as before.
+ *   * Prepared for a field visit: up to 300 households and 600 animals,
+ *     counted separately so a prepared barangay is not pushed out by browsing.
+ *     This is the one documented change to the old limits: preparing a visit
+ *     is the point of the feature, and 30 records is less than one barangay.
+ *   * Seven days from when each copy was saved, then it is dropped unread.
+ *   * Seven days from the last online authorization check (see scope.ts),
+ *     after which nothing is shown until the phone reaches the server again.
+ *
+ * ## Scope
+ *
+ * Sealed per staff account and deployment (vault.ts). Wiped on sign-out and on
+ * a sign-in as anybody else or anywhere else; kept across a restart by the same
+ * person inside the window.
+ *
+ * ## Refusals
+ *
+ * Only an OFFLINE failure falls back to a copy. A refusal or a 404 means the
+ * record is gone or no longer this person's to see, and the copy is evicted.
+ * An archived record is evicted the same way. A partial list page is never
+ * taken as proof that anything missing from it was deleted.
  */
 
-const STORE_KEY = "identipet.records.v1";
-const KEY_NAME = "identipet.records.key.v1";
-const MAX_ENTRIES = 30;
-const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
 export type RecordKind = "pet" | "owner";
+export type CacheOrigin = "recent" | "pack";
 
-interface Entry {
-  savedAt: number;
-  /** IV, ciphertext and tag, base64. */
-  sealed: string;
+export interface CachedOwner {
+  kind: "owner";
+  id: string;
+  displayName: string;
+  barangayId: string | null;
+  barangayName: string | null;
+  registrationStatus: RegistrationStatus;
+  petIds: string[];
+  cachedAt: number;
+  origin: CacheOrigin;
+  /** The barangay a field-visit pack saved it for, if any. */
+  packBarangayId: string | null;
 }
 
-type Index = Record<string, Entry>;
-
-let keyPromise: Promise<AESEncryptionKey> | null = null;
-
-/** The device's cache key: made once, kept in the Keystore. */
-function cacheKey(): Promise<AESEncryptionKey> {
-  keyPromise ??= (async () => {
-    const stored = await SecureStore.getItemAsync(KEY_NAME);
-    if (stored) return AESEncryptionKey.import(stored, "hex");
-    const fresh = await AESEncryptionKey.generate(256);
-    await SecureStore.setItemAsync(KEY_NAME, await fresh.encoded("hex"));
-    return fresh;
-  })().catch((error) => {
-    keyPromise = null;
-    throw error;
-  });
-  return keyPromise;
+export interface CachedPet {
+  kind: "pet";
+  id: string;
+  name: string;
+  species: PetSpecies;
+  sex: string | null;
+  breed: string | null;
+  color: string | null;
+  markings: string | null;
+  age: string;
+  registrationStatus: RegistrationStatus;
+  ownerId: string | null;
+  ownerDisplayName: string;
+  vaccination: VaccinationStanding;
+  /** When the vaccination standing above was read from the server. */
+  vaccinationAsOf: number;
+  cachedAt: number;
+  origin: CacheOrigin;
+  packBarangayId: string | null;
 }
 
-async function readIndex(): Promise<Index> {
-  try {
-    const raw = await AsyncStorage.getItem(STORE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : {};
-    return parsed && typeof parsed === "object" ? (parsed as Index) : {};
-  } catch {
-    return {};
+export type CachedRecord = CachedOwner | CachedPet;
+
+export const MAX_RECENT = 30;
+export const MAX_PACK_OWNERS = 300;
+export const MAX_PACK_PETS = 600;
+export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const NAME = "records.v2";
+
+// ---------------------------------------------------------------------------
+// The allowlist
+// ---------------------------------------------------------------------------
+
+type OwnerSource = (DeviceOwnerSummary | DeviceOwnerDetail) & {
+  barangayId?: string | null;
+  barangayName?: string | null;
+  pets?: DevicePetSummary[];
+};
+
+type PetSource = (DevicePetSummary | DevicePetDetail) & {
+  ownerId?: string | null;
+  sex?: string | null;
+};
+
+const str = (value: unknown): string | null =>
+  typeof value === "string" && value.length > 0 ? value : null;
+
+export function projectOwner(
+  source: OwnerSource,
+  at: number,
+  origin: CacheOrigin,
+  packBarangayId: string | null = null,
+): CachedOwner {
+  return {
+    kind: "owner",
+    id: String(source.id),
+    displayName: String(source.name ?? ""),
+    barangayId: str(source.barangayId),
+    barangayName: str(source.barangayName),
+    registrationStatus: source.registrationStatus,
+    petIds: Array.isArray(source.pets) ? source.pets.map((p) => String(p.id)) : [],
+    cachedAt: at,
+    origin,
+    packBarangayId,
+  };
+}
+
+export function projectPet(
+  source: PetSource,
+  at: number,
+  origin: CacheOrigin,
+  extra: { ownerId?: string | null; packBarangayId?: string | null } = {},
+): CachedPet {
+  return {
+    kind: "pet",
+    id: String(source.id),
+    name: String(source.name ?? ""),
+    species: source.species,
+    sex: str(source.sex),
+    breed: str(source.breed),
+    color: str(source.color),
+    markings: str(source.markings),
+    age: String(source.age ?? ""),
+    registrationStatus: source.registrationStatus,
+    ownerId: str(extra.ownerId ?? source.ownerId),
+    ownerDisplayName: String(source.ownerName ?? ""),
+    vaccination: source.vaccination,
+    vaccinationAsOf: at,
+    cachedAt: at,
+    origin,
+    packBarangayId: extra.packBarangayId ?? null,
+  };
+}
+
+/** Whether a server record is archived — evicted rather than saved. */
+function isArchived(source: unknown): boolean {
+  const archivedAt = (source as { archivedAt?: unknown } | null)?.archivedAt;
+  return typeof archivedAt === "string" && archivedAt.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Legacy cache
+// ---------------------------------------------------------------------------
+
+const LEGACY_STORE_KEY = "identipet.records.v1";
+const LEGACY_KEY_NAME = "identipet.records.key.v1";
+
+let legacyPurged: Promise<void> | null = null;
+
+/**
+ * The first cache held whole records — phone numbers included — under one
+ * device-wide key, not scoped to anybody. It is purged, not migrated, before
+ * the new cache is read: it cannot be attributed to an account or deployment,
+ * and the next authorized read refills what is needed.
+ */
+export function purgeLegacyCache(): Promise<void> {
+  legacyPurged ??= (async () => {
+    try {
+      await AsyncStorage.removeItem(LEGACY_STORE_KEY);
+    } catch {
+      // Retried on the next start.
+      legacyPurged = null;
+    }
+    try {
+      await SecureStore.deleteItemAsync(LEGACY_KEY_NAME);
+    } catch {
+      // A key with nothing sealed under it opens nothing.
+    }
+  })();
+  return legacyPurged;
+}
+
+// ---------------------------------------------------------------------------
+// Storage
+// ---------------------------------------------------------------------------
+
+const lanes = new Map<string, ReturnType<typeof serialise<CachedRecord>>>();
+
+function lane(scope: StaffScope) {
+  const id = scopeId(scope);
+  let mutate = lanes.get(id);
+  if (!mutate) {
+    mutate = serialise<CachedRecord>(
+      async () => {
+        await purgeLegacyCache();
+        const read = await vaultRead<CachedRecord[]>(scope, NAME);
+        return read.kind === "ok" && Array.isArray(read.value) ? read.value : [];
+      },
+      (records) => vaultWrite(scope, NAME, records),
+    );
+    lanes.set(id, mutate);
   }
+  return mutate;
 }
 
-async function writeIndex(index: Index): Promise<void> {
-  await AsyncStorage.setItem(STORE_KEY, JSON.stringify(index));
+const keyOf = (r: { kind: RecordKind; id: string }) => `${r.kind}:${r.id}`;
+
+/** Expiry, then the caps: recent and pack entries counted separately. */
+export function prune(records: CachedRecord[], now: number): CachedRecord[] {
+  const live = records
+    .filter((r) => now - r.cachedAt < MAX_AGE_MS && r.cachedAt <= now + 5 * 60_000)
+    .sort((a, b) => b.cachedAt - a.cachedAt);
+  const recent = live.filter((r) => r.origin === "recent").slice(0, MAX_RECENT);
+  const packOwners = live
+    .filter((r) => r.origin === "pack" && r.kind === "owner")
+    .slice(0, MAX_PACK_OWNERS);
+  const packPets = live
+    .filter((r) => r.origin === "pack" && r.kind === "pet")
+    .slice(0, MAX_PACK_PETS);
+  return [...recent, ...packOwners, ...packPets];
 }
 
-/** Drop expired entries, then the oldest beyond the cap. */
-export function pruneIndex(index: Index, now: number): Index {
-  const live = Object.entries(index)
-    .filter(([, entry]) => now - entry.savedAt < MAX_AGE_MS)
-    .sort((a, b) => b[1].savedAt - a[1].savedAt)
-    .slice(0, MAX_ENTRIES);
-  return Object.fromEntries(live);
+/**
+ * Put copies in, replacing older copies of the same record.
+ *
+ * A record already held as part of a pack stays a pack entry when it is also
+ * opened, so browsing never pushes a prepared record out of the pack's limit.
+ */
+function upsert(records: CachedRecord[], incoming: CachedRecord[], now: number): CachedRecord[] {
+  const byKey = new Map(records.map((r) => [keyOf(r), r]));
+  for (const next of incoming) {
+    const held = byKey.get(keyOf(next));
+    if (held && held.cachedAt > next.cachedAt) continue;
+    const keepPack = held?.origin === "pack" && next.origin === "recent";
+    byKey.set(keyOf(next), {
+      ...next,
+      origin: keepPack ? "pack" : next.origin,
+      packBarangayId: keepPack ? held.packBarangayId : next.packBarangayId,
+      // An owner list row carries no animals; keep the links already known.
+      ...(next.kind === "owner" && held?.kind === "owner" && next.petIds.length === 0
+        ? { petIds: held.petIds }
+        : {}),
+    } as CachedRecord);
+  }
+  return prune([...byKey.values()], now);
 }
 
-/** Keep a copy of a record just read from the server. Never throws. */
-export async function rememberRecord(kind: RecordKind, id: string, data: unknown): Promise<void> {
+function replaceAll(target: CachedRecord[], next: CachedRecord[]): void {
+  target.length = 0;
+  target.push(...next);
+}
+
+export interface WriteGuard {
+  /** The session generation the read was made under. Writes are dropped if it moved. */
+  generation: number;
+}
+
+/**
+ * Save a record just read from the server. Never throws.
+ *
+ * An owner detail brings its animals along as pet copies, which is what lets
+ * the relationship be followed offline in both directions.
+ */
+export async function rememberRecord(
+  scope: StaffScope,
+  kind: RecordKind,
+  data: unknown,
+  guard: WriteGuard,
+  origin: CacheOrigin = "recent",
+): Promise<void> {
+  if (!isCurrentGeneration(guard.generation)) return;
+  if (isArchived(data)) {
+    await forgetRecord(scope, kind, String((data as { id: unknown }).id));
+    return;
+  }
+  const now = Date.now();
+  const incoming: CachedRecord[] = [];
+  if (kind === "owner") {
+    const owner = data as OwnerSource;
+    incoming.push(projectOwner(owner, now, origin));
+    for (const pet of owner.pets ?? [])
+      incoming.push(projectPet(pet, now, origin, { ownerId: owner.id }));
+  } else {
+    incoming.push(projectPet(data as PetSource, now, origin));
+  }
+  await saveCopies(scope, incoming, guard);
+}
+
+/** Save already-projected copies. Never throws. */
+export async function saveCopies(
+  scope: StaffScope,
+  incoming: CachedRecord[],
+  guard: WriteGuard,
+): Promise<void> {
   try {
-    const key = await cacheKey();
-    const sealed = await aesEncryptAsync(utf8Encode(JSON.stringify(data)), key);
-    const index = await readIndex();
-    index[`${kind}:${id}`] = { savedAt: Date.now(), sealed: await sealed.combined("base64") };
-    await writeIndex(pruneIndex(index, Date.now()));
+    await lane(scope)((records) => {
+      if (!isCurrentGeneration(guard.generation)) return;
+      replaceAll(records, upsert(records, incoming, Date.now()));
+    });
   } catch {
     // A copy that could not be kept is a convenience lost, not an error.
   }
 }
 
-/** The saved copy, if there is a fresh one. Never throws. */
-export async function recallRecord<T>(
-  kind: RecordKind,
-  id: string,
-): Promise<{ data: T; savedAt: number } | null> {
-  try {
-    const entry = (await readIndex())[`${kind}:${id}`];
-    if (!entry || Date.now() - entry.savedAt >= MAX_AGE_MS) return null;
-    const key = await cacheKey();
-    const bytes = await aesDecryptAsync(AESSealedData.fromCombined(base64Bytes(entry.sealed)), key);
-    return { data: JSON.parse(utf8Decode(bytes)) as T, savedAt: entry.savedAt };
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Every fresh saved copy of one kind, newest first. Never throws.
- *
- * What the Pets and Owners lists offer when the register cannot be reached:
- * without it a saved copy was only reachable from the record screen, and with
- * no signal there is no list to open a record from.
+ * Drop pack entries for a barangay that a COMPLETE refresh of it did not
+ * return — archived, moved, or no longer this person's to see. Only called
+ * after every page of that barangay was read successfully.
  */
-export async function savedRecords<T>(
-  kind: RecordKind,
-): Promise<{ id: string; data: T; savedAt: number }[]> {
+export async function retainPack(
+  scope: StaffScope,
+  barangayId: string,
+  present: { owners: Set<string>; pets: Set<string> },
+  guard: WriteGuard,
+): Promise<void> {
   try {
-    const prefix = `${kind}:`;
-    const entries = Object.entries(pruneIndex(await readIndex(), Date.now())).filter(([name]) =>
-      name.startsWith(prefix),
-    );
-    if (entries.length === 0) return [];
-
-    const key = await cacheKey();
-    const records: { id: string; data: T; savedAt: number }[] = [];
-    for (const [name, entry] of entries) {
-      try {
-        const bytes = await aesDecryptAsync(
-          AESSealedData.fromCombined(base64Bytes(entry.sealed)),
-          key,
-        );
-        records.push({
-          id: name.slice(prefix.length),
-          data: JSON.parse(utf8Decode(bytes)) as T,
-          savedAt: entry.savedAt,
-        });
-      } catch {
-        // One unreadable copy does not hide the rest.
-      }
-    }
-    return records;
-  } catch {
-    return [];
-  }
-}
-
-/** Drop one record — it was refused or is gone. */
-export async function forgetRecord(kind: RecordKind, id: string): Promise<void> {
-  try {
-    const index = await readIndex();
-    delete index[`${kind}:${id}`];
-    await writeIndex(index);
-  } catch {
-    // Nothing to do.
-  }
-}
-
-/** Drop every saved record. On sign-out and sign-in. */
-export async function forgetAllRecords(): Promise<void> {
-  try {
-    await AsyncStorage.removeItem(STORE_KEY);
-  } catch {
-    // Nothing to do.
-  }
-}
-
-/**
- * Base64 to bytes, for opening a sealed entry.
- *
- * `fromCombined` is typed to take a base64 string, but on Android the native
- * side refuses one ("Value is a string, expected an Object") — so every copy
- * was written and none could be read back. Bytes it does take.
- */
-export function base64Bytes(text: string): Uint8Array {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-/*
-  UTF-8 by hand. The AES calls take bytes or base64, and a household name in
-  the Philippines is as likely to carry an ñ as not — so the conversion must be
-  real UTF-8, not the Latin-1 that btoa() would silently assume.
-*/
-export function utf8Encode(text: string): Uint8Array {
-  const out: number[] = [];
-  for (const char of text) {
-    const code = char.codePointAt(0)!;
-    if (code < 0x80) out.push(code);
-    else if (code < 0x800) out.push(0xc0 | (code >> 6), 0x80 | (code & 63));
-    else if (code < 0x10000)
-      out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 63), 0x80 | (code & 63));
-    else
-      out.push(
-        0xf0 | (code >> 18),
-        0x80 | ((code >> 12) & 63),
-        0x80 | ((code >> 6) & 63),
-        0x80 | (code & 63),
+    await lane(scope)((records) => {
+      if (!isCurrentGeneration(guard.generation)) return;
+      replaceAll(
+        records,
+        records.filter(
+          (r) =>
+            r.origin !== "pack" ||
+            r.packBarangayId !== barangayId ||
+            (r.kind === "owner" ? present.owners.has(r.id) : present.pets.has(r.id)),
+        ),
       );
+    });
+  } catch {
+    // Kept as it was: an unproven removal is no removal.
   }
-  return Uint8Array.from(out);
 }
 
-export function utf8Decode(bytes: Uint8Array): string {
-  let text = "";
-  for (let i = 0; i < bytes.length;) {
-    const b = bytes[i]!;
-    let code: number;
-    if (b < 0x80) {
-      code = b;
-      i += 1;
-    } else if (b < 0xe0) {
-      code = ((b & 31) << 6) | (bytes[i + 1]! & 63);
-      i += 2;
-    } else if (b < 0xf0) {
-      code = ((b & 15) << 12) | ((bytes[i + 1]! & 63) << 6) | (bytes[i + 2]! & 63);
-      i += 3;
-    } else {
-      code =
-        ((b & 7) << 18) |
-        ((bytes[i + 1]! & 63) << 12) |
-        ((bytes[i + 2]! & 63) << 6) |
-        (bytes[i + 3]! & 63);
-      i += 4;
-    }
-    text += String.fromCodePoint(code);
+export type SavedRead<T> =
+  | { access: Extract<OfflineAccess, { allowed: true }>; records: T[] }
+  | { access: Extract<OfflineAccess, { allowed: false }>; records: [] };
+
+/** Every fresh saved copy of one kind, newest first, if offline access allows. */
+export async function savedRecords<K extends RecordKind>(
+  scope: StaffScope,
+  kind: K,
+): Promise<SavedRead<K extends "owner" ? CachedOwner : CachedPet>> {
+  const access = await offlineAccess(scope);
+  if (!access.allowed) return { access, records: [] };
+  try {
+    await purgeLegacyCache();
+    const read = await vaultRead<CachedRecord[]>(scope, NAME);
+    const all = read.kind === "ok" && Array.isArray(read.value) ? read.value : [];
+    const records = prune(all, Date.now()).filter((r) => r.kind === kind) as (K extends "owner"
+      ? CachedOwner
+      : CachedPet)[];
+    return { access, records };
+  } catch {
+    return { access, records: [] };
   }
-  return text;
+}
+
+/** The saved copy of one record, if fresh and offline access allows. */
+export async function recallRecord<K extends RecordKind>(
+  scope: StaffScope,
+  kind: K,
+  id: string,
+): Promise<(K extends "owner" ? CachedOwner : CachedPet) | null> {
+  const saved = await savedRecords(scope, kind);
+  return (
+    ((saved.records as CachedRecord[]).find((r) => r.id === id) as
+      (K extends "owner" ? CachedOwner : CachedPet) | null) ?? null
+  );
+}
+
+/** Drop one record — it was refused, is gone, or was archived. */
+export async function forgetRecord(scope: StaffScope, kind: RecordKind, id: string): Promise<void> {
+  try {
+    await lane(scope)((records) => {
+      replaceAll(
+        records,
+        records.filter((r) => !(r.kind === kind && r.id === id)),
+      );
+    });
+  } catch {
+    // Nothing to do.
+  }
+}
+
+/** Vault names that are unsent work, which a wipe of read copies keeps. */
+export function isUnsentWork(name: string): boolean {
+  return ["outbox", "runs", "photoqueue", "taglinks", "offlinetags"].some((prefix) =>
+    name.startsWith(prefix),
+  );
+}
+
+/** Drop every read copy for one scope. Unsent work stays, sealed. */
+export async function wipeReadCopies(scope: StaffScope | string): Promise<void> {
+  try {
+    await purgeLegacyCache();
+    await vaultWipe(scope, isUnsentWork);
+  } catch {
+    // Retried on the next sign-in or sign-out.
+  }
+}
+
+/** Drop read copies for every scope but this one: a different person or server signed in. */
+export async function wipeOtherScopesReadCopies(keep: StaffScope | null): Promise<void> {
+  const keepId = keep ? scopeId(keep) : null;
+  // The device's shared queues are nobody's read copies (sealed-list.ts).
+  const deviceId = scopeId(DEVICE_SCOPE);
+  for (const id of await vaultScopes()) {
+    if (id !== keepId && id !== deviceId) await wipeReadCopies(id);
+  }
+  await purgeLegacyCache();
+}
+
+// ---------------------------------------------------------------------------
+// Shapes the record screens render
+// ---------------------------------------------------------------------------
+
+/**
+ * A saved owner in the shape the record screen renders, with every field the
+ * allowlist does not keep left empty — so nothing on screen implies a value
+ * that was deliberately not saved.
+ */
+export function ownerDetailFromCache(owner: CachedOwner, pets: CachedPet[]): DeviceOwnerDetail {
+  return {
+    id: owner.id,
+    name: owner.displayName,
+    address: null,
+    registrationStatus: owner.registrationStatus,
+    hasHouseholdLocation: false,
+    missing: [],
+    contactNumber: null,
+    email: null,
+    barangayName: owner.barangayName,
+    firstName: owner.displayName,
+    middleName: null,
+    lastName: "",
+    addressLine: null,
+    barangayId: owner.barangayId,
+    version: 0,
+    archivedAt: null,
+    archiveReason: null,
+    pets: pets.map(petSummaryFromCache),
+  };
+}
+
+export function petSummaryFromCache(pet: CachedPet): DevicePetSummary {
+  return {
+    id: pet.id,
+    name: pet.name,
+    species: pet.species,
+    breed: pet.breed,
+    color: pet.color,
+    markings: pet.markings,
+    age: pet.age,
+    ownerName: pet.ownerDisplayName,
+    registrationStatus: pet.registrationStatus,
+    vaccination: pet.vaccination,
+    missing: [],
+  };
+}
+
+export function petDetailFromCache(pet: CachedPet): DevicePetDetail {
+  return {
+    ...petSummaryFromCache(pet),
+    sex: pet.sex ?? "unknown",
+    ownerId: pet.ownerId ?? "",
+    birthDate: null,
+    version: 0,
+    archivedAt: null,
+    archiveReason: null,
+    photoId: null,
+    vaccinations: [],
+    tags: [],
+  };
+}
+
+/** The animals saved for one household, from both directions of the link. */
+export function petsOfOwner(owner: CachedOwner, pets: CachedPet[]): CachedPet[] {
+  const ids = new Set(owner.petIds);
+  return pets.filter((p) => p.ownerId === owner.id || ids.has(p.id));
 }

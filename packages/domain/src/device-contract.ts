@@ -180,12 +180,10 @@ export interface DeviceTaggablePet {
  * screen whose purpose is picking one row. This is a LIST, which has to render
  * with no query at all, because that is what opening the tab does.
  *
- * The page ceiling is what keeps that from being a bulk export. Fifty rows at
- * a time, two hundred pages, is ten thousand records — more than the pilot
- * holds, and far slower to walk than it is worth to anybody who has already
- * signed in and could read the same rows in a browser.
+ * The device routes return 25 rows per page and accept page numbers up to 200.
  */
 export const deviceBrowseQuerySchema = z.object({
+  barangay: z.uuid().toLowerCase().optional(),
   q: z.string().trim().max(80).optional(),
   status: z.enum(["draft", "pending", "verified", "rejected"]).optional(),
   species: z.enum(["dog", "cat", "other"]).optional(),
@@ -196,6 +194,8 @@ export const deviceBrowseQuerySchema = z.object({
 export interface DeviceOwnerSummary {
   id: string;
   name: string;
+  barangayId?: string | null;
+  barangayName?: string | null;
   /**
    * The postal line, which every signed-in staff member may read — it is on
    * the web list too.
@@ -221,6 +221,7 @@ export interface DeviceOwnerSummary {
 /** One animal, as the field app's Pets tab lists it. */
 export interface DevicePetSummary {
   id: string;
+  ownerId?: string;
   name: string;
   species: PetSpecies;
   breed: string | null;

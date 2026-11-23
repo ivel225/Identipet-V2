@@ -2,72 +2,45 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, beforeEach } from "vitest";
 
-/**
- * The service worker, driven rather than read.
- *
- * It had no tests of any kind. Three real defects had already been found in it
- * by inspection — redirects cached, error pages cached, `install` aborting on a
- * failed `/offline` fetch — and inspection is what found the two below as well,
- * which is the argument for this file: the worker decides what a phone with no
- * signal shows a field officer, and nothing was exercising a single line of it.
- *
- * ## What was wrong
- *
- * Cache-first was applied to six URL patterns under a comment explaining that
- * it was safe because "every name under `/_next/static/` carries a content
- * hash". That is true of one of the six. `/maplibre/` ships
- * `maplibre-gl-worker.mjs` and `maplibre-gl-shared.mjs`, and the manifest and
- * three icons are fixed strings — so cache-first pinned the first copy a
- * browser ever saw, and the only thing that could dislodge it was somebody
- * remembering to hand-edit `VERSION`, a literal `"v1"` no build step touches.
- *
- * For the icons that is stale decoration. For the MapLibre worker it is a
- * correctness fault: upgrade the dependency and a returning browser runs the
- * OLD worker against the NEW main bundle. It fails inside a worker rather than
- * visibly, and only for browsers that already had it — so it does not
- * reproduce for whoever checks the deployment.
- *
- * The asset path also called `cache.put` bare, where the navigation path
- * wrapped the same write in `event.waitUntil` and explained why: without it the
- * write does not survive the worker being shut down between returning the
- * response and finishing the copy, so a thing can appear to have been cached
- * and simply not be there. Assets are what make a cached page work offline at
- * all, so losing those writes is losing the offline mode while appearing to
- * have one.
- *
- * ## How it is driven
- *
- * `sw.js` registers its listeners against `self` at module scope, so it cannot
- * be imported. It is evaluated here with a stubbed `self`, `caches` and
- * `fetch`, and the captured `fetch` handler is called with real `Request`
- * objects. That runs the shipped file — not a copy of its logic — which is the
- * only version of this test worth having.
- */
-
 const SW = readFileSync(join(import.meta.dirname, "../../public/sw.js"), "utf8");
 
 interface Harness {
   handle: (request: Request) => Promise<Response>;
+  activate: () => Promise<unknown>;
+  install: () => Promise<unknown>;
+  cacheNames: () => string[];
+  cacheControl: string;
   /** Requests the worker sent to the network. */
   fetched: string[];
   /** Writes the worker actually committed, per cache. */
   written: { cache: string; url: string }[];
   /** Writes handed to waitUntil rather than left dangling. */
   awaited: number;
-  seed: (url: string, body: string) => void;
+  seed: (url: string, body: string, cache?: string) => void;
   offline: boolean;
   /** Make the next network answer look like a followed redirect. */
   redirect: boolean;
 }
 
 function load(): Harness {
-  const stored = new Map<string, Response>();
+  const storage = new Map<string, Map<string, Response>>();
+  function cache(name: string) {
+    if (!storage.has(name)) storage.set(name, new Map());
+    return storage.get(name)!;
+  }
+  function key(request: Request | string) {
+    return typeof request === "string" ? request : request.url;
+  }
   const h: Harness = {
     handle: async () => new Response(),
+    activate: async () => {},
+    install: async () => {},
+    cacheNames: () => [...storage.keys()],
+    cacheControl: "",
     fetched: [],
     written: [],
     awaited: 0,
-    seed: (url, body) => stored.set(url, new Response(body)),
+    seed: (url, body, name = "identipet-assets-v2") => cache(name).set(url, new Response(body)),
     offline: false,
     redirect: false,
   };
@@ -75,10 +48,13 @@ function load(): Harness {
   const cacheFor = (name: string) => ({
     async put(request: Request, response: Response) {
       h.written.push({ cache: name, url: request.url });
-      stored.set(request.url, response);
+      cache(name).set(request.url, response);
     },
-    async match(request: Request) {
-      return stored.get(request.url)?.clone();
+    async match(request: Request | string) {
+      return cache(name).get(key(request))?.clone();
+    },
+    async delete(request: Request | string) {
+      return cache(name).delete(key(request));
     },
   });
 
@@ -86,6 +62,12 @@ function load(): Harness {
     self: {
       location: { origin: "https://example.test" },
       addEventListener(kind: string, fn: (event: unknown) => void) {
+        if (kind === "activate" || kind === "install") {
+          h[kind] = () =>
+            new Promise((resolve) => {
+              fn({ waitUntil: (value: Promise<unknown>) => resolve(value) });
+            });
+        }
         if (kind !== "fetch") return;
         h.handle = async (request: Request) => {
           let answer: Promise<Response> | null = null;
@@ -113,21 +95,18 @@ function load(): Harness {
       async open(name: string) {
         return cacheFor(name);
       },
-      async match(request: Request) {
-        return stored.get(request.url)?.clone();
-      },
       async keys() {
-        return [];
+        return h.cacheNames();
       },
-      async delete() {
-        return true;
+      async delete(name: string) {
+        return storage.delete(name);
       },
     },
     fetch: async (request: Request) => {
       h.fetched.push(request.url);
       if (h.offline) throw new TypeError("Failed to fetch");
 
-      const answer = new Response("from network");
+      const answer = new Response("from network", { headers: { "Cache-Control": h.cacheControl } });
       if (h.redirect) {
         // `redirected` is read-only on a real Response, and it is the only
         // thing distinguishing a followed redirect from an ordinary 200.
@@ -279,4 +258,41 @@ describe("what is never cached at all", () => {
     expect(response.status).toBe(599);
     expect(sw.written).toEqual([]);
   });
+});
+
+describe("private document and asset cache boundaries", () => {
+  it("installs if the public shell cannot be fetched", async () => {
+    sw.offline = true;
+    await expect(sw.install()).resolves.toBeUndefined();
+  });
+
+  it("never saves household HTML and never serves an older private navigation", async () => {
+    const url = "https://example.test/owners/test";
+    sw.seed(url, "private household data", "identipet-shell-v1");
+    sw.seed("https://example.test/offline.html", "public fallback", "identipet-shell-v2");
+    const request = new Request(url);
+    Object.defineProperty(request, "mode", { value: "navigate" });
+
+    expect(await (await sw.handle(request)).text()).toBe("from network");
+    expect(sw.written).toEqual([]);
+    sw.offline = true;
+    expect(await (await sw.handle(request)).text()).toBe("public fallback");
+
+    await sw.activate();
+    expect(sw.cacheNames()).toEqual(["identipet-shell-v2"]);
+  });
+
+  it.each(["private", "public, no-store", "max-age=0, no-cache"])(
+    "evicts a previously cached public asset when it becomes %s",
+    async (cacheControl) => {
+      const request = asset("/icon.svg");
+      sw.seed(request.url, "old copy");
+      sw.cacheControl = cacheControl;
+      expect(await (await sw.handle(request)).text()).toBe("from network");
+      expect(sw.written).toEqual([]);
+
+      sw.offline = true;
+      await expect(sw.handle(request)).rejects.toThrow("Failed to fetch");
+    },
+  );
 });

@@ -12,7 +12,7 @@ import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../comp
 import { Select } from "../components/select";
 import { fetchBarangayList, fetchSimilarOwners } from "../api";
 import type { DeviceSimilarOwner } from "@identipet/domain";
-import { enqueue } from "../outbox";
+import { CaptureNotSaved, enqueue } from "../outbox";
 import { useBrowse, useIdentity } from "../use-register";
 import { useTheme } from "../use-theme";
 import { useScrollTop } from "../scroll-top";
@@ -124,6 +124,8 @@ export function CaptureScreen({
   const [similar, setSimilar] = useState<DeviceSimilarOwner[] | null>(null);
   const [cleared, setCleared] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** A local save that failed: the form is kept exactly as typed. */
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
 
   /*
     The household just captured, and the operation that will create it.
@@ -185,8 +187,22 @@ export function CaptureScreen({
         }
       }
       setSimilar(null);
+      setSaveProblem(null);
 
-      const ref = await enqueue({ entity: "owner_draft", payload: parsed.data });
+      let ref: string;
+      try {
+        ref = await enqueue({ entity: "owner_draft", payload: parsed.data });
+      } catch (error) {
+        // Nothing was saved: say so and keep the form for another try.
+        setSaved(false);
+        setSaveProblem(
+          error instanceof CaptureNotSaved
+            ? error.message
+            : "This phone could not save the capture. Try again.",
+        );
+        scrollTop();
+        return;
+      }
 
       if (reading && consent) {
         await enqueue({
@@ -199,6 +215,11 @@ export function CaptureScreen({
             source: "device_gps",
             consentGiven: true,
           },
+        }).catch(() => {
+          // The household is saved; only its point is not. Record it from the household later.
+          setSaveProblem(
+            "The household was saved on this phone, but its location could not be. Record the location from the household.",
+          );
         });
       }
 
@@ -407,8 +428,14 @@ export function CaptureScreen({
 
         <Button label="Save capture" onPress={() => void save()} busy={busy} />
 
+        {saveProblem ? (
+          <Banner tone="bad" title="Not saved">
+            <Text style={styles.bodyText}>{saveProblem}</Text>
+          </Banner>
+        ) : null}
+
         {saved ? (
-          <Banner tone="ok" title="Saved to this device">
+          <Banner tone="ok" title="Saved on this phone">
             <Text style={styles.bodyText}>
               It will send automatically once you have signal. Check the Queue tab to see it.
             </Text>

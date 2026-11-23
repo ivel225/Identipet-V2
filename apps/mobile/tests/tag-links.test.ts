@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { testCipher } from "./helpers/offline";
 
 /**
  * Collar tags chosen while registering an animal on the phone.
@@ -28,6 +29,9 @@ vi.mock("expo-crypto", () => ({ randomUUID: () => `link-${++n}` }));
 
 const linkTagToPet = vi.fn();
 vi.mock("../src/api", () => ({ linkTagToPet: (...args: unknown[]) => linkTagToPet(...args) }));
+
+// The shared queues are sealed (sealed-list.ts); a transparent cipher stands in.
+(await import("../src/vault")).setCipher(testCipher());
 
 const { enqueueTagLink, tagLinks, drainTagLinks, discardTagLinksFor } =
   await import("../src/tag-links");

@@ -151,8 +151,8 @@
     "file": "src/lib/sync/apply.fixtures.ts",
     "edits": [
       {
-        "find": "  if (operation.ownerClientOperationId) {\n    return ledger().get(operation.ownerClientOperationId)?.entityId;\n  }",
-        "replace": "  /* MUTANT: reference ignored */",
+        "find": "    return parent?.entity === \"owner_draft\" && parent.profileId === viewer.id\n      ? parent.entityId\n      : undefined;",
+        "replace": "    return undefined;",
         "occurrences": 1
       }
     ],
@@ -166,8 +166,8 @@
     "file": "src/lib/sync/apply.fixtures.ts",
     "edits": [
       {
-        "find": "      const registeredHere = Boolean(operation.ownerClientOperationId);",
-        "replace": "      const registeredHere = true; /* MUTANT: entitlement skipped */",
+        "find": "const eligibleFirstLocation = operation.ownerClientOperationId && !owner.hasHouseholdLocation;",
+        "replace": "const eligibleFirstLocation = true;",
         "occurrences": 1
       }
     ],
@@ -211,8 +211,8 @@
     "file": "src/app/api/pets/[id]/photo/route.ts",
     "edits": [
       {
-        "find": "  if (pet.photoPath && !can(viewer, \"edit_verified_records\")) {",
-        "replace": "  if (!pet.photoPath && !can(viewer, \"edit_verified_records\")) { /* MUTANT: the first-photo rule is inverted */",
+        "find": "  if (pet.photoPath && !canReplace) {",
+        "replace": "  if (!pet.photoPath && !canReplace) {",
         "occurrences": 1
       }
     ],
@@ -499,14 +499,14 @@
   {
     "id": "sw-authorization-never-cached",
     "guard": "the service worker must not cache a response fetched with an Authorization header",
-    "why": "The field app authenticates with bearer tokens. `isCacheableAsset` is an allow-list keyed on pathname alone, so an allow-listed asset fetched under somebody's credentials would be stored cache-first and served to whoever holds the device next. This is the only rule in mustNeverCache whose removal is observable: /api/ paths are not on the allow-list, and a cross-origin response is blocked or opaque and fails the response.ok gate, so those two are belt-and-braces that no test can hold in place.",
+    "why": "A cached response must not be associated with an authenticated request, even for a public asset URL.",
     "file": "public/sw.js",
     "spec": "e2e/offline.spec.ts",
     "grep": "Authorization header",
     "edits": [
       {
-        "find": "  if (request.headers.has(\"Authorization\")) return true;",
-        "replace": "  // mutation: Authorization responses become cacheable",
+        "find": "    request.headers.has(\"Authorization\")",
+        "replace": "    false",
         "occurrences": 1
       }
     ]
@@ -803,12 +803,12 @@
     "id": "revoked-device-loses-its-session",
     "suite": "db",
     "guard": "A revoked device's next request is refused",
-    "why": "The service worker caches every page a person visits, so a field phone holds household names, contact numbers and barangays in Cache Storage. Sign-out purges them; a phone that is lost, handed on, or never signed out cannot be reached that way, and cutting off its session is the only remaining lever. The session cookie is untouched by a revocation -- what changes is a row the device has never seen -- so the check has to run on the REQUEST. This mutation removes it, leaving a revoked phone working exactly as before with the administration screen reporting it as revoked.",
+    "why": "A browser whose device has been revoked must lose access on its next request, even with a valid cookie.",
     "file": "src/lib/session/supabase-session.ts",
     "edits": [
       {
-        "find": "  if (!token && !(await deviceIsTrusted())) return null;",
-        "replace": "  /* MUTANT: a revoked device keeps its session */",
+        "find": "  if (!token && (!profile.active || !(await deviceIsTrusted()))) return null;",
+        "replace": "  if (!token && !profile.active) return null;",
         "occurrences": 1
       }
     ],
@@ -967,34 +967,34 @@
     "grep": "actually applies the outlines"
   },
   {
-    "id": "navigation-cache-refuses-a-redirect",
-    "guard": "A redirect is not stored under the address that was asked for",
-    "why": "The shell cache is keyed by the request URL and fetch will return something else under it. (app)/layout.tsx redirects to /sign-in whenever there is no viewer -- an expired session, a revoked device -- so the first navigation on a phone left overnight follows that redirect and returns 200 carrying the sign-in page. Stored, that body becomes the cached copy of /owners: the good one is gone, and somebody who signs back in and walks out of signal is shown a login form for a page they may read, with nothing to explain it. This was assumed impossible on the belief that Cache.put refuses a redirected response; it refuses an opaqueredirect, and a followed redirect goes straight in. This mutation keeps whatever came back.",
+    "id": "private-navigation-is-never-cached",
+    "guard": "A successful household navigation is never written to Cache Storage",
+    "why": "An offline copy of authenticated HTML would outlive the browser session and could expose private household data.",
     "file": "public/sw.js",
     "edits": [
       {
-        "find": "function worthKeeping(response) {\n  return response.ok && !response.redirected;\n}",
-        "replace": "function worthKeeping(response) {\n  return true; /* MUTANT: a navigation caches whatever came back */\n}",
+        "find": "      fetch(request, { cache: \"no-store\" }).catch(async () => {",
+        "replace": "      fetch(request, { cache: \"no-store\" }).then(async (response) => {\n        keep(event, await caches.open(SHELL_CACHE), request, response);\n        return response;\n      }).catch(async () => {",
         "occurrences": 1
       }
     ],
-    "spec": "e2e/offline.spec.ts",
-    "grep": "does not store a redirect"
+    "spec": "tests/unit/service-worker.test.ts",
+    "grep": "never saves household HTML"
   },
   {
     "id": "install-survives-a-missing-offline-page",
     "guard": "Failing to fetch the offline page does not abort installation",
-    "why": "cache.add rejects on any network hiccup, and an unhandled rejection in the install handler aborts installation outright: no service worker, so no offline support, no shell cache and no purge handler for sign-out or device revocation -- decided by one bad moment on a municipal connection and announced nowhere. The fetch handler already falls back to a plain 503 when the offline page is missing, so installing without it is strictly better than not installing. This mutation lets the failure escape again.",
+    "why": "A temporary offline-shell fetch failure must not prevent the worker from installing and purging old caches.",
     "file": "public/sw.js",
     "edits": [
       {
-        "find": "      try {\n        const cache = await caches.open(SHELL_CACHE);\n        await cache.add(new Request(OFFLINE_URL, { cache: \"reload\" }));\n      } catch {",
-        "replace": "      if (true) {\n        const cache = await caches.open(SHELL_CACHE);\n        await cache.add(new Request(OFFLINE_URL, { cache: \"reload\" })); /* MUTANT: a failed fetch aborts install */\n      }\n      if (false) {",
+        "find": "    seedOfflineShell()\n      .catch(() => {})\n      .then(() => self.skipWaiting()),",
+        "replace": "    seedOfflineShell().then(() => self.skipWaiting()),",
         "occurrences": 1
       }
     ],
-    "spec": "e2e/offline.spec.ts",
-    "grep": "still registers when the offline page"
+    "spec": "tests/unit/service-worker.test.ts",
+    "grep": "installs if the public shell cannot be fetched"
   },
   {
     "id": "tag-payload-case-is-canonicalised",
@@ -1533,8 +1533,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "  if (endsTheSession(outcome)) await write(null);",
-        "replace": "  if (outcome.kind === \"refused\") await write(null); /* MUTANT: any refusal discards the refresh token */",
+        "find": "  if (endsTheSession(outcome)) {\n    // A refusal for an earlier session says nothing about the current one.",
+        "replace": "  if (outcome.kind === \"refused\") { /* MUTANT: any refusal discards the refresh token */\n    // A refusal for an earlier session says nothing about the current one.",
         "occurrences": 1
       }
     ],
@@ -1581,13 +1581,13 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "      item.attempts += 1;\n      item.status = \"failed\";\n      item.lastError = reason;\n      item.nextAttemptAt =\n        Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);",
-        "replace": "      /* MUTANT: a refused batch is thrown away instead of retried */\n      current.splice(current.indexOf(item), 1);",
+        "find": "        applyFailure(item, failure, due.length);",
+        "replace": "        current.splice(current.indexOf(item), 1); /* MUTANT: a refused batch is thrown away instead of retried */\n        break;",
         "occurrences": 1
       }
     ],
     "spec": "tests/outbox.test.ts",
-    "grep": "keeps the item when the server errors"
+    "grep": "honours the server's rate limit"
   },
   {
     "id": "mobile-a-rejection-is-kept-not-hidden",
@@ -1597,13 +1597,13 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "          item.status = \"rejected\";\n          item.lastError = outcome.reason;\n          result.rejected += 1;",
-        "replace": "          current.splice(current.indexOf(item), 1); /* MUTANT: a rejection disappears */\n          result.rejected += 1;",
+        "find": "      applyOutcome(item, outcome, scope, { iso: receivedAt, mono: receivedMono }, stamp, result);",
+        "replace": "      if (outcome.status === \"rejected\") { current.splice(current.indexOf(item), 1); break; } /* MUTANT: a rejection disappears */\n      applyOutcome(item, outcome, scope, { iso: receivedAt, mono: receivedMono }, stamp, result);",
         "occurrences": 1
       }
     ],
     "spec": "tests/outbox.test.ts",
-    "grep": "stops retrying something the server will never accept"
+    "grep": "keeps the failed original and links the correction"
   },
   {
     "id": "a-correction-supersedes-the-original",
@@ -1657,8 +1657,8 @@
     "file": "src/lib/sync/apply.supabase.ts",
     "edits": [
       {
-        "find": "    return {\n      clientOperationId,\n      status: \"failed\",\n      reason: \"The operation could not be applied. It will be retried.\",\n    };\n  }\n\n  const row = (Array.isArray(data) ? data[0] : data) as ApplyRow | undefined;",
-        "replace": "    return {\n      clientOperationId,\n      status: \"rejected\", /* MUTANT: a transient fault permanently drops the capture */\n      reason: \"The operation could not be applied. It will be retried.\",\n    };\n  }\n\n  const row = (Array.isArray(data) ? data[0] : data) as ApplyRow | undefined;",
+        "find": "  if (error || !row) return unconfirmed;",
+        "replace": "  if (error || !row) return { ...unconfirmed, status: \"rejected\", reasonCode: \"invalid_payload\" };",
         "occurrences": 1
       }
     ],
@@ -1672,8 +1672,8 @@
     "file": "src/lib/sync/apply.supabase.ts",
     "edits": [
       {
-        "find": "      status: \"rejected\",\n      reason: row.reason ?? \"The operation was refused.\",",
-        "replace": "      status: \"failed\", /* MUTANT: a permanent refusal is retried for ever */\n      reason: row.reason ?? \"The operation was refused.\",",
+        "find": "      clientOperationId,\n      status: row.status,\n      reason: row.reason,\n      reasonCode: row.reason_code,\n    };\n  }\n  if (row.status === \"failed\")",
+        "replace": "      clientOperationId,\n      status: \"failed\",\n      reason: row.reason,\n      reasonCode: \"server_error\",\n    };\n  }\n  if (row.status === \"failed\")",
         "occurrences": 1
       }
     ],
@@ -1735,23 +1735,13 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "export async function drain(options: {",
-        "replace": "async function staleApply(change: (l: QueueItem[]) => void, items: QueueItem[]): Promise<void> { change(items); await write(items); }\nexport async function drain(options: {",
-        "occurrences": 1
-      },
-      {
-        "find": "  await mutate((current) => {\n    for (const item of current) {\n      const outcome = byId.get(",
-        "replace": "  await staleApply((current) => {\n    for (const item of current) {\n      const outcome = byId.get(",
-        "occurrences": 1
-      },
-      {
-        "find": "      }\n    }\n  });\n\n  return result;",
-        "replace": "      }\n    }\n  }, items);\n\n  return result;",
+        "find": "  await mutate(scope, (current) => {\n    const stamp = new Date().toISOString();\n    for (const item of current) {\n      const id = item.operation.clientOperationId;\n      if (!dueIds.has(id)) continue;",
+        "replace": "  await mutate(scope, (current) => {\n    current.splice(0, current.length, ...current.filter((i) => dueIds.has(i.operation.clientOperationId))); /* MUTANT: write back only what was sent */\n    const stamp = new Date().toISOString();\n    for (const item of current) {\n      const id = item.operation.clientOperationId;\n      if (!dueIds.has(id)) continue;",
         "occurrences": 1
       }
     ],
     "spec": "tests/outbox.test.ts",
-    "grep": "is still in the queue when the sync finishes"
+    "grep": "keeps a capture made while a drain is in flight"
   },
   {
     "id": "mobile-a-capture-survives-a-failed-sync",
@@ -1761,18 +1751,13 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "export async function drain(options: {",
-        "replace": "async function staleBackOff(stale: QueueItem[], change: (l: QueueItem[]) => void): Promise<void> { change(stale); await write(stale); }\nexport async function drain(options: {",
-        "occurrences": 1
-      },
-      {
-        "find": "  await mutate((current) => {\n    for (const item of current) {\n      if (!dueIds.has(item.operation.clientOperationId)) continue;",
-        "replace": "  await staleBackOff(due, (current) => {\n    for (const item of current) {\n      if (!dueIds.has(item.operation.clientOperationId)) continue;",
+        "find": "  await mutate(scope, (current) => {\n    const stamp = new Date().toISOString();\n    for (const item of current) {\n      const id = item.operation.clientOperationId;\n      if (!dueIds.has(id)) continue;",
+        "replace": "  await mutate(scope, (current) => {\n    if (failure) current.splice(0, current.length, ...current.filter((i) => dueIds.has(i.operation.clientOperationId))); /* MUTANT: the back-off writes back only what was sent */\n    const stamp = new Date().toISOString();\n    for (const item of current) {\n      const id = item.operation.clientOperationId;\n      if (!dueIds.has(id)) continue;",
         "occurrences": 1
       }
     ],
     "spec": "tests/outbox.test.ts",
-    "grep": "survives a sync that FAILS"
+    "grep": "survives the failed sync"
   },
   {
     "id": "mobile-a-photograph-taken-mid-upload-survives",
@@ -1814,8 +1799,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "          if (endsTheSession(outcome)) {",
-        "replace": "          if (outcome.kind === \"refused\") { /* MUTANT: the provider decides for itself again */",
+        "find": "          if (endsTheSession(outcome) && stillCurrent()) {",
+        "replace": "          if (outcome.kind === \"refused\" && stillCurrent()) { /* MUTANT: the provider decides for itself again */",
         "occurrences": 1
       }
     ],
@@ -2035,13 +2020,8 @@
     "file": "public/sw.js",
     "edits": [
       {
-        "find": "function keep(event, cacheName, request, response) {",
-        "replace": "function noWait(promise) {\n  return promise;\n}\n\nfunction keep(event, cacheName, request, response) {\n  void event; /* MUTANT: the write races the worker being killed */",
-        "occurrences": 1
-      },
-      {
-        "find": "  event.waitUntil(\n    caches",
-        "replace": "  noWait(\n    caches",
+        "find": "  event.waitUntil(cache.put(request, response.clone()).catch(() => {}));",
+        "replace": "  void cache.put(request, response.clone()).catch(() => {});",
         "occurrences": 1
       }
     ],
@@ -2055,8 +2035,8 @@
     "file": "public/sw.js",
     "edits": [
       {
-        "find": "  if (!worthKeeping(response)) return;",
-        "replace": "  if (!response.ok) return; /* MUTANT: a redirect is ok, and gets cached */",
+        "find": "    !response.redirected &&\n",
+        "replace": "",
         "occurrences": 1
       }
     ],

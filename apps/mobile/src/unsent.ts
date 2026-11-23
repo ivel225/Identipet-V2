@@ -26,7 +26,8 @@ export async function unsentForCurrentOwner(): Promise<number> {
   ]);
 
   return (
-    queue.items.filter((i) => i.status !== "done" && mine(i.owner)).length +
+    // The queue is already this account's own (sealed per account and server).
+    queue.items.filter((i) => i.state !== "synced").length +
     photos.filter((p) => mine(p.owner)).length +
     links.filter((l) => mine(l.owner)).length +
     numbered.filter((t) => t.sync !== "registered" && t.stage !== "prepared" && mine(t.owner))

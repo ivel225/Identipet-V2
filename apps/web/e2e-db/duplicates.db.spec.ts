@@ -23,6 +23,23 @@ import { distinctName } from "./support/records";
 
 const warning = (page: Page) => page.getByRole("status").filter({ hasText: "Possible duplicate" });
 
+/*
+  The form now asks BEFORE saving when the name is close to an existing
+  household ("This household may already be registered"), and saves only once
+  the clerk ticks "Not the same household — save anyway". These tests are about
+  the warning on the record page AFTER saving, so they take that step when it
+  is offered; when it is not offered, nothing changes.
+*/
+async function saveAnywayIfAsked(page: Page): Promise<void> {
+  const asked = page.getByTestId("duplicate-warning");
+  const saved = page.getByRole("heading", { level: 1 }).filter({ hasNotText: "Register an owner" });
+  await expect(asked.or(saved)).toBeVisible();
+  if (await asked.isVisible()) {
+    await asked.getByLabel("Not the same household — save anyway").check();
+    await page.getByRole("button", { name: "Register owner" }).click();
+  }
+}
+
 test.describe("registering a household that already exists", () => {
   test.use({ storageState: statePath("administrator") });
 
@@ -30,7 +47,8 @@ test.describe("registering a household that already exists", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill(first);
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
+    await saveAnywayIfAsked(page);
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
     return new URL(page.url()).pathname.split("/").pop()!;
   }
@@ -124,7 +142,8 @@ test.describe("registering a household that already exists", () => {
     await page.getByLabel("First name").fill("Ana");
     await page.getByLabel("Middle name").fill("Bartolome Villanueva Concepcion");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
+    await saveAnywayIfAsked(page);
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
 
     await expect(warning(page)).toBeVisible();

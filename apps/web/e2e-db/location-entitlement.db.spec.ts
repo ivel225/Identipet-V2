@@ -71,7 +71,7 @@ test.describe("capturing a household location as field personnel", () => {
       device can reach may assert it.
     */
     await page.goto("/scan");
-    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByLabel("Tag ID").fill(SEEDED_TAG);
     await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
     await expect(page.getByText("Bantay")).toBeVisible();
 

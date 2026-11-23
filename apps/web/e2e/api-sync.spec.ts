@@ -266,7 +266,12 @@ test.describe("POST /api/sync", () => {
       },
     });
 
-    expect(response.status()).toBe(400);
+    expect(response.status()).toBe(200);
+    expect((await response.json()).outcomes[0]).toMatchObject({
+      index: 0,
+      status: "rejected",
+      reasonCode: "invalid_payload",
+    });
   });
 
   test("refuses a request with no credential", async ({ request }, testInfo) => {
@@ -467,9 +472,12 @@ test.describe("a pet captured offline, before its owner has a server id", () => 
       },
     });
 
-    // Ambiguity is refused at the contract, not resolved by a precedence rule
-    // nobody would remember.
-    expect(response.status()).toBe(400);
+    expect(response.status()).toBe(200);
+    expect((await response.json()).outcomes[0]).toMatchObject({
+      index: 0,
+      status: "rejected",
+      reasonCode: "invalid_payload",
+    });
   });
 
   test("refuses an operation carrying neither", async ({ request }, testInfo) => {
@@ -478,7 +486,12 @@ test.describe("a pet captured offline, before its owner has a server id", () => 
       data: { operations: [petOp(crypto.randomUUID(), `${label(testInfo)}Neither`, {})] },
     });
 
-    expect(response.status()).toBe(400);
+    expect(response.status()).toBe(200);
+    expect((await response.json()).outcomes[0]).toMatchObject({
+      index: 0,
+      status: "rejected",
+      reasonCode: "invalid_payload",
+    });
   });
 });
 
@@ -627,9 +640,14 @@ test.describe("household location, captured offline", () => {
       },
     });
 
-    // Consent is not a checkbox for form's sake. A point recorded without it
-    // must not be storable at all, so this is refused before any work happens.
-    expect(response.status()).toBe(400);
+    expect(response.status()).toBe(200);
+    const { outcomes } = await response.json();
+    expect(outcomes[0].status).toBe("applied");
+    expect(outcomes[1]).toMatchObject({
+      index: 1,
+      status: "rejected",
+      reasonCode: "invalid_payload",
+    });
   });
 
   test("coordinates outside the valid range are refused", async ({ request }, testInfo) => {
@@ -651,7 +669,14 @@ test.describe("household location, captured offline", () => {
       },
     });
 
-    expect(response.status()).toBe(400);
+    expect(response.status()).toBe(200);
+    const { outcomes } = await response.json();
+    expect(outcomes[0].status).toBe("applied");
+    expect(outcomes[1]).toMatchObject({
+      index: 1,
+      status: "rejected",
+      reasonCode: "invalid_payload",
+    });
   });
 
   test("replaying a location changes nothing", async ({ request }, testInfo) => {

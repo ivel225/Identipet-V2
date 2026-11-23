@@ -4,6 +4,7 @@ import {
   retryDelayMs,
   syncOperationSchema,
   syncRequestSchema,
+  syncReceiptRequestSchema,
   type SyncOperationOutcome,
 } from "@identipet/domain";
 
@@ -131,5 +132,45 @@ describe("syncRequestSchema", () => {
   it("accepts a batch at the limit", () => {
     const atLimit = { operations: Array.from({ length: 50 }, () => op) };
     expect(syncRequestSchema.safeParse(atLimit).success).toBe(true);
+  });
+});
+
+describe("offline scan and receipt lookup contracts", () => {
+  const scan = {
+    clientOperationId: OP_ID,
+    entity: "scan_event",
+    capturedAt: 1_756_000_000_000,
+    payload: { method: "nfc", outcome: "unresolved_offline" },
+  };
+
+  it("accepts a minimal NFC scan log", () => {
+    expect(syncOperationSchema.parse(scan)).toEqual(scan);
+  });
+
+  it.each(["tagId", "token", "hash", "petId", "coordinates", "notes"])(
+    "rejects prohibited scan payload field %s",
+    (field) => {
+      expect(
+        syncOperationSchema.safeParse({
+          ...scan,
+          payload: { ...scan.payload, [field]: "ignored?" },
+        }).success,
+      ).toBe(false);
+    },
+  );
+
+  it("validates only the envelope before individual operations", () => {
+    const mixed = { operations: [scan, null, { entity: "unknown" }] };
+    expect(syncRequestSchema.parse(mixed)).toEqual(mixed);
+  });
+
+  it("bounds and validates the receipt lookup IDs", () => {
+    expect(syncReceiptRequestSchema.safeParse({ clientOperationIds: [OP_ID] }).success).toBe(true);
+    expect(syncReceiptRequestSchema.safeParse({ clientOperationIds: ["not-a-uuid"] }).success).toBe(
+      false,
+    );
+    expect(
+      syncReceiptRequestSchema.safeParse({ clientOperationIds: Array(51).fill(OP_ID) }).success,
+    ).toBe(false);
   });
 });

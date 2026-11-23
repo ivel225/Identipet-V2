@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { statePath } from "./support/accounts";
 
@@ -11,7 +12,7 @@ import { statePath } from "./support/accounts";
  *
  * The asymmetry is deliberate and is what these assert:
  *
- *   * Writing needs `edit_verified_records`.
+ *   * Replacing a linked photograph needs `edit_verified_records`.
  *   * Reading needs only an active staff session — a field officer at a
  *     doorstep has to be able to see the animal's photograph, and withholding
  *     it would defeat the purpose of storing one.
@@ -52,7 +53,64 @@ test.describe("storing a photograph", () => {
 test.describe("a field officer at a doorstep", () => {
   test.use({ storageState: statePath("field_personnel") });
 
-  test("may not store a photograph", async ({ request }) => {
+  test("can add a first photo concurrently without overwriting the winner", async ({ request }) => {
+    const capture = Math.floor(Date.now() / 1000);
+    const ownerOperationId = randomUUID();
+    const batch = await request.post("/api/sync", {
+      data: {
+        operations: [
+          {
+            clientOperationId: ownerOperationId,
+            capturedAt: Date.now(),
+            entity: "owner_draft",
+            payload: {
+              firstName: "Photo",
+              lastName: "Concurrency " + capture,
+              middleName: "",
+              contactNumber: "",
+              email: "",
+              addressLine: "",
+              barangayId: "",
+            },
+          },
+          {
+            clientOperationId: randomUUID(),
+            capturedAt: Date.now(),
+            entity: "pet_draft",
+            ownerClientOperationId: ownerOperationId,
+            payload: {
+              name: "Synthetic pet",
+              species: "dog",
+              sex: "unknown",
+              breed: "",
+              color: "",
+              birthDate: "",
+              distinguishingMarks: "",
+            },
+          },
+        ],
+      },
+    });
+    expect(batch.status()).toBe(200);
+    const { outcomes } = await batch.json();
+    expect(outcomes.map((outcome: { status: string }) => outcome.status)).toEqual([
+      "applied",
+      "applied",
+    ]);
+    const petId = outcomes[1].entityId;
+    const upload = () =>
+      request.post("/api/pets/" + petId + "/photo", {
+        data: ONE_PIXEL_PNG,
+        headers: { "content-type": "image/png" },
+      });
+    const results = await Promise.all([upload(), upload()]);
+    expect(results.map((response) => response.status()).sort()).toEqual([201, 403]);
+    const winner = results.find((response) => response.status() === 201)!;
+    const { photoId } = await winner.json();
+    expect((await request.get("/api/photos/" + photoId)).status()).toBe(200);
+  });
+
+  test("may not replace a linked photograph", async ({ request }) => {
     const response = await request.post(`/api/pets/${PET}/photo`, {
       data: ONE_PIXEL_PNG,
       headers: { "content-type": "image/png" },

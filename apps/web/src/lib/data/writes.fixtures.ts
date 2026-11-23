@@ -1,5 +1,8 @@
 import "server-only";
 
+import { appendFixtureScan } from "@/lib/scan/fixture-events";
+import { isFixtureSyncIdTaken } from "@/lib/sync/apply.fixtures";
+import type { AuditActor } from "@/lib/audit/record";
 import { BARANGAYS } from "./fixtures";
 import { newId, store, updateWithVersion } from "./store";
 import { record } from "@/lib/audit/record";
@@ -28,6 +31,8 @@ import type {
   OfflineTagRegistered,
   OwnerWriteInput,
   PetWriteInput,
+  PhotoLinkOutcome,
+  RecordedScan,
   StaffAccountCreated,
   StaffAccountInput,
   TagAssignResult,
@@ -963,81 +968,97 @@ export async function removeCapabilityGrant(
  * there is one SECURITY DEFINER function that re-decides the outcome in SQL.
  * A backstop is not a reason to leave the trap set.
  */
-async function recordScanEvent(input: {
-  actorId: string | null;
-  petId: string | null;
-  result: ScanResult;
-}): Promise<WriteOutcome<null>> {
-  const events = store().scanEvents;
-  events.push({
-    id: String(events.length + 1),
-    occurredAt: new Date().toISOString(),
-    petId: input.petId,
-    actorId: input.actorId,
-    result: input.result,
-    source: "online",
-  });
-  return { ok: true, value: null };
-}
+const photoLinks = new Map<string, Promise<PhotoLinkOutcome>>();
 
 export async function setPetPhotoPath(
   petId: string,
   photoPath: string | null,
-  audit: AuditSpec,
-): Promise<WriteOutcome<{ updatedAt: string }>> {
-  const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
-  if (!pet) return { ok: false, reason: "not_found" };
+  actor: AuditActor | null,
+  canReplace: boolean,
+): Promise<PhotoLinkOutcome> {
+  const prior = photoLinks.get(petId);
+  const link = (prior ?? Promise.resolve()).then(async (): Promise<PhotoLinkOutcome> => {
+    const pet = store().pets.find((p) => p.id === petId && !p.archivedAt);
+    if (!pet) return { status: "not_found" };
+    const previousPhotoPath = pet.photoPath;
+    if ((previousPhotoPath !== null || photoPath === null) && !canReplace) {
+      return { status: "forbidden" };
+    }
 
-  const original = { ...pet };
-  pet.photoPath = photoPath;
-  pet.updatedAt = new Date().toISOString();
-  pet.version += 1;
-
+    const updatedAt = new Date().toISOString();
+    try {
+      await audited("pets", pet.id, {
+        actor,
+        action: "pet.updated",
+        reason:
+          photoPath === null
+            ? "Identification photograph removed."
+            : previousPhotoPath
+              ? "Identification photograph replaced."
+              : "Identification photograph added.",
+        changes: [{ field: "photoPath", before: previousPhotoPath, after: photoPath }],
+      });
+    } catch {
+      return { status: "unconfirmed" };
+    }
+    pet.photoPath = photoPath;
+    pet.updatedAt = updatedAt;
+    pet.version += 1;
+    return { status: "linked", updatedAt, previousPhotoPath };
+  });
+  photoLinks.set(petId, link);
   try {
-    await audited("pets", pet.id, audit);
-  } catch (error) {
-    Object.assign(pet, original);
-    throw error;
+    return await link;
+  } finally {
+    if (photoLinks.get(petId) === link) photoLinks.delete(petId);
+  }
+}
+
+export async function resolveTagToken(
+  token: string | null,
+  actorId: string | null,
+  clientEventId?: string,
+): Promise<RecordedScan> {
+  const id = clientEventId?.toLowerCase();
+  const syncIdTaken = id ? await isFixtureSyncIdTaken(id) : false;
+  const existing = id
+    ? store().scanEvents.find((scan) => scan.clientOperationId === id)
+    : undefined;
+  if (existing ? existing.actorId !== actorId : syncIdTaken) {
+    return { result: "unauthorized", petId: null };
   }
 
-  return { ok: true, value: { updatedAt: pet.updatedAt } };
-}
+  const tag = token ? store().tags.find((t) => t.tokenHash === hashTagToken(token)) : undefined;
+  const outcome =
+    token === null
+      ? { result: "malformed" as const, petId: null }
+      : resolveScanOutcome({
+          tag: tag ? { status: tag.status, petId: tag.petId } : null,
+          petIsLive: tag ? store().pets.some((p) => p.id === tag.petId && !p.archivedAt) : false,
+        });
 
-/**
- * Resolve a scanned tag token and record the scan, in memory.
- *
- * Mirrors `resolve_scan_token` in migration 049: the OUTCOME is decided here,
- * not accepted from the caller, and the token is hashed here rather than a
- * digest being accepted, so both backends have the same property — a caller
- * presents a token and cannot assert what it resolved to.
- */
-export async function resolveTagToken(
-  token: string,
-  actorId: string | null,
-): Promise<{ result: ScanResult; petId: string | null }> {
-  const tokenHash = hashTagToken(token);
-  const tag = store().tags.find((t) => t.tokenHash === tokenHash);
+  if (existing) {
+    if (
+      existing.source !== "online" ||
+      (outcome.result === "known" &&
+        (existing.result !== "known" || existing.petId !== outcome.petId))
+    ) {
+      return { result: "unknown", petId: null, persistedAt: existing.occurredAt };
+    }
+    return { ...outcome, persistedAt: existing.occurredAt };
+  }
 
-  /*
-    The rule lives in `@identipet/domain`, not here.
-
-    `public.resolve_scan` has to reach the same four answers, and a rule
-    written once in TypeScript and once in PL/pgSQL is a rule that drifts —
-    silently, because the two are never exercised by the same test. This
-    backend supplies the facts; the shared function decides.
-  */
-  const { result, petId } = resolveScanOutcome({
-    tag: tag ? { status: tag.status, petId: tag.petId } : null,
-    petIsLive: tag ? store().pets.some((p) => p.id === tag.petId && !p.archivedAt) : false,
+  const recorded = appendFixtureScan({
+    ...outcome,
+    actorId,
+    source: "online",
+    clientOperationId: id,
   });
-
-  await recordScanEvent({ actorId, petId, result });
-  return { result, petId };
+  return { ...outcome, persistedAt: recorded.occurredAt };
 }
 
-/** Records a scan refused before any lookup. Never carries a pet. */
 export async function recordScanRefusal(actorId: string | null, result: ScanResult): Promise<void> {
-  await recordScanEvent({ actorId, petId: null, result });
+  appendFixtureScan({ actorId, petId: null, result, source: "online" });
 }
 
 /**

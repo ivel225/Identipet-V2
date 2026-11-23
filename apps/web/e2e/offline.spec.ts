@@ -50,14 +50,14 @@ test.describe("the offline fallback", () => {
     // reachable when this page is the only thing available.
     await page.goto("/offline");
     await expect(page.getByRole("heading", { level: 1, name: "You are offline" })).toBeVisible();
-    await expect(page.getByText(/stored on this device/)).toBeVisible();
+    await expect(page.getByText(/records saved on your phone/)).toBeVisible();
   });
 
-  test("says what survived, not just that the network is down", async ({ page }) => {
+  test("explains how to reopen the web register", async ({ page }) => {
     await page.goto("/offline");
     // "You are offline" alone leaves a field officer wondering whether the
     // household they just recorded is gone.
-    await expect(page.getByText(/Nothing you entered has been lost/)).toBeVisible();
+    await expect(page.getByText(/Reconnect and reload/)).toBeVisible();
   });
 });
 
@@ -300,7 +300,7 @@ test.describe("installing when the network is against you", () => {
 
     // Fails only the one request install depends on. Everything else loads, so
     // a failure here is the install path and not a broken page.
-    await context.route("**/offline", (route) => route.abort());
+    await context.route("**/offline.html", (route) => route.abort());
 
     const page = await context.newPage();
     await viewAs(page, "administrator");

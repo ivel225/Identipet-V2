@@ -24,24 +24,43 @@ import { householdLocationSchema, ownerInputSchema, petInputSchema } from "./sch
  */
 
 export const SYNC_PATH = "/api/sync";
+export const SYNC_RECEIPTS_PATH = "/api/sync/receipts";
 
 /** What kinds of work the first release may queue offline. */
-export const syncEntitySchema = z.enum(["owner_draft", "pet_draft", "household_location"]);
+export const syncEntitySchema = z.enum([
+  "owner_draft",
+  "pet_draft",
+  "household_location",
+  "scan_event",
+]);
 export type SyncEntity = z.infer<typeof syncEntitySchema>;
+
+const capturedAtSchema = z.number().int().nonnegative().max(8_640_000_000_000_000);
+
+export const offlineScanPayloadSchema = z.strictObject({
+  method: z.literal("nfc"),
+  outcome: z.enum(["unresolved_offline", "malformed"]),
+});
 
 export const syncOperationSchema = z
   .discriminatedUnion("entity", [
+    z.strictObject({
+      clientOperationId: z.uuid(),
+      entity: z.literal("scan_event"),
+      capturedAt: capturedAtSchema,
+      payload: offlineScanPayloadSchema,
+    }),
     z.object({
       clientOperationId: z.uuid(),
       entity: z.literal("owner_draft"),
       /** Milliseconds since epoch, set on the device when the draft was captured. */
-      capturedAt: z.number().int().nonnegative(),
+      capturedAt: capturedAtSchema,
       payload: ownerInputSchema,
     }),
     z.object({
       clientOperationId: z.uuid(),
       entity: z.literal("pet_draft"),
-      capturedAt: z.number().int().nonnegative(),
+      capturedAt: capturedAtSchema,
       /*
       Offline, a pet's owner may not have a server id yet.
 
@@ -66,7 +85,7 @@ export const syncOperationSchema = z
     z.object({
       clientOperationId: z.uuid(),
       entity: z.literal("household_location"),
-      capturedAt: z.number().int().nonnegative(),
+      capturedAt: capturedAtSchema,
       /*
         The household this point belongs to, by the same two routes a pet uses.
 
@@ -82,7 +101,7 @@ export const syncOperationSchema = z
     }),
   ])
   .superRefine((operation, ctx) => {
-    if (operation.entity === "owner_draft") return;
+    if (operation.entity === "owner_draft" || operation.entity === "scan_event") return;
 
     /*
       Exactly one owner reference. Both is ambiguous and neither is unusable,
@@ -109,27 +128,52 @@ export const syncOperationSchema = z
 
 export type SyncOperation = z.infer<typeof syncOperationSchema>;
 
+/** Validate the envelope first, then parse each entry with syncOperationSchema. */
 export const syncRequestSchema = z.object({
-  // Bounded so one device cannot post an unbounded batch.
-  operations: z.array(syncOperationSchema).min(1).max(50),
+  operations: z.array(z.unknown()).min(1).max(50),
 });
 
 export type SyncRequest = z.infer<typeof syncRequestSchema>;
 
-export type SyncOperationOutcome =
-  /** Applied for the first time. */
-  | { clientOperationId: string; status: "applied"; entityId: string }
-  /**
-   * Already applied by an earlier attempt. NOT an error — the correct answer
-   * to a retry, carrying the same entityId the first attempt produced.
-   */
-  | { clientOperationId: string; status: "duplicate"; entityId: string }
-  /** The payload failed server-side validation; retrying will not help. */
-  | { clientOperationId: string; status: "rejected"; reason: string }
-  /** Something transient went wrong; the device should retry this one. */
-  | { clientOperationId: string; status: "failed"; reason: string };
+export const syncReceiptRequestSchema = z.object({
+  clientOperationIds: z.array(z.uuid()).max(50),
+});
+export type SyncReceiptRequest = z.infer<typeof syncReceiptRequestSchema>;
+
+export type SyncReceipt =
+  | {
+      clientOperationId: string;
+      status: "applied";
+      entityId: string;
+      persistedAt: string;
+      entity: SyncEntity;
+    }
+  | { clientOperationId: string; status: "not_found" };
+
+export interface SyncReceiptResponse {
+  /** Fixture backend only. Its receipts are process-local. */
+  simulated?: true;
+  receipts: SyncReceipt[];
+}
+
+export type SyncRetryableReasonCode =
+  "parent_pending" | "parent_retryable" | "rate_limited" | "server_error";
+
+export type SyncRejectedReasonCode =
+  "invalid_payload" | "invalid_reference" | "forbidden" | "conflict";
+
+export type SyncReasonCode = SyncRetryableReasonCode | SyncRejectedReasonCode;
+
+/** Optional receipt fields allow clients to read replies from pre-upgrade servers. */
+export type SyncOperationOutcome = { clientOperationId: string; index?: number } & (
+  | { status: "applied"; entityId: string; persistedAt?: string; profileId?: string }
+  | { status: "duplicate"; entityId: string; persistedAt?: string; profileId?: string }
+  | { status: "rejected"; reason: string; reasonCode?: SyncRejectedReasonCode }
+  | { status: "failed"; reason: string; reasonCode?: SyncRetryableReasonCode }
+);
 
 export interface SyncResponse {
+  simulated?: true;
   outcomes: SyncOperationOutcome[];
 }
 

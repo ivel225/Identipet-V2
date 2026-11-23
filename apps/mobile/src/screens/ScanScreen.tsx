@@ -24,6 +24,11 @@ import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../n
 import { sessionCan } from "../auth";
 import { useSession } from "../use-session";
 import { TagAssign } from "../components/tag-assign";
+import { SyncBadge } from "../components/sync-badge";
+import { useOutboxSnapshot } from "../local-records";
+import { useReachable } from "../connectivity";
+import { save } from "../outbox";
+import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
 
 /**
@@ -38,11 +43,14 @@ export function ScanScreen({
   baseUrl,
   role,
   onOpenPet,
+  onScanLogged,
 }: {
   baseUrl: string;
   role: UserRole;
   /** Opens the pet's record over this tab — what the console does after a tap. */
   onOpenPet: (petId: string) => void;
+  /** A scan log was saved on the phone: send it when there is signal. */
+  onScanLogged?: () => void;
 }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,7 +85,17 @@ export function ScanScreen({
   const [typed, setTyped] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState<string | null>(null);
-  const { session, token } = useSession();
+  const { session, scope: staffScope, token } = useSession();
+  const online = useReachable();
+  /** The durable scan log for an offline tap, kept apart from identification. */
+  const [scanLog, setScanLog] = useState<
+    { kind: "saved"; eventId: string } | { kind: "not_saved" } | null
+  >(null);
+  const outbox = useOutboxSnapshot();
+  const logItem =
+    scanLog?.kind === "saved"
+      ? outbox?.items.find((i) => i.operation.clientOperationId === scanLog.eventId)
+      : undefined;
   const canAssign = sessionCan(session, "manage_tags");
 
   useEffect(() => {
@@ -128,6 +146,15 @@ export function ScanScreen({
       attempt?.setNfcWait(nfcWaitMs);
       setBusy(true);
       setOutcome(null);
+      setScanLog(null);
+      /*
+        A tapped collar gets its event id BEFORE the lookup. If the lookup
+        never answers, the scan log saved below reuses it, so a request that
+        did reach the server and the log sent later are one scan, not two.
+        Typed lookups are not scan events and are not logged.
+      */
+      const capturedAt = Date.now();
+      const eventId = source === "nfc" && staffScope ? randomUUID() : undefined;
       try {
         const accessToken = await token(baseUrl);
         const result = await resolveTag(payload, {
@@ -135,7 +162,43 @@ export function ScanScreen({
           role,
           accessToken,
           timing: lookupTiming(attempt),
+          clientEventId: eventId,
         });
+
+        /*
+          No answer from the server: identification is unavailable, and the
+          scan itself is saved as a log with no tag identifier and no animal —
+          the officer is told "Scan saved locally" only once that write is
+          durable. A tag this phone could not even parse is logged as
+          malformed, and only while offline (online it is reported at once).
+        */
+        /*
+          A 5xx counts as no answer too: the server may or may not have
+          recorded the scan, and the log reuses this event id, so the server
+          reconciles the two into one scan either way.
+        */
+        const unreachable =
+          result.kind === "offline" || (result.kind === "server_error" && result.status >= 500);
+        const malformedOffline =
+          !online && result.kind === "resolved" && result.resolution.result === "malformed";
+        if (eventId && staffScope && (unreachable || malformedOffline)) {
+          try {
+            await save(
+              {
+                entity: "scan_event",
+                payload: {
+                  method: "nfc",
+                  outcome: unreachable ? "unresolved_offline" : "malformed",
+                },
+              },
+              { scope: staffScope, clientOperationId: eventId, capturedAt },
+            );
+            setScanLog({ kind: "saved", eventId });
+            onScanLogged?.();
+          } catch {
+            setScanLog({ kind: "not_saved" });
+          }
+        }
         if (attempt) {
           if (
             source === "nfc" &&
@@ -187,7 +250,7 @@ export function ScanScreen({
         setBusy(false);
       }
     },
-    [baseUrl, role, token, onOpenPet],
+    [baseUrl, role, token, onOpenPet, online, staffScope, onScanLogged],
   );
 
   /**
@@ -345,8 +408,35 @@ export function ScanScreen({
           disabled={!code.trim() || scanning}
         />
 
+        {scanLog ? (
+          scanLog.kind === "saved" ? (
+            <Banner tone="info" title="Identification unavailable offline">
+              <Text style={{ fontSize: 13, lineHeight: 19 }}>
+                Scan saved locally. The register could not be reached, so the animal was not
+                identified; the scan is logged without a tag identifier or animal and is sent when
+                there is signal.
+              </Text>
+              {logItem ? (
+                <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
+              ) : null}
+            </Banner>
+          ) : (
+            <Banner tone="bad" title="Scan not saved">
+              <Text style={{ fontSize: 13, lineHeight: 19 }}>
+                The register could not be reached and this phone could not save a log of the scan.
+                Scan the tag again.
+              </Text>
+            </Banner>
+          )
+        ) : null}
+
         <Outcome
-          outcome={outcome}
+          outcome={
+            scanLog?.kind === "saved" &&
+            (outcome?.kind === "offline" || outcome?.kind === "server_error")
+              ? null
+              : outcome
+          }
           typed={typed}
           onOpenPet={onOpenPet}
           onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}

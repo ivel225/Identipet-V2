@@ -54,20 +54,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     );
   }
 
-  /*
-    The FIRST photograph is anybody's to add; replacing one needs
-    `edit_verified_records`.
-
-    This used to require the capability for any upload — while the field app
-    queued Field Personnel's photographs to this same route, so every one of
-    them was refused, and the comment above promised field captures got their
-    photos. The consequential act is REPLACING the picture an animal is
-    identified by; adding the first one to an animal that has none takes
-    nothing away. (Two first photographs racing each other can still leave the
-    later one in place — the write has no compare-and-set — which costs one
-    picture, not the record.)
-  */
-  if (pet.photoPath && !can(viewer, "edit_verified_records")) {
+  const canReplace = can(viewer, "edit_verified_records");
+  if (pet.photoPath && !canReplace) {
     return Response.json(
       {
         error: "forbidden",
@@ -110,46 +98,25 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return Response.json({ error: "rejected", message: result.reason }, { status: 400 });
   }
 
-  // Replacing a photo forgets the old bytes. This is the only hard delete in
-  // the project: everything else is soft-archived because the audit trail
-  // references it, but keeping a superseded photograph of someone's animal is
-  // the worse outcome. The audit entry recording the change survives.
-  const previous = pet.photoPath;
-
-  /*
-    Store the new bytes BEFORE forgetting the old ones, and point the row at
-    them before deleting anything.
-
-    Deleting first would mean a failed upload leaves the animal with no
-    photograph at all, having destroyed the one it had. This order can leave an
-    orphaned object if the row update fails, which is a wasted few hundred
-    kilobytes rather than a lost identification photograph.
-  */
+  // Upload the sanitized bytes, then have the link write decide under lock
+  // whether this is a first photo or a replacement.
   const stored = await putPhoto({
     petId,
     format: result.format,
     bytes: result.bytes,
     uploadedBy: viewer.profile.id,
-  });
+  }).catch(() => null);
+  if (!stored) return photoLinkFailure("unconfirmed");
 
-  const linked = await setPetPhotoPath(petId, stored.id, {
-    actor: actorFrom(viewer),
-    action: "pet.updated",
-    reason: previous ? "Identification photograph replaced." : "Identification photograph added.",
-    changes: [{ field: "photoPath", before: previous, after: stored.id }],
-  });
-  if (!linked.ok) {
-    // The row did not take the new path, so nothing points at these bytes.
-    // Remove them rather than leaving an unreferenced photograph behind.
-    await deletePhoto(stored.id);
-    return Response.json(
-      { error: "not_found", message: "That animal was not found." },
-      { status: 404 },
-    );
+  const linked = await setPetPhotoPath(petId, stored.id, actorFrom(viewer), canReplace);
+  if (linked.status !== "linked") {
+    // A missing acknowledgement may still have committed. Delete only after
+    // a definitive refusal. Storage also refuses to delete linked objects.
+    if (linked.status !== "unconfirmed") await deletePhoto(stored.id);
+    return photoLinkFailure(linked.status);
   }
 
-  // Only now is the old photograph unreachable, and only now is it forgotten.
-  if (previous) await deletePhoto(previous);
+  if (linked.previousPhotoPath) await deletePhoto(linked.previousPhotoPath);
 
   return Response.json(
     {
@@ -202,24 +169,28 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     );
   }
 
-  const previous = pet.photoPath;
-
-  // The row first, then the bytes. If the delete fails after the row is
-  // cleared the photograph is already unreachable, which is the outcome that
-  // was asked for; the reverse order could serve bytes the record says are gone.
-  const cleared = await setPetPhotoPath(petId, null, {
-    actor: actorFrom(viewer),
-    action: "pet.updated",
-    reason: "Identification photograph removed.",
-    changes: [{ field: "photoPath", before: previous, after: null }],
-  });
-  if (!cleared.ok) {
-    return Response.json(
-      { error: "not_found", message: "That animal was not found." },
-      { status: 404 },
-    );
-  }
-  await deletePhoto(previous);
+  const cleared = await setPetPhotoPath(petId, null, actorFrom(viewer), true);
+  if (cleared.status !== "linked") return photoLinkFailure(cleared.status);
+  if (cleared.previousPhotoPath) await deletePhoto(cleared.previousPhotoPath);
 
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+}
+
+function photoLinkFailure(reason: "not_found" | "forbidden" | "conflict" | "unconfirmed") {
+  const status = {
+    not_found: 404,
+    forbidden: 403,
+    conflict: 409,
+    unconfirmed: 503,
+  }[reason];
+  const message = {
+    not_found: "That animal or photograph was not found.",
+    forbidden: "Replacing a photograph needs permission to amend records.",
+    conflict: "The photograph is already linked.",
+    unconfirmed: "The photograph change could not be confirmed.",
+  }[reason];
+  return Response.json(
+    { error: reason, message },
+    { status, headers: { "cache-control": "no-store" } },
+  );
 }

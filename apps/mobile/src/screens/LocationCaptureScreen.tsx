@@ -90,6 +90,7 @@ export function LocationCaptureScreen({
     if (!reading || !consent) return;
 
     setBusy(true);
+    setProblem(null);
     try {
       await enqueue({
         entity: "household_location",
@@ -104,6 +105,9 @@ export function LocationCaptureScreen({
         },
       });
       setSaved(true);
+    } catch {
+      setSaved(false);
+      setProblem("This phone could not save the location. Nothing was lost; try again.");
     } finally {
       setBusy(false);
     }

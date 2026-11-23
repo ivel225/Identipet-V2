@@ -7,7 +7,7 @@ import { ReplacementWriter, TagActions } from "../components/tag-actions";
 import { PetPhoto } from "../components/pet-photo";
 import { VaccinationForm } from "../components/vaccination-form";
 import { Text } from "../components/text";
-import type { UserRole } from "@identipet/domain";
+import type { DeviceOwnerDetail, DevicePetDetail, UserRole } from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -35,7 +35,17 @@ import {
   type StockTagIssued,
 } from "../api";
 import { useScrollTop } from "../scroll-top";
-import { forgetRecord, recallRecord, rememberRecord, type RecordKind } from "../record-cache";
+import {
+  forgetRecord,
+  ownerDetailFromCache,
+  petDetailFromCache,
+  petsOfOwner,
+  recallRecord,
+  rememberRecord,
+  savedRecords,
+  type RecordKind,
+} from "../record-cache";
+import { currentGeneration, type StaffScope } from "../scope";
 import { capturePhoto, enqueuePhoto } from "../photos";
 import { afterPaint, complete, peekHandedOver, recordTiming, takeOver } from "../perf";
 import { useBrowse, useIdentity } from "../use-register";
@@ -69,23 +79,57 @@ import { sessionCan } from "../auth";
  * this person's to see, and a saved copy must not outlive that.
  * See `record-cache.ts` for the limits.
  */
-async function withSavedCopy<T>(
-  kind: RecordKind,
+async function withSavedCopy<K extends RecordKind>(
+  scope: StaffScope | null,
+  kind: K,
   id: string,
-  load: () => Promise<BrowseResult<T>>,
-): Promise<BrowseResult<{ record: T; savedAt: number | null }>> {
+  load: () => Promise<BrowseResult<K extends "owner" ? DeviceOwnerDetail : DevicePetDetail>>,
+): Promise<
+  BrowseResult<{
+    record: K extends "owner" ? DeviceOwnerDetail : DevicePetDetail;
+    savedAt: number | null;
+  }>
+> {
+  type T = K extends "owner" ? DeviceOwnerDetail : DevicePetDetail;
+  // The generation the read was made under; the copy is dropped if it moved.
+  const generation = currentGeneration();
   const result = await load();
 
   if (result.kind === "ok") {
-    void rememberRecord(kind, id, result.data);
+    if (scope) void rememberRecord(scope, kind, result.data, { generation });
     return { kind: "ok", data: { record: result.data, savedAt: null } };
   }
+  if (!scope) return result;
 
   if (result.kind === "offline") {
-    const saved = await recallRecord<T>(kind, id);
-    if (saved) return { kind: "ok", data: { record: saved.data, savedAt: saved.savedAt } };
+    /*
+      The saved copy holds only the allowlisted fields (record-cache.ts), so it
+      is rebuilt into the screen's shape with everything else left empty. An
+      owner copy brings the animals saved for it, and an animal links back to
+      its household — the relationship works offline in both directions.
+    */
+    if (kind === "owner") {
+      const owner = await recallRecord(scope, "owner", id);
+      if (owner) {
+        const pets = (await savedRecords(scope, "pet")).records;
+        return {
+          kind: "ok",
+          data: {
+            record: ownerDetailFromCache(owner, petsOfOwner(owner, pets)) as T,
+            savedAt: owner.cachedAt,
+          },
+        };
+      }
+    } else {
+      const pet = await recallRecord(scope, "pet", id);
+      if (pet)
+        return {
+          kind: "ok",
+          data: { record: petDetailFromCache(pet) as T, savedAt: pet.cachedAt },
+        };
+    }
   } else {
-    void forgetRecord(kind, id);
+    void forgetRecord(scope, kind, id);
   }
 
   return result;
@@ -104,8 +148,10 @@ function SavedCopyNotice({ savedAt }: { savedAt: number }) {
   return (
     <Banner tone="warn" title="Saved copy — no connection">
       <Text style={styles.bodyText}>
-        This is how the record looked {age} ago, kept on this phone. It may be out of date, and
-        changes need a signal. Pull down to try again.
+        A saved copy refreshed {age} ago, for your account on this server. It holds names, barangay,
+        animal details and vaccination standing only — contact details, address, photographs and
+        history are not saved on the phone. It may be out of date, and changes need a signal. Pull
+        down to try again.
       </Text>
     </Banner>
   );
@@ -140,13 +186,14 @@ export function PetRecordScreen({
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
+  const { scope: petScope } = useSession();
   const pet = useBrowse(
     async () =>
-      withSavedCopy("pet", id, async () =>
+      withSavedCopy(petScope, "pet", id, async () =>
         // A scan handed over for performance testing times this request as its RECORD span.
         fetchPet(id, { ...(await identity()), timing: recordTiming(peekHandedOver(id)) }),
       ),
-    [identity, id],
+    [identity, id, petScope],
   );
 
   /*
@@ -243,6 +290,14 @@ export function PetRecordScreen({
 
   const record = pet.data.record;
   const savedAt = pet.data.savedAt;
+  /*
+    A saved copy is read-only. It carries no photograph, tags or vaccination
+    rows (record-cache.ts), so every action that decides from those would be
+    deciding from fields that were deliberately not saved — offering a "first"
+    photograph to an animal that has one, or a tag link to an animal already
+    collared. Editing needs the live row version too. All wait for a signal.
+  */
+  const live = savedAt === null;
   const liveTags = record.tags.filter((tag) => tag.status === "active" || tag.status === "issued");
 
   return (
@@ -305,14 +360,16 @@ export function PetRecordScreen({
             about amending what the office has already checked, not about
             editing at all: field personnel correct their own drafts.
           */}
-          <Button
-            label="Edit this record"
-            variant="secondary"
-            onPress={() => {
-              setSaved(null);
-              setEditing(true);
-            }}
-          />
+          {live ? (
+            <Button
+              label="Edit this record"
+              variant="secondary"
+              onPress={() => {
+                setSaved(null);
+                setEditing(true);
+              }}
+            />
+          ) : null}
         </Card>
       )}
 
@@ -327,7 +384,9 @@ export function PetRecordScreen({
           />
         ) : (
           <Hint>
-            No photograph on file. A picture is what identifies this animal once a collar is gone.
+            {live
+              ? "No photograph on file. A picture is what identifies this animal once a collar is gone."
+              : "Photographs are not kept in the saved copy. They show here once there is a signal."}
           </Hint>
         )}
         {/*
@@ -335,7 +394,7 @@ export function PetRecordScreen({
           photograph is anybody's to add; replacing or removing one needs
           edit_verified_records.
         */}
-        {!record.photoId || canArchive ? (
+        {live && (!record.photoId || canArchive) ? (
           <>
             <Hint>Location and other camera data are removed on this phone before it is sent.</Hint>
             <Button
@@ -352,7 +411,7 @@ export function PetRecordScreen({
             />
           </>
         ) : null}
-        {record.photoId && canArchive ? (
+        {live && record.photoId && canArchive ? (
           <Button
             label="Remove photograph"
             variant="secondary"
@@ -401,7 +460,7 @@ export function PetRecordScreen({
         ) : null}
 
         {/* The console's "Add vaccination", for staff who manage them. */}
-        {canVaccinate && !adding ? (
+        {live && canVaccinate && !adding ? (
           <Button
             label="Add vaccination"
             icon="pets"
@@ -429,7 +488,11 @@ export function PetRecordScreen({
 
         {record.vaccinations.length === 0 ? (
           <Card>
-            <Hint>No vaccinations recorded for this animal.</Hint>
+            <Hint>
+              {live
+                ? "No vaccinations recorded for this animal."
+                : "Vaccination records are not kept in the saved copy; the standing above is from when it was saved."}
+            </Hint>
           </Card>
         ) : (
           <List>
@@ -457,7 +520,7 @@ export function PetRecordScreen({
         )}
 
         {/* The console's "Correct", on each record that still stands. */}
-        {canVaccinate
+        {live && canVaccinate
           ? record.vaccinations
               .filter((shot) => shot.archivedAt === null)
               .map((shot) =>
@@ -500,7 +563,11 @@ export function PetRecordScreen({
         <SectionLabel>Collar tags</SectionLabel>
         {record.tags.length === 0 ? (
           <Card>
-            <Hint>No collar tag has been issued for this animal.</Hint>
+            <Hint>
+              {live
+                ? "No collar tag has been issued for this animal."
+                : "Collar tags are not kept in the saved copy. They show here once there is a signal."}
+            </Hint>
           </Card>
         ) : (
           <List>
@@ -525,7 +592,7 @@ export function PetRecordScreen({
           collar that was plainly active, inviting a link the server could only
           refuse — the replace actions below are the way to change that collar.
         */}
-        {canManageTags && liveTags.length === 0 ? (
+        {live && canManageTags && liveTags.length === 0 ? (
           <Card>
             <Field
               label="Link a tag by ID"
@@ -571,7 +638,7 @@ export function PetRecordScreen({
           a collar that is still live. A tag already replaced or revoked is
           this animal's history, and the server refuses to act on one anyway.
         */}
-        {canManageTags
+        {live && canManageTags
           ? liveTags
               // The one being written has the writer above; a second card for
               // it would offer to replace a collar that does not exist yet.
@@ -593,7 +660,7 @@ export function PetRecordScreen({
         thing on the screen and belongs after everything somebody came here to
         read.
       */}
-      {canArchive ? (
+      {live && canArchive ? (
         <ArchiveCard
           kind="pet"
           id={record.id}
@@ -635,9 +702,11 @@ export function OwnerRecordScreen({
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
+  const { scope: ownerScope } = useSession();
   const owner = useBrowse(
-    async () => withSavedCopy("owner", id, async () => fetchOwner(id, await identity())),
-    [identity, id],
+    async () =>
+      withSavedCopy(ownerScope, "owner", id, async () => fetchOwner(id, await identity())),
+    [identity, id, ownerScope],
   );
   /*
     The console's "Possible duplicate record" on a household's page: the same
@@ -664,6 +733,8 @@ export function OwnerRecordScreen({
 
   const record = owner.data.record;
   const savedAt = owner.data.savedAt;
+  /** A saved copy is read-only, except for adding an animal, which queues. */
+  const live = savedAt === null;
 
   return (
     <View style={{ gap: 16 }}>
@@ -743,14 +814,16 @@ export function OwnerRecordScreen({
             />
           ) : null}
 
-          <Button
-            label="Edit this household"
-            variant="secondary"
-            onPress={() => {
-              setSaved(null);
-              setEditing(true);
-            }}
-          />
+          {live ? (
+            <Button
+              label="Edit this household"
+              variant="secondary"
+              onPress={() => {
+                setSaved(null);
+                setEditing(true);
+              }}
+            />
+          ) : null}
         </Card>
       )}
 
@@ -764,7 +837,11 @@ export function OwnerRecordScreen({
         <SectionLabel>Animals</SectionLabel>
         {record.pets.length === 0 ? (
           <Card>
-            <Hint>No animals are registered to this household.</Hint>
+            <Hint>
+              {live
+                ? "No animals are registered to this household."
+                : "No animals of this household are saved on this phone."}
+            </Hint>
           </Card>
         ) : (
           <List>
@@ -799,7 +876,12 @@ export function OwnerRecordScreen({
       <View style={{ gap: 8 }}>
         <SectionLabel>Registered household location</SectionLabel>
         <Card>
-          {record.hasHouseholdLocation ? (
+          {!live ? (
+            <Hint>
+              Whether a location is recorded is not kept in the saved copy. It shows here once there
+              is a signal.
+            </Hint>
+          ) : record.hasHouseholdLocation ? (
             <>
               <Hint>A location has been recorded for this household.</Hint>
               {canSeeExact ? (
@@ -820,17 +902,20 @@ export function OwnerRecordScreen({
                 household&apos;s agreement — it is saved on this phone and sent when there is a
                 signal.
               </Hint>
-              <Button
-                label="Record location"
-                icon="map"
-                onPress={() => onRecordLocation(record.id, record.name)}
-              />
+              {/* A saved copy does not know whether a location exists: online only. */}
+              {live ? (
+                <Button
+                  label="Record location"
+                  icon="map"
+                  onPress={() => onRecordLocation(record.id, record.name)}
+                />
+              ) : null}
             </>
           )}
         </Card>
       </View>
 
-      {canArchive ? (
+      {live && canArchive ? (
         <ArchiveCard
           kind="owner"
           id={record.id}

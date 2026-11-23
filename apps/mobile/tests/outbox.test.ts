@@ -1,27 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  OWNER_PAYLOAD,
+  applied,
+  petPayload,
+  syncServer,
+  testCipher,
+  uuid,
+} from "./helpers/offline";
 
 /**
- * The offline outbox.
+ * The offline outbox, version 2.
  *
- * One rule sits underneath all of these: **a capture is never lost.** Field
- * staff record a household at a doorstep with no signal, and the device is the
- * only copy until the server acknowledges it. An item dropped because a request
- * failed is a household that was visited and then forgotten, and nobody finds
- * out until someone goes back.
- *
- * The second rule is that a retry must never create a second record. The
- * clientOperationId is minted once, at capture, and every retry carries it.
- *
- * Both were enforced only by reading the code until these existed.
+ * One rule sits underneath all of these: **a capture is never lost**, and a
+ * retry never creates a second record. On top of those, version 2 adds: Synced
+ * only with a stored receipt, attempts counted once per dispatch before the
+ * request leaves, children held behind a parent that is not settled, one drain
+ * per account, a bad item isolated from good ones, and every account's queue
+ * sealed apart from every other's.
  */
 
-// ---------------------------------------------------------------------------
-// Doubles for the native modules. AsyncStorage is a Map; randomUUID counts up
-// so assertions can name the ids they expect.
-// ---------------------------------------------------------------------------
-
 const storage = new Map<string, string>();
-
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
     getItem: async (k: string) => storage.get(k) ?? null,
@@ -31,511 +29,678 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 }));
 
 let uuidCounter = 0;
-vi.mock("expo-crypto", () => ({
-  randomUUID: () => `op-${++uuidCounter}`,
-}));
+vi.mock("expo-crypto", () => ({ randomUUID: () => uuid(++uuidCounter) }));
 
-const { drain, enqueue, snapshot, clearCompleted, appliedEntityIds, purge, discard } =
-  await import("../src/outbox");
+const ANA = { profileId: "ana", deployment: "https://identipet.example" };
+const LITO = { profileId: "lito", deployment: "https://identipet.example" };
+const BASE = { baseUrl: "https://identipet.example", role: "field_personnel" as const };
 
-const OWNER = {
-  firstName: "Field",
-  middleName: "",
-  lastName: "Capture",
-  contactNumber: "",
-  email: "",
-  addressLine: "",
-  barangayId: "",
-} as const;
+type Outbox = typeof import("../src/outbox");
+let ob: Outbox;
+let cipher = testCipher();
 
-function ownerCapture() {
-  return { entity: "owner_draft", payload: { ...OWNER } } as const;
+async function load(): Promise<Outbox> {
+  vi.resetModules();
+  const vault = await import("../src/vault");
+  vault.setCipher(cipher);
+  return import("../src/outbox");
 }
 
-/** Replies the server can give, as the drain would see them. */
-function respondWith(outcomes: unknown[], status = 200) {
-  return vi.fn(async () => ({
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => ({ outcomes }),
-  })) as unknown as typeof fetch;
+async function writeQueue(items: unknown[]) {
+  const vault = await import("../src/vault");
+  await vault.vaultWrite(ANA, "outbox.v2", items);
 }
-
-const OPTIONS = { baseUrl: "http://localhost:3000", role: "field_personnel" as const };
 
 beforeEach(async () => {
   storage.clear();
   uuidCounter = 0;
-  await purge();
-  vi.restoreAllMocks();
+  cipher = testCipher();
+  vi.unstubAllGlobals();
+  ob = await load();
 });
 
-describe("capture", () => {
-  it("mints one operation id and persists immediately", async () => {
-    const id = await enqueue(ownerCapture());
+const owner = () => ({ entity: "owner_draft", payload: { ...OWNER_PAYLOAD } }) as const;
+const petOf = (household: string, name?: string) =>
+  ({
+    entity: "pet_draft",
+    ownerClientOperationId: household,
+    payload: { ...petPayload(name) },
+  }) as never;
+const scan = () =>
+  ({ entity: "scan_event", payload: { method: "nfc", outcome: "unresolved_offline" } }) as const;
 
-    expect(id).toBe("op-1");
-    // Written before any network call. The device is the only copy.
-    const snap = await snapshot();
-    expect(snap.pending).toBe(1);
-    expect(snap.items[0]!.operation.clientOperationId).toBe("op-1");
-  });
-
-  it("keeps capture order", async () => {
-    await enqueue(ownerCapture());
-    await enqueue(ownerCapture());
-
-    const ids = (await snapshot()).items.map((i) => i.operation.clientOperationId);
-    expect(ids).toEqual(["op-1", "op-2"]);
-  });
-});
-
-describe("draining", () => {
-  it("sends queued operations in capture order", async () => {
-    await enqueue(ownerCapture());
-    await enqueue(ownerCapture());
-
-    const fetchMock = respondWith([
-      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
-      { clientOperationId: "op-2", status: "applied", entityId: "server-2" },
-    ]);
-    vi.stubGlobal("fetch", fetchMock);
-
-    const result = await drain(OPTIONS);
-
-    expect(result.applied).toBe(2);
-    // An animal queued after its household must be sent after it, because the
-    // server resolves the reference in batch order.
-    const body = JSON.parse(
-      (fetchMock as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body,
-    );
-    expect(body.operations.map((o: { clientOperationId: string }) => o.clientOperationId)).toEqual([
-      "op-1",
-      "op-2",
-    ]);
-  });
-
-  it("records the server id, which is how a photograph finds its animal", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      respondWith([{ clientOperationId: "op-1", status: "applied", entityId: "server-1" }]),
-    );
-
-    await drain(OPTIONS);
-    expect((await appliedEntityIds()).get("op-1")).toBe("server-1");
-  });
-
-  it("treats a replay as settled without creating anything", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      respondWith([{ clientOperationId: "op-1", status: "duplicate", entityId: "server-1" }]),
-    );
-
-    const result = await drain(OPTIONS);
-    expect(result.duplicate).toBe(1);
-    expect((await appliedEntityIds()).get("op-1")).toBe("server-1");
-  });
-});
-
-describe("nothing is ever dropped", () => {
-  it("keeps the item when the network fails", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new Error("no route to host");
-      }),
-    );
-
-    const result = await drain(OPTIONS);
-
-    expect(result.offline).toBe(true);
-    // Still queued. This is the whole point of the file.
-    const snap = await snapshot();
-    expect(snap.items).toHaveLength(1);
-    expect(snap.items[0]!.operation.clientOperationId).toBe("op-1");
-  });
-
-  it("keeps the item when the server errors, and backs off", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal("fetch", respondWith([], 503));
-
-    await drain(OPTIONS);
-
-    const [item] = (await snapshot()).items;
-    expect(item).toBeDefined();
-    expect(item!.attempts).toBeGreaterThan(0);
-    // Not retried instantly in a loop against a server that is already
-    // struggling.
-    expect(item!.nextAttemptAt).toBeGreaterThan(Date.now());
-  });
-
-  it("does not resend an item whose backoff has not elapsed", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal("fetch", respondWith([], 503));
-    await drain(OPTIONS);
-
-    const second = respondWith([]);
-    vi.stubGlobal("fetch", second);
-    const result = await drain(OPTIONS);
-
-    expect(result.attempted).toBe(0);
-    expect(second).not.toHaveBeenCalled();
-  });
-
-  it("reuses the SAME operation id on retry", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new Error("offline");
-      }),
-    );
-    await drain(OPTIONS);
-
-    // Force the backoff to have elapsed.
-    const raw = JSON.parse(storage.get("identipet.outbox.v1")!);
-    raw[0].nextAttemptAt = 0;
-    storage.set("identipet.outbox.v1", JSON.stringify(raw));
-
-    const retry = respondWith([{ clientOperationId: "op-1", status: "duplicate", entityId: "s1" }]);
-    vi.stubGlobal("fetch", retry);
-    await drain(OPTIONS);
-
-    const body = JSON.parse((retry as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
-    // Regenerating the id here would defeat the server's whole idempotency
-    // mechanism and turn one household into two.
-    expect(body.operations[0].clientOperationId).toBe("op-1");
-  });
-});
-
-describe("a rejection is final", () => {
-  it("stops retrying something the server will never accept", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      respondWith([{ clientOperationId: "op-1", status: "rejected", reason: "Owner not found." }]),
-    );
-
-    const result = await drain(OPTIONS);
-    expect(result.rejected).toBe(1);
-
-    const [item] = (await snapshot()).items;
-    // Kept and visible, with its reason. Retried forever it would hide why.
-    expect(item!.status).toBe("rejected");
-    expect(item!.lastError).toContain("Owner not found");
-  });
-});
-
-describe("tidying the queue", () => {
-  it("removes sent items", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      respondWith([{ clientOperationId: "op-1", status: "applied", entityId: "server-1" }]),
-    );
-    await drain(OPTIONS);
-
-    await clearCompleted(new Set());
-    expect((await snapshot()).items).toHaveLength(0);
-  });
-
-  it("keeps a sent item something still references", async () => {
-    await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      respondWith([{ clientOperationId: "op-1", status: "applied", entityId: "server-1" }]),
-    );
-    await drain(OPTIONS);
-
-    // A queued photograph reads its animal's server id back out of this queue.
-    // Clearing the row first would orphan the picture.
-    await clearCompleted(new Set(["op-1"]));
-
-    expect((await snapshot()).items).toHaveLength(1);
-    expect((await appliedEntityIds()).get("op-1")).toBe("server-1");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Captures made while a sync is in flight
-// ---------------------------------------------------------------------------
-
-/**
- * A fetch that does not answer until the test says so.
- *
- * The window being tested is the round trip, and it has to be held open
- * deliberately rather than raced against — a test that depended on timing here
- * would fail on a slow machine and, far worse, pass on a fast one.
- */
-function heldFetch(outcomes: unknown[], ok = true) {
-  let release!: () => void;
-  const held = new Promise<void>((r) => (release = r));
-  const started = { yes: false };
-
-  const stub = vi.fn(async () => {
-    started.yes = true;
-    await held;
-    if (!ok) return { ok: false, status: 503, json: async () => ({}) };
-    return { ok: true, status: 200, json: async () => ({ outcomes }) };
-  });
-
-  vi.stubGlobal("fetch", stub as unknown as typeof fetch);
-  return { release: () => release(), started };
+function serve(answer: Parameters<typeof syncServer>[0]) {
+  const server = syncServer(answer);
+  vi.stubGlobal("fetch", vi.fn(server.fetchMock));
+  return server;
 }
 
-/** Let the drain get as far as its request before doing anything else. */
-async function untilRequestStarted(started: { yes: boolean }) {
-  for (let i = 0; i < 50 && !started.yes; i += 1) await Promise.resolve();
-}
+const sent = (server: ReturnType<typeof syncServer>) =>
+  server.calls.flatMap((c) => c.ops.map((o) => o.clientOperationId));
 
-/**
- * The queue outliving the app itself.
- *
- * HANDOFF §9 asks somebody to kill the app mid-queue, reopen it and confirm
- * nothing was lost. This is that, at the level this project can actually
- * reach: the module is torn down and imported again against the SAME storage,
- * which is what a cold start looks like from the outbox's point of view.
- *
- * What it does NOT prove, and the manual check therefore stays open: that the
- * device's storage behaves this way. Here AsyncStorage is a Map; on a phone it
- * is the operating system's, and whether Android flushed a write before the
- * process died is exactly the kind of thing a double cannot answer.
- */
-describe("a queue that outlives the app", () => {
-  it("is still on disk after a cold start, and drains what was left", async () => {
-    await enqueue(ownerCapture());
-    await enqueue(ownerCapture());
-    expect(storage.has("identipet.outbox.v1"), "nothing was written to storage").toBe(true);
-
-    // The app dies. Storage survives; every module does not.
-    vi.resetModules();
-    const restarted = await import("../src/outbox");
-
-    const waiting = await restarted.snapshot();
-    expect(waiting.items, "the queue did not survive the restart").toHaveLength(2);
-    expect(waiting.pending).toBe(2);
-
-    vi.stubGlobal(
-      "fetch",
-      respondWith([
-        { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
-        { clientOperationId: "op-2", status: "applied", entityId: "server-2" },
-      ]),
-    );
-
-    const result = await restarted.drain(OPTIONS);
-    expect(result.applied).toBe(2);
-  });
-
-  it("keeps the operation ids it minted, so a restart cannot duplicate a household", async () => {
-    await enqueue(ownerCapture());
-
-    /*
-      The point of the whole design. A restart that re-minted ids would send
-      the same doorstep visit under a new name, and the server — which dedupes
-      on the id it was given — would create a second household nobody noticed.
-    */
-    const before = (await snapshot()).items.map((item) => item.operation.clientOperationId);
-
-    vi.resetModules();
-    const restarted = await import("../src/outbox");
-    const after = (await restarted.snapshot()).items.map(
-      (item: { operation: { clientOperationId: string } }) => item.operation.clientOperationId,
-    );
-
-    expect(after).toEqual(before);
-  });
+const plain = (status: number, headers: Record<string, string> = {}) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: (h: string) => headers[h] ?? null },
+  json: async () => ({}),
 });
 
-describe("a household captured while the queue is syncing", () => {
-  /*
-    This is the failure this whole module exists to prevent, arriving by the
-    one route nothing was watching.
-
-    `useOutbox` drains on reconnect, on return to foreground, and EVERY FIFTEEN
-    SECONDS while the app is open and online — so a drain is in flight for a
-    large share of any working shift, and the person holding the phone carries
-    on capturing throughout. The drain read the queue, POSTed, and wrote its
-    list back when the answer came; AsyncStorage has no compare-and-swap, so
-    that write simply replaced whatever had been captured in between.
-
-    Silent, too. The item was written to durable storage, reported saved, and
-    then was not in the queue — no error, no retry, nothing to show it had ever
-    existed. Nobody finds out until somebody goes back to the household.
-  */
-  it("is still in the queue when the sync finishes", async () => {
-    await enqueue(ownerCapture());
-    const { release, started } = heldFetch([
-      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
-    ]);
-
-    const inFlight = drain(OPTIONS);
-    await untilRequestStarted(started);
-
-    await enqueue(ownerCapture()); // the next animal, at the next doorstep
-    release();
-    await inFlight;
-
-    const ids = (await snapshot()).items.map((i) => i.operation.clientOperationId);
-    expect(ids).toContain("op-2");
+describe("saving a capture", () => {
+  it("is durable, with its save and queue times, before it returns", async () => {
+    const saved = await ob.save(owner(), { scope: ANA });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.operation.clientOperationId).toBe(saved.clientOperationId);
+    expect(item?.state).toBe("pending");
+    expect(item?.localSavedAt).toBe(saved.localSavedAt);
+    expect(item?.queuedAt).toBe(saved.localSavedAt);
+    expect(item?.attempts).toBe(0);
   });
 
-  it("survives a sync that FAILS, which is the likelier case in the field", async () => {
-    // The back-off path wrote the same stale list. A patrol area with no signal
-    // is where both the failures and the captures happen, so fixing only the
-    // success path would leave the loss exactly where the work is.
-    await enqueue(ownerCapture());
-    const { release, started } = heldFetch([], false);
-
-    const inFlight = drain(OPTIONS);
-    await untilRequestStarted(started);
-
-    await enqueue(ownerCapture());
-    release();
-    await inFlight;
-
-    const ids = (await snapshot()).items.map((i) => i.operation.clientOperationId);
-    expect(ids).toContain("op-2");
+  it("refuses an invalid capture and saves nothing", async () => {
+    await expect(
+      ob.save({ entity: "pet_draft", payload: { ...petPayload() } } as never, { scope: ANA }),
+    ).rejects.toBeInstanceOf(ob.CaptureNotSaved);
+    expect((await ob.snapshot(ANA)).items).toHaveLength(0);
   });
 
-  it("does not wait for the request before it is saved", async () => {
-    /*
-      The counterfactual, and the reason the lock is not simply wrapped around
-      the whole drain.
-
-      Serialising everything INCLUDING the network call would pass both tests
-      above and be a worse app: a capture at a doorstep would block until the
-      request finished, up to a fifteen-second timeout, against a server that
-      may not answer at all. Durable first, network second — the module's own
-      rule, and it has to hold under contention or it is not a rule.
-    */
-    await enqueue(ownerCapture());
-    const { release, started } = heldFetch([
-      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
-    ]);
-
-    const inFlight = drain(OPTIONS);
-    await untilRequestStarted(started);
-
-    // Resolves while the request is STILL outstanding.
-    await enqueue(ownerCapture());
-    expect((await snapshot()).items.map((i) => i.operation.clientOperationId)).toContain("op-2");
-
-    release();
-    await inFlight;
+  it("reports a storage failure instead of claiming a save", async () => {
+    const original = cipher.seal;
+    cipher.seal = async () => {
+      throw new Error("disk full");
+    };
+    await expect(ob.save(owner(), { scope: ANA })).rejects.toMatchObject({ cause: "storage" });
+    cipher.seal = original;
+    expect((await ob.snapshot(ANA)).items).toHaveLength(0);
   });
 
-  it("does not let a slow sync revive what a later one settled", async () => {
-    /*
-      The same clobber between two drains rather than a drain and a capture.
-      The poll fires every fifteen seconds and the timeout is fifteen seconds,
-      so two can overlap; the slower one writing its snapshot last would mark a
-      settled operation pending again and send it a second time. The server
-      answers `duplicate` and no second record is created, so this costs
-      bandwidth on a metered field connection rather than data — which is why
-      it is asserted here and not filed as the same severity.
-    */
-    await enqueue(ownerCapture());
-    const slow = heldFetch([
-      { clientOperationId: "op-1", status: "applied", entityId: "server-1" },
-    ]);
-
-    const first = drain(OPTIONS);
-    await untilRequestStarted(slow.started);
-
-    slow.release();
-    await first;
-
-    expect((await snapshot()).items[0]!.status).toBe("done");
+  it("stores the queue sealed, so a phone number is not in app storage in the clear", async () => {
+    await ob.save(owner(), { scope: ANA });
+    expect([...storage.values()].join("\n")).not.toContain("09171234567");
   });
-});
 
-/*
-  Discarding a capture before it is sent.
+  it("keeps each account's captures apart", async () => {
+    await ob.save(owner(), { scope: ANA });
+    expect((await ob.snapshot(LITO)).items).toHaveLength(0);
+    expect((await ob.snapshot(ANA)).items).toHaveLength(1);
+  });
 
-  A mistyped household used to be sent the moment there was signal, whatever
-  the person holding the phone wanted. The two failures worth pinning: leaving
-  a household's animals behind (they would only fail without it), and taking
-  back something that is mid-send (the server may already have applied it).
-*/
-describe("discarding", () => {
-  const PET = {
-    name: "Bantay",
-    species: "dog",
-    breed: "",
-    sex: "unknown",
-    color: "",
-    birthDate: "",
-    distinguishingMarks: "",
-  } as const;
-
-  it("takes a household's queued animals and location with it", async () => {
-    const household = await enqueue(ownerCapture());
-    await enqueue({ entity: "pet_draft", ownerClientOperationId: household, payload: { ...PET } });
-    await enqueue({
-      entity: "household_location",
-      ownerClientOperationId: household,
-      payload: {
-        longitude: 124.6,
-        latitude: 8.48,
-        accuracyM: 5,
-        source: "device_gps",
-        consentGiven: true,
+  it("marks the save time unknown when a crash hid it, and keeps the capture", async () => {
+    // A crash between the capture write and its timestamp write.
+    await writeQueue([
+      {
+        version: 2,
+        operation: { clientOperationId: uuid(90), capturedAt: 1, ...owner() },
+        state: "pending",
+        attempts: 0,
+        attemptLog: [],
+        nextAttemptAt: 0,
+        localSavedAt: null,
+        queuedAt: null,
       },
+    ]);
+    ob = await load(); // a new process
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.localSavedAtUnknown).toBe(true);
+    expect(item?.localSavedAt).toBeNull();
+  });
+});
+
+describe("sending", () => {
+  it("is Synced only with a receipt, keeping the server's id and persistence time", async () => {
+    const { clientOperationId } = await ob.save(owner(), { scope: ANA });
+    serve(() => applied("server-1"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.state).toBe("synced");
+    expect(item?.entityId).toBe("server-1");
+    expect(item?.receipt).toMatchObject({
+      persistedAt: "2026-11-23T04:00:00.000Z",
+      status: "applied",
     });
-    const unrelated = await enqueue(ownerCapture());
-
-    const result = await discard(household);
-
-    expect(result).toEqual({ kind: "discarded", count: 3, petOperationIds: ["op-2"] });
-    expect((await snapshot()).items.map((i) => i.operation.clientOperationId)).toEqual([unrelated]);
+    expect(item?.cloudAckReceivedAt).toBeTruthy();
+    expect(item?.attempts).toBe(1);
+    expect((await ob.appliedEntityIds(ANA)).get(clientOperationId)).toBe("server-1");
   });
 
-  it("refuses what already reached the server", async () => {
-    const id = await enqueue(ownerCapture());
-    vi.stubGlobal(
-      "fetch",
-      respondWith([{ clientOperationId: id, status: "applied", entityId: "s-1" }]),
-    );
-    await drain(OPTIONS);
-
-    expect(await discard(id)).toEqual({ kind: "sent" });
-    expect((await snapshot()).items).toHaveLength(1);
-  });
-
-  it("refuses while the capture is mid-send, and keeps it", async () => {
-    const id = await enqueue(ownerCapture());
-
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
+  it("reuses the same id on every retry, and counts each dispatch once", async () => {
+    const { clientOperationId } = await ob.save(owner(), { scope: ANA });
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => {
-        await held;
+        throw new Error("network down");
+      }),
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    let [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.state).toBe("failed");
+    expect(item?.reason).toBe("uncertain");
+    expect(item?.attempts).toBe(1);
+
+    // Backoff elapsed; the answer to the first attempt was lost after commit.
+    const stored = await ob.storedItems(ANA);
+    stored[0]!.nextAttemptAt = 0;
+    await writeQueue(stored);
+    const server = serve(() => ({
+      status: "duplicate",
+      entityId: "server-1",
+      persistedAt: "2026-11-23T03:59:00.000Z",
+      profileId: "ana",
+    }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    [item] = (await ob.snapshot(ANA)).items;
+    expect(sent(server)).toEqual([clientOperationId]);
+    expect(item?.state).toBe("synced");
+    expect(item?.attempts).toBe(2);
+    // The ORIGINAL persistence time, from the duplicate.
+    expect(item?.receipt?.persistedAt).toBe("2026-11-23T03:59:00.000Z");
+  });
+
+  it("does not mark a duplicate Synced without a persistence time; looks the receipt up", async () => {
+    await ob.save(owner(), { scope: ANA });
+    serve(() => ({ status: "duplicate", entityId: "server-1" }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    let [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.state).toBe("syncing");
+    expect(item?.reason).toBe("awaiting_receipt");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { body: string }) => {
+        if (!url.endsWith("/api/sync/receipts")) throw new Error("unexpected");
+        const ids = JSON.parse(init.body).clientOperationIds as string[];
         return {
           ok: true,
           status: 200,
           json: async () => ({
-            outcomes: [{ clientOperationId: id, status: "applied", entityId: "s-1" }],
+            receipts: ids.map((id) => ({
+              clientOperationId: id,
+              status: "applied",
+              entityId: "server-1",
+              persistedAt: "2026-11-23T03:58:00.000Z",
+              entity: "owner_draft",
+            })),
           }),
         };
-      }) as unknown as typeof fetch,
+      }),
     );
-
-    const sending = drain(OPTIONS);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(await discard(id)).toEqual({ kind: "sending" });
-
-    release();
-    await sending;
-    expect((await snapshot()).items[0]?.status).toBe("done");
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.state).toBe("synced");
+    expect(item?.receipt?.evidence).toBe("lookup");
+    expect(item?.receipt?.persistedAt).toBe("2026-11-23T03:58:00.000Z");
   });
 
-  it("says when there is nothing to discard", async () => {
-    expect(await discard("op-missing")).toEqual({ kind: "not_found" });
+  it("refuses a receipt that names another account", async () => {
+    await ob.save(owner(), { scope: ANA });
+    serve(() => applied("server-1", "lito"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.state).toBe("failed");
+    expect(item?.reason).toBe("receipt_scope_mismatch");
+  });
+
+  it("waits for a credential without spending an attempt", async () => {
+    await ob.save(owner(), { scope: ANA });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await ob.drain({ ...BASE, scope: ANA, accessToken: null, requireCredential: true });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(item?.attempts).toBe(0);
+    expect(item?.reason).toBe("waiting_credentials");
+  });
+
+  it("a late failure cannot undo a receipt", async () => {
+    await ob.save(owner(), { scope: ANA });
+    serve(() => applied("server-1"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    // Any later answer for the same id is ignored once Synced.
+    const items = await ob.storedItems(ANA);
+    items[0]!.nextAttemptAt = 0;
+    await writeQueue(items);
+    const server = serve(() => ({ status: "failed", reason: "late", reasonCode: "server_error" }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(server)).toEqual([]); // nothing Synced is sent again
+    expect((await ob.snapshot(ANA)).items[0]?.state).toBe("synced");
+  });
+});
+
+describe("one drain per account", () => {
+  it("joins concurrent triggers into a single dispatch", async () => {
+    await ob.save(owner(), { scope: ANA });
+    const server = serve(() => applied("server-1"));
+    await Promise.all([
+      ob.drain({ ...BASE, scope: ANA, accessToken: "t" }),
+      ob.drain({ ...BASE, scope: ANA, accessToken: "t" }),
+      ob.drain({ ...BASE, scope: ANA, accessToken: "t" }),
+    ]);
+    expect(sent(server)).toHaveLength(1);
+    expect((await ob.snapshot(ANA)).items[0]?.attempts).toBe(1);
+  });
+
+  it("keeps a capture made while a drain is in flight", async () => {
+    await ob.save(owner(), { scope: ANA });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const server = syncServer(() => applied("server-x"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { body: string }) => {
+        await gate;
+        return server.fetchMock(url, init);
+      }),
+    );
+    const draining = ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await new Promise((r) => setTimeout(r, 0));
+    await ob.save(owner(), { scope: ANA });
+    release();
+    await draining;
+    const items = (await ob.snapshot(ANA)).items;
+    expect(items).toHaveLength(2);
+    // The joined extra pass sent the late one too, automatically.
+    expect(items.every((i) => i.state === "synced")).toBe(true);
+  });
+});
+
+describe("a capture during a sync that fails", () => {
+  it("survives the failed sync", async () => {
+    await ob.save(owner(), { scope: ANA });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        await gate;
+        throw new Error("network down");
+      }),
+    );
+    const draining = ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await new Promise((r) => setTimeout(r, 0));
+    await ob.save(owner(), { scope: ANA });
+    release();
+    await draining;
+    expect((await ob.snapshot(ANA)).items).toHaveLength(2);
+  });
+});
+
+describe("parents and children", () => {
+  it("sends a pet in the same batch right after its pending household", async () => {
+    const household = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const pet = (await ob.save(petOf(household), { scope: ANA })).clientOperationId;
+    const server = serve(() => applied("s"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(server)).toEqual([household, pet]);
+  });
+
+  it("holds the pet back, without spending its attempts, while the household backs off", async () => {
+    const household = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const pet = (await ob.save(petOf(household), { scope: ANA })).clientOperationId;
+    serve((op) =>
+      op.clientOperationId === household
+        ? { status: "failed", reason: "busy", reasonCode: "server_error" }
+        : { status: "failed", reason: "parent failed", reasonCode: "parent_retryable" },
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const server = serve(() => applied("s"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" }); // household still backing off
+    expect(sent(server)).toEqual([]);
+    const child = (await ob.snapshot(ANA)).items.find(
+      (i) => i.operation.clientOperationId === pet,
+    )!;
+    expect(child.attempts).toBe(1); // only the one real dispatch
+    expect(child.reason).toBe("waiting_parent");
+    expect(child.needsAttention).toBeFalsy(); // recoverable, not invalid
+  });
+
+  it("marks the pet blocked when its household needs attention, and keeps it", async () => {
+    const household = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const pet = (await ob.save(petOf(household), { scope: ANA })).clientOperationId;
+    serve((op) =>
+      op.clientOperationId === household
+        ? { status: "rejected", reason: "bad", reasonCode: "invalid_payload" }
+        : { status: "failed", reason: "parent", reasonCode: "parent_pending" },
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const child = (await ob.snapshot(ANA)).items.find(
+      (i) => i.operation.clientOperationId === pet,
+    )!;
+    expect(child.reason).toBe("parent_rejected");
+    expect(child.state).toBe("failed");
+  });
+});
+
+describe("a malformed item next to valid ones", () => {
+  it("is isolated when the server refuses the whole batch, and the others still land", async () => {
+    const a = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const b = (await ob.save(scan(), { scope: ANA })).clientOperationId;
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { body: string }) => {
+        calls += 1;
+        const ops = JSON.parse(init.body).operations as { clientOperationId: string }[];
+        if (ops.length > 1 || ops[0]!.clientOperationId === b) return plain(400);
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ outcomes: [{ clientOperationId: a, ...applied("s-a") }] }),
+        };
+      }),
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(calls).toBeGreaterThanOrEqual(3);
+    const items = (await ob.snapshot(ANA)).items;
+    expect(items.find((i) => i.operation.clientOperationId === a)?.state).toBe("synced");
+    const bad = items.find((i) => i.operation.clientOperationId === b)!;
+    expect(bad.state).toBe("failed");
+    expect(bad.needsAttention).toBe(true);
+    expect(bad.reason).toBe("invalid_payload");
+  });
+
+  it("is caught on the phone and never sent when it fails validation there", async () => {
+    await writeQueue([
+      {
+        version: 2,
+        operation: {
+          clientOperationId: "not-a-uuid",
+          entity: "owner_draft",
+          capturedAt: 1,
+          payload: {},
+        },
+        state: "pending",
+        attempts: 0,
+        attemptLog: [],
+        nextAttemptAt: 0,
+        localSavedAt: null,
+        queuedAt: null,
+      },
+    ]);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await ob.snapshot(ANA)).items[0]?.reason).toBe("invalid_payload");
+  });
+
+  it("honours the server's rate limit", async () => {
+    await ob.save(owner(), { scope: ANA });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => plain(429, { "retry-after": "30" })),
+    );
+    const before = Date.now();
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.reason).toBe("rate_limited");
+    expect(item!.nextAttemptAt).toBeGreaterThanOrEqual(before + 30_000);
+  });
+});
+
+describe("a restart mid-request", () => {
+  it("records the attempt as interrupted and retries with the same id", async () => {
+    const { clientOperationId } = await ob.save(owner(), { scope: ANA });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => undefined)),
+    ); // never answers
+    void ob.drain({ ...BASE, scope: ANA, accessToken: "t", timeoutMs: 60_000 });
+    await new Promise((r) => setTimeout(r, 20));
+    ob = await load(); // the app was killed
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.attempts).toBe(1);
+    expect(item?.state).toBe("failed");
+    expect(item?.reason).toBe("uncertain");
+    expect(item?.attemptLog[0]?.result).toBe("interrupted");
+
+    const server = serve(() => ({
+      status: "duplicate",
+      entityId: "s-1",
+      persistedAt: "2026-11-23T04:00:00.000Z",
+      profileId: "ana",
+    }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(server)).toEqual([clientOperationId]);
+    expect((await ob.snapshot(ANA)).items[0]?.state).toBe("synced");
+  });
+});
+
+describe("discarding", () => {
+  it("takes a household's queued animals with it", async () => {
+    const household = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    await ob.save(petOf(household), { scope: ANA });
+    expect(await ob.discard(household, ANA)).toMatchObject({ kind: "discarded", count: 2 });
+    expect((await ob.snapshot(ANA)).items).toHaveLength(0);
+  });
+
+  it("refuses while a sent item has no answer yet", async () => {
+    const { clientOperationId } = await ob.save(owner(), { scope: ANA });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("lost");
+      }),
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(await ob.discard(clientOperationId, ANA)).toEqual({ kind: "sending" });
+    expect((await ob.snapshot(ANA)).items).toHaveLength(1);
+  });
+
+  it("refuses what already reached the server", async () => {
+    const { clientOperationId } = await ob.save(owner(), { scope: ANA });
+    serve(() => applied("s"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(await ob.discard(clientOperationId, ANA)).toEqual({ kind: "sent" });
+  });
+});
+
+describe("corrections", () => {
+  it("keeps the failed original and links the correction both ways", async () => {
+    const original = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    serve(() => ({ status: "rejected", reason: "bad", reasonCode: "invalid_payload" }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const fixed = await ob.resubmitCorrected(original, owner(), ANA);
+    const items = (await ob.snapshot(ANA)).items;
+    const old = items.find((i) => i.operation.clientOperationId === original)!;
+    expect(old.correctedBy).toBe(fixed.clientOperationId);
+    expect(old.state).toBe("failed");
+    expect(
+      items.find((i) => i.operation.clientOperationId === fixed.clientOperationId)?.correctionOf,
+    ).toBe(original);
+  });
+});
+
+describe("tidying", () => {
+  it("keeps Synced items a reconnect run or a photograph still needs", async () => {
+    const a = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const b = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const c = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    serve(() => applied("s"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await ob.clearCompleted(new Set([a]), ANA, new Set([b]));
+    const ids = (await ob.snapshot(ANA)).items.map((i) => i.operation.clientOperationId);
+    expect(ids).toEqual([a, b]);
+    expect(ids).not.toContain(c);
+  });
+});
+
+describe("the version 1 queue", () => {
+  it("moves into each owner's sealed queue with counts kept and timestamps unknown", async () => {
+    const ana = { profileId: "ana", baseUrl: "https://identipet.example", displayName: "Ana" };
+    const lito = { profileId: "lito", baseUrl: "https://identipet.example", displayName: "Lito" };
+    const legacy = [
+      {
+        operation: {
+          clientOperationId: uuid(101),
+          entity: "owner_draft",
+          capturedAt: 1,
+          payload: { ...OWNER_PAYLOAD },
+        },
+        owner: ana,
+        status: "failed",
+        attempts: 3,
+        nextAttemptAt: 0,
+      },
+      {
+        operation: {
+          clientOperationId: uuid(102),
+          entity: "pet_draft",
+          capturedAt: 2,
+          ownerClientOperationId: uuid(101),
+          payload: { ...petPayload() },
+        },
+        owner: ana,
+        status: "pending",
+        attempts: 0,
+        nextAttemptAt: 0,
+      },
+      {
+        operation: {
+          clientOperationId: uuid(103),
+          entity: "owner_draft",
+          capturedAt: 3,
+          payload: { ...OWNER_PAYLOAD },
+        },
+        owner: lito,
+        status: "done",
+        attempts: 1,
+        nextAttemptAt: 0,
+        entityId: "server-103",
+      },
+      {
+        operation: {
+          clientOperationId: uuid(104),
+          entity: "owner_draft",
+          capturedAt: 4,
+          payload: { ...OWNER_PAYLOAD },
+        },
+        owner: ana,
+        status: "rejected",
+        attempts: 2,
+        nextAttemptAt: 0,
+        lastError: "Bad",
+      },
+    ];
+    storage.set("identipet.outbox.v1", JSON.stringify(legacy));
+    ob = await load();
+
+    const mine = (await ob.snapshot(ANA)).items;
+    expect(mine.map((i) => i.operation.clientOperationId)).toEqual([
+      uuid(101),
+      uuid(102),
+      uuid(104),
+    ]);
+    expect(mine[0]).toMatchObject({
+      state: "failed",
+      attempts: 3,
+      legacy: true,
+      localSavedAt: null,
+      localSavedAtUnknown: true,
+    });
+    expect(mine[1]?.operation).toMatchObject({ ownerClientOperationId: uuid(101) });
+    expect(mine[2]).toMatchObject({
+      state: "failed",
+      needsAttention: true,
+      reason: "legacy_rejected",
+    });
+
+    const theirs = (await ob.snapshot(LITO)).items;
+    expect(theirs[0]).toMatchObject({ state: "synced", entityId: "server-103" });
+    expect(theirs[0]?.receipt?.evidence).toBe("legacy");
+
+    expect(storage.has("identipet.outbox.v1")).toBe(false);
+    expect([...storage.values()].join("\n")).not.toContain("09171234567");
+  });
+});
+
+describe("unreadable stored work", () => {
+  it("is preserved, sealed, and reported, and new work is saved beside it", async () => {
+    await ob.save(owner(), { scope: ANA });
+    const key = [...storage.keys()].find((k) => k.endsWith(".outbox.v2"))!;
+    storage.set(key, storage.get(key)!.replace(/:.*/, ":!!!"));
+    ob = await load();
+    const snap = await ob.snapshot(ANA);
+    expect(snap.storageProblem).toBeTruthy();
+    expect([...storage.keys()].filter((k) => k.includes(".outbox.v2.unreadable."))).toHaveLength(1);
+    await ob.save(owner(), { scope: ANA });
+    expect((await ob.snapshot(ANA)).items).toHaveLength(1);
+    expect([...storage.keys()].filter((k) => k.includes(".outbox.v2.unreadable."))).toHaveLength(1);
+  });
+});
+
+describe("scan logs", () => {
+  it("carry no tag identifier, animal or token", async () => {
+    await ob.save(scan(), { scope: ANA, clientOperationId: uuid(500) });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.operation).toEqual({
+      clientOperationId: uuid(500),
+      entity: "scan_event",
+      capturedAt: expect.any(Number),
+      payload: { method: "nfc", outcome: "unresolved_offline" },
+    });
+    expect(JSON.stringify(item)).not.toMatch(/identipet:v1:/);
+  });
+
+  it("are saved once for one event id", async () => {
+    await ob.save(scan(), { scope: ANA, clientOperationId: uuid(500) });
+    await ob.save(scan(), { scope: ANA, clientOperationId: uuid(500) });
+    expect((await ob.snapshot(ANA)).items).toHaveLength(1);
+  });
+});
+
+describe("review fixes", () => {
+  it("does not claim a save time it could not store", async () => {
+    const original = cipher.seal;
+    let calls = 0;
+    cipher.seal = async (scope, text) => {
+      calls += 1;
+      if (calls === 2) throw new Error("disk full on the timestamp write");
+      return original(scope, text);
+    };
+    const saved = await ob.save(owner(), { scope: ANA });
+    cipher.seal = original;
+    expect(saved.localSavedAt).toBeNull();
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.operation.clientOperationId).toBe(saved.clientOperationId);
+  });
+
+  it("retries a legacy migration that failed, instead of skipping it for the process", async () => {
+    storage.set(
+      "identipet.outbox.v1",
+      JSON.stringify([
+        {
+          operation: {
+            clientOperationId: uuid(201),
+            entity: "owner_draft",
+            capturedAt: 1,
+            payload: { ...OWNER_PAYLOAD },
+          },
+          status: "pending",
+          attempts: 0,
+          nextAttemptAt: 0,
+        },
+      ]),
+    );
+    ob = await load();
+    const original = cipher.seal;
+    cipher.seal = async () => {
+      throw new Error("keystore busy");
+    };
+    await ob.snapshot(ANA).catch(() => undefined);
+    cipher.seal = original;
+    expect(storage.has("identipet.outbox.v1")).toBe(true); // nothing lost
+    const items = (await ob.snapshot(ANA)).items;
+    expect(items.map((i) => i.operation.clientOperationId)).toEqual([uuid(201)]);
+    expect(storage.has("identipet.outbox.v1")).toBe(false);
+  });
+
+  it("keeps an unreadable legacy queue sealed, not in the clear", async () => {
+    storage.set("identipet.outbox.v1", "{not json 09171234567");
+    ob = await load();
+    await ob.snapshot(ANA);
+    expect(storage.has("identipet.outbox.v1")).toBe(false);
+    expect([...storage.keys()].some((k) => k.includes("outbox.v1.unreadable."))).toBe(true);
+    expect([...storage.values()].join("\n")).not.toContain("09171234567");
   });
 });

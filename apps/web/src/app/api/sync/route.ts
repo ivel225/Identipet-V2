@@ -1,6 +1,6 @@
 import { ServerTiming } from "@/lib/perf/server-timing";
 import { toScanViewer, type ScanViewer } from "@/lib/scan/resolve";
-import { applyBatch } from "@/lib/sync/apply";
+import { applyBatch, parseBatch, simulatedReceipts } from "@/lib/sync/apply";
 import { getApiViewer } from "@/lib/session/viewer";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
@@ -59,7 +59,7 @@ export async function POST(request: NextRequest) {
 
   const viewer: ScanViewer | null = toScanViewer(await timing.db(getApiViewer(request)));
 
-  if (!viewer) {
+  if (!viewer?.active) {
     return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });
   }
 
@@ -76,7 +76,8 @@ export async function POST(request: NextRequest) {
     transient, backs the whole batch off and drops nothing, so a device meeting
     this limit retries rather than losing a household somebody walked to.
   */
-  const cost = parsed.data.operations.length;
+  const items = parseBatch(parsed.data.operations);
+  const cost = items.length;
   const budget = await timing.db(spendRateLimit("sync", viewer.id, cost));
   if (!budget.allowed) {
     return Response.json(
@@ -84,6 +85,17 @@ export async function POST(request: NextRequest) {
         error: "rate_limited",
         message: "Too many operations. The queue will retry automatically.",
         retryAfterSeconds: budget.retryAfterSeconds,
+        outcomes: items.map((item, index) =>
+          "invalid" in item
+            ? item.invalid
+            : {
+                clientOperationId: item.operation.clientOperationId,
+                index,
+                status: "failed",
+                reasonCode: "rate_limited",
+                reason: "The queue will retry automatically.",
+              },
+        ),
       },
       {
         status: 429,
@@ -95,9 +107,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const outcomes = await timing.db(applyBatch(parsed.data.operations, viewer));
+  const outcomes = await timing.db(applyBatch(items, viewer));
 
   return timing.apply(
-    Response.json({ outcomes }, { status: 200, headers: { "Cache-Control": "no-store" } }),
+    Response.json(simulatedReceipts ? { outcomes, simulated: true } : { outcomes }, {
+      status: 200,
+      headers: { "Cache-Control": "no-store" },
+    }),
   );
 }

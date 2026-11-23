@@ -12,6 +12,7 @@ import type { AuditAction, Capability, ScanResult } from "./types";
 export const SCAN_RESULT_LABELS: Record<ScanResult, string> = {
   known: "Resolved",
   unknown: "Unknown tag",
+  unresolved: "Unresolved offline scan",
   inactive: "Inactive tag",
   unauthorized: "Not permitted",
   malformed: "Unreadable tag",
@@ -23,6 +24,7 @@ export const SCAN_RESULT_LABELS: Record<ScanResult, string> = {
 export const SCAN_RESULT_TONES = {
   known: "success",
   unknown: "warning",
+  unresolved: "neutral",
   inactive: "warning",
   unauthorized: "danger",
   malformed: "danger",

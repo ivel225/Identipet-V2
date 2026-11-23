@@ -46,6 +46,7 @@ export async function GET(request: NextRequest) {
 
   const params = request.nextUrl.searchParams;
   const parsed = deviceBrowseQuerySchema.safeParse({
+    barangay: params.get("barangay") ?? undefined,
     q: params.get("q") ?? undefined,
     status: params.get("status") ?? undefined,
     species: params.get("species") ?? undefined,
@@ -60,7 +61,12 @@ export async function GET(request: NextRequest) {
   }
 
   const result = await listPetsPage(
-    { search: parsed.data.q, species: parsed.data.species, status: parsed.data.status },
+    {
+      barangayId: parsed.data.barangay,
+      search: parsed.data.q,
+      species: parsed.data.species,
+      status: parsed.data.status,
+    },
     { page: parsed.data.page ?? 1, pageSize: PAGE_SIZE },
   );
 
@@ -73,6 +79,7 @@ export async function GET(request: NextRequest) {
 
       return {
         id: pet.id,
+        ownerId: pet.ownerId,
         name: pet.name,
         species: pet.species,
         breed: pet.breed,

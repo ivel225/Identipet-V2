@@ -37,7 +37,7 @@ test.describe("two people editing one household", () => {
     await page.goto("/owners/new");
     await page.getByLabel("First name").fill("Postgres");
     await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Create owner" }).click();
+    await page.getByRole("button", { name: "Register owner" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
 
     const url = page.url();

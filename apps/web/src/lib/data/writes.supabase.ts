@@ -1,4 +1,7 @@
 import "server-only";
+
+import { persistedAtUtc } from "@/lib/sync/persisted-at";
+import type { AuditActor } from "@/lib/audit/record";
 import {
   accountCreationRefusal,
   PASSWORD_RESET_REFUSAL,
@@ -28,6 +31,8 @@ import type {
   OfflineTagRegistered,
   OwnerWriteInput,
   PetWriteInput,
+  PhotoLinkOutcome,
+  RecordedScan,
   StaffAccountCreated,
   StaffAccountInput,
   TagAssignResult,
@@ -1264,26 +1269,29 @@ export async function revokeDevice(
  * value it will attribute a row to.
  */
 export async function resolveTagToken(
-  token: string,
+  token: string | null,
   _actorId: string | null,
-): Promise<{ result: ScanResult; petId: string | null }> {
+  clientEventId?: string,
+): Promise<RecordedScan> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("resolve_scan_token", { p_token: token });
-
-  /*
-    A failed resolution is `unknown`, not an exception.
-
-    The caller is holding a phone against a collar. "Not recognised" is an
-    answer they can act on; a stack trace is not, and treating a transient
-    fault as a match would be worse than either.
-  */
-  if (error) return { result: "unknown", petId: null };
+  const { data, error } = clientEventId
+    ? await supabase.rpc("resolve_scan_token_with_receipt", {
+        p_token: token,
+        p_client_event_id: clientEventId,
+      })
+    : await supabase.rpc("resolve_scan_token", { p_token: token });
 
   const row = (Array.isArray(data) ? data[0] : data) as
-    { result: ScanResult; pet_id: string | null } | undefined;
-
-  if (!row) return { result: "unknown", petId: null };
-  return { result: row.result, petId: row.pet_id };
+    { result: ScanResult; pet_id: string | null; persisted_at?: string } | undefined;
+  if (error || !row) {
+    if (clientEventId) throw new Error("The scan could not be confirmed.");
+    return { result: "unknown", petId: null };
+  }
+  return {
+    result: row.result,
+    petId: row.pet_id,
+    ...(row.persisted_at && { persistedAt: persistedAtUtc(row.persisted_at) }),
+  };
 }
 
 /**
@@ -1302,48 +1310,30 @@ export async function recordScanRefusal(
   await supabase.rpc("record_scan_refusal", { p_result: result });
 }
 
-/**
- * Point a pet at its photograph, or at none.
- *
- * No `baseVersion`, and unlike every other update in this file that is
- * deliberate. Optimistic concurrency exists to stop one person's edit
- * overwriting another's without either noticing — but the bytes have already
- * been written to storage by the time this runs, so a refusal here would leave
- * an orphaned object and an animal still showing the old picture. Last write
- * wins, and the audit trail records both attempts with who made them.
- *
- * The row is still matched on `archived_at is null`: attaching a photograph to
- * an archived animal is a different mistake, and one worth refusing.
- */
+/** Return the committed link and its previous path in the same RPC. */
 export async function setPetPhotoPath(
   petId: string,
   photoPath: string | null,
-  audit: AuditSpec,
-): Promise<WriteOutcome<{ updatedAt: string }>> {
+  _actor: AuditActor | null,
+  _canReplace: boolean,
+): Promise<PhotoLinkOutcome> {
   const supabase = await createClient();
-  const { before, after } = snapshots(audit.changes);
-
-  const { data: updated, error } = await supabase.rpc("set_pet_photo_path_audited", {
+  const { data, error } = await supabase.rpc("link_pet_photo", {
     p_pet_id: petId,
     p_photo_path: photoPath,
-    p_action: audit.action,
-    p_reason: audit.reason ?? null,
-    p_before: before,
-    p_after: after,
   });
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | { status: "linked"; updated_at: string; previous_photo_path: string | null }
+    | { status: "not_found" | "forbidden" | "conflict" }
+    | undefined;
 
-  if (error) return { ok: false, reason: "refused", message: error.message };
-  if (!updated) return { ok: false, reason: "not_found" };
-
-  const { data, error: readError } = await supabase
-    .from("pets")
-    .select("updated_at")
-    .eq("id", petId)
-    .maybeSingle();
-  if (readError) return { ok: false, reason: "refused", message: readError.message };
-  if (!data) return { ok: false, reason: "not_found" };
-
-  return { ok: true, value: { updatedAt: data.updated_at } };
+  if (error || !row) return { status: "unconfirmed" };
+  if (row.status !== "linked") return { status: row.status };
+  return {
+    status: "linked",
+    updatedAt: row.updated_at,
+    previousPhotoPath: row.previous_photo_path,
+  };
 }
 
 /**

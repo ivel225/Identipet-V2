@@ -3,7 +3,7 @@ import { View } from "react-native";
 import { Text } from "../components/text";
 import { fieldErrorsFrom, petInputSchema, type UserRole } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "../components/ui";
-import { enqueue } from "../outbox";
+import { CaptureNotSaved, enqueue } from "../outbox";
 import { petOwnerFields, type OwnerRef } from "../owner-ref";
 import { capturePhoto, enqueuePhoto, type CaptureResult } from "../photos";
 import { useScrollTop } from "../scroll-top";
@@ -137,6 +137,8 @@ export function PetCaptureScreen({
   const [form, setForm] = useState(EMPTY);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
+  /** A local save that failed: the form is kept exactly as typed. */
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState<string[]>([]);
 
   /*
@@ -225,11 +227,23 @@ export function PetCaptureScreen({
       */
       const { ownerId, ownerClientOperationId } = petOwnerFields(owner);
 
-      const petRef = await enqueue({
-        entity: "pet_draft",
-        ...(ownerClientOperationId ? { ownerClientOperationId } : {}),
-        payload: ownerId ? { ...parsed.data, ownerId } : parsed.data,
-      });
+      setSaveProblem(null);
+      let petRef: string;
+      try {
+        petRef = await enqueue({
+          entity: "pet_draft",
+          ...(ownerClientOperationId ? { ownerClientOperationId } : {}),
+          payload: ownerId ? { ...parsed.data, ownerId } : parsed.data,
+        });
+      } catch (error) {
+        setSaveProblem(
+          error instanceof CaptureNotSaved
+            ? error.message
+            : "This phone could not save the animal. Try again.",
+        );
+        scrollTop();
+        return;
+      }
 
       // The picture is keyed to the operation that creates the animal. It
       // uploads once that animal has a server id, which is the same
@@ -292,8 +306,17 @@ export function PetCaptureScreen({
             : `${householdName} was saved to this device. Add its animals now — they are linked to that household even though neither has reached the office yet.`}
         </Hint>
 
+        {saveProblem ? (
+          <Banner tone="bad" title="Not saved">
+            <Text style={styles.bodyText}>{saveProblem}</Text>
+          </Banner>
+        ) : null}
+
         {saved.length > 0 ? (
-          <Banner tone="ok" title={`${saved.length} animal${saved.length === 1 ? "" : "s"} saved`}>
+          <Banner
+            tone="ok"
+            title={`${saved.length} animal${saved.length === 1 ? "" : "s"} saved on this phone`}
+          >
             <Text style={styles.bodyText}>{saved.join(", ")}</Text>
           </Banner>
         ) : null}

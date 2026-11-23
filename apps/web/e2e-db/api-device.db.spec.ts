@@ -341,11 +341,32 @@ test.describe("browsing the register from a device", () => {
       "owners",
       "pendingVerification",
       "pets",
+      "recentScans",
+      "registrations",
       "scansThisWeek",
       "scansToday",
     ]);
 
-    const { scansThisWeek, ...numbers } = body as { scansThisWeek: unknown };
+    // Recent scans say what happened and when — never which animal or who.
+    for (const scan of body.recentScans as Record<string, unknown>[]) {
+      expect(Object.keys(scan).sort()).toEqual(["id", "occurredAt", "result", "source"]);
+    }
+    // The registrations card is counts all the way down.
+    const counts = (value: unknown): boolean =>
+      typeof value === "number" ||
+      (Array.isArray(value)
+        ? value.every(counts)
+        : typeof value === "object" && value !== null
+          ? Object.values(value).every(counts)
+          : false);
+    expect(counts(body.registrations)).toBe(true);
+
+    const {
+      scansThisWeek,
+      recentScans: _recent,
+      registrations: _registrations,
+      ...numbers
+    } = body as { scansThisWeek: unknown; recentScans: unknown; registrations: unknown };
     for (const value of Object.values(numbers)) {
       expect(typeof value).toBe("number");
     }
@@ -388,10 +409,14 @@ test.describe("browsing the register from a device", () => {
       capability check, and `hasHouseholdLocation` is deliberately a BOOLEAN —
       that a pin exists is safe, where it is is not.
     */
+    // The barangay (id and name) is the field-visit filter's; `missing` names gaps, not values.
     expect(Object.keys(carmela!).sort()).toEqual([
       "address",
+      "barangayId",
+      "barangayName",
       "hasHouseholdLocation",
       "id",
+      "missing",
       "name",
       "registrationStatus",
     ]);
@@ -569,16 +594,27 @@ test.describe("opening a record from a device", () => {
     const body = (await response.json()) as Record<string, unknown>;
 
     // The record shows what the browser's record page shows.
+    // Plus the stored name parts, address line, barangay id, version and
+    // archive state an edit form needs, and the gaps list.
     expect(Object.keys(body).sort()).toEqual([
       "address",
+      "addressLine",
+      "archiveReason",
+      "archivedAt",
+      "barangayId",
       "barangayName",
       "contactNumber",
       "email",
+      "firstName",
       "hasHouseholdLocation",
       "id",
+      "lastName",
+      "middleName",
+      "missing",
       "name",
       "pets",
       "registrationStatus",
+      "version",
     ]);
 
     /*

@@ -59,6 +59,7 @@ export interface Page<T> {
 }
 
 export interface PetFilters {
+  barangayId?: string;
   search?: string;
   ownerId?: string;
   species?: Pet["species"];

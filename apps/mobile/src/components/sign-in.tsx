@@ -56,6 +56,8 @@ export function SignInCard({ baseUrl }: { baseUrl: string }) {
         return;
       }
 
+      // Superseded: another sign-in or a sign-out happened meanwhile; it stands.
+      if (outcome.kind === "superseded") return;
       setProblem(outcome.message);
     } finally {
       setBusy(false);

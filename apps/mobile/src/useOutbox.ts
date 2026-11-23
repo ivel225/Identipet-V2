@@ -1,26 +1,63 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import type { SyncStatusLabel, UserRole } from "@identipet/domain";
-import { appliedEntityIds, drain, snapshot, type OutboxSnapshot } from "./outbox";
-import { drainPhotos, pendingPhotoCount } from "./photos";
+import {
+  appliedEntityIds,
+  drain,
+  snapshot,
+  summarise as summariseQueue,
+  workScope,
+  type OutboxSnapshot,
+} from "./outbox";
+import { drainPhotos, pendingPhotos } from "./photos";
+import { queueOwner, sendableBy } from "./queue-owner";
 import { drainTagLinks, tagLinks } from "./tag-links";
-import { drainOfflineTags } from "./offline-tags";
+import { drainOfflineTags, offlineTags } from "./offline-tags";
 import { refreshStockQuietly } from "./stock-cache";
 import { beginAttempt, complete, drainPerformance } from "./perf";
-import { useReachable } from "./connectivity";
+import { useNetwork } from "./connectivity";
+import { currentGeneration, isCurrentGeneration, scopeId, type StaffScope } from "./scope";
+import {
+  listRuns,
+  observe,
+  summarise as summariseRun,
+  update as updateRuns,
+  type RunSummary,
+} from "./sync-runs";
 
 /**
  * Drives the outbox and reports its state to the UI.
  *
- * Connectivity uses `isInternetReachable`, not just `isConnected`. A phone
- * attached to a barangay hall's Wi-Fi with no working upstream reports
- * connected, and treating that as online means the queue spins through its
- * retry budget against a network that was never going to answer. This is the
- * same trap the web app avoids by preferring the framework's connectivity
- * check over `navigator.onLine`.
+ * ## When it sends
+ *
+ *   * on a confirmed reconnect (and the reconnect run is opened first, so its
+ *     members and restoration time are written before anything is sent),
+ *   * on return to the foreground,
+ *   * every 15 seconds while online (`POLL_INTERVAL_MS`),
+ *   * straight after a capture, and from the Queue's retry button.
+ *
+ * All of these call `syncNow`, and there is ONE sync per account and server at
+ * a time: a trigger during a sync joins it and asks for one more pass, rather
+ * than starting a second one that would double-count attempts or race the
+ * first for the same items. `drain` enforces the same rule underneath.
+ *
+ * ## Whose work
+ *
+ * Only the signed-in account's own queue (it is sealed per account and server).
+ * A sync started for one account finishes writing into that account's queue;
+ * results arriving after a sign-out or switch touch only that store and never
+ * the screen of whoever is signed in now.
  */
 
 const POLL_INTERVAL_MS = 15_000;
+
+export interface QueueTotals {
+  /** Household locations queued, part of the outbox but outside the headline metric. */
+  locations: number;
+  photos: number;
+  tagLinks: number;
+  offlineTags: number;
+}
 
 export interface OutboxState {
   status: SyncStatusLabel;
@@ -29,218 +66,307 @@ export interface OutboxState {
   snapshot: OutboxSnapshot;
   /** Photographs captured but not yet uploaded. */
   photosWaiting: number;
-  /** Moves each time a drain lands records on the server. See `RevisionProvider`. */
+  /** Everything waiting outside the main records, so "All synced" is never premature. */
+  totals: QueueTotals;
+  /** The latest reconnect run, summarised (counts only), and the one before it. */
+  runs: RunSummary[];
+  lastSuccessAt: string | null;
+  /** Moves each time a sync lands records on the server. See `RevisionProvider`. */
   revision: number;
-  /** Force a drain now, e.g. from a Retry button. Resolves to the queue as it stands after. */
+  scope: StaffScope;
+  /** Force a sync now, e.g. from a Retry button. Resolves to the queue as it stands after. */
   syncNow: () => Promise<OutboxSnapshot>;
   refresh: () => Promise<OutboxSnapshot>;
 }
 
-const EMPTY: OutboxSnapshot = { items: [], pending: 0, failed: 0, rejected: 0 };
+const EMPTY = summariseQueue([], null);
+const NO_TOTALS: QueueTotals = { locations: 0, photos: 0, tagLinks: 0, offlineTags: 0 };
 
 export function useOutbox(options: {
   baseUrl: string;
   role: UserRole;
-  /**
-   * A live access token, fetched before each drain.
-   *
-   * A getter rather than a value because the outbox drains on a timer for as
-   * long as the app is open, and a token captured once would be stale long
-   * before the next sync. The session layer refreshes behind this and
-   * de-duplicates concurrent callers.
-   */
+  /** A live access token, fetched before each sync (it may refresh). */
   getToken?: (baseUrl: string) => Promise<string | null>;
-  /** Who is signed in: only their offline-numbered tags are sent. */
   profileId?: string | null;
+  /** The signed-in account and server; null for development guest mode. */
+  scope?: StaffScope | null;
 }): OutboxState {
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
   const [photosWaiting, setPhotosWaiting] = useState(0);
+  const [totals, setTotals] = useState<QueueTotals>(NO_TOTALS);
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
 
-  // Kept in refs so the polling effect does not re-subscribe every time the
-  // user edits the server address or switches role.
-  //
-  // Written in effects, never during render: a render-phase ref write is
-  // unsafe under concurrent rendering, where React may discard and replay a
-  // render — the same mistake ESLint caught in the web app's map component.
   const optionsRef = useRef(options);
   useEffect(() => {
     optionsRef.current = options;
   }, [options]);
 
-  const online = useReachable();
+  const scope = options.scope ?? workScope();
+  const scopeKey = scopeId(scope);
+  const scopeRef = useRef(scope);
+  useEffect(() => {
+    scopeRef.current = scope;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey]);
+
+  const network = useNetwork();
+  const online = network.online;
   const onlineRef = useRef(online);
   useEffect(() => {
     onlineRef.current = online;
   }, [online]);
 
   const refresh = useCallback(async () => {
-    const current = await snapshot();
+    const forScope = scopeRef.current;
+    const generation = currentGeneration();
+    const current = await snapshot(forScope);
+    const [photos, links, numbered, storedRuns] = await Promise.all([
+      pendingPhotos(),
+      tagLinks(),
+      offlineTags(),
+      listRuns(forScope).catch(() => []),
+    ]);
+    // A read for an account that is no longer signed in is not shown.
+    if (!isCurrentGeneration(generation) || scopeId(forScope) !== scopeId(scopeRef.current)) {
+      return current;
+    }
     setSnap(current);
-    setPhotosWaiting(await pendingPhotoCount());
+    /*
+      The photograph, tag-link and offline-tag queues are shared stores, so
+      they are counted for THIS account only. Another officer's items never
+      move this person's status line or numbers.
+    */
+    const identity = optionsRef.current;
+    const mine = (owner: Parameters<typeof sendableBy>[0]) =>
+      sendableBy(owner, {
+        profileId: identity.profileId ?? null,
+        baseUrl: queueOwner()?.baseUrl ?? identity.baseUrl,
+      });
+    const myPhotos = photos.filter((photo) => mine(photo.owner)).length;
+    setPhotosWaiting(myPhotos);
+    setTotals({
+      locations: current.items.filter(
+        (i) => i.operation.entity === "household_location" && i.state !== "synced",
+      ).length,
+      photos: myPhotos,
+      tagLinks: links.filter((l) => l.status === "pending" && mine(l.owner)).length,
+      offlineTags: numbered.filter(
+        (t) => t.sync !== "registered" && t.stage !== "prepared" && mine(t.owner),
+      ).length,
+    });
+    setRuns(
+      storedRuns
+        .slice(-2)
+        .reverse()
+        .map((run) => summariseRun(run, current.items)),
+    );
+    const acks = current.items
+      .map((i) => i.cloudAckReceivedAt)
+      .filter((t): t is string => Boolean(t))
+      .sort();
+    setLastSuccessAt(acks[acks.length - 1] ?? null);
     return current;
   }, []);
 
-  const syncNow = useCallback(async () => {
-    if (!onlineRef.current) return refresh();
-    setSyncing(true);
+  const inFlight = useRef<{ promise: Promise<OutboxSnapshot>; again: boolean } | null>(null);
+
+  const runSync = useCallback(async (): Promise<void> => {
+    const identity = optionsRef.current;
+    const forScope = scopeRef.current;
+    const generation = currentGeneration();
+    const signedIn = Boolean(identity.scope);
+    const accessToken = (await identity.getToken?.(identity.baseUrl)) ?? null;
+
+    const sync: { attempt: ReturnType<typeof beginAttempt> } = { attempt: null };
+    let result: Awaited<ReturnType<typeof drain>>;
     try {
-      /*
-        The token is fetched per drain, not captured once.
-
-        The outbox syncs on a timer for as long as the app is open, so a token
-        read at mount would be long expired by the time a device regains
-        signal — which is exactly when the queue matters most.
-      */
-      const identity = optionsRef.current;
-      const accessToken = (await identity.getToken?.(identity.baseUrl)) ?? null;
-      /*
-        Timed as a sync, for performance timing — only when a batch is
-        actually sent: the attempt starts with the request, so a drain with
-        nothing due records nothing.
-      */
-      const sync: { attempt: ReturnType<typeof beginAttempt> } = { attempt: null };
-      let result: Awaited<ReturnType<typeof drain>>;
-      try {
-        result = await drain({
-          ...identity,
-          accessToken,
-          timing: {
-            start: () => {
-              sync.attempt = beginAttempt("sync_batch");
-              sync.attempt?.startWrite();
-            },
-            end: (split) => {
-              sync.attempt?.endWrite();
-              sync.attempt?.setServerSplit("write", split ?? null);
-            },
-          },
-        });
-      } catch (error) {
-        // A drain that threw after sending is still a sync that was tried.
-        complete(sync.attempt, "failed_error", "sync_error");
-        throw error;
-      }
-      if (sync.attempt) {
-        const attempt = sync.attempt;
-        attempt.setBatchSize(result.attempted);
-        const landed = result.applied + result.duplicate;
-        if (result.offline) complete(attempt, "failed_offline");
-        else if (landed > 0) complete(attempt, "success");
-        else if (result.failed > 0) complete(attempt, "failed_error", "sync_failed");
-        else if (result.rejected > 0) complete(attempt, "refused", "sync_rejected");
-        else complete(attempt, "success");
-      }
-      // Only a drain that changed the server moves the revision. The poll
-      // runs every 15 seconds, and reloading every list on every empty poll
-      // would spend a field connection on answers that cannot have changed.
-      if (result.applied > 0) setRevision((n) => n + 1);
-
-      /*
-        Photographs go after the operations, in the same pass.
-
-        A picture is keyed to its pet_draft's operation id, so it can only be
-        sent once that animal has a server id — which the drain above is what
-        produces. Running them in the other order would leave every photograph
-        waiting a whole cycle behind the animal it belongs to.
-      */
-      const applied = await appliedEntityIds();
-      const photos = await drainPhotos({
-        // The identity this sync started with, not the latest options: a
-        // sign-in change mid-sync must not pair one person's token with
-        // another's photographs, or send a token to a different server.
-        ...identity,
-        // Without this the upload carried only the development role header,
-        // which a deployed server refuses: field photographs never arrived.
-        accessToken,
-        resolvePetId: (clientOperationId) => applied.get(clientOperationId),
-      });
-      // A photograph that landed changes its record: reload, as for records.
-      if (photos.uploaded > 0) setRevision((n) => n + 1);
-
-      // Blank tags numbered on this phone with no signal. Before the tag links,
-      // so a link to one of them uses the ID it was actually registered under
-      // — another phone may have synced the same ID first.
-      const numbered = identity.profileId
-        ? await drainOfflineTags({
-            baseUrl: identity.baseUrl,
-            role: identity.role,
-            accessToken,
-            profileId: identity.profileId,
-          })
-        : 0;
-
-      // Collar tags chosen at registration, linked once their animal exists.
-      const hadTagLinks = (await tagLinks()).some((link) => link.status === "pending");
-      await drainTagLinks({
+      result = await drain({
+        scope: forScope,
         baseUrl: identity.baseUrl,
         role: identity.role,
         accessToken,
+        requireCredential: signedIn,
         profileId: identity.profileId,
-        resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+        timing: {
+          start: () => {
+            sync.attempt = beginAttempt("sync_batch");
+            sync.attempt?.startWrite();
+          },
+          end: (split) => {
+            sync.attempt?.endWrite();
+            sync.attempt?.setServerSplit("write", split ?? null);
+          },
+        },
       });
-
-      // Tag storage, saved on the phone for registering offline. After the
-      // tag links, so a tag just linked is no longer offered — at once when
-      // there were links to send, otherwise throttled. Not awaited, for the
-      // same reason as the timings below.
-      void refreshStockQuietly(
-        { baseUrl: identity.baseUrl, role: identity.role, accessToken },
-        { force: hadTagLinks || numbered > 0 },
-      );
-
-      // Performance test results, if any are waiting. Timings only.
-      // Not awaited: a slow telemetry upload must not hold the sync open.
-      void drainPerformance({ baseUrl: identity.baseUrl, role: identity.role, accessToken }).catch(
-        () => undefined,
-      );
     } catch (error) {
-      // Even after a pass that threw, the count on screen is what is stored.
-      await refresh();
+      complete(sync.attempt, "failed_error", "sync_error");
       throw error;
-    } finally {
-      setSyncing(false);
     }
-    return refresh();
-  }, [refresh]);
+    if (sync.attempt) {
+      const attempt = sync.attempt;
+      attempt.setBatchSize(result.attempted);
+      const landed = result.applied + result.duplicate;
+      if (result.offline) complete(attempt, "failed_offline");
+      else if (landed > 0) complete(attempt, "success");
+      else if (result.failed > 0) complete(attempt, "failed_error", "sync_failed");
+      else if (result.rejected > 0) complete(attempt, "refused", "sync_rejected");
+      else complete(attempt, "success");
+    }
 
-  // Initial load.
+    const after = await snapshot(forScope);
+    await updateRuns(forScope, after.items, result.attempted > 0 && !result.offline);
+    const current = isCurrentGeneration(generation);
+    if (result.applied + result.duplicate > 0 && current) setRevision((n) => n + 1);
+
+    /*
+      Photographs, tags, tag links, Tag storage and timings go after the
+      records they hang on — and only if the same person is still signed in.
+      A sync that started for one officer must not send or fetch anything
+      more with that officer's token once somebody else has signed in.
+    */
+    if (!isCurrentGeneration(generation)) return;
+    const applied = await appliedEntityIds(forScope);
+    const photos = await drainPhotos({
+      baseUrl: identity.baseUrl,
+      role: identity.role,
+      accessToken,
+      profileId: identity.profileId,
+      resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+    });
+    if (photos.uploaded > 0 && isCurrentGeneration(generation)) setRevision((n) => n + 1);
+
+    if (!isCurrentGeneration(generation)) return;
+    const numbered = identity.profileId
+      ? await drainOfflineTags({
+          baseUrl: identity.baseUrl,
+          role: identity.role,
+          accessToken,
+          profileId: identity.profileId,
+        })
+      : 0;
+
+    if (!isCurrentGeneration(generation)) return;
+    const hadTagLinks = (await tagLinks()).some((link) => link.status === "pending");
+    await drainTagLinks({
+      baseUrl: identity.baseUrl,
+      role: identity.role,
+      accessToken,
+      profileId: identity.profileId,
+      resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+    });
+
+    if (!isCurrentGeneration(generation)) return;
+    void refreshStockQuietly(
+      { baseUrl: identity.baseUrl, role: identity.role, accessToken },
+      { force: hadTagLinks || numbered > 0 },
+    );
+    void drainPerformance({ baseUrl: identity.baseUrl, role: identity.role, accessToken }).catch(
+      () => undefined,
+    );
+  }, []);
+
+  const syncNow = useCallback(async (): Promise<OutboxSnapshot> => {
+    if (!onlineRef.current) return refresh();
+    if (inFlight.current) {
+      inFlight.current.again = true;
+      return inFlight.current.promise;
+    }
+    const entry = { promise: Promise.resolve(EMPTY), again: false };
+    entry.promise = (async () => {
+      setSyncing(true);
+      try {
+        for (let pass = 0; pass < 3; pass++) {
+          entry.again = false;
+          await runSync();
+          if (!entry.again) break;
+        }
+      } catch {
+        // The counts on screen are what is stored, whatever happened.
+      } finally {
+        inFlight.current = null;
+        setSyncing(false);
+      }
+      return refresh();
+    })();
+    inFlight.current = entry;
+    return entry.promise;
+  }, [refresh, runSync]);
+
+  // Initial load, and again whenever the account changes.
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, scopeKey]);
 
-  // Drain as soon as connectivity returns, then periodically while online.
+  /*
+    Every reading goes to the reconnect log BEFORE any sync it triggers, so a
+    run's members and restoration time are recorded ahead of the first send.
+  */
+  const lastObservation = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${scopeKey}:${network.observation}`;
+    if (lastObservation.current === key) return;
+    lastObservation.current = key;
+    const forScope = scopeRef.current;
+    void (async () => {
+      const current = await snapshot(forScope);
+      await observe(forScope, network.observation, current.items);
+      await refresh();
+      if (network.observation === "reachable") {
+        // Back online: the open lists re-read the register (records added elsewhere).
+        setRevision((n) => n + 1);
+        void syncNow();
+      }
+    })();
+  }, [network.observation, scopeKey, refresh, syncNow]);
+
+  // Periodically while online.
   useEffect(() => {
     if (!online) return;
-
-    void syncNow();
     const id = setInterval(() => void syncNow(), POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [online, syncNow]);
 
-  // Field staff background the app constantly. Drain on return to foreground
-  // rather than waiting out the poll interval.
+  // Field staff background the app constantly: sync on return to foreground.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "active" && onlineRef.current) void syncNow();
+      if (state === "active" && onlineRef.current) {
+        setRevision((n) => n + 1);
+        void syncNow();
+      }
     });
     return () => subscription.remove();
   }, [syncNow]);
 
+  const waitingElsewhere = totals.photos + totals.tagLinks + totals.offlineTags;
   const status: SyncStatusLabel = !online
     ? "offline"
-    : syncing
+    : syncing || snap.syncing > 0
       ? "syncing"
-      : snap.rejected > 0
+      : snap.needsAttention > 0
         ? "conflict"
         : snap.failed > 0
           ? "failed"
-          : snap.pending > 0
+          : snap.pending > 0 || waitingElsewhere > 0
             ? "pending"
             : "online";
 
-  return { status, online, syncing, snapshot: snap, photosWaiting, revision, syncNow, refresh };
+  return {
+    status,
+    online,
+    syncing,
+    snapshot: snap,
+    photosWaiting,
+    totals,
+    runs,
+    lastSuccessAt,
+    revision,
+    scope,
+    syncNow,
+    refresh,
+  };
 }
 
 export const STATUS_TEXT: Record<SyncStatusLabel, string> = {

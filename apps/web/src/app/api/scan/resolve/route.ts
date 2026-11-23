@@ -53,6 +53,7 @@ const bodySchema = z.object({
   // Generous bound: real payloads are 45 characters. This only stops someone
   // posting a megabyte of text at the parser.
   payload: z.string().max(512),
+  clientEventId: z.uuid().optional(),
 });
 
 export async function POST(request: NextRequest) {
@@ -135,19 +136,38 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const resolution = await timing.db(resolveScan(body.data.payload, viewer));
+  let resolution: ScanResolution;
+  try {
+    resolution = await timing.db(resolveScan(body.data.payload, viewer, body.data.clientEventId));
+  } catch {
+    return timing.apply(
+      Response.json(
+        { error: "server_error" },
+        {
+          status: 503,
+          headers: { "Cache-Control": "no-store" },
+        },
+      ),
+    );
+  }
 
   // `unauthorized` is the only outcome that is an HTTP-level refusal. The
   // others are successful answers to "what is this tag" — including "unknown",
   // which the client must be able to distinguish from a network failure.
-  const status = resolution.result === "unauthorized" ? 403 : 200;
+  const status =
+    resolution.result === "unauthorized" ? 403 : resolution.result === "rate_limited" ? 429 : 200;
 
   return timing.apply(
     Response.json(resolution, {
       status,
       // Never cache a scan result: it is per-viewer and its permitted fields
       // differ by role.
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        ...(resolution.result === "rate_limited" && {
+          "Retry-After": String(resolution.retryAfterSeconds),
+        }),
+      },
     }),
   );
 }

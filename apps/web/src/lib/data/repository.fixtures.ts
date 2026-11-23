@@ -211,10 +211,18 @@ export async function listArchivedPets(): Promise<Pet[]> {
 
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const search = filters.search?.trim().toLowerCase();
+  const barangayOwners = filters.barangayId
+    ? new Set(
+        store()
+          .owners.filter((owner) => !owner.archivedAt && owner.barangayId === filters.barangayId)
+          .map((owner) => owner.id),
+      )
+    : null;
 
   const matched = store().pets.filter((p) => {
     if (p.archivedAt) return false;
     if (filters.ownerId && p.ownerId !== filters.ownerId) return false;
+    if (barangayOwners && !barangayOwners.has(p.ownerId)) return false;
     if (filters.species && p.species !== filters.species) return false;
     if (filters.status && p.registrationStatus !== filters.status) return false;
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { testCipher } from "./helpers/offline";
 
 /**
  * Tag storage, saved on the phone for registering offline.
@@ -29,6 +30,9 @@ vi.mock("../src/api", () => ({
   fetchStockTags: (...args: unknown[]) => fetchStockTags(...args),
   linkTagToPet: vi.fn(),
 }));
+
+// The shared queues are sealed (sealed-list.ts); a transparent cipher stands in.
+(await import("../src/vault")).setCipher(testCipher());
 
 const { savedStock, stockWithSavedCopy, refreshStockQuietly, forgetStock, savedAgo } =
   await import("../src/stock-cache");

@@ -22,6 +22,8 @@ import type {
   OfflineTagRegistered,
   OwnerWriteInput,
   PetWriteInput,
+  PhotoLinkOutcome,
+  RecordedScan,
   StaffAccountCreated,
   StaffAccountInput,
   TagAssignResult,
@@ -331,10 +333,11 @@ export async function revokeDevice(
  * household's address, and 049 for why it takes the token and not the digest.
  */
 export async function resolveTagToken(
-  token: string,
+  token: string | null,
   actorId: string | null,
-): Promise<{ result: ScanResult; petId: string | null }> {
-  return backend().resolveTagToken(token, actorId);
+  clientEventId?: string,
+): Promise<RecordedScan> {
+  return backend().resolveTagToken(token, actorId, clientEventId);
 }
 
 /** Records a scan refused before any lookup. Never carries a pet. */
@@ -346,9 +349,10 @@ export async function recordScanRefusal(actorId: string | null, result: ScanResu
 export async function setPetPhotoPath(
   petId: string,
   photoPath: string | null,
-  audit: AuditSpec,
-): Promise<WriteOutcome<{ updatedAt: string }>> {
-  return backend().setPetPhotoPath(petId, photoPath, audit);
+  actor: AuditActor | null,
+  canReplace: boolean,
+): Promise<PhotoLinkOutcome> {
+  return backend().setPetPhotoPath(petId, photoPath, actor, canReplace);
 }
 
 /**

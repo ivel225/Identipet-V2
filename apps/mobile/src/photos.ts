@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { sealedList } from "./sealed-list";
 import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 import { randomUUID } from "expo-crypto";
 import { serialise } from "./serial";
@@ -52,19 +52,23 @@ export interface QueuedPhoto {
   lastError?: string;
 }
 
+/*
+  Sealed on the device (sealed-list.ts): moved out of the plain
+  `${STORAGE_KEY}` list on first read.
+*/
+const sealed = sealedList<QueuedPhoto>("photoqueue.v2", STORAGE_KEY);
+
 async function read(): Promise<QueuedPhoto[]> {
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as QueuedPhoto[]) : [];
+    return await sealed.read();
   } catch {
-    // A corrupt queue must not brick capture. Losing the queue is bad; being
-    // unable to record the animal in front of you is worse.
+    // A queue that will not open must not brick capture. The vault keeps its bytes.
     return [];
   }
 }
 
 async function write(items: QueuedPhoto[]): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  await sealed.write(items);
 }
 
 /**

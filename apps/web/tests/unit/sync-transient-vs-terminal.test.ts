@@ -76,7 +76,7 @@ describe("a database error while applying a queued operation", () => {
 
     const outcome = await applyOperation(OPERATION, VIEWER);
 
-    expect(outcome.status).toBe("failed");
+    expect(outcome).toMatchObject({ status: "failed", reasonCode: "server_error" });
     expect(outcome.clientOperationId).toBe(OPERATION.clientOperationId);
   });
 
@@ -144,7 +144,12 @@ describe("an operation that lands", () => {
     // and never drain a queue.
     rpc.answer = {
       data: [
-        { status: "applied", entity_id: "c0000000-0000-4000-8000-000000000009", reason: null },
+        {
+          status: "applied",
+          entity_id: "c0000000-0000-4000-8000-000000000009",
+          persisted_at: "2026-11-23T12:00:00.123456+00:00",
+          reason: null,
+        },
       ],
       error: null,
     };
@@ -162,14 +167,23 @@ describe("an operation that lands", () => {
     // creating a second household.
     rpc.answer = {
       data: [
-        { status: "duplicate", entity_id: "c0000000-0000-4000-8000-000000000009", reason: null },
+        {
+          status: "duplicate",
+          entity_id: "c0000000-0000-4000-8000-000000000009",
+          persisted_at: "2026-11-23T12:00:00.123456+00:00",
+          reason: null,
+        },
       ],
       error: null,
     };
 
     const outcome = await applyOperation(OPERATION, VIEWER);
 
-    expect(outcome.status).toBe("duplicate");
+    expect(outcome).toMatchObject({
+      status: "duplicate",
+      persistedAt: "2026-11-23T12:00:00.123456Z",
+      profileId: VIEWER.id,
+    });
     expect(
       outcome.status === "applied" || outcome.status === "duplicate" ? outcome.entityId : null,
     ).toBe("c0000000-0000-4000-8000-000000000009");

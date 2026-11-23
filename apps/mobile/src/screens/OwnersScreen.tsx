@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import type { DeviceOwnerSummary, UserRole } from "@identipet/domain";
+import type { DeviceBrowsePage, DeviceOwnerSummary, UserRole } from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -14,24 +14,38 @@ import {
   RegistrationBadge,
   useStyles,
 } from "../components/ui";
+import { FieldPackCard } from "../components/field-pack-card";
+import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
-import { mentions, useSavedRecords } from "../use-saved-records";
+import { ago, mentions, useSavedRecords } from "../use-saved-records";
+import { ownerDrafts, unshown, useOutboxSnapshot } from "../local-records";
+import { projectOwner, saveCopies } from "../record-cache";
+import { useSession } from "../use-session";
 
 /**
- * The register's households, as /owners lists them in the browser.
+ * The register's households, as /owners lists them in the browser, plus the
+ * households captured on this phone and, with no signal, the saved copies.
  *
- * What this screen shows and what it does NOT show are both deliberate. A
- * field officer at a doorstep needs to know whether this household is already
- * registered and what its address says — so the name, the address line and the
- * status are here.
- *
- * The contact number, the email and the household's coordinates are not. The
- * first two because no screen in this app renders them, and sending data a
+ * What this screen shows and what it does NOT show are both deliberate. The
+ * contact number, the email and the household's coordinates are not here: no
+ * screen in this app renders them from a list, and sending or saving data a
  * device does not display is how a lost phone ends up holding more than anyone
- * intended. The coordinates because they are not in this shape at all: they
- * come from a database function that re-checks entitlement on every call, and
- * the only screen that asks for them is the map.
+ * intended.
+ *
+ * ## Online
+ *
+ * The list re-reads itself every 30 seconds while it stays open (backing off
+ * while reads fail) and after every sync that lands records, so a household
+ * another officer adds appears without anybody pulling to refresh. Rows read
+ * are saved, allowlisted (record-cache.ts), for offline use.
+ *
+ * ## Offline
+ *
+ * Saved copies and this phone's drafts, searched on the phone. Each copy says
+ * when it was refreshed; the list says it is part of the register only. "No
+ * match" and "nothing saved" are different messages. Reading saved copies
+ * queues nothing.
  */
 export function OwnersScreen({
   baseUrl,
@@ -42,52 +56,66 @@ export function OwnersScreen({
   baseUrl: string;
   role: UserRole;
   onRegister: () => void;
-  /** Opens the record behind a row — what the chevron has been promising. */
   onOpen: (id: string) => void;
 }) {
   const styles = useStyles();
+  const { scope } = useSession();
 
   const [query, setQuery] = useState("");
   const settled = useDebounced(query);
 
   const identity = useIdentity(baseUrl, role);
 
+  const keep = useCallback(
+    (data: DeviceBrowsePage<DeviceOwnerSummary>, generation: number) => {
+      if (!scope) return;
+      const at = Date.now();
+      void saveCopies(
+        scope,
+        data.rows.slice(0, 10).map((row) => projectOwner(row, at, "recent")),
+        { generation },
+      );
+    },
+    [scope],
+  );
+
   const owners = useBrowse(
     async () => fetchOwners({ q: settled.trim() || undefined }, await identity()),
     [identity, settled],
+    { poll: true, onLoaded: keep },
   );
 
   const loaded = owners.data?.rows ?? [];
-
-  // As on Pets: with no signal, the households this phone saved.
   const offline = owners.problem?.kind === "offline";
-  const saved = useSavedRecords<DeviceOwnerSummary>("owner", offline && loaded.length === 0).filter(
-    (owner) => mentions(settled, owner.name, owner.address),
+  const useSaved = offline && loaded.length === 0;
+  const saved = useSavedRecords("owner", useSaved);
+  const savedRows = saved.records.filter((owner) =>
+    mentions(settled, owner.displayName, owner.barangayName),
   );
-  const fromSaved = loaded.length === 0 && saved.length > 0;
-  const rows = fromSaved ? saved : loaded;
+
+  const outbox = useOutboxSnapshot();
+  const drafts = unshown(ownerDrafts(outbox?.items ?? []), new Set(loaded.map((o) => o.id))).filter(
+    (d) => mentions(settled, d.name),
+  );
+
+  const accessBlocked = useSaved && saved.access !== null && !saved.access.allowed;
 
   return (
     <View style={{ gap: 12 }}>
       <PageHeader title="Owners">Registered households in the pilot area.</PageHeader>
 
-      {/*
-        The register's own page has this button and so does this one. It opens
-        the capture flow, which is the only way a household enters the register
-        from a phone — and works with no connection at all.
-      */}
       <Button label="Register owner" onPress={onRegister} inline />
 
       <Field
         label="Search owners"
         value={query}
         onChangeText={setQuery}
-        placeholder="Name or address"
+        placeholder={useSaved ? "Name or barangay" : "Name or address"}
         autoCapitalize="none"
       />
 
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Button label="Search" onPress={owners.reload} inline compact />
+        <Button label="Refresh" onPress={owners.reload} inline compact />
       </View>
 
       {owners.problem ? (
@@ -97,22 +125,64 @@ export function OwnersScreen({
         >
           <Text style={styles.bodyText}>
             {owners.problem.message}
-            {fromSaved
-              ? " Showing the records saved on this phone."
-              : rows.length > 0
-                ? " Showing what was loaded last."
-                : ""}
+            {accessBlocked
+              ? " Saved copies are hidden: this account has not been checked online for seven days. Connect to continue."
+              : useSaved && saved.records.length > 0
+                ? ` Showing ${saved.records.length} saved copies — only part of the register. Refreshed ${ago(saved.newest!)}${saved.oldest !== saved.newest ? ` (oldest ${ago(saved.oldest!)})` : ""}.`
+                : loaded.length > 0
+                  ? " Showing what was loaded last."
+                  : ""}
           </Text>
         </Banner>
       ) : null}
 
+      {drafts.length > 0 ? (
+        <List title="Captured on this phone">
+          {drafts.map((draft, index) => (
+            <ListRow
+              key={draft.localId}
+              first={index === 0}
+              title={draft.name}
+              meta={draft.entityId ? "In the register" : "Not in the register yet"}
+              badges={<SyncBadge state={draft.state} needsAttention={draft.needsAttention} />}
+              onPress={draft.entityId ? () => onOpen(draft.entityId!) : undefined}
+            />
+          ))}
+        </List>
+      ) : null}
+
       {owners.loading ? (
         <EmptyState title="Loading the register…" />
-      ) : rows.length === 0 && offline ? (
-        <EmptyState title="Nothing saved on this phone">
-          Records opened while online are kept here, encrypted, for seven days.
-        </EmptyState>
-      ) : rows.length === 0 ? (
+      ) : useSaved ? (
+        accessBlocked ? null : saved.records.length === 0 ? (
+          <EmptyState title="Nothing saved on this phone">
+            Records opened or prepared while online are kept here, encrypted, for seven days.
+          </EmptyState>
+        ) : savedRows.length === 0 ? (
+          <EmptyState title="No saved household matches">
+            The search found nothing among the copies on this phone. The register itself may still
+            have it.
+          </EmptyState>
+        ) : (
+          <List title="Saved on this phone">
+            {savedRows.map((owner, index) => (
+              <ListRow
+                key={owner.id}
+                first={index === 0}
+                title={owner.displayName}
+                meta={owner.barangayName ?? "Barangay not saved"}
+                badges={
+                  <>
+                    <RegistrationBadge status={owner.registrationStatus} />
+                    <SavedCopyBadge label={`Saved copy · ${ago(owner.cachedAt)}`} />
+                  </>
+                }
+                onPress={() => onOpen(owner.id)}
+              />
+            ))}
+          </List>
+        )
+      ) : loaded.length === 0 ? (
         <EmptyState title="No households match">
           {settled
             ? "Try a shorter search."
@@ -121,7 +191,7 @@ export function OwnersScreen({
       ) : (
         <>
           <List>
-            {rows.map((owner, index) => (
+            {loaded.map((owner, index) => (
               <ListRow
                 key={owner.id}
                 first={index === 0}
@@ -139,14 +209,16 @@ export function OwnersScreen({
           </List>
 
           <Text style={styles.hint}>
-            {fromSaved
-              ? `${rows.length} saved on this phone — not the whole register.`
-              : owners.data && owners.data.pageCount > 1
-                ? `Showing ${rows.length} of ${owners.data.total}. Narrow the search to see the rest.`
-                : `${owners.data?.total ?? rows.length} in the register.`}
+            {owners.data && owners.data.pageCount > 1
+              ? `Showing ${loaded.length} of ${owners.data.total}. Narrow the search to see the rest.`
+              : `${owners.data?.total ?? loaded.length} in the register.`}
           </Text>
         </>
       )}
+
+      {!offline && scope ? (
+        <FieldPackCard baseUrl={baseUrl} role={role} onPrepared={owners.reload} />
+      ) : null}
     </View>
   );
 }

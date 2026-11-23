@@ -105,6 +105,7 @@ export async function recordRateLimitedScan(actorId: string): Promise<void> {
 export async function resolveScan(
   payload: string,
   viewer: ScanViewer | null,
+  clientEventId?: string,
 ): Promise<ScanResolution> {
   if (!viewer || !viewer.active) {
     await recordScan({ actorId: viewer?.id ?? null, petId: null, result: "unauthorized" });
@@ -128,8 +129,17 @@ export async function resolveScan(
   // identically rather than depending on a well-behaved client.
   const parsed = parseTagPayload(toTagPayload(payload));
   if (!parsed.ok) {
-    await recordScan({ actorId: viewer.id, petId: null, result: "malformed" });
-    return { result: "malformed", detail: parsed.detail };
+    if (!clientEventId) {
+      await recordScan({ actorId: viewer.id, petId: null, result: "malformed" });
+      return { result: "malformed", detail: parsed.detail };
+    }
+    const outcome = await resolveTagToken(null, viewer.id, clientEventId);
+    if (outcome.result === "rate_limited") return { result: "rate_limited", retryAfterSeconds: 60 };
+    if (outcome.result === "unauthorized") return { result: "unauthorized" };
+    const receipt = outcome.persistedAt ? { clientEventId, persistedAt: outcome.persistedAt } : {};
+    return outcome.result === "malformed"
+      ? { result: "malformed", detail: parsed.detail, ...receipt }
+      : { result: "unknown", ...receipt };
   }
 
   /*
@@ -144,12 +154,15 @@ export async function resolveScan(
     so nothing a device can reach may assert them. See migration 010.
   */
   const tokenHash = hashTagToken(parsed.token);
-  const outcome = await resolveTagToken(parsed.token, viewer.id);
+  const outcome = await resolveTagToken(parsed.token, viewer.id, clientEventId);
+  const receipt =
+    clientEventId && outcome.persistedAt ? { clientEventId, persistedAt: outcome.persistedAt } : {};
 
   // The database's own backstop budget (migration 051) answered first.
   if (outcome.result === "rate_limited") return { result: "rate_limited", retryAfterSeconds: 60 };
 
-  if (outcome.result === "unknown") return { result: "unknown" };
+  if (outcome.result === "unauthorized") return { result: "unauthorized" };
+  if (outcome.result === "unknown") return { result: "unknown", ...receipt };
 
   if (outcome.result === "unassigned") {
     /*
@@ -162,6 +175,7 @@ export async function resolveScan(
       result: "unassigned",
       label: tag?.label ?? null,
       awaitingVerification: tag?.status === "issued",
+      ...receipt,
     };
   }
 
@@ -186,6 +200,7 @@ export async function resolveScan(
     */
     return {
       result: "inactive",
+      ...receipt,
       detail:
         tag?.status === "issued"
           ? "This tag has been issued but not yet verified. It may not have been written to a collar."
@@ -195,12 +210,12 @@ export async function resolveScan(
     };
   }
 
-  if (outcome.result !== "known" || !outcome.petId) return { result: "unknown" };
+  if (outcome.result !== "known" || !outcome.petId) return { result: "unknown", ...receipt };
 
   const pet = await getPet(outcome.petId);
-  if (!pet) return { result: "unknown" };
+  if (!pet) return { result: "unknown", ...receipt };
 
-  return describeKnown(pet, viewer);
+  return { ...(await describeKnown(pet, viewer)), ...receipt };
 }
 
 /** Why a tag that is not active does not resolve, in words staff can act on. */

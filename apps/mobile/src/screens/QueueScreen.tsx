@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { Text } from "../components/text";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
-import { clearCompleted, discard, type QueueItem } from "../outbox";
+import { clearCompleted, discard, type ItemReason, type QueueItem } from "../outbox";
+import { describeDelay, idsInOpenRuns } from "../sync-runs";
+import { SyncBadge } from "../components/sync-badge";
+import { ago } from "../use-saved-records";
 import { discardPhotosFor, referencedPetOperations } from "../photos";
 import {
   discardTagLink,
@@ -38,8 +41,8 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
   const { snapshot: snap, status, online, syncing } = outbox;
 
-  const live = snap.items.filter((i) => i.status !== "done");
-  const done = snap.items.filter((i) => i.status === "done");
+  const live = snap.items.filter((i) => i.state !== "synced");
+  const done = snap.items.filter((i) => i.state === "synced");
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   /* Collar tags chosen at registration, waiting for their animal to land. */
@@ -50,22 +53,31 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
     void tagLinks().then(setLinks);
     void offlineTags().then(setNumbered);
   }, [snap]);
-  const renumbered = numbered.filter((tag) => tag.renumbered && !tag.acknowledged);
   /** Queued while this person was signed in here, or before owners were recorded. */
   const isMine = (owner: QueueOwner | undefined) =>
     sendableBy(owner, { profileId: session?.profileId, baseUrl: queueOwner()?.baseUrl ?? "" });
-  const waiting = numbered.filter((tag) => !(tag.renumbered && !tag.acknowledged));
+  // Only this account's renumbered tags: another officer's labels are theirs to see.
+  const renumbered = numbered.filter(
+    (tag) => isMine(tag.owner) && tag.renumbered && !tag.acknowledged,
+  );
+  /*
+    Another account's tags and links stay on this phone for that account, but
+    their contents are not shown here — only how many there are.
+  */
+  const otherAccounts =
+    links.filter((l) => !isMine(l.owner)).length + numbered.filter((t) => !isMine(t.owner)).length;
+  const myLinks = links.filter((l) => isMine(l.owner));
+  const waiting = numbered.filter(
+    (tag) => isMine(tag.owner) && !(tag.renumbered && !tag.acknowledged),
+  );
 
   /** Losing a numbering loses the code on its collar, so it is asked first. */
   function confirmDiscardTag(tag: OfflineTag) {
     Alert.alert(
       `Discard tag ${tag.proposedLabel}?`,
-      (isMine(tag.owner)
-        ? ""
-        : `It was numbered by ${tag.owner?.displayName}. Discard it only if they can no longer sign in on this phone. `) +
-        (tag.stage === "prepared"
-          ? "Nothing was written to a tag yet. This cannot be undone."
-          : "Its code is only on this phone. A collar already written with it will not scan until it is numbered again. This cannot be undone."),
+      tag.stage === "prepared"
+        ? "Nothing was written to a tag yet. This cannot be undone."
+        : "Its code is only on this phone. A collar already written with it will not scan until it is numbered again. This cannot be undone.",
       [
         { text: "Keep", style: "cancel" },
         {
@@ -101,13 +113,11 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
         (other.operation as { ownerClientOperationId?: string }).ownerClientOperationId === id,
     ).length;
 
-    // Somebody else's: say whose, so it is only discarded if they cannot come back.
-    const foreign = isMine(item.owner)
-      ? ""
-      : `It was captured by ${item.owner?.displayName}. Discard it only if they can no longer sign in on this phone. `;
     Alert.alert(
       `Discard ${label}?`,
-      foreign +
+      (item.attempts > 0
+        ? "It was sent before and the server confirmed it does not have it. "
+        : "") +
         (dependents > 0
           ? `It has not been sent. Its ${dependents} queued ${dependents === 1 ? "item goes" : "items go"} too. This cannot be undone.`
           : "It has not been sent. This cannot be undone."),
@@ -132,12 +142,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
               } else if (result.kind === "sending") {
                 setNote({
                   ok: false,
-                  text: "That is being sent right now. Try again in a moment.",
-                });
-              } else if (result.kind === "others_depend") {
-                setNote({
-                  ok: false,
-                  text: `${result.owner} queued something for this household. They need to sign in and send or discard it first.`,
+                  text: "That is being sent, or was sent and its receipt has not arrived. It cannot be discarded until the server answers.",
                 });
               } else if (result.kind === "sent") {
                 setNote({
@@ -171,9 +176,45 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           title={STATUS_TEXT[status]}
         >
           <Text style={styles.bodyText}>
-            {snap.pending} waiting · {snap.failed} retrying · {snap.rejected} need attention
+            {`Pending ${snap.pending} · Syncing ${snap.syncing} · Synced ${snap.synced} · Failed ${snap.failed}`}
+            {snap.needsAttention > 0 ? ` (${snap.needsAttention} need attention)` : ""}
           </Text>
         </Banner>
+
+        {snap.storageProblem ? (
+          <Banner tone="bad" title="Stored work could not be read">
+            <Text style={styles.bodyText}>{snap.storageProblem}</Text>
+          </Banner>
+        ) : null}
+
+        {outbox.totals.locations + outbox.totals.tagLinks + outbox.totals.offlineTags > 0 ? (
+          <Hint>
+            {`Also waiting: ${outbox.totals.locations} household location(s), ${outbox.totals.tagLinks} tag link(s), ${outbox.totals.offlineTags} offline-numbered tag(s).`}
+          </Hint>
+        ) : null}
+
+        <Hint>
+          {outbox.lastSuccessAt
+            ? `Last confirmed by the office ${ago(Date.parse(outbox.lastSuccessAt))}.`
+            : "Nothing confirmed by the office yet on this phone."}
+        </Hint>
+
+        {outbox.runs[0] ? (
+          <View style={{ gap: 4 }}>
+            <Text style={rowStyles.sectionLabel}>Since the connection came back</Text>
+            <Text style={styles.bodyText}>
+              {outbox.runs[0].status === "nothing_to_sync"
+                ? "Nothing to sync."
+                : `${outbox.runs[0].confirmed} of ${outbox.runs[0].backlog} confirmed · ${outbox.runs[0].attempts} attempt(s)${outbox.runs[0].lateAdded ? ` · ${outbox.runs[0].lateAdded} added since, counted separately` : ""}`}
+            </Text>
+            <Text
+              style={styles.bodyText}
+            >{`Reconnect delay: ${describeDelay(outbox.runs[0])}`}</Text>
+            {outbox.runs[0].reasons.length > 0 ? (
+              <Hint>{outbox.runs[0].reasons.join(" · ")}</Hint>
+            ) : null}
+          </View>
+        ) : null}
 
         {outbox.photosWaiting > 0 ? (
           <Hint>
@@ -201,7 +242,8 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
               // And the ones a waiting collar-tag link still needs, for the same reason.
               const referenced = await referencedPetOperations();
               for (const id of await referencedTagLinkOperations()) referenced.add(id);
-              await clearCompleted(referenced);
+              // And what an unfinished reconnect run still measures.
+              await clearCompleted(referenced, outbox.scope, await idsInOpenRuns(outbox.scope));
               await outbox.refresh();
             }}
           />
@@ -247,28 +289,27 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           </Banner>
         ) : null}
 
+        {otherAccounts > 0 ? (
+          <Hint>
+            {`${otherAccounts} item(s) queued under another account wait on this phone. They are sent when that person signs in here.`}
+          </Hint>
+        ) : null}
+
         {live.map((item) => (
           <QueueRow
             key={item.operation.clientOperationId}
             item={item}
-            // Another account's capture waits for them; it is not this person's to discard.
-            foreignOwner={isMine(item.owner) ? undefined : item.owner?.displayName}
             onDiscard={(label) => confirmDiscard(item, label)}
           />
         ))}
 
-        {links.length > 0 ? (
+        {myLinks.length > 0 ? (
           <>
             <Text style={rowStyles.sectionLabel}>Collar tags to link</Text>
-            {links.map((link) => (
+            {myLinks.map((link) => (
               <View key={link.id} style={rowStyles.row}>
                 <View style={{ flex: 1 }}>
                   <Text style={rowStyles.name}>{link.label}</Text>
-                  {isMine(link.owner) ? null : (
-                    <Text style={rowStyles.status}>
-                      Chosen by {link.owner?.displayName} · links when they sign in
-                    </Text>
-                  )}
                   <Text
                     style={[
                       rowStyles.status,
@@ -312,17 +353,15 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                       },
                     ]}
                   >
-                    {!isMine(tag.owner)
-                      ? `Numbered by ${tag.owner?.displayName ?? "another account"} · sends when they sign in`
-                      : tag.sync === "failed"
-                        ? "Not registered"
-                        : tag.stage === "prepared"
-                          ? "Not written to a tag"
-                          : tag.stage === "writing"
-                            ? "May have been written · sent as unconfirmed"
-                            : tag.stage === "written"
-                              ? "Written, not read back · waiting to send"
-                              : "Waiting to send"}
+                    {tag.sync === "failed"
+                      ? "Not registered"
+                      : tag.stage === "prepared"
+                        ? "Not written to a tag"
+                        : tag.stage === "writing"
+                          ? "May have been written · sent as unconfirmed"
+                          : tag.stage === "written"
+                            ? "Written, not read back · waiting to send"
+                            : "Waiting to send"}
                   </Text>
                   {tag.lastError ? <Text style={rowStyles.error}>{tag.lastError}</Text> : null}
                 </View>
@@ -357,22 +396,16 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 function QueueRow({
   item,
   onDiscard,
-  foreignOwner,
 }: {
   item: QueueItem;
-  /** Set when another account queued it: it waits for them to sign in. */
-  foreignOwner?: string;
   /** Offered on anything not yet sent. */
   onDiscard?: (label: string) => void;
 }) {
   const theme = useTheme();
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
   /*
-    What this queued item is, in the words the person captured it in.
-
-    A location has no name of its own — it belongs to a household whose own id
-    does not exist yet — so it is described by what it is rather than left
-    blank or labelled with a uuid nobody can read.
+    What this queued item is, in the words the person captured it in. A
+    location and a scan log have no name of their own, so they say what they are.
   */
   const label =
     item.operation.entity === "owner_draft"
@@ -381,35 +414,31 @@ function QueueRow({
           .join(" ")
       : item.operation.entity === "pet_draft"
         ? item.operation.payload.name
-        : "Household location";
+        : item.operation.entity === "scan_event"
+          ? `Tag scan, ${new Date(item.operation.capturedAt).toLocaleTimeString()}`
+          : "Household location";
 
-  const tone =
-    item.status === "done"
-      ? theme.color.success
-      : item.status === "rejected"
-        ? theme.color.danger
-        : item.status === "failed"
-          ? theme.color.warning
-          : theme.color.textMuted;
-
-  const statusText =
-    item.status === "done"
-      ? "Sent"
-      : item.status === "rejected"
-        ? "Needs attention"
-        : item.status === "failed"
-          ? `Retrying (attempt ${item.attempts})`
-          : "Waiting to send";
+  const detail = [
+    `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}`,
+    reasonText(item.reason),
+    item.receipt?.persistedAt
+      ? `stored by the office ${new Date(item.receipt.persistedAt).toLocaleString()}`
+      : null,
+    item.localSavedAtUnknown ? "save time not recorded" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <View style={rowStyles.row}>
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, gap: 2 }}>
         <Text style={rowStyles.name}>{label || "Untitled capture"}</Text>
-        <Text style={[rowStyles.status, { color: tone }]}>{statusText}</Text>
-        {foreignOwner ? (
-          <Text style={rowStyles.status}>Captured by {foreignOwner} · sends when they sign in</Text>
-        ) : null}
+        <SyncBadge state={item.state} needsAttention={Boolean(item.needsAttention)} />
+        <Text style={rowStyles.status}>{detail}</Text>
         {item.lastError ? <Text style={rowStyles.error}>{item.lastError}</Text> : null}
+        {item.correctedBy ? (
+          <Text style={rowStyles.error}>Corrected by a later capture.</Text>
+        ) : null}
       </View>
       {onDiscard ? (
         <Button
@@ -423,6 +452,47 @@ function QueueRow({
       ) : null}
     </View>
   );
+}
+
+/** What a reason means for the person holding the phone, and what to do. */
+export function reasonText(reason: ItemReason | undefined): string | null {
+  switch (reason) {
+    case undefined:
+      return null;
+    case "waiting_network":
+      return "waiting for signal";
+    case "waiting_credentials":
+      return "sign in again to send";
+    case "waiting_parent":
+    case "parent_pending":
+    case "parent_retryable":
+      return "waiting for its household to be confirmed";
+    case "backoff":
+    case "server_error":
+      return "the server had a problem; retrying by itself";
+    case "rate_limited":
+      return "the server asked to slow down; retrying by itself";
+    case "uncertain":
+      return "sent without an answer; will be checked and resent safely";
+    case "awaiting_receipt":
+      return "the office has it; confirming when it was stored";
+    case "batch_refused":
+      return "being sent on its own to find a problem";
+    case "invalid_payload":
+      return "incomplete or invalid; correct or discard it";
+    case "invalid_reference":
+      return "its household is not in the register; discard and capture again";
+    case "forbidden":
+      return "this account may not send it; ask the office";
+    case "conflict":
+      return "changed in the register meanwhile; ask the office";
+    case "parent_rejected":
+      return "its household needs attention first";
+    case "receipt_scope_mismatch":
+      return "receipt named another account; report to the office";
+    case "legacy_rejected":
+      return "refused before the app was updated; correct or discard it";
+  }
 }
 
 /**

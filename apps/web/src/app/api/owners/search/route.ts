@@ -47,6 +47,7 @@ export async function GET(request: NextRequest) {
 
   const params = request.nextUrl.searchParams;
   const parsed = deviceBrowseQuerySchema.safeParse({
+    barangay: params.get("barangay") ?? undefined,
     q: params.get("q") ?? undefined,
     status: params.get("status") ?? undefined,
     page: params.get("page") ?? undefined,
@@ -60,13 +61,15 @@ export async function GET(request: NextRequest) {
   }
 
   const result = await listOwnersPage(
-    { search: parsed.data.q, status: parsed.data.status },
+    { barangayId: parsed.data.barangay, search: parsed.data.q, status: parsed.data.status },
     { page: parsed.data.page ?? 1, pageSize: PAGE_SIZE },
   );
 
   const rows: DeviceOwnerSummary[] = result.rows.map((owner) => ({
     id: owner.id,
     name: owner.fullName,
+    barangayId: owner.barangayId,
+    barangayName: owner.barangayName,
     address: [owner.addressLine, owner.barangayName].filter(Boolean).join(", ") || null,
     registrationStatus: owner.registrationStatus,
     hasHouseholdLocation: owner.hasHouseholdLocation,

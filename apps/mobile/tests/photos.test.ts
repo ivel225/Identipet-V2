@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { testCipher } from "./helpers/offline";
 
 /**
  * The photograph queue.
@@ -58,6 +59,9 @@ vi.mock("expo-file-system", () => {
   }
   return { File, Paths: { cache: "cache" } };
 });
+
+// The shared queues are sealed (sealed-list.ts); a transparent cipher stands in.
+(await import("../src/vault")).setCipher(testCipher());
 
 const { drainPhotos, enqueuePhoto, pendingPhotoCount, referencedPetOperations } =
   await import("../src/photos");

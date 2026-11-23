@@ -166,7 +166,7 @@ begin
     ('veterinary_staff', 'move a household''s point with a plain update', 'RAISED 42501',
      pg_temp.as_user(vet, $q$update public.owners set location_source = 'manual_pin'
        where id = 'bbbbbbbb-0000-4000-8000-000000000001' returning 'changed'$q$)),
-    ('field_personnel', 'a forged sync ledger row does not unlock someone else''s household', 'rejected',
+    ('field_personnel', 'cannot fabricate an applied sync ledger row', 'RAISED 42501',
      pg_temp.as_user(field, $q$
        with forged as (
          insert into public.sync_operations (client_operation_id, profile_id, entity, entity_id,

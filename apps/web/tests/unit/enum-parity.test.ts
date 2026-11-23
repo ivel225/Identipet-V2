@@ -78,7 +78,9 @@ function tsUnions(): Map<string, string[]> {
     }
 
     // `export const xSchema = z.enum([...])` — SyncEntity is derived this way.
-    for (const match of source.matchAll(/export const (\w+)Schema = z\.enum\(\[([^\]]*)\]\)/g)) {
+    for (const match of source.matchAll(
+      /export const (\w+)Schema = z\.enum\(\s*\[([^\]]*)\]\s*,?\s*\)/g,
+    )) {
       const members = [...match[2]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
       const name = match[1]!.charAt(0).toUpperCase() + match[1]!.slice(1);
       if (members.length > 0) found.set(name, members);
@@ -95,22 +97,6 @@ function pascal(sqlName: string): string {
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join("");
 }
-
-/**
- * Values the database knows and the application deliberately does not.
- *
- * Each needs a reason. A SQL enum being a superset is only acceptable when the
- * application has decided not to produce that value yet — never when the two
- * simply drifted.
- */
-const SQL_ONLY: Record<string, Record<string, string>> = {
-  sync_entity: {
-    scan_event:
-      "The database can queue an offline scan. The first release's contract deliberately does " +
-      "not, per the comment on syncEntitySchema — offline scans are recorded as telemetry on " +
-      "reconnect rather than replayed as operations.",
-  },
-};
 
 /**
  * SQL enums with no TypeScript counterpart at all.
@@ -146,8 +132,7 @@ describe("the SQL enums and the TypeScript unions agree", () => {
           "to NO_TS_COUNTERPART with a reason.",
       ).toBeDefined();
 
-      const allowed = SQL_ONLY[sqlName] ?? {};
-      const expectedInTs = sqlMembers.filter((m) => !(m in allowed));
+      const expectedInTs = sqlMembers;
 
       // Both directions. A value only in SQL is a row the application cannot
       // represent; a value only in TypeScript is a write the database refuses.
@@ -164,26 +149,5 @@ describe("the SQL enums and the TypeScript unions agree", () => {
 
     const members = [...inline![1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
     expect([...members].sort()).toEqual([...sql.get("scan_source")!].sort());
-  });
-
-  it("every SQL-only value has a stated reason", () => {
-    /*
-      Guards the allowlist itself. Without this, someone resolving a parity
-      failure could quietly add the offending value here and the test would go
-      green having proved nothing.
-    */
-    for (const [enumName, values] of Object.entries(SQL_ONLY)) {
-      for (const [value, reason] of Object.entries(values)) {
-        expect(
-          sql.get(enumName),
-          `SQL_ONLY names ${enumName}, which no longer exists`,
-        ).toBeDefined();
-        expect(
-          sql.get(enumName),
-          `SQL_ONLY allows ${enumName}.${value}, which is not in the enum any more`,
-        ).toContain(value);
-        expect(reason.length, `${enumName}.${value} needs a real reason`).toBeGreaterThan(40);
-      }
-    }
   });
 });

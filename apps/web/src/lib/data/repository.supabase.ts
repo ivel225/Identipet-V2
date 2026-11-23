@@ -579,16 +579,20 @@ export async function findPossibleDuplicateOwners(
 
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const supabase = await createClient();
+  const ownerJoin = filters.barangayId ? ", owners!inner(id)" : "";
 
   const rows = (await fetchEveryPage("listPets", (from, to) => {
     let query = supabase
       .from("pets")
-      .select(PET_COLUMNS, { count: "exact" })
+      .select(PET_COLUMNS + ownerJoin, { count: "exact" })
       .is("archived_at", null)
       // Ordered for the paging, not for the display. See `listOwners`.
       .order("name")
       .order("id");
 
+    if (filters.barangayId) {
+      query = query.eq("owners.barangay_id", filters.barangayId).is("owners.archived_at", null);
+    }
     if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
     if (filters.species) query = query.eq("species", filters.species);
     if (filters.status) query = query.eq("registration_status", filters.status);
@@ -618,13 +622,17 @@ export async function listPetsPage(
   request: PageRequest = {},
 ): Promise<Page<Pet>> {
   const supabase = await createClient();
+  const ownerJoin = filters.barangayId ? ", owners!inner(id)" : "";
 
   const build = (columns: string, head: boolean) => {
     let query = supabase
       .from("pets")
-      .select(columns, { count: "exact", head })
+      .select(columns + ownerJoin, { count: "exact", head })
       .is("archived_at", null);
 
+    if (filters.barangayId) {
+      query = query.eq("owners.barangay_id", filters.barangayId).is("owners.archived_at", null);
+    }
     if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
     if (filters.species) query = query.eq("species", filters.species);
     if (filters.status) query = query.eq("registration_status", filters.status);

@@ -2,7 +2,13 @@ import { DATA_SOURCE } from "@/lib/data/source";
 import type { ScanViewer } from "@/lib/scan/resolve";
 import * as fixtures from "./apply.fixtures";
 import * as supabase from "./apply.supabase";
-import type { SyncOperation, SyncOperationOutcome } from "@identipet/domain";
+import {
+  syncOperationSchema,
+  type SyncOperation,
+  type SyncOperationOutcome,
+  type SyncReceipt,
+} from "@identipet/domain";
+import { z } from "zod";
 
 /**
  * Applying queued offline operations. The seam between sync and its backend.
@@ -25,32 +31,98 @@ function backend() {
   return DATA_SOURCE === "supabase" ? supabase : fixtures;
 }
 
+export const simulatedReceipts = DATA_SOURCE === "fixtures";
+
+export async function lookupReceipts(ids: string[], viewer: ScanViewer): Promise<SyncReceipt[]> {
+  return backend().lookupReceipts(ids, viewer);
+}
+
+const operationIdSchema = z.uuid();
+type BatchItem = { operation: SyncOperation } | { invalid: SyncOperationOutcome };
+
+export function parseBatch(operations: unknown[]): BatchItem[] {
+  return operations.map((raw, index) => {
+    const parsed = syncOperationSchema.safeParse(raw);
+    if (parsed.success) return { operation: parsed.data };
+
+    const id = operationIdSchema.safeParse(
+      raw && typeof raw === "object" && "clientOperationId" in raw ? raw.clientOperationId : null,
+    );
+    return {
+      invalid: {
+        clientOperationId: id.success ? id.data : "",
+        index,
+        status: "rejected",
+        reasonCode: "invalid_payload",
+        reason: "This operation does not match the sync contract.",
+      },
+    };
+  });
+}
+
 export async function applyOperation(
   operation: SyncOperation,
   viewer: ScanViewer,
 ): Promise<SyncOperationOutcome> {
-  const outcome = await backend().applyOperation(operation, viewer);
-
-  return outcome;
+  try {
+    return await backend().applyOperation(operation, viewer);
+  } catch {
+    return {
+      clientOperationId: operation.clientOperationId,
+      status: "failed",
+      reasonCode: "server_error",
+      reason: "The operation could not be confirmed. It will be retried.",
+    };
+  }
 }
 
 export async function applyBatch(
-  operations: SyncOperation[],
+  items: BatchItem[],
   viewer: ScanViewer,
 ): Promise<SyncOperationOutcome[]> {
-  /*
-    Sequential on purpose, and in two senses.
+  const ownerIndexes = new Map<string, number[]>();
+  for (const [index, item] of items.entries()) {
+    if ("operation" in item && item.operation.entity === "owner_draft") {
+      const id = item.operation.clientOperationId.toLowerCase();
+      ownerIndexes.set(id, [...(ownerIndexes.get(id) ?? []), index]);
+    }
+  }
 
-    A pet_draft may depend on an owner_draft applied earlier in the same batch,
-    and the device queues them in capture order — so the operations cannot be
-    reordered. They also cannot run concurrently: recording an audit entry is
-    awaited, and `Promise.all` over these would interleave the dependency
-    resolution with entries for operations that had not landed yet. A for-of
-    keeps both guarantees.
-  */
   const outcomes: SyncOperationOutcome[] = [];
-  for (const operation of operations) {
-    outcomes.push(await applyOperation(operation, viewer));
+  for (const [index, item] of items.entries()) {
+    if ("invalid" in item) {
+      outcomes.push(item.invalid);
+      continue;
+    }
+
+    const { operation } = item;
+    let outcome = await applyOperation(operation, viewer);
+    if (
+      outcome.status === "rejected" &&
+      outcome.reasonCode === "invalid_reference" &&
+      "ownerClientOperationId" in operation &&
+      operation.ownerClientOperationId
+    ) {
+      const parents = ownerIndexes.get(operation.ownerClientOperationId.toLowerCase()) ?? [];
+      // The database has no receipt for the parent yet. Distinguish a parent
+      // in this batch from a missing or rejected reference.
+      if (parents.some((parent) => parent > index)) {
+        outcome = {
+          clientOperationId: operation.clientOperationId,
+          status: "failed",
+          reasonCode: "parent_pending",
+          reason: "Waiting for the household registration.",
+        };
+      } else if (parents.some((parent) => outcomes[parent]?.status === "failed")) {
+        outcome = {
+          clientOperationId: operation.clientOperationId,
+          status: "failed",
+          reasonCode: "parent_retryable",
+          reason: "The household registration will be retried first.",
+        };
+      }
+    }
+    outcomes.push({ ...outcome, index });
   }
   return outcomes;
 }

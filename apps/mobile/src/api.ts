@@ -170,7 +170,7 @@ export function identityHeaders(identity: RequestIdentity): Record<string, strin
 
 export async function resolveTag(
   input: string,
-  options: RequestIdentity,
+  options: RequestIdentity & { clientEventId?: string },
 ): Promise<ScanRequestOutcome> {
   const payload = toTagPayload(input);
 
@@ -194,7 +194,11 @@ export async function resolveTag(
         "Content-Type": "application/json",
         ...identityHeaders(options),
       },
-      body: JSON.stringify({ payload }),
+      // The event id lets a lookup that timed out and the offline log saved
+      // after it be recognised as one scan by the server.
+      body: JSON.stringify(
+        options.clientEventId ? { payload, clientEventId: options.clientEventId } : { payload },
+      ),
       signal: controller.signal,
     });
     served = response;
@@ -426,7 +430,7 @@ export async function fetchSummary(
 
 /** One page of households. */
 export async function fetchOwners(
-  query: { q?: string; status?: string; page?: number },
+  query: { q?: string; status?: string; page?: number; barangay?: string },
   options: RequestIdentity,
 ): Promise<BrowseResult<DeviceBrowsePage<DeviceOwnerSummary>>> {
   return readJson(OWNERS_SEARCH_PATH, query, options, "That list was refused.");
@@ -434,7 +438,7 @@ export async function fetchOwners(
 
 /** One page of animals. */
 export async function fetchPets(
-  query: { q?: string; species?: string; status?: string; page?: number },
+  query: { q?: string; species?: string; status?: string; page?: number; barangay?: string },
   options: RequestIdentity,
 ): Promise<BrowseResult<DeviceBrowsePage<DevicePetSummary>>> {
   return readJson(PETS_LIST_PATH, query, options, "That list was refused.");

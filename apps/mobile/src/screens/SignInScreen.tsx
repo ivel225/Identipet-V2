@@ -70,7 +70,7 @@ export function SignInScreen({ baseUrl, onSkip }: { baseUrl: string; onSkip: () 
         the password lives in this component's state and the component is
         going away with it.
       */
-      if (outcome.kind === "signed_in") return;
+      if (outcome.kind === "signed_in" || outcome.kind === "superseded") return;
 
       setProblem(outcome.message);
 

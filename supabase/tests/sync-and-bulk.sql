@@ -548,16 +548,11 @@ insert into results (persona, what, expected, actual) values
   ('bucket', 'pet-photos is private', 'false',
      (select public::text from storage.buckets where id = 'pet-photos')),
   ('administrator', 'store a photograph', 'ALLOWED', pg_temp.write_allowed(:admin,
-     $q$insert into storage.objects (bucket_id, name, owner)
+     $q$insert into storage.objects (bucket_id, name, owner_id)
         values ('pet-photos', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg',
                 '11111111-1111-4111-8111-111111111111')$q$)),
-  /*
-    Field personnel may LOOK at photographs and may not replace them. They
-    capture through the sync queue instead, where a photo lands as a draft for
-    somebody holding edit_verified_records to review.
-  */
-  ('field_personnel', 'store a photograph', 'DENIED', pg_temp.write_allowed(:field,
-     $q$insert into storage.objects (bucket_id, name, owner)
+  ('field_personnel', 'store their own staged photograph', 'ALLOWED', pg_temp.write_allowed(:field,
+     $q$insert into storage.objects (bucket_id, name, owner_id)
         values ('pet-photos', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpeg',
                 '33333333-3333-4333-8333-333333333333')$q$)),
   ('deactivated', 'read a stored photograph', '0', pg_temp.rows_from(:gone,
@@ -599,7 +594,7 @@ insert into results (persona, what, expected, actual) values
   Storage API by photos.spec, which is the only path the application uses.
 */
 insert into results (persona, what, expected, actual) values
-  ('bucket', 'delete needs edit_verified_records', '1',
+  ('bucket', 'editor cleanup is scoped to the photo bucket', '1',
      (select count(*)::text from pg_policies
        where schemaname = 'storage' and tablename = 'objects'
          and policyname = 'pet_photos_delete'

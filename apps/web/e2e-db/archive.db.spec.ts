@@ -55,7 +55,7 @@ test.describe("archiving an animal", () => {
     */
     await page.goto(`/pets/${petId}`);
     await page.getByLabel("Scanned tag code").fill(payload);
-    await page.getByRole("button", { name: "Verify" }).click();
+    await page.getByRole("button", { name: "Confirm tag" }).click();
     await expect(page.getByText("Tag verified and active.")).toBeVisible();
 
     const token = await bearer(request, "veterinary_staff");

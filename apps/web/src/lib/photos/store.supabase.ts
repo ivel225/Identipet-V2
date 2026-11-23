@@ -11,11 +11,8 @@ import { photoFormat, type PhotoBytes, type StoredPhoto } from "./store.types";
  * streams the bytes — see migration 009 for why a URL that works for whoever
  * holds it would make that check decorative.
  *
- * The request's authenticated client is used, not the service role, so the
- * `pet_photos_*` policies decide: any active staff member may read, and only
- * somebody holding `edit_verified_records` may write or delete. A service-role
- * client here would work exactly as well and would be a hole straight through
- * those policies.
+ * The request's authenticated client lets Storage enforce ownership of staged
+ * uploads and only remove objects that are no longer linked to a pet.
  */
 
 const BUCKET = "pet-photos";

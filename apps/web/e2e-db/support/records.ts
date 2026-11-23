@@ -41,7 +41,7 @@ export async function createPet(page: Page, name: string): Promise<string> {
   await page.getByRole("listbox").getByRole("option").first().click();
   await page.getByLabel("Pet name").fill(name);
   await page.getByLabel("Species").selectOption("dog");
-  await page.getByRole("button", { name: "Create pet" }).click();
+  await page.getByRole("button", { name: "Register pet" }).click();
 
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   await expect(page).toHaveURL(/\/pets\/[0-9a-f-]{36}$/);

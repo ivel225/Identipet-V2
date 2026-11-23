@@ -27,10 +27,16 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const SCHEMAS = join(root, "../../packages/domain/src/schemas.ts");
+const CONTRACT = join(root, "../../packages/domain/src/sync-contract.ts");
 const MIGRATIONS = join(root, "../../supabase/migrations");
 
 /** The schemas that travel as `payload` in a sync operation. */
-const PAYLOAD_SCHEMAS = ["ownerInputSchema", "petInputSchema", "householdLocationSchema"];
+const PAYLOAD_SCHEMAS = [
+  "ownerInputSchema",
+  "petInputSchema",
+  "householdLocationSchema",
+  "offlineScanPayloadSchema",
+];
 
 /**
  * Fields the function deliberately does not read from the payload, and why.
@@ -41,12 +47,8 @@ const PAYLOAD_SCHEMAS = ["ownerInputSchema", "petInputSchema", "householdLocatio
 const NOT_FROM_PAYLOAD = new Map([
   [
     "householdLocationSchema.consentGiven",
-    "enforced at the contract boundary instead, and it has to be: it is " +
-      "z.literal(true), so /api/sync rejects the whole batch with 400 before any " +
-      "SQL runs if it is absent or false. Nothing but `true` can reach the " +
-      "function, so there is nothing for it to decide. The consent TIMESTAMP the " +
-      "database requires comes from the operation's capturedAt, which is why " +
-      "location_consent_at is never null on a synced row",
+    "required by per-item API validation as z.literal(true). " +
+      "The timestamp stored by the database comes from the operation's capturedAt.",
   ],
   [
     "petInputSchema.ownerId",
@@ -61,7 +63,10 @@ function schemaFields(source, name) {
   const start = source.indexOf(`export const ${name}`);
   if (start === -1) return null;
 
-  const open = source.indexOf("object({", start);
+  const declaration = /^export const \w+ = z\.(?:object|strictObject)\(\{/.exec(
+    source.slice(start),
+  );
+  const open = declaration ? start + declaration[0].length - 1 : -1;
   if (open === -1) return null;
 
   // Walk braces from the object literal's `{` so a nested object cannot end it.
@@ -180,12 +185,16 @@ const sql = readdirSync(MIGRATIONS)
   .map((f) => readFileSync(join(MIGRATIONS, f), "utf8"))
   .join("\n");
 
-const source = readFileSync(SCHEMAS, "utf8");
-const read = payloadKeysRead(sql);
+const source = [SCHEMAS, CONTRACT].map((file) => readFileSync(file, "utf8")).join("\n");
+const apply =
+  /create or replace function public\.apply_sync_operation_with_receipt\([\s\S]*?\$fn\$([\s\S]*?)\$fn\$/.exec(
+    sql,
+  );
+const read = payloadKeysRead(apply?.[1] ?? "");
 
 if (read.size === 0) {
   console.error(
-    "No p_payload key reads found in any migration. apply_sync_operation has\n" +
+    "No p_payload key reads found in apply_sync_operation_with_receipt. The function has\n" +
       "moved or been renamed, and this check is looking at nothing.",
   );
   process.exit(1);
@@ -199,7 +208,7 @@ for (const name of PAYLOAD_SCHEMAS) {
 
   if (declared === null || declared.length === 0) {
     problems.push(
-      `${name}: could not be parsed out of schemas.ts.\n` +
+      `${name}: could not be parsed out of the shared schemas or sync contract.\n` +
         "    Renamed, or its declaration style changed. Either way this check\n" +
         "    is no longer reading it, which is not the same as it being fine.",
     );

@@ -64,6 +64,7 @@ export async function canViewExactLocation(
   return store().scanEvents.some(
     (event) =>
       event.actorId === viewer.id &&
+      event.source === "online" &&
       event.result === "known" &&
       event.petId !== null &&
       ownersPets.has(event.petId) &&

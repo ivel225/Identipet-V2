@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { sealedList } from "./sealed-list";
 import * as SecureStore from "expo-secure-store";
 import { getRandomBytes, randomUUID } from "expo-crypto";
 import { formatTagPayload, type UserRole } from "@identipet/domain";
@@ -82,18 +82,23 @@ export function currentLabel(tag: OfflineTag): string {
   return tag.label ?? tag.proposedLabel;
 }
 
+/*
+  Sealed on the device (sealed-list.ts): moved out of the plain
+  `${STORAGE_KEY}` list on first read.
+*/
+const sealed = sealedList<OfflineTag>("offlinetags.v2", STORAGE_KEY);
+
 async function read(): Promise<OfflineTag[]> {
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed) ? (parsed as OfflineTag[]) : [];
+    return await sealed.read();
   } catch {
+    // A queue that will not open must not brick capture. The vault keeps its bytes.
     return [];
   }
 }
 
 async function write(items: OfflineTag[]): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+  await sealed.write(items);
 }
 
 const mutate = serialise(read, write);

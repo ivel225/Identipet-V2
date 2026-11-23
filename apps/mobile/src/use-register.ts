@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { UserRole } from "@identipet/domain";
 import { useSession } from "./use-session";
 import type { BrowseResult, RequestIdentity } from "./api";
+import { currentGeneration, isCurrentGeneration, noteAuthorized } from "./scope";
 
 /**
  * How a screen identifies itself to the server.
@@ -62,19 +63,47 @@ export interface BrowseState<T> {
  * is also what makes the app usable at the end of a dead-spot street, where
  * the stale list is the only copy of the register on the device.
  */
+/**
+ * How often an open list re-reads the register while it stays on screen.
+ *
+ * Thirty seconds when the last read worked, so a household another officer
+ * added appears without anybody pulling to refresh; doubling up to five minutes
+ * while reads fail, so a dead spot does not spend the battery asking. Pull to
+ * refresh and the Search button stay as the explicit, immediate refresh.
+ */
+export const LIST_REFRESH_MS = 30_000;
+export const LIST_REFRESH_MAX_MS = 5 * 60_000;
+
+export function nextPollDelay(failures: number): number {
+  return Math.min(LIST_REFRESH_MS * 2 ** Math.max(0, failures), LIST_REFRESH_MAX_MS);
+}
+
 export function useBrowse<T>(
   load: () => Promise<BrowseResult<T>>,
   deps: unknown[],
+  options: {
+    /** Re-read on a timer while mounted. The Owners and Pets lists turn this on. */
+    poll?: boolean;
+    /** Called with each successful read, under the generation it was made in. */
+    onLoaded?: (data: T, generation: number) => void;
+  } = {},
 ): BrowseState<T> {
   const revision = useContext(RevisionContext);
+  const { scope } = useSession();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [problem, setProblem] = useState<BrowseState<T>["problem"]>(null);
   const [nonce, setNonce] = useState(0);
+  const failures = useRef(0);
+  const onLoaded = useRef(options.onLoaded);
+  useEffect(() => {
+    onLoaded.current = options.onLoaded;
+  }, [options.onLoaded]);
 
   useEffect(() => {
     let live = true;
+    const generation = currentGeneration();
 
     /*
       `data === null` decides which spinner, and it is read through the setter
@@ -87,25 +116,36 @@ export function useBrowse<T>(
       return current;
     });
 
+    let timer: ReturnType<typeof setTimeout> | null = null;
     void load().then((result) => {
-      if (!live) return;
+      // A read made for an earlier session is not shown to this one.
+      if (!live || !isCurrentGeneration(generation)) return;
 
       if (result.kind === "ok") {
+        failures.current = 0;
         setData(result.data);
         setProblem(null);
+        // The server accepted this credential just now: an online authorization check.
+        if (scope) void noteAuthorized(scope);
+        onLoaded.current?.(result.data, generation);
       } else {
+        failures.current += 1;
         setProblem({ kind: result.kind, message: result.message });
       }
 
       setLoading(false);
       setRefreshing(false);
+      if (options.poll) {
+        timer = setTimeout(() => setNonce((n) => n + 1), nextPollDelay(failures.current - 1));
+      }
     });
 
     return () => {
       live = false;
+      if (timer) clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce, revision]);
+  }, [...deps, nonce, revision, scope]);
 
   return { data, loading, refreshing, problem, reload: () => setNonce((n) => n + 1) };
 }

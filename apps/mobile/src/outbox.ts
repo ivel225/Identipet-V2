@@ -1,146 +1,586 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 import { randomUUID } from "expo-crypto";
 import {
   SYNC_PATH,
-  isTerminal,
+  SYNC_RECEIPTS_PATH,
   retryDelayMs,
+  syncOperationSchema,
   type SyncOperation,
   type SyncOperationOutcome,
+  type SyncReceipt,
   type UserRole,
 } from "@identipet/domain";
+import { queueOwner, type QueueOwner } from "./queue-owner";
 import { identityHeaders, type RequestTiming } from "./api";
-import { serialise } from "./serial";
 import { parseServerTiming, type ServerSplit } from "@identipet/domain";
+import { activeScope, scopeFor, scopeId, type StaffScope } from "./scope";
+import { vaultMutator, vaultRead, vaultWrite } from "./vault";
+import { monoNow, type MonoStamp } from "./clock";
 
 /**
- * The offline outbox.
+ * The offline outbox, version 2.
  *
- * Field staff capture registrations with no signal. Every capture is written
- * to durable storage FIRST, then sent when the network allows. The device is
- * the source of truth until the server confirms.
+ * Field staff capture registrations and scan logs with no signal. Every capture
+ * is written to durable storage FIRST, then sent when the network and the
+ * credential allow. The device is the source of truth until the server returns
+ * a receipt.
  *
- * Two rules this file exists to enforce:
+ * ## The rules
  *
- *   1. `clientOperationId` is generated ONCE, at capture time, and never
- *      regenerated. Every retry of that capture carries the same id, which is
- *      what lets the server recognise a replay and refuse to create a second
- *      record. Regenerating it on retry would defeat the entire mechanism.
+ *   1. `clientOperationId` is minted ONCE, at capture, and every retry carries
+ *      it. That is what lets the server recognise a replay and return the
+ *      original record instead of making a second one.
+ *   2. Nothing leaves the queue except by a person discarding it (refused while
+ *      it may be in flight) or by tidying something already Synced.
+ *   3. **Synced** means a matching receipt is stored on this phone: the
+ *      server's id, its original persistence time, and the account it was
+ *      applied for. A 200 with mixed outcomes is mixed; each item gets its own.
+ *   4. A Synced item never goes back. A late failure for an item that a later
+ *      request already settled is ignored.
  *
- *   2. An item is only removed from the queue on a TERMINAL outcome. A network
- *      failure leaves it queued; it is never silently dropped, because a
- *      dropped capture is a household that was visited and then lost.
+ * ## Storage
+ *
+ * One sealed list per staff account and deployment (vault.ts), so a second
+ * person on the phone neither sees nor sends the first person's captures. The
+ * captured record and its pending operation are ONE item in ONE write: a crash
+ * leaves both or neither. `localSavedAt` and `queuedAt` are the observed time
+ * that write completed, recorded in a follow-up write; a crash between the two
+ * leaves the capture intact with the time marked unknown, never invented.
+ *
+ * ## States shown to staff
+ *
+ *   * Pending  — durable on the phone, waiting (network, credential, parent,
+ *                backoff); `reason` says which.
+ *   * Syncing  — handed to the network, or awaiting a receipt that proves it.
+ *   * Synced   — receipt stored.
+ *   * Failed   — the last attempt failed. `needsAttention` separates "will
+ *                retry by itself" from "a person must act" (rejected payload,
+ *                invalid reference, a refused parent, a receipt for another
+ *                account).
+ *
+ * ## Attempts
+ *
+ * `attempts` goes up once per dispatch, written BEFORE the request leaves, so a
+ * restart keeps the count. Waiting for signal, a credential or a parent, and
+ * building the request, do not count. A request interrupted by a restart is
+ * recorded as uncertain and retried with the same id; the server's idempotency
+ * ledger turns that into the original receipt.
  */
 
-const STORAGE_KEY = "identipet.outbox.v1";
+const NAME = "outbox.v2";
+const LEGACY_KEY = "identipet.outbox.v1";
+const MAX_ATTEMPT_LOG = 10;
 
-export type QueueItemStatus = "pending" | "failed" | "rejected" | "done";
+/** Server batch limit, mirroring syncRequestSchema. */
+export const MAX_BATCH = 50;
+
+export type ItemState = "pending" | "syncing" | "synced" | "failed";
+
+export type ItemReason =
+  // waiting, no attempt consumed
+  | "waiting_network"
+  | "waiting_credentials"
+  | "waiting_parent"
+  | "backoff"
+  // after a dispatch whose outcome is unknown
+  | "uncertain"
+  | "awaiting_receipt"
+  // retryable server answers
+  | "rate_limited"
+  | "server_error"
+  | "parent_pending"
+  | "parent_retryable"
+  | "batch_refused"
+  // needs attention
+  | "invalid_payload"
+  | "invalid_reference"
+  | "forbidden"
+  | "conflict"
+  | "parent_rejected"
+  | "receipt_scope_mismatch"
+  | "legacy_rejected";
+
+export interface AttemptRecord {
+  requestId: string;
+  startedAt: string;
+  finishedAt?: string;
+  result?: "applied" | "duplicate" | "rejected" | "failed" | "network" | "http" | "interrupted";
+}
+
+export interface Receipt {
+  entityId: string;
+  /** Database persistence time, as the server reported it. Null only for pre-upgrade servers. */
+  persistedAt: string | null;
+  status: "applied" | "duplicate";
+  profileId: string | null;
+  evidence: "response" | "lookup" | "legacy";
+}
 
 export interface QueueItem {
+  version: 2;
   operation: SyncOperation;
-  /** Who queued it; only sent while they are signed in. See queue-owner.ts. */
+  /** Who queued it, for display. The scope of the store is the real binding. */
   owner?: QueueOwner;
-  status: QueueItemStatus;
-  attempts: number;
-  /** Earliest time this may be retried, from the shared backoff schedule. */
-  nextAttemptAt: number;
+  state: ItemState;
+  reason?: ItemReason;
+  needsAttention?: boolean;
+  /** Operator-safe text only. Never a stack, token or payload. */
   lastError?: string;
-  /** Server id, once accepted. */
+  attempts: number;
+  attemptLog: AttemptRecord[];
+  /** Earliest time this may be dispatched again. */
+  nextAttemptAt: number;
+  inFlight?: { requestId: string; startedAt: string };
+  /** Server id, once a receipt arrived. */
   entityId?: string;
+  receipt?: Receipt;
+  /** ISO UTC. Observed completion of the durable write; null if a crash hid it. */
+  localSavedAt: string | null;
+  localSavedAtUnknown?: boolean;
+  /** ISO UTC. When the operation first became durably pending (same write). */
+  queuedAt: string | null;
+  /** ISO UTC. When the matching receipt was received and validated. */
+  cloudAckReceivedAt?: string;
+  /** The same moment on the monotonic clock, for the reconnect delay. */
+  cloudAckMono?: MonoStamp;
+  /** ISO UTC. When the receipt and its reconciliation were written here. */
+  reconciledAt?: string;
+  /** Migrated from the version 1 queue; its timestamps were never recorded. */
+  legacy?: boolean;
+  /** Set when this item corrects an earlier one, which is kept for history. */
+  correctionOf?: string;
+  correctedBy?: string;
+  /** Send alone: an earlier batch containing it was refused as a whole. */
+  isolate?: boolean;
 }
 
 export interface OutboxSnapshot {
   items: QueueItem[];
   pending: number;
+  syncing: number;
+  synced: number;
   failed: number;
+  /** The part of `failed` a person must act on. */
+  needsAttention: number;
+  /** Alias kept for the status line: the needs-attention count. */
   rejected: number;
+  /** Set when stored work could not be read; preserved, not lost. */
+  storageProblem: string | null;
 }
 
 // ---------------------------------------------------------------------------
-// Persistence
+// Scope and storage
 // ---------------------------------------------------------------------------
 
-async function read(): Promise<QueueItem[]> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as QueueItem[]) : [];
-  } catch {
-    // Corrupt storage must not brick the app. Start clean rather than crash on
-    // launch — but note this loses queued captures, so it is worth surfacing
-    // if it ever happens in the field.
-    return [];
+let guestDeployment = "http://localhost:3000";
+
+/** Where captures go when nobody is signed in (development fixtures only). */
+export function setGuestDeployment(baseUrl: string): void {
+  guestDeployment = baseUrl;
+}
+
+export const GUEST_PROFILE = "guest";
+
+/** The scope new work belongs to: the signed-in account, or the guest scope. */
+export function workScope(): StaffScope {
+  return activeScope() ?? scopeFor(GUEST_PROFILE, guestDeployment);
+}
+
+const problems = new Map<string, string>();
+
+const rawMutate = vaultMutator<QueueItem>(NAME, (scope, preservedAs) => {
+  problems.set(
+    scopeId(scope),
+    preservedAs
+      ? "Some queued work on this phone could not be read. It has been kept, sealed, and new work is saved separately. Report this to the office."
+      : "Queued work on this phone could not be read. Nothing new can be saved until this is resolved. Report this to the office.",
+  );
+});
+
+let legacyMigration: Promise<void> | null = null;
+const recovered = new Set<string>();
+
+/**
+ * Every read-modify-write on one scope's queue, serialised, after the legacy
+ * queue has been migrated and — once per process — interrupted work recovered.
+ *
+ * The drain never holds this across its POST: it reads, releases, sends, and
+ * comes back through here to apply outcomes to the queue as it is by then.
+ */
+async function mutate<R>(scope: StaffScope, change: (items: QueueItem[]) => R): Promise<R> {
+  await migrateLegacyQueue(scope);
+  const id = scopeId(scope);
+  return rawMutate(scope, (items) => {
+    if (!recovered.has(id)) {
+      recovered.add(id);
+      recoverInterrupted(items);
+    }
+    return change(items);
+  });
+}
+
+/**
+ * After a restart: a dispatch with no recorded end is uncertain, and a capture
+ * whose follow-up timestamp write never happened has an unknown save time.
+ */
+export function recoverInterrupted(items: QueueItem[]): void {
+  for (const item of items) {
+    if (item.inFlight) {
+      const attempt = item.attemptLog.find((a) => a.requestId === item.inFlight!.requestId);
+      if (attempt && !attempt.finishedAt) attempt.result = "interrupted";
+      delete item.inFlight;
+      if (item.state === "syncing" && item.reason !== "awaiting_receipt") {
+        item.state = "failed";
+        item.reason = "uncertain";
+        item.nextAttemptAt = 0;
+      }
+    }
+    if (!item.legacy && item.localSavedAt === null && !item.localSavedAtUnknown) {
+      item.localSavedAtUnknown = true;
+    }
   }
 }
 
-async function write(items: QueueItem[]): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+/**
+ * The list as stored. The first read in a process goes through `mutate` so the
+ * recovery above is written; after that a plain read is enough, since each
+ * write is a single atomic `setItem`.
+ */
+async function readItems(scope: StaffScope): Promise<QueueItem[]> {
+  if (!recovered.has(scopeId(scope))) return mutate(scope, (items) => items.map((i) => i));
+  await migrateLegacyQueue(scope);
+  const read = await vaultRead<QueueItem[]>(scope, NAME);
+  if (read.kind === "ok") return Array.isArray(read.value) ? read.value : [];
+  if (read.kind === "unreadable") {
+    problems.set(
+      scopeId(scope),
+      "Some queued work on this phone could not be read. It has been kept, sealed. Report this to the office.",
+    );
+  }
+  return [];
 }
 
-/**
- * Every read-modify-write on this queue, serialised. See `serialise`.
- *
- * The drain deliberately does NOT hold this across its POST: it reads,
- * releases, sends, and comes back through here to apply the outcomes to the
- * queue as it is by then. A capture at a doorstep must never wait on a server
- * that may not answer for fifteen seconds.
- */
-const mutate = serialise(read, write);
-
-export async function snapshot(): Promise<OutboxSnapshot> {
-  const items = await read();
+export function summarise(items: QueueItem[], storageProblem: string | null): OutboxSnapshot {
+  const count = (fn: (i: QueueItem) => boolean) => items.filter(fn).length;
+  const needsAttention = count((i) => i.state === "failed" && i.needsAttention === true);
   return {
     items,
-    pending: items.filter((i) => i.status === "pending").length,
-    failed: items.filter((i) => i.status === "failed").length,
-    rejected: items.filter((i) => i.status === "rejected").length,
+    pending: count((i) => i.state === "pending"),
+    syncing: count((i) => i.state === "syncing"),
+    synced: count((i) => i.state === "synced"),
+    failed: count((i) => i.state === "failed"),
+    needsAttention,
+    rejected: needsAttention,
+    storageProblem,
   };
 }
 
-/**
- * The server id a queued operation was given, once it has been applied.
- *
- * Photographs queue against a pet_draft's clientOperationId, because the animal
- * has no server id at the moment the picture is taken. This is how that
- * reference is resolved when the queue finally drains.
- *
- * Returns undefined while the operation is still pending — which is not an
- * error, just not its turn yet.
- */
-export async function appliedEntityIds(): Promise<Map<string, string>> {
-  const items = await read();
+export async function snapshot(scope: StaffScope = workScope()): Promise<OutboxSnapshot> {
+  let items: QueueItem[] = [];
+  try {
+    items = await readItems(scope);
+  } catch {
+    // The problem message below says why; nothing is shown as lost.
+  }
+  return summarise(items, problems.get(scopeId(scope)) ?? null);
+}
+
+/** Server ids by operation id, for photographs and tag links waiting on an animal. */
+export async function appliedEntityIds(
+  scope: StaffScope = workScope(),
+): Promise<Map<string, string>> {
   const map = new Map<string, string>();
-  for (const item of items) {
-    if (item.entityId) map.set(item.operation.clientOperationId, item.entityId);
+  for (const item of await readItems(scope)) {
+    if (item.state === "synced" && item.entityId) {
+      map.set(item.operation.clientOperationId, item.entityId);
+    }
   }
   return map;
 }
 
+// ---------------------------------------------------------------------------
+// Legacy (version 1) queue
+// ---------------------------------------------------------------------------
+
+interface LegacyItem {
+  operation: SyncOperation;
+  owner?: QueueOwner;
+  status: "pending" | "failed" | "rejected" | "done";
+  attempts?: number;
+  nextAttemptAt?: number;
+  lastError?: string;
+  entityId?: string;
+}
+
+export function fromLegacy(old: LegacyItem): QueueItem {
+  const base: QueueItem = {
+    version: 2,
+    operation: old.operation,
+    ...(old.owner ? { owner: old.owner } : {}),
+    state: "pending",
+    attempts: Math.max(0, Math.trunc(old.attempts ?? 0)),
+    attemptLog: [],
+    nextAttemptAt: old.nextAttemptAt ?? 0,
+    localSavedAt: null,
+    localSavedAtUnknown: true,
+    queuedAt: null,
+    legacy: true,
+    ...(old.lastError ? { lastError: old.lastError } : {}),
+  };
+  switch (old.status) {
+    case "done":
+      return old.entityId
+        ? {
+            ...base,
+            state: "synced",
+            entityId: old.entityId,
+            receipt: {
+              entityId: old.entityId,
+              persistedAt: null,
+              status: "applied",
+              profileId: old.owner?.profileId ?? null,
+              evidence: "legacy",
+            },
+          }
+        : // Done with no id is not evidence: send again, the server dedupes.
+          { ...base, state: "pending", reason: "uncertain" };
+    case "rejected":
+      return { ...base, state: "failed", needsAttention: true, reason: "legacy_rejected" };
+    case "failed":
+      return { ...base, state: "failed", reason: "backoff" };
+    default:
+      return base;
+  }
+}
+
 /**
- * Drop finished items from the queue.
- *
- * `keepReferenced` holds the clientOperationIds that something else still
- * needs. A queued photograph is keyed to its pet_draft's operation id and
- * resolves the server id from this queue, so clearing that entry before the
- * photograph uploads would orphan the picture with no way to say which animal
- * it belongs to.
- *
- * The argument is REQUIRED, and that is the point. It defaulted to an empty
- * set, which is precisely the value that orphans everything — so the one way
- * to misuse this function was to call it the shortest way, and the safeguard
- * was opt-in. Nothing in production got it wrong; `referencedPetOperations()`
- * is passed at the only call site. Requiring it means the next caller cannot
- * get it wrong by omission, which is the only way this was ever going to go
- * wrong. Pass an explicit `new Set()` to mean "nothing is referenced".
+ * Move the version 1 queue (plain storage, one list for everybody) into each
+ * owner's sealed version 2 queue. Items with no owner go to the scope that
+ * first loads, which is who would have sent them before. The old key is
+ * removed only after every target was written; a crash in between re-runs it,
+ * and operation ids keep that from duplicating anything.
  */
-export async function clearCompleted(keepReferenced: ReadonlySet<string>): Promise<void> {
-  await mutate((items) => {
-    const keep = items.filter(
-      (i) => i.status !== "done" || keepReferenced.has(i.operation.clientOperationId),
+export function migrateLegacyQueue(firstScope: StaffScope): Promise<void> {
+  legacyMigration ??= migrateLegacyOnce(firstScope).catch(() => {
+    // Any step failed: the old key is still there, so the next read tries again.
+    legacyMigration = null;
+  });
+  return legacyMigration;
+}
+
+async function migrateLegacyOnce(firstScope: StaffScope): Promise<void> {
+  const raw = await AsyncStorage.getItem(LEGACY_KEY);
+  if (!raw) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    /*
+      Unreadable legacy queue: the bytes are preserved, never dropped — and
+      sealed under the first account's key rather than left in the clear,
+      since they may hold contact details.
+    */
+    await vaultWrite(firstScope, `outbox.v1.unreadable.${Date.now()}`, raw);
+    await AsyncStorage.removeItem(LEGACY_KEY);
+    return;
+  }
+  const old = Array.isArray(parsed) ? (parsed as LegacyItem[]) : [];
+  const byScope = new Map<string, { scope: StaffScope; items: QueueItem[] }>();
+  for (const item of old) {
+    if (!item?.operation?.clientOperationId) continue;
+    const scope = item.owner ? scopeFor(item.owner.profileId, item.owner.baseUrl) : firstScope;
+    const id = scopeId(scope);
+    if (!byScope.has(id)) byScope.set(id, { scope, items: [] });
+    byScope.get(id)!.items.push(fromLegacy(item));
+  }
+  for (const { scope, items } of byScope.values()) {
+    await rawMutate(scope, (current) => {
+      const have = new Set(current.map((i) => i.operation.clientOperationId));
+      for (const item of items) {
+        if (!have.has(item.operation.clientOperationId)) current.push(item);
+      }
+    });
+  }
+  await AsyncStorage.removeItem(LEGACY_KEY);
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+
+type OwnerDraftOp = Extract<SyncOperation, { entity: "owner_draft" }>;
+type PetDraftOp = Extract<SyncOperation, { entity: "pet_draft" }>;
+type LocationOp = Extract<SyncOperation, { entity: "household_location" }>;
+type ScanOp = Extract<SyncOperation, { entity: "scan_event" }>;
+
+export type CapturePayload =
+  | { entity: "owner_draft"; payload: OwnerDraftOp["payload"] }
+  | {
+      entity: "pet_draft";
+      /*
+        The operation that creates this animal's household, when that household
+        was captured offline and has no server id yet. Omit it for an animal
+        added to a household that already exists, and give payload.ownerId —
+        the contract refuses both or neither.
+      */
+      ownerClientOperationId?: string;
+      payload: PetDraftOp["payload"];
+    }
+  | {
+      entity: "household_location";
+      ownerId?: string;
+      ownerClientOperationId?: string;
+      payload: LocationOp["payload"];
+    }
+  | { entity: "scan_event"; payload: ScanOp["payload"] };
+
+export class CaptureNotSaved extends Error {
+  constructor(
+    message: string,
+    readonly cause: "invalid" | "storage",
+  ) {
+    super(message);
+    this.name = "CaptureNotSaved";
+  }
+}
+
+export interface SavedCapture {
+  clientOperationId: string;
+  /** Null when the capture is durable but its save time could not be recorded. */
+  localSavedAt: string | null;
+}
+
+/**
+ * Save a capture and its pending operation in one durable write.
+ *
+ * Resolves only after the write completed — the moment the screen may say
+ * "Saved on this phone". Throws `CaptureNotSaved` otherwise, and the caller
+ * keeps the form as it was. `clientOperationId` may be supplied only by the
+ * scan screen, which mints it before an online lookup so a lookup that timed
+ * out and a log saved afterwards are one event.
+ */
+export async function save(
+  capture: CapturePayload,
+  options: {
+    scope?: StaffScope;
+    clientOperationId?: string;
+    capturedAt?: number;
+    correctionOf?: string;
+  } = {},
+): Promise<SavedCapture> {
+  // Read now: a sign-in change while the write waits must not re-home it.
+  const scope = options.scope ?? workScope();
+  const owner = queueOwner();
+  const clientOperationId = options.clientOperationId ?? randomUUID();
+  const operation = {
+    clientOperationId,
+    capturedAt: options.capturedAt ?? Date.now(),
+    ...capture,
+  };
+
+  const parsed = syncOperationSchema.safeParse(operation);
+  if (!parsed.success) {
+    throw new CaptureNotSaved("This capture is incomplete and was not saved.", "invalid");
+  }
+
+  try {
+    await mutate(scope, (items) => {
+      if (items.some((i) => i.operation.clientOperationId === clientOperationId)) return;
+      items.push({
+        version: 2,
+        operation: parsed.data,
+        ...(owner ? { owner } : {}),
+        state: "pending",
+        attempts: 0,
+        attemptLog: [],
+        nextAttemptAt: 0,
+        localSavedAt: null,
+        queuedAt: null,
+        ...(options.correctionOf ? { correctionOf: options.correctionOf } : {}),
+      });
+      if (options.correctionOf) {
+        const original = items.find((i) => i.operation.clientOperationId === options.correctionOf);
+        if (original) original.correctedBy = clientOperationId;
+      }
+    });
+  } catch {
+    throw new CaptureNotSaved(
+      "This phone could not save the capture. Nothing was lost from the form; try again.",
+      "storage",
     );
-    // Emptied in place: `mutate` writes the array it handed out, so replacing
-    // the binding would write the original list and drop nothing.
+  }
+
+  // Observed completion of the durable write, recorded beside it.
+  const observed = new Date().toISOString();
+  let localSavedAt: string | null = observed;
+  try {
+    await mutate(scope, (items) => {
+      const item = items.find((i) => i.operation.clientOperationId === clientOperationId);
+      if (item && item.localSavedAt === null) {
+        item.localSavedAt = observed;
+        item.queuedAt = observed;
+        delete item.localSavedAtUnknown;
+      }
+    });
+  } catch {
+    /*
+      The capture is durable; only its timestamp is missing. Nothing claims a
+      time that was not stored: the caller gets null, and the item is marked
+      unknown on the next start.
+    */
+    localSavedAt = null;
+  }
+  return { clientOperationId, localSavedAt };
+}
+
+/** Records a capture and returns its operation id. Throws if it was not saved. */
+export async function enqueue(capture: CapturePayload): Promise<string> {
+  return (await save(capture)).clientOperationId;
+}
+
+/**
+ * Correct and resubmit a capture that needs attention. The original stays, with
+ * its failed history, linked to the correction both ways.
+ */
+export async function resubmitCorrected(
+  originalId: string,
+  capture: CapturePayload,
+  scope: StaffScope = workScope(),
+): Promise<SavedCapture> {
+  return save(capture, { scope, correctionOf: originalId });
+}
+
+// ---------------------------------------------------------------------------
+// Tidying and discarding
+// ---------------------------------------------------------------------------
+
+/**
+ * Drop Synced items. `keepReferenced` holds operation ids something else still
+ * needs (a photograph waiting on its animal); `keepIds` holds ids an unfinished
+ * sync run still measures. Both are required, so no caller can forget them.
+ */
+export async function clearCompleted(
+  keepReferenced: ReadonlySet<string>,
+  scope: StaffScope = workScope(),
+  keepIds: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  await mutate(scope, (items) => {
+    const childRefs = new Set(
+      items
+        .filter((i) => i.state !== "synced")
+        .map((i) => (i.operation as { ownerClientOperationId?: string }).ownerClientOperationId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const keep = items.filter((i) => {
+      const id = i.operation.clientOperationId;
+      return (
+        i.state !== "synced" ||
+        keepReferenced.has(id) ||
+        keepIds.has(id) ||
+        childRefs.has(id) ||
+        Boolean(i.correctedBy || i.correctionOf)
+      );
+    });
     items.length = 0;
     items.push(...keep);
   });
@@ -148,143 +588,157 @@ export async function clearCompleted(keepReferenced: ReadonlySet<string>): Promi
 
 export type DiscardResult =
   | { kind: "discarded"; count: number; petOperationIds: string[] }
+  /** In flight, or sent with no answer yet: the server may already hold it. */
   | { kind: "sending" }
   | { kind: "sent" }
-  | { kind: "not_found" }
-  /** Another account queued something that depends on it. Nothing was discarded. */
-  | { kind: "others_depend"; owner: string };
+  | { kind: "not_found" };
+
+function unresolved(item: QueueItem): boolean {
+  return (
+    Boolean(item.inFlight) ||
+    item.state === "syncing" ||
+    item.reason === "uncertain" ||
+    item.reason === "awaiting_receipt"
+  );
+}
 
 /**
- * Throw away a capture that has not reached the server, with what depends on it.
- *
- * Until this existed a mistyped household was always sent the moment there was
- * signal, and the only correction was to archive the result. Discarding a
- * household takes its queued animals and location with it — they point at the
- * household through `ownerClientOperationId`, and sending them without it would
- * only fail. The caller removes the animals' queued photographs too, from the
- * returned `petOperationIds`.
- *
- * Refuses an operation already applied (it is a record now; archive it) and one
- * that is mid-send (see `sending`).
+ * Throw away a capture that has not reached the server, with what depends on
+ * it. Refused once it is Synced (archive the record instead) and while any of
+ * it may be in flight or unresolved — the server may already have applied it,
+ * and discarding would make the phone forget a record that exists.
  */
-export async function discard(clientOperationId: string): Promise<DiscardResult> {
-  let result = { kind: "not_found" } as DiscardResult;
-
-  await mutate((items) => {
+export async function discard(
+  clientOperationId: string,
+  scope: StaffScope = workScope(),
+): Promise<DiscardResult> {
+  let result: DiscardResult = { kind: "not_found" };
+  await mutate(scope, (items) => {
     const target = items.find((i) => i.operation.clientOperationId === clientOperationId);
     if (!target) return;
-    if (target.status === "done") {
+    if (target.state === "synced") {
       result = { kind: "sent" };
       return;
     }
-
     const doomed = new Set([clientOperationId]);
-    for (const item of items) {
-      const parent = (item.operation as { ownerClientOperationId?: string }).ownerClientOperationId;
-      if (parent && doomed.has(parent) && item.status !== "done") {
-        doomed.add(item.operation.clientOperationId);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const item of items) {
+        const parent = (item.operation as { ownerClientOperationId?: string })
+          .ownerClientOperationId;
+        const id = item.operation.clientOperationId;
+        if (parent && doomed.has(parent) && !doomed.has(id) && item.state !== "synced") {
+          doomed.add(id);
+          grew = true;
+        }
       }
     }
-
-    if ([...doomed].some((id) => sending.has(id))) {
+    if (items.some((i) => doomed.has(i.operation.clientOperationId) && unresolved(i))) {
       result = { kind: "sending" };
       return;
     }
-
-    /*
-      A dependent queued by somebody else is theirs to send or discard. Taking
-      it down with this household would delete another officer's unsent work
-      without their knowing; refusing says whose it is instead.
-    */
-    const discarder = queueOwner();
-    const otherOwner = items.find(
-      (i) =>
-        i !== target &&
-        doomed.has(i.operation.clientOperationId) &&
-        i.owner !== undefined &&
-        (discarder === undefined || !sendableBy(i.owner, discarder)),
-    )?.owner;
-    if (otherOwner) {
-      result = { kind: "others_depend", owner: otherOwner.displayName };
-      return;
-    }
-
     const petOperationIds = items
       .filter(
         (i) => doomed.has(i.operation.clientOperationId) && i.operation.entity === "pet_draft",
       )
       .map((i) => i.operation.clientOperationId);
-
     const keep = items.filter((i) => !doomed.has(i.operation.clientOperationId));
-    // Emptied in place, as in clearCompleted: `mutate` writes the array it handed out.
     items.length = 0;
     items.push(...keep);
-
     result = { kind: "discarded", count: doomed.size, petOperationIds };
   });
-
   return result;
 }
 
-/** Removes everything. Used on sign-out and device revocation. */
-export async function purge(): Promise<void> {
-  await AsyncStorage.removeItem(STORAGE_KEY);
+/** Removes one scope's queue entirely. Only for device revocation and tests. */
+export async function purge(scope: StaffScope = workScope()): Promise<void> {
+  await mutate(scope, (items) => {
+    items.length = 0;
+  });
+  problems.delete(scopeId(scope));
 }
 
 // ---------------------------------------------------------------------------
-// Capture
+// Selection
 // ---------------------------------------------------------------------------
 
-type CapturePayload =
-  | { entity: "owner_draft"; payload: Extract<SyncOperation, { entity: "owner_draft" }>["payload"] }
-  | {
-      entity: "pet_draft";
-      /*
-        The operation that creates this animal's household, when that household
-        was captured offline and has no server id yet. The server resolves it
-        against the operation ledger. Omit it for an animal being added to a
-        household that already exists, and give payload.ownerId instead — the
-        contract refuses both or neither.
-      */
-      ownerClientOperationId?: string;
-      payload: Extract<SyncOperation, { entity: "pet_draft" }>["payload"];
-    }
-  | {
-      entity: "household_location";
-      /* Same two routes as pet_draft. See the note above. */
-      ownerId?: string;
-      ownerClientOperationId?: string;
-      payload: Extract<SyncOperation, { entity: "household_location" }>["payload"];
-    };
+const ownerRefOf = (op: SyncOperation): string | undefined =>
+  (op as { ownerClientOperationId?: string }).ownerClientOperationId;
+
+export interface Selection {
+  batch: QueueItem[];
+  /** Items not sent because their parent is not settled: id → reason. */
+  waiting: Map<string, ItemReason>;
+  /** Items that fail local validation: never sent. */
+  invalid: QueueItem[];
+}
 
 /**
- * Records a capture and returns its operation id.
+ * What to send now, in capture order.
  *
- * The id is minted here, once. Callers must not create their own.
+ * A child (a pet or location naming its household's operation) goes only once
+ * that household has a receipt, or in the same batch right after it. A parent
+ * still pending, backing off, in flight or awaiting a receipt holds its child
+ * back without spending the child's attempts; a parent that needs attention
+ * marks the child `parent_rejected`, kept and recoverable, not dropped.
  */
-export async function enqueue(capture: CapturePayload): Promise<string> {
-  // Read now, not inside the queued write: a sign-in change while the write
-  // waits its turn must not hand this capture to the next person.
-  const owner = queueOwner();
-  const clientOperationId = randomUUID();
+export function selectDue(items: QueueItem[], now: number): Selection {
+  const byId = new Map(items.map((i) => [i.operation.clientOperationId, i]));
+  const chosen = new Set<string>();
+  const batch: QueueItem[] = [];
+  const waiting = new Map<string, ItemReason>();
+  const invalid: QueueItem[] = [];
 
-  const operation = {
-    clientOperationId,
-    capturedAt: Date.now(),
-    ...capture,
-  } as SyncOperation;
+  const sendable = (i: QueueItem) =>
+    (i.state === "pending" || i.state === "failed") &&
+    !i.needsAttention &&
+    !i.inFlight &&
+    i.reason !== "awaiting_receipt" &&
+    i.nextAttemptAt <= now;
 
-  await mutate((items) => {
-    items.push({
-      operation,
-      owner,
-      status: "pending",
-      attempts: 0,
-      nextAttemptAt: 0,
-    });
-  });
+  // An isolated item goes alone, to find which one a refused batch choked on.
+  const isolated = items.find((i) => i.isolate && sendable(i));
+  const candidates = isolated ? [isolated] : items;
 
-  return clientOperationId;
+  // A child of a household that needs attention is marked, whatever its backoff.
+  for (const item of items) {
+    const parentId = ownerRefOf(item.operation);
+    const parent = parentId ? byId.get(parentId) : undefined;
+    if (
+      parent?.needsAttention &&
+      (item.state === "pending" || item.state === "failed") &&
+      !item.needsAttention &&
+      !item.inFlight
+    ) {
+      waiting.set(item.operation.clientOperationId, "parent_rejected");
+    }
+  }
+
+  for (const item of candidates) {
+    if (batch.length >= MAX_BATCH) break;
+    if (waiting.has(item.operation.clientOperationId)) continue;
+    if (!sendable(item)) continue;
+    if (!isolated && item.isolate) continue;
+    if (!syncOperationSchema.safeParse(item.operation).success) {
+      invalid.push(item);
+      continue;
+    }
+    const parentId = ownerRefOf(item.operation);
+    if (parentId) {
+      const parent = byId.get(parentId);
+      if (parent && parent.state !== "synced" && !chosen.has(parentId)) {
+        waiting.set(
+          item.operation.clientOperationId,
+          parent.needsAttention ? "parent_rejected" : "waiting_parent",
+        );
+        continue;
+      }
+    }
+    chosen.add(item.operation.clientOperationId);
+    batch.push(item);
+  }
+  return { batch, waiting, invalid };
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +753,10 @@ export interface DrainResult {
   failed: number;
   /** True when the device could not reach the server at all. */
   offline: boolean;
+  /** Request ids dispatched in this drain, for the sync-run log. */
+  requests: string[];
+  /** A refused batch was split: send its items one by one straight away. */
+  retryNow?: boolean;
 }
 
 const EMPTY_DRAIN: DrainResult = {
@@ -308,112 +766,180 @@ const EMPTY_DRAIN: DrainResult = {
   rejected: 0,
   failed: 0,
   offline: false,
+  requests: [],
 };
 
-/** Server batch limit, mirroring syncRequestSchema. */
-const MAX_BATCH = 50;
-
-/**
- * Operations inside a POST right now.
- *
- * Discarding one of these could not take it back: the server may already have
- * applied it, and the phone would then forget a record that exists. So a
- * discard refuses while its operation is in flight, and says to wait.
- */
-const sending = new Set<string>();
-
-export async function drain(options: {
+export interface DrainOptions {
+  scope?: StaffScope;
   baseUrl: string;
   role: UserRole;
   timeoutMs?: number;
   /** Real credential when signed in; the dev role header is used otherwise. */
   accessToken?: string | null;
-  /** Performance timing: the batch's request, with the server's split. */
+  /**
+   * A signed-in scope must send with a credential. When the token is missing
+   * (expired and the refresh could not run) nothing is dispatched and no
+   * attempt is spent: the work waits, `waiting_credentials`.
+   */
+  requireCredential?: boolean;
   timing?: RequestTiming;
-  /** Who is signed in. Only their captures, and ownerless ones, are sent. */
+  /** Who is signed in. Kept for callers; the scope is what binds. */
   profileId?: string | null;
-}): Promise<DrainResult> {
-  const items = await read();
-  const now = Date.now();
-
-  // Only pending items whose backoff has elapsed. Order is capture order, so a
-  // pet queued after its owner is sent after it.
-  /*
-    Captures this person may not send yet (another account's), and so anything
-    that points at one of them: a pet or location whose household is still
-    another officer's unsent capture would reach the server ahead of it and be
-    rejected for good. It waits until that household has gone.
-  */
-  const held = new Set(
-    items
-      .filter((i) => i.status !== "done" && !sendableBy(i.owner, options))
-      .map((i) => i.operation.clientOperationId),
-  );
-  const dependsOnHeld = (i: QueueItem) => {
-    const ref = (i.operation as { ownerClientOperationId?: string }).ownerClientOperationId;
-    return ref !== undefined && held.has(ref);
-  };
-  const due = items
-    .filter(
-      (i) =>
-        (i.status === "pending" || i.status === "failed") &&
-        i.nextAttemptAt <= now &&
-        sendableBy(i.owner, options) &&
-        !dependsOnHeld(i),
-    )
-    .slice(0, MAX_BATCH);
-
-  if (due.length === 0) return EMPTY_DRAIN;
-
-  for (const item of due) sending.add(item.operation.clientOperationId);
-  try {
-    return await sendBatch(due, options);
-  } finally {
-    for (const item of due) sending.delete(item.operation.clientOperationId);
-  }
 }
 
-/** One POST of a batch, and its outcomes applied to the queue as it is by then. */
-async function sendBatch(
-  due: QueueItem[],
-  options: {
-    baseUrl: string;
-    role: UserRole;
-    timeoutMs?: number;
-    accessToken?: string | null;
-    timing?: RequestTiming;
-  },
-): Promise<DrainResult> {
+/** One drain per scope. A trigger during a drain joins it and asks for one more pass. */
+const running = new Map<string, { promise: Promise<DrainResult>; again: boolean }>();
+
+export function drainInProgress(scope: StaffScope = workScope()): boolean {
+  return running.has(scopeId(scope));
+}
+
+export async function drain(options: DrainOptions): Promise<DrainResult> {
+  const scope = options.scope ?? workScope();
+  const id = scopeId(scope);
+  const existing = running.get(id);
+  if (existing) {
+    existing.again = true;
+    return existing.promise;
+  }
+  const entry = { promise: Promise.resolve(EMPTY_DRAIN), again: false };
+  entry.promise = (async () => {
+    const total: DrainResult = { ...EMPTY_DRAIN, requests: [] };
+    try {
+      // Bounded: a few passes pick up work captured during the drain and
+      // children whose parents just landed, without looping for ever.
+      for (let pass = 0; pass < MAX_BATCH + 6; pass++) {
+        entry.again = false;
+        const result = await drainOnce(scope, options);
+        total.attempted += result.attempted;
+        total.applied += result.applied;
+        total.duplicate += result.duplicate;
+        total.rejected += result.rejected;
+        total.failed += result.failed;
+        total.offline ||= result.offline;
+        total.requests.push(...result.requests);
+        const progressed = result.applied + result.duplicate > 0 || result.retryNow === true;
+        if (result.offline || result.attempted === 0) {
+          if (!entry.again) break;
+        } else if (!progressed && !entry.again) break;
+      }
+    } finally {
+      running.delete(id);
+    }
+    return total;
+  })();
+  running.set(id, entry);
+  return entry.promise;
+}
+
+function base(url: string): string {
+  return url.replace(/\/$/, "");
+}
+
+async function drainOnce(scope: StaffScope, options: DrainOptions): Promise<DrainResult> {
+  const signedIn = scope.profileId !== GUEST_PROFILE;
+  const requireCredential = options.requireCredential ?? signedIn;
+
+  // Receipts first: a duplicate with no persistence time is not yet Synced.
+  if (!requireCredential || options.accessToken) await reconcileReceipts(scope, options);
+
+  const now = Date.now();
+  let selection: Selection = { batch: [], waiting: new Map(), invalid: [] };
+  const requestId = randomUUID();
+  const startedAt = new Date().toISOString();
+  const credentialMissing = requireCredential && !options.accessToken;
+
+  await mutate(scope, (items) => {
+    selection = selectDue(items, now);
+    for (const item of items) {
+      const id = item.operation.clientOperationId;
+      const wait = selection.waiting.get(id);
+      if (wait) {
+        if (wait === "parent_rejected") {
+          item.state = "failed";
+          item.needsAttention = true;
+          item.lastError =
+            "Its household could not be registered. Correct or discard the household first.";
+        } else if (item.state !== "failed") {
+          item.state = "pending";
+        }
+        item.reason = wait;
+      }
+    }
+    for (const bad of selection.invalid) {
+      const item = items.find(
+        (i) => i.operation.clientOperationId === bad.operation.clientOperationId,
+      );
+      if (!item) continue;
+      item.state = "failed";
+      item.needsAttention = true;
+      item.reason = "invalid_payload";
+      item.lastError = "This capture is incomplete or damaged. Correct it or discard it.";
+    }
+    if (credentialMissing) {
+      for (const sel of selection.batch) {
+        const item = items.find(
+          (i) => i.operation.clientOperationId === sel.operation.clientOperationId,
+        );
+        if (item && item.state !== "failed") item.state = "pending";
+        if (item) item.reason = "waiting_credentials";
+      }
+      return;
+    }
+    // The dispatch: attempts counted and written before the request leaves.
+    const ids = new Set(selection.batch.map((i) => i.operation.clientOperationId));
+    for (const item of items) {
+      if (!ids.has(item.operation.clientOperationId)) continue;
+      item.attempts += 1;
+      item.state = "syncing";
+      delete item.reason;
+      item.inFlight = { requestId, startedAt };
+      item.attemptLog = [...item.attemptLog, { requestId, startedAt }].slice(-MAX_ATTEMPT_LOG);
+    }
+  });
+
+  const due = selection.batch;
+  if (credentialMissing || due.length === 0) return { ...EMPTY_DRAIN, requests: [] };
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
-
-  let outcomes: SyncOperationOutcome[];
+  let outcomes: SyncOperationOutcome[] | null = null;
   let served: Response | undefined;
+  let failure: { reason: ItemReason; message: string; retryAfterMs?: number } | null = null;
+  let offline = false;
 
   try {
     options.timing?.start();
-    const response = await fetch(`${options.baseUrl.replace(/\/$/, "")}${SYNC_PATH}`, {
+    const response = await fetch(`${base(options.baseUrl)}${SYNC_PATH}`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...identityHeaders(options),
-      },
+      headers: { "Content-Type": "application/json", ...identityHeaders(options) },
       body: JSON.stringify({ operations: due.map((i) => i.operation) }),
       signal: controller.signal,
     });
     served = response;
-
-    if (!response.ok) {
-      // The server answered but refused the batch — treat as transient for the
-      // whole batch and back off. Nothing is dropped.
-      await backOffAll(due, `Server responded ${response.status}.`);
-      return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length };
+    if (response.ok) {
+      const body = (await response.json()) as { outcomes?: unknown };
+      outcomes = Array.isArray(body?.outcomes) ? (body.outcomes as SyncOperationOutcome[]) : [];
+    } else if (response.status === 401 || response.status === 403) {
+      failure = { reason: "waiting_credentials", message: "Sign in again to send this." };
+    } else if (response.status === 429) {
+      const seconds = Number(response.headers?.get?.("retry-after"));
+      failure = {
+        reason: "rate_limited",
+        message: "The server asked this phone to wait before sending more.",
+        retryAfterMs: Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined,
+      };
+    } else if (response.status === 400 || response.status === 422) {
+      failure = { reason: "batch_refused", message: "The server refused the batch." };
+    } else {
+      failure = { reason: "server_error", message: `Server responded ${response.status}.` };
     }
-
-    outcomes = ((await response.json()) as { outcomes: SyncOperationOutcome[] }).outcomes;
   } catch {
-    await backOffAll(due, "Could not reach the server.");
-    return { ...EMPTY_DRAIN, attempted: due.length, failed: due.length, offline: true };
+    offline = true;
+    failure = {
+      reason: "uncertain",
+      message: "Could not reach the server, or the answer was lost.",
+    };
   } finally {
     let split: ServerSplit | null = null;
     try {
@@ -425,73 +951,230 @@ async function sendBatch(
     clearTimeout(timeout);
   }
 
-  const result: DrainResult = { ...EMPTY_DRAIN, attempted: due.length };
-  const byId = new Map(outcomes.map((o) => [o.clientOperationId, o]));
+  const receivedAt = new Date().toISOString();
+  const receivedMono = monoNow();
+  const result: DrainResult = { ...EMPTY_DRAIN, attempted: due.length, requests: [requestId] };
+  const dueIds = new Set(due.map((i) => i.operation.clientOperationId));
+  const byId = new Map<string, SyncOperationOutcome>();
+  if (outcomes) {
+    outcomes.forEach((o, position) => {
+      const index = typeof o?.index === "number" ? o.index : position;
+      const key = o?.clientOperationId ?? due[index]?.operation.clientOperationId;
+      if (key) byId.set(key, o);
+    });
+  }
 
-  /*
-    Applied to the queue AS IT IS NOW, not to the list read before the POST.
-
-    Anything captured while that request was in flight is in this list and has
-    no outcome, so it is passed over untouched — which is the entire fix. The
-    old code wrote back its pre-request snapshot and took the new capture with
-    it.
-
-    Matching by clientOperationId rather than by position is what makes that
-    safe: the list may have grown, shrunk, or been reordered since.
-  */
-  await mutate((current) => {
+  await mutate(scope, (current) => {
+    const stamp = new Date().toISOString();
     for (const item of current) {
-      const outcome = byId.get(item.operation.clientOperationId);
-      if (!outcome) continue;
+      const id = item.operation.clientOperationId;
+      if (!dueIds.has(id)) continue;
+      // Only this request's claim is cleared; a newer dispatch is left alone.
+      if (item.inFlight?.requestId === requestId) delete item.inFlight;
+      const attempt = item.attemptLog.find((a) => a.requestId === requestId);
+      if (attempt) attempt.finishedAt = receivedAt;
 
-      item.attempts += 1;
+      // Settled stays settled: a late answer cannot undo a receipt.
+      if (item.state === "synced") continue;
 
-      if (isTerminal(outcome)) {
-        if (outcome.status === "rejected") {
-          // Permanent for this payload. Stop retrying and surface it, rather
-          // than looping forever on something that can never succeed.
-          item.status = "rejected";
-          item.lastError = outcome.reason;
-          result.rejected += 1;
-        } else {
-          // applied or duplicate — both mean the server holds the record.
-          item.status = "done";
-          item.entityId = outcome.entityId;
-          delete item.lastError;
-          if (outcome.status === "applied") result.applied += 1;
-          else result.duplicate += 1;
-        }
-      } else {
-        item.status = "failed";
-        item.lastError = outcome.reason;
-        item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, outcome.clientOperationId);
+      if (failure) {
+        if (attempt) attempt.result = offline ? "network" : "http";
+        applyFailure(item, failure, due.length);
         result.failed += 1;
+        continue;
       }
+
+      const outcome = byId.get(id);
+      if (!outcome) {
+        if (attempt) attempt.result = "failed";
+        item.state = "failed";
+        item.reason = "uncertain";
+        item.lastError = "The server's answer did not mention this item.";
+        item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, id);
+        result.failed += 1;
+        continue;
+      }
+      if (attempt) attempt.result = outcome.status;
+      applyOutcome(item, outcome, scope, { iso: receivedAt, mono: receivedMono }, stamp, result);
     }
   });
 
+  result.offline = offline;
+  result.retryNow = failure?.reason === "batch_refused" && due.length > 1;
   return result;
 }
 
-/**
- * Back the whole attempted batch off, without touching anything else.
- *
- * Takes the DUE items only, and re-reads the queue through `mutate`, for the
- * same reason the success path does: the failing request was in flight for as
- * long as fifteen seconds, and whatever was captured during it must survive a
- * failure exactly as it survives a success.
- */
-async function backOffAll(due: QueueItem[], reason: string): Promise<void> {
-  const dueIds = new Set(due.map((i) => i.operation.clientOperationId));
+function applyFailure(
+  item: QueueItem,
+  failure: { reason: ItemReason; message: string; retryAfterMs?: number },
+  batchSize: number,
+): void {
+  const id = item.operation.clientOperationId;
+  if (failure.reason === "batch_refused") {
+    if (batchSize > 1) {
+      // Send each alone next, so one bad item cannot hold the rest.
+      item.state = "pending";
+      item.reason = "batch_refused";
+      item.isolate = true;
+      item.nextAttemptAt = 0;
+    } else {
+      item.state = "failed";
+      item.needsAttention = true;
+      item.reason = "invalid_payload";
+      item.lastError = "The server refused this capture as invalid. Correct it or discard it.";
+      delete item.isolate;
+    }
+    return;
+  }
+  if (failure.reason === "waiting_credentials") {
+    item.state = "pending";
+    item.reason = "waiting_credentials";
+    item.lastError = failure.message;
+    item.nextAttemptAt = 0;
+    return;
+  }
+  item.state = "failed";
+  item.reason = failure.reason;
+  item.lastError = failure.message;
+  item.nextAttemptAt = Date.now() + (failure.retryAfterMs ?? retryDelayMs(item.attempts, id));
+}
 
-  await mutate((current) => {
+function applyOutcome(
+  item: QueueItem,
+  outcome: SyncOperationOutcome,
+  scope: StaffScope,
+  received: { iso: string; mono: MonoStamp },
+  stamp: string,
+  result: DrainResult,
+): void {
+  const id = item.operation.clientOperationId;
+  if (outcome.status === "applied" || outcome.status === "duplicate") {
+    const signedIn = scope.profileId !== GUEST_PROFILE;
+    if (signedIn && outcome.profileId && outcome.profileId !== scope.profileId) {
+      item.state = "failed";
+      item.needsAttention = true;
+      item.reason = "receipt_scope_mismatch";
+      item.lastError = "The server's receipt named a different account. Report this to the office.";
+      result.rejected += 1;
+      return;
+    }
+    item.entityId = outcome.entityId;
+    delete item.isolate;
+    if (outcome.status === "duplicate" && !outcome.persistedAt) {
+      // No durable evidence of when it was stored: look the receipt up first.
+      item.state = "syncing";
+      item.reason = "awaiting_receipt";
+      item.nextAttemptAt = 0;
+      result.duplicate += 1;
+      return;
+    }
+    item.state = "synced";
+    delete item.reason;
+    delete item.lastError;
+    delete item.needsAttention;
+    item.receipt = {
+      entityId: outcome.entityId,
+      persistedAt: outcome.persistedAt ?? null,
+      status: outcome.status,
+      profileId: outcome.profileId ?? null,
+      evidence: "response",
+    };
+    item.cloudAckReceivedAt = received.iso;
+    item.cloudAckMono = received.mono;
+    item.reconciledAt = stamp;
+    if (outcome.status === "applied") result.applied += 1;
+    else result.duplicate += 1;
+    return;
+  }
+  if (outcome.status === "rejected") {
+    item.state = "failed";
+    item.needsAttention = true;
+    item.reason = (outcome.reasonCode as ItemReason | undefined) ?? "invalid_payload";
+    item.lastError = outcome.reason;
+    delete item.isolate;
+    result.rejected += 1;
+    return;
+  }
+  // failed: retryable
+  const code = outcome.reasonCode;
+  item.lastError = outcome.reason;
+  if (code === "parent_pending" || code === "parent_retryable") {
+    item.state = "pending";
+    item.reason = "waiting_parent";
+    item.nextAttemptAt = Date.now() + retryDelayMs(0, id);
+  } else {
+    item.state = "failed";
+    item.reason = code === "rate_limited" ? "rate_limited" : "server_error";
+    item.nextAttemptAt = Date.now() + retryDelayMs(item.attempts, id);
+  }
+  result.failed += 1;
+}
+
+/**
+ * Look up receipts for duplicates that came back without a persistence time.
+ * A server without the lookup leaves them waiting; nothing is marked Synced
+ * without evidence.
+ */
+async function reconcileReceipts(scope: StaffScope, options: DrainOptions): Promise<void> {
+  const items = await readItems(scope);
+  const wanted = items
+    .filter((i) => i.state === "syncing" && i.reason === "awaiting_receipt" && !i.inFlight)
+    .slice(0, MAX_BATCH)
+    .map((i) => i.operation.clientOperationId);
+  if (wanted.length === 0) return;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
+  let receipts: SyncReceipt[] = [];
+  try {
+    const response = await fetch(`${base(options.baseUrl)}${SYNC_RECEIPTS_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...identityHeaders(options) },
+      body: JSON.stringify({ clientOperationIds: wanted }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return;
+    const body = (await response.json()) as { receipts?: unknown };
+    receipts = Array.isArray(body?.receipts) ? (body.receipts as SyncReceipt[]) : [];
+  } catch {
+    return;
+  } finally {
+    clearTimeout(timeout);
+  }
+  const receivedAt = new Date().toISOString();
+  const receivedMono = monoNow();
+  const byId = new Map(receipts.map((r) => [r.clientOperationId, r]));
+  await mutate(scope, (current) => {
+    const stamp = new Date().toISOString();
     for (const item of current) {
-      if (!dueIds.has(item.operation.clientOperationId)) continue;
-      item.attempts += 1;
-      item.status = "failed";
-      item.lastError = reason;
-      item.nextAttemptAt =
-        Date.now() + retryDelayMs(item.attempts, item.operation.clientOperationId);
+      const receipt = byId.get(item.operation.clientOperationId);
+      if (!receipt || item.state === "synced" || item.reason !== "awaiting_receipt") continue;
+      if (receipt.status === "applied") {
+        item.state = "synced";
+        delete item.reason;
+        item.entityId = receipt.entityId;
+        item.receipt = {
+          entityId: receipt.entityId,
+          persistedAt: receipt.persistedAt,
+          status: "duplicate",
+          profileId: scope.profileId === GUEST_PROFILE ? null : scope.profileId,
+          evidence: "lookup",
+        };
+        item.cloudAckReceivedAt = receivedAt;
+        item.cloudAckMono = receivedMono;
+        item.reconciledAt = stamp;
+      } else {
+        // The server holds no such operation: send it again under the same id.
+        item.state = "pending";
+        item.reason = "uncertain";
+        item.nextAttemptAt = 0;
+      }
     }
   });
+}
+
+/** For tests and the Queue screen: the stored list, read once. */
+export async function storedItems(scope: StaffScope = workScope()): Promise<QueueItem[]> {
+  const read = await vaultRead<QueueItem[]>(scope, NAME);
+  return read.kind === "ok" ? read.value : [];
 }

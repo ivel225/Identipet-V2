@@ -148,7 +148,7 @@ export async function getSupabaseViewer(explicitToken?: string): Promise<Supabas
     `device.ts`, where the first version of this got it wrong in exactly that
     way.
   */
-  if (!token && !(await deviceIsTrusted())) return null;
+  if (!token && (!profile.active || !(await deviceIsTrusted()))) return null;
 
   const { data: grants } = await supabase
     .from("profile_capability_grants")

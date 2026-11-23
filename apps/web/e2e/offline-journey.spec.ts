@@ -1,15 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { APP_ORIGIN } from "./support/origins";
 
-/**
- * Offline, as somebody using the website experiences it.
- *
- * offline.spec.ts checks the mechanics — what the service worker may store.
- * This checks the promises the screen makes: pages opened online open again
- * offline, a page never opened says so plainly, and the banner's "anything you
- * save waits in this page and is sent when the connection returns" is true.
- */
-
 async function viewAs(page: Page) {
   await page
     .context()
@@ -30,7 +21,7 @@ function unique(testInfo: { testId: string }) {
 const BANNER = /anything you save waits in this page/i;
 
 test.describe("reading offline", () => {
-  test("pages opened online open again offline, under the offline banner", async ({
+  test("previously opened register pages show the public fallback offline", async ({
     page,
     context,
   }) => {
@@ -38,23 +29,24 @@ test.describe("reading offline", () => {
     await page.goto("/");
     await controlled(page);
 
-    for (const path of ["/", "/pets", "/owners", "/due"]) {
+    const paths = ["/pets", "/owners", "/due"];
+    for (const path of paths) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     }
+    const privatePages = await page.evaluate(async (visited) => {
+      const keys = await caches.keys();
+      const entries = await Promise.all(keys.map(async (key) => (await caches.open(key)).keys()));
+      return entries.flat().filter((request) => visited.includes(new URL(request.url).pathname))
+        .length;
+    }, paths);
+    expect(privatePages).toBe(0);
 
     await context.setOffline(true);
-
-    for (const [path, heading] of [
-      ["/pets", "Pets"],
-      ["/owners", "Owners"],
-      ["/due", "Vaccinations due"],
-    ] as const) {
+    for (const path of paths) {
       await page.goto(path);
-      await expect(page.getByRole("heading", { level: 1 })).toContainText(heading);
+      await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
     }
-    await expect(page.getByText(BANNER)).toBeVisible({ timeout: 15_000 });
-
     await context.setOffline(false);
   });
 

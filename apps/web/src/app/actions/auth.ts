@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { mayAttemptSignIn, recordFailedSignIn } from "@/lib/auth/attempts";
+import { getSupabaseViewer } from "@/lib/session/supabase-session";
 import { registerDevice } from "@/lib/session/device";
 import type { FormState } from "@identipet/domain";
 
@@ -54,9 +55,15 @@ export async function signIn(_previous: FormState, formData: FormData): Promise<
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
 
-  if (error) {
+  if (error || !data.session || !data.user) {
     // Spent on failure only, so signing in and out all day costs nothing.
     await recordFailedSignIn(email);
+    return { status: "error", message: REFUSED };
+  }
+
+  const viewer = await getSupabaseViewer(data.session.access_token);
+  if (!viewer?.active) {
+    await supabase.auth.signOut({ scope: "local" });
     return { status: "error", message: REFUSED };
   }
 
@@ -72,7 +79,7 @@ export async function signIn(_previous: FormState, formData: FormData): Promise<
     to let somebody in because a bookkeeping row would not write is a worse
     outcome than an unlisted device for a person standing at a desk.
   */
-  if (data.user) await registerDevice(data.user.id);
+  await registerDevice(viewer.profile.id);
 
   /*
     Revalidate before redirecting. The layout renders the signed-in staff

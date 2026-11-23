@@ -1,4 +1,4 @@
-import type { Owner, Pet, Profile, RegistrationStatus } from "@identipet/domain";
+import type { Owner, Pet, Profile, RegistrationStatus, ScanResult } from "@identipet/domain";
 
 /**
  * The write-side contract, shared by both backends.
@@ -175,3 +175,13 @@ export type TagReplaceFromStockResult =
   | "already_linked"
   | "not_verified"
   | "stock_inactive";
+
+export interface RecordedScan {
+  result: ScanResult;
+  petId: string | null;
+  persistedAt?: string;
+}
+
+export type PhotoLinkOutcome =
+  | { status: "linked"; updatedAt: string; previousPhotoPath: string | null }
+  | { status: "not_found" | "forbidden" | "conflict" | "unconfirmed" };

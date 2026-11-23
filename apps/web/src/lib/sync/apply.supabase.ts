@@ -1,112 +1,107 @@
 import "server-only";
 
+import { persistedAtUtc } from "./persisted-at";
 import { createClient } from "@/lib/supabase/server";
 import type { ScanViewer } from "@/lib/scan/resolve";
-import type { SyncOperation, SyncOperationOutcome } from "@identipet/domain";
+import type {
+  SyncEntity,
+  SyncOperation,
+  SyncOperationOutcome,
+  SyncReceipt,
+  SyncRejectedReasonCode,
+  SyncRetryableReasonCode,
+} from "@identipet/domain";
 
-/**
- * Applying queued offline work, in PostgreSQL.
- *
- * One RPC per operation, and that is the whole point. `apply_sync_operation`
- * writes the ledger row and the record it accounts for in a single
- * transaction, so a crash between the two is not a state this code can reach.
- * Composing the same steps here over two PostgREST calls would reintroduce
- * exactly the failure the ledger exists to prevent — see the long comment at
- * the top of migration 007 for which half is lost in each direction.
- *
- * The function runs with INVOKER rights, so `owners_insert`, `pets_insert` and
- * `owners_update` still decide. The entitlement rule for attaching a point to
- * an EXISTING household is `can_view_exact_location`, the same gate the web
- * action uses, evaluated inside the transaction rather than mirrored here.
- */
-
-/** Test helper in the fixture backend; nothing to reset when the ledger is a table. */
-export function resetSyncLedger(): void {}
-
-interface ApplyRow {
-  status: "applied" | "duplicate" | "rejected";
-  entity_id: string | null;
-  reason: string | null;
-}
-
-/**
- * The household reference, by whichever of the two routes the operation used.
- *
- * Resolution of `ownerClientOperationId` happens in SQL, against the ledger
- * table, so a pet can name the owner_draft operation that creates its
- * household rather than an id the device could not have known offline.
- */
-function ownerIdFor(operation: SyncOperation): string | null {
-  if (operation.entity === "owner_draft") return null;
-  if (operation.entity === "pet_draft") return operation.payload.ownerId ?? null;
-  return operation.ownerId ?? null;
-}
+type ApplyRow =
+  | { status: "applied"; entity_id: string; persisted_at: string }
+  | { status: "duplicate"; entity_id: string; persisted_at: string }
+  | { status: "rejected"; reason: string; reason_code: SyncRejectedReasonCode }
+  | { status: "failed"; reason: string; reason_code: SyncRetryableReasonCode };
 
 export async function applyOperation(
   operation: SyncOperation,
-  // The actor is `auth.uid()` inside the function, which is the only value the
-  // ledger's own policy will accept — a device cannot attribute an entry to
-  // somebody else. The viewer stays in the signature so both backends satisfy
-  // one contract.
-  _viewer: ScanViewer,
+  viewer: ScanViewer,
 ): Promise<SyncOperationOutcome> {
   const { clientOperationId } = operation;
   const supabase = await createClient();
+  const ownerId =
+    operation.entity === "pet_draft"
+      ? operation.payload.ownerId
+      : operation.entity === "household_location"
+        ? operation.ownerId
+        : null;
 
-  const { data, error } = await supabase.rpc("apply_sync_operation", {
+  const { data, error } = await supabase.rpc("apply_sync_operation_with_receipt", {
     p_client_operation_id: clientOperationId,
     p_entity: operation.entity,
     p_payload: operation.payload,
-    // Consent and capture are recorded at the moment they happened, in the
-    // field, not when the queue happened to drain.
     p_captured_at: new Date(operation.capturedAt).toISOString(),
-    p_owner_id: ownerIdFor(operation),
+    p_owner_id: ownerId ?? null,
     p_owner_client_operation_id:
-      operation.entity === "owner_draft" ? null : (operation.ownerClientOperationId ?? null),
+      "ownerClientOperationId" in operation ? (operation.ownerClientOperationId ?? null) : null,
   });
 
-  if (error) {
-    /*
-      Transient, and deliberately reported as such. Nothing was committed —
-      the function is one transaction — so the device is free to retry this
-      operation and have it actually run. The database's message is not passed
-      on: the person reading it is holding a phone in a barangay.
-    */
-    return {
-      clientOperationId,
-      status: "failed",
-      reason: "The operation could not be applied. It will be retried.",
-    };
-  }
-
+  // A transport failure may leave the commit uncertain. A retry uses the same ID.
   const row = (Array.isArray(data) ? data[0] : data) as ApplyRow | undefined;
-
-  if (!row) {
-    return {
-      clientOperationId,
-      status: "failed",
-      reason: "The operation could not be applied. It will be retried.",
-    };
-  }
-
+  const unconfirmed = {
+    clientOperationId,
+    status: "failed",
+    reasonCode: "server_error",
+    reason: "The operation could not be confirmed. It will be retried.",
+  } as const;
+  if (error || !row) return unconfirmed;
   if (row.status === "rejected") {
     return {
       clientOperationId,
-      status: "rejected",
-      reason: row.reason ?? "The operation was refused.",
+      status: row.status,
+      reason: row.reason,
+      reasonCode: row.reason_code,
     };
   }
-
-  if (!row.entity_id) {
-    // Unreachable: the function returns an id with every applied and duplicate
-    // outcome. Treated as retryable rather than asserted, because the only
-    // thing worse than a retry here is telling a device an id it cannot use.
+  if (row.status === "failed") {
     return {
       clientOperationId,
-      status: "failed",
-      reason: "The operation could not be applied. It will be retried.",
+      status: row.status,
+      reason: row.reason,
+      reasonCode: row.reason_code,
     };
   }
+  if (!row.entity_id || !row.persisted_at) return unconfirmed;
 
-  return { clientOperationId, status: row.status, entityId: row.entity_id };
+  return {
+    clientOperationId,
+    status: row.status,
+    entityId: row.entity_id,
+    persistedAt: persistedAtUtc(row.persisted_at),
+    profileId: viewer.id,
+  };
+}
+
+interface ReceiptRow {
+  client_operation_id: string;
+  entity_id: string;
+  persisted_at: string;
+  entity: SyncEntity;
+}
+
+export async function lookupReceipts(ids: string[], _viewer: ScanViewer): Promise<SyncReceipt[]> {
+  if (!ids.length) return [];
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("lookup_sync_receipts", {
+    p_client_operation_ids: ids,
+  });
+  if (error) throw new Error("Sync receipt lookup failed.");
+
+  const byId = new Map(((data ?? []) as ReceiptRow[]).map((row) => [row.client_operation_id, row]));
+  return ids.map((clientOperationId) => {
+    const row = byId.get(clientOperationId.toLowerCase());
+    if (!row) return { clientOperationId, status: "not_found" };
+    return {
+      clientOperationId,
+      status: "applied",
+      entityId: row.entity_id,
+      persistedAt: persistedAtUtc(row.persisted_at),
+      entity: row.entity,
+    };
+  });
 }

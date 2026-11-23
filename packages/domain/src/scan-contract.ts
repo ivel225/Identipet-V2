@@ -37,7 +37,11 @@ export interface ScannedPetSummary {
   } | null;
 }
 
-export type ScanResolution =
+export type ScanResolution = {
+  /** Present for recorded NFC requests carrying a client event ID. */
+  clientEventId?: string;
+  persistedAt?: string;
+} & (
   | { result: Extract<ScanResult, "known">; pet: ScannedPetSummary }
   | { result: Extract<ScanResult, "unknown"> }
   | { result: Extract<ScanResult, "inactive">; detail: string }
@@ -53,7 +57,8 @@ export type ScanResolution =
       result: Extract<ScanResult, "unassigned">;
       label: string | null;
       awaitingVerification: boolean;
-    };
+    }
+);
 
 /** Header carrying the development role. Removed when real auth lands. */
 export const DEV_ROLE_HEADER = "x-identipet-dev-role";

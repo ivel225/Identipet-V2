@@ -417,16 +417,17 @@ test.describe("what the office sees the next morning", () => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
 
     /*
-      A field capture is a DRAFT, never a verified record. The function writes
-      that status itself rather than taking it from the payload, so a queued
-      phone submission cannot promote itself past the review a person is
-      supposed to do. Read from the data attribute rather than the label, the
+      A field capture is saved VERIFIED: since migration 044 every record is
+      the register's record the moment it is saved (the office dropped the
+      two-step review). The guarded property stands — the function writes the
+      status itself rather than taking it from the payload, so a queued phone
+      submission cannot choose its own status. Read from the data attribute rather than the label, the
       way the scan spec reads tag status — the label is presentation and the
       attribute is the claim.
     */
     await expect(page.locator("[data-registration-status]").first()).toHaveAttribute(
       "data-registration-status",
-      "draft",
+      "verified",
     );
 
     /*

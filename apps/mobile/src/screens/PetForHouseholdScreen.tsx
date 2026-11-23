@@ -5,6 +5,8 @@ import type { UserRole } from "@identipet/domain";
 import { Banner, EmptyState, Field, Hint, List, ListRow, useStyles } from "../components/ui";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
+import { mentions, useSavedRecords } from "../use-saved-records";
+import { ownerDrafts, useOutboxSnapshot } from "../local-records";
 import { PetCaptureScreen } from "./PetCaptureScreen";
 
 /**
@@ -40,7 +42,11 @@ export function PetForHouseholdScreen({
 
   const [query, setQuery] = useState("");
   const settled = useDebounced(query);
-  const [chosen, setChosen] = useState<{ id: string; name: string } | null>(null);
+  const [chosen, setChosen] = useState<
+    | { kind: "registered"; id: string; name: string }
+    | { kind: "draft"; ref: string; name: string }
+    | null
+  >(null);
 
   const identity = useIdentity(baseUrl, role);
 
@@ -54,7 +60,11 @@ export function PetForHouseholdScreen({
       <PetCaptureScreen
         baseUrl={baseUrl}
         role={role}
-        owner={{ kind: "registered", id: chosen.id }}
+        owner={
+          chosen.kind === "registered"
+            ? { kind: "registered", id: chosen.id }
+            : { kind: "draft", clientOperationId: chosen.ref }
+        }
         householdName={chosen.name}
         onDone={(animals) => {
           setChosen(null);
@@ -65,6 +75,19 @@ export function PetForHouseholdScreen({
   }
 
   const rows = owners.data?.rows ?? [];
+  const offline = owners.problem?.kind === "offline";
+
+  /*
+    With no signal: the households saved on this phone, and the ones captured
+    here that have not reached the office yet. A pending household is chosen by
+    its local id; the animal is linked to it and sent after it.
+  */
+  const saved = useSavedRecords("owner", offline && rows.length === 0);
+  const outbox = useOutboxSnapshot();
+  const drafts = ownerDrafts(outbox?.items ?? []).filter(
+    (d) => !d.needsAttention && mentions(settled, d.name),
+  );
+  const savedRows = saved.records.filter((o) => mentions(settled, o.displayName, o.barangayName));
 
   return (
     <View style={{ gap: 12 }}>
@@ -85,15 +108,51 @@ export function PetForHouseholdScreen({
         >
           <Text style={styles.bodyText}>
             {owners.problem.kind === "offline"
-              ? "Finding an existing household needs a connection. To work offline, capture the household and its animals together from Home."
+              ? "No connection. Households saved on this phone and households captured here are listed below; others need a connection, or capture the household and its animals together from Home."
               : owners.problem.message}
           </Text>
         </Banner>
       ) : null}
 
+      {drafts.length > 0 ? (
+        <List title="Captured on this phone">
+          {drafts.map((draft, index) => (
+            <ListRow
+              key={draft.localId}
+              first={index === 0}
+              title={draft.name}
+              meta={draft.entityId ? "In the register" : "Not in the register yet"}
+              onPress={() =>
+                setChosen(
+                  draft.entityId
+                    ? { kind: "registered", id: draft.entityId, name: draft.name }
+                    : { kind: "draft", ref: draft.localId, name: draft.name },
+                )
+              }
+            />
+          ))}
+        </List>
+      ) : null}
+
+      {offline && savedRows.length > 0 ? (
+        <List title="Saved on this phone">
+          {savedRows.map((owner, index) => (
+            <ListRow
+              key={owner.id}
+              first={index === 0}
+              title={owner.displayName}
+              meta={owner.barangayName ?? "Saved copy"}
+              onPress={() =>
+                setChosen({ kind: "registered", id: owner.id, name: owner.displayName })
+              }
+            />
+          ))}
+        </List>
+      ) : null}
+
       {owners.loading ? (
         <EmptyState title="Loading households…" />
-      ) : rows.length === 0 ? (
+      ) : offline ? null : rows.length === 0 ? (
         <EmptyState title="No households match">
           {settled ? "Try a shorter search." : "Capture the household first, from Home."}
         </EmptyState>
@@ -105,7 +164,7 @@ export function PetForHouseholdScreen({
               first={index === 0}
               title={owner.name}
               meta={owner.address ?? "No address recorded"}
-              onPress={() => setChosen({ id: owner.id, name: owner.name })}
+              onPress={() => setChosen({ kind: "registered", id: owner.id, name: owner.name })}
             />
           ))}
         </List>

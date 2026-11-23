@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { testCipher } from "./helpers/offline";
 
 /**
  * Blank tags numbered on the phone with no signal.
@@ -37,6 +38,9 @@ vi.mock("../src/api", () => ({
   registerOfflineTag: (...args: unknown[]) => registerOfflineTag(...args),
   linkTagToPet: (...args: unknown[]) => linkTagToPet(...args),
 }));
+
+// The shared queues are sealed (sealed-list.ts); a transparent cipher stands in.
+(await import("../src/vault")).setCipher(testCipher());
 
 const tags = await import("../src/offline-tags");
 const links = await import("../src/tag-links");

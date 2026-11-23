@@ -1,3 +1,4 @@
+import { appendFixtureScan } from "@/lib/scan/fixture-events";
 import { BARANGAYS } from "@/lib/data/fixtures";
 import { newId, store } from "@/lib/data/store";
 import type { ScanViewer } from "@/lib/scan/resolve";
@@ -7,36 +8,25 @@ import {
   recordFixtureLocationAudit,
 } from "@/lib/location/access";
 import { can } from "@identipet/domain";
-import type { Owner, Pet, SyncOperation, SyncOperationOutcome } from "@identipet/domain";
-
-/**
- * Idempotent application of queued offline operations.
- *
- * The whole point is the ledger below. Before doing any work we check whether
- * this clientOperationId has already been applied; if it has, we return the
- * ORIGINAL entityId and do nothing else. A retry is therefore indistinguishable
- * from the first attempt as far as the data is concerned.
- *
- * Why this cannot be skipped: a device on a failing network cannot tell
- * "request never arrived" from "response never came back". It must retry, and
- * it will sometimes retry something the server already committed. Without the
- * ledger, one captured household becomes two records — and nobody notices
- * until a vaccination is filed against the wrong duplicate.
- *
- * The in-memory ledger here stands in for the sync_operations table from
- * migration 003, whose UNIQUE constraint on client_operation_id enforces the
- * same rule at the database level. When Postgres is attached, the constraint
- * becomes the authority and this map goes away.
- */
+import type {
+  Owner,
+  Pet,
+  SyncEntity,
+  SyncOperation,
+  SyncOperationOutcome,
+  SyncReceipt,
+} from "@identipet/domain";
 
 interface LedgerEntry {
   entityId: string;
-  appliedAt: number;
+  entity: SyncEntity;
+  persistedAt: string;
+  profileId: string;
 }
 
 const LEDGER_KEY = Symbol.for("identipet.synledger");
-
 type GlobalWithLedger = typeof globalThis & { [LEDGER_KEY]?: Map<string, LedgerEntry> };
+const inFlight = new Map<string, Promise<SyncOperationOutcome>>();
 
 function ledger(): Map<string, LedgerEntry> {
   const g = globalThis as GlobalWithLedger;
@@ -44,9 +34,53 @@ function ledger(): Map<string, LedgerEntry> {
   return g[LEDGER_KEY];
 }
 
-/** Test helper. Not reachable from the UI. */
 export function resetSyncLedger(): void {
   (globalThis as GlobalWithLedger)[LEDGER_KEY] = new Map();
+}
+
+function findReceipt(id: string): LedgerEntry | undefined {
+  const entry = ledger().get(id);
+  if (entry) return entry;
+  const scan = store().scanEvents.find((event) => event.clientOperationId === id);
+  if (!scan?.actorId) return undefined;
+  return {
+    entity: "scan_event",
+    entityId: scan.id,
+    persistedAt: scan.occurredAt,
+    profileId: scan.actorId,
+  };
+}
+
+export async function lookupReceipts(ids: string[], viewer: ScanViewer): Promise<SyncReceipt[]> {
+  return ids.map((clientOperationId) => {
+    const entry = findReceipt(clientOperationId.toLowerCase());
+    if (!viewer.active || entry?.profileId !== viewer.id)
+      return { clientOperationId, status: "not_found" };
+    const { entityId, persistedAt, entity } = entry;
+    return { clientOperationId, status: "applied", entityId, persistedAt, entity };
+  });
+}
+
+export async function isFixtureSyncIdTaken(id: string): Promise<boolean> {
+  await inFlight.get(id);
+  return ledger().has(id);
+}
+
+export async function applyOperation(
+  operation: SyncOperation,
+  viewer: ScanViewer,
+): Promise<SyncOperationOutcome> {
+  const id = operation.clientOperationId.toLowerCase();
+  const previous = inFlight.get(id);
+  const task = (previous ? previous.catch(() => undefined) : Promise.resolve()).then(() =>
+    applyOnce({ ...operation, clientOperationId: id }, viewer),
+  );
+  inFlight.set(id, task);
+  try {
+    return { ...(await task), clientOperationId: operation.clientOperationId };
+  } finally {
+    if (inFlight.get(id) === task) inFlight.delete(id);
+  }
 }
 
 /**
@@ -58,9 +92,13 @@ export function resetSyncLedger(): void {
  */
 function resolveOwner(
   operation: Extract<SyncOperation, { entity: "pet_draft" | "household_location" }>,
+  viewer: ScanViewer,
 ): string | undefined {
   if (operation.ownerClientOperationId) {
-    return ledger().get(operation.ownerClientOperationId)?.entityId;
+    const parent = ledger().get(operation.ownerClientOperationId.toLowerCase());
+    return parent?.entity === "owner_draft" && parent.profileId === viewer.id
+      ? parent.entityId
+      : undefined;
   }
   return operation.entity === "pet_draft" ? operation.payload.ownerId : operation.ownerId;
 }
@@ -77,26 +115,63 @@ function unreachableOwner(clientOperationId: string): SyncOperationOutcome {
   return {
     clientOperationId,
     status: "rejected",
+    reasonCode: "invalid_reference",
     reason:
       "The household this belongs to has not reached the server. Send the household registration in the same batch, before anything that references it.",
   };
 }
 
-export async function applyOperation(
+async function applyOnce(
   operation: SyncOperation,
-  // Retained in the signature: actor attribution lands here when the database
-  // is attached and created_by has somewhere to go. Unused until then.
   viewer: ScanViewer,
 ): Promise<SyncOperationOutcome> {
-  const { clientOperationId } = operation;
+  const { clientOperationId, entity } = operation;
+  if (!viewer.active) {
+    return {
+      clientOperationId,
+      status: "rejected",
+      reasonCode: "forbidden",
+      reason: "Active staff access is required.",
+    };
+  }
 
-  // ---- The idempotency check. Everything depends on this happening first. ----
-  const existing = ledger().get(clientOperationId);
+  const existing = findReceipt(clientOperationId);
   if (existing) {
-    return { clientOperationId, status: "duplicate", entityId: existing.entityId };
+    if (existing.profileId !== viewer.id || existing.entity !== entity) {
+      return {
+        clientOperationId,
+        status: "rejected",
+        reasonCode: "conflict",
+        reason: "This operation ID is unavailable.",
+      };
+    }
+    return {
+      clientOperationId,
+      status: "duplicate",
+      entityId: existing.entityId,
+      persistedAt: existing.persistedAt,
+      profileId: viewer.id,
+    };
   }
 
   const now = new Date().toISOString();
+
+  function applied(entityId: string, persistedAt = now): SyncOperationOutcome {
+    ledger().set(clientOperationId, { entityId, entity, persistedAt, profileId: viewer.id });
+    return { clientOperationId, status: "applied", entityId, persistedAt, profileId: viewer.id };
+  }
+
+  if (operation.entity === "scan_event") {
+    const event = appendFixtureScan({
+      clientOperationId,
+      actorId: viewer.id,
+      petId: null,
+      source: "offline_queued",
+      capturedAt: new Date(operation.capturedAt).toISOString(),
+      result: operation.payload.outcome === "malformed" ? "malformed" : "unresolved",
+    });
+    return applied(event.id, event.occurredAt);
+  }
 
   // Phone captures are verified on save, like every record (migration 044).
   const registrationStatus = "verified" as const;
@@ -132,13 +207,11 @@ export async function applyOperation(
       };
 
       store().owners.push(owner);
-      ledger().set(clientOperationId, { entityId: owner.id, appliedAt: Date.now() });
-
-      return { clientOperationId, status: "applied", entityId: owner.id };
+      return applied(owner.id);
     }
 
     if (operation.entity === "household_location") {
-      const ownerId = resolveOwner(operation);
+      const ownerId = resolveOwner(operation, viewer);
       if (!ownerId) return unreachableOwner(clientOperationId);
 
       const owner = store().owners.find((o) => o.id === ownerId && !o.archivedAt);
@@ -146,55 +219,37 @@ export async function applyOperation(
         return {
           clientOperationId,
           status: "rejected",
+          reasonCode: "invalid_reference",
           reason: "The household this location belongs to could not be found on the server.",
         };
       }
 
-      /*
-        Who may record a household's coordinates.
-
-        The web action requires either the capability or exact-location access
-        earned by scanning one of that household's animals. That rule cannot
-        apply to a household being REGISTERED in the field: it has no animals
-        yet, so there is nothing to scan, and the person recording the point is
-        standing at the door having just created the record.
-
-        So: a location attached to a household this same device created is
-        allowed on that basis. A location attached to an EXISTING household
-        goes through the same gate as the web action, because that is someone
-        adding a point to a record they did not make.
-      */
-      const registeredHere = Boolean(operation.ownerClientOperationId);
-      /*
-        AWAITED. Without it this reads `if (aPromise)`, which is always true —
-        so every caller was entitled, and field personnel could attach a point
-        to any household in the register.
-
-        TypeScript cannot see it: a Promise is a perfectly good truthy value
-        and a condition accepts any type. This was introduced by making
-        canViewExactLocation async and was caught by api-sync.spec, not by the
-        compiler. It is the same hazard as the 23 unawaited audit writes, with
-        a worse blast radius — that one lost records, this one granted access.
-      */
-      const entitled =
-        registeredHere ||
-        can(viewer, "view_exact_location") ||
-        (await canViewExactLocation(ownerId, {
-          id: viewer.id,
-          role: viewer.role,
-          active: viewer.active,
-        }));
+      // A referenced household can receive its first location from its registrant.
+      // Existing coordinates require the normal exact-location entitlement.
+      const directlyEntitled =
+        can(viewer, "view_exact_location") || (await canViewExactLocation(ownerId, viewer));
+      const eligibleFirstLocation = operation.ownerClientOperationId && !owner.hasHouseholdLocation;
+      const entitled = directlyEntitled || eligibleFirstLocation;
 
       if (!entitled) {
         return {
           clientOperationId,
           status: "rejected",
+          reasonCode: "forbidden",
           reason:
             "You can record a location for an existing household only after a valid scan of one of their animals.",
         };
       }
 
       const input = operation.payload;
+
+      const hadLocation = owner.hasHouseholdLocation;
+      const profile = store().profiles.find((p) => p.id === viewer.id);
+      await recordFixtureLocationAudit(ownerId, hadLocation, input.source, SYNCED_LOCATION_REASON, {
+        id: viewer.id,
+        name: profile?.displayName ?? "Field worker",
+        role: viewer.role,
+      });
 
       store().householdLocations.set(ownerId, {
         longitude: input.longitude,
@@ -209,37 +264,19 @@ export async function applyOperation(
         verifiedAt: null,
       });
 
-      // Read before the flag is set below: it decides "captured" or "changed".
-      const hadLocation = owner.hasHouseholdLocation;
-
       owner.hasHouseholdLocation = true;
       owner.locationSource = input.source;
       owner.locationVerifiedAt = null;
       owner.updatedAt = now;
       owner.version += 1;
 
-      /*
-        The entry is written HERE, by the same helper the web action uses, so
-        the two fixtures writers cannot disagree with each other or with
-        `write_household_location`. It used to be added afterwards in
-        `apply.ts`, which could not tell a first point from a replacement and
-        so always said "captured".
-      */
-      const profile = store().profiles.find((p) => p.id === viewer.id);
-      await recordFixtureLocationAudit(ownerId, hadLocation, input.source, SYNCED_LOCATION_REASON, {
-        id: viewer.id,
-        name: profile?.displayName ?? "Field worker",
-        role: viewer.role,
-      });
-
-      ledger().set(clientOperationId, { entityId: ownerId, appliedAt: Date.now() });
-      return { clientOperationId, status: "applied", entityId: ownerId };
+      return applied(ownerId);
     }
 
     // pet_draft
     const input = operation.payload;
 
-    const ownerId = resolveOwner(operation);
+    const ownerId = resolveOwner(operation, viewer);
     if (!ownerId) return unreachableOwner(clientOperationId);
 
     const owner = store().owners.find((o) => o.id === ownerId && !o.archivedAt);
@@ -249,6 +286,7 @@ export async function applyOperation(
       return {
         clientOperationId,
         status: "rejected",
+        reasonCode: "invalid_reference",
         reason: "The owner this pet belongs to could not be found on the server.",
       };
     }
@@ -273,15 +311,14 @@ export async function applyOperation(
     };
 
     store().pets.push(pet);
-    ledger().set(clientOperationId, { entityId: pet.id, appliedAt: Date.now() });
-
-    return { clientOperationId, status: "applied", entityId: pet.id };
+    return applied(pet.id);
   } catch {
     // Transient. Deliberately NOT recorded in the ledger, so the device is
     // free to retry this operation and have it actually run.
     return {
       clientOperationId,
       status: "failed",
+      reasonCode: "server_error",
       reason: "The operation could not be applied. It will be retried.",
     };
   }

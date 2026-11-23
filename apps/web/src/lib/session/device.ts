@@ -15,12 +15,8 @@ import { createClient } from "@/lib/supabase/server";
  *
  * ## What a device is for, in a register like this one
  *
- * The worker caches every page a person navigates to, so `/owners/<id>` and
- * `/pets/<id>` — household names, contact numbers, barangays — sit in Cache
- * Storage on whatever phone was used. On a shared field phone that is the
- * previous officer's register. Signing out purges it; a phone that is lost,
- * handed on, or simply not signed out cannot be reached that way, and cutting
- * off its session is the only remaining lever.
+ * The worker serves a public offline shell and assets. Revocation still
+ * purges older browser caches that may hold pages from before this policy.
  *
  * ## Enforced on the device's NEXT REQUEST
  *

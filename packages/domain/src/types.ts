@@ -47,7 +47,8 @@ export type ScanResult =
   | "malformed"
   | "rate_limited"
   /** A stock tag: issued or active, linked to no animal yet. Names no pet. */
-  | "unassigned";
+  | "unassigned"
+  | "unresolved";
 
 /**
  * Where a queued operation has got to.
@@ -268,6 +269,8 @@ export type AuditAction =
   | "device.revoked";
 
 export interface ScanEvent {
+  clientOperationId?: string;
+  capturedAt?: string;
   id: string;
   occurredAt: string;
   petId: string | null;

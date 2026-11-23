@@ -316,3 +316,38 @@ describe("both layers ask the one rule", () => {
     ).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A session change while a request is out
+// ---------------------------------------------------------------------------
+
+describe("an answer for an earlier session", () => {
+  const KEY = "identipet.session";
+  function answers(status: number, body: unknown = {}) {
+    return vi.fn(async () => ({
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    })) as unknown as typeof fetch;
+  }
+
+  beforeEach(() => {
+    store.clear();
+    store.set(KEY, JSON.stringify(session({ accessToken: "newer" })));
+    vi.restoreAllMocks();
+  });
+
+  it("a refresh success that lands after a sign-out or switch is not stored", async () => {
+    vi.stubGlobal("fetch", answers(200, session({ accessToken: "stale-refresh" })));
+    const outcome = await refresh("http://localhost:3000", "refresh", () => false);
+    expect(outcome.kind).toBe("superseded");
+    expect(JSON.parse(store.get(KEY)!).accessToken).toBe("newer");
+  });
+
+  it("a refusal for the earlier session does not clear the newer one", async () => {
+    vi.stubGlobal("fetch", answers(401));
+    const outcome = await refresh("http://localhost:3000", "refresh", () => false);
+    expect(outcome.kind).toBe("superseded");
+    expect(store.has(KEY)).toBe(true);
+  });
+});

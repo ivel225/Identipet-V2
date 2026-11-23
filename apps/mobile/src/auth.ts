@@ -43,7 +43,12 @@ export type SignInOutcome =
    */
   | { kind: "refused"; message: string; status: number }
   /** The server could not be reached at all — distinct from a refusal. */
-  | { kind: "offline"; message: string };
+  | { kind: "offline"; message: string }
+  /**
+   * Who is signed in changed while this request was out. Its answer was
+   * dropped unread: nothing was written, and the newer session stands.
+   */
+  | { kind: "superseded" };
 
 /**
  * Whether a value is a session this app can actually use.
@@ -119,7 +124,25 @@ function endpoint(baseUrl: string): string {
   return `${baseUrl.replace(/\/$/, "")}${AUTH_TOKEN_PATH}`;
 }
 
-async function post(baseUrl: string, body: unknown, timeoutMs = 12_000): Promise<SignInOutcome> {
+/**
+ * Whether the request's answer may still be applied.
+ *
+ * A sign-in or refresh can take seconds; in that time the person may sign out
+ * or somebody else may sign in. The caller passes a check bound to the session
+ * generation it started under, and nothing is written to secure storage once
+ * that check says no. The check runs immediately before each write, with no
+ * await between them, so a change cannot slip in between.
+ */
+export type StillCurrent = () => boolean;
+
+const always: StillCurrent = () => true;
+
+async function post(
+  baseUrl: string,
+  body: unknown,
+  stillCurrent: StillCurrent = always,
+  timeoutMs = 12_000,
+): Promise<SignInOutcome> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -166,6 +189,7 @@ async function post(baseUrl: string, body: unknown, timeoutMs = 12_000): Promise
       };
     }
 
+    if (!stillCurrent()) return { kind: "superseded" };
     await write(session);
     return { kind: "signed_in", session };
   } catch (error) {
@@ -185,8 +209,9 @@ export async function signIn(
   baseUrl: string,
   email: string,
   password: string,
+  stillCurrent: StillCurrent = always,
 ): Promise<SignInOutcome> {
-  return post(baseUrl, { grant: "password", email, password });
+  return post(baseUrl, { grant: "password", email, password }, stillCurrent);
 }
 
 /**
@@ -250,9 +275,17 @@ export function endsTheSession(outcome: SignInOutcome): boolean {
  * session, correctly; this is the same argument for the answers a reachable
  * server gives when it is not talking about the token.
  */
-export async function refresh(baseUrl: string, refreshToken: string): Promise<SignInOutcome> {
-  const outcome = await post(baseUrl, { grant: "refresh", refreshToken });
-  if (endsTheSession(outcome)) await write(null);
+export async function refresh(
+  baseUrl: string,
+  refreshToken: string,
+  stillCurrent: StillCurrent = always,
+): Promise<SignInOutcome> {
+  const outcome = await post(baseUrl, { grant: "refresh", refreshToken }, stillCurrent);
+  if (endsTheSession(outcome)) {
+    // A refusal for an earlier session says nothing about the current one.
+    if (!stillCurrent()) return { kind: "superseded" };
+    await write(null);
+  }
   return outcome;
 }
 

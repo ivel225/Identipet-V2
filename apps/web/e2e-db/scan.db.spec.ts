@@ -32,7 +32,7 @@ test.describe("scanning as veterinary staff", () => {
   }) => {
     await page.goto("/scan");
 
-    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByLabel("Tag ID").fill(SEEDED_TAG);
     await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
 
     /*
@@ -46,7 +46,7 @@ test.describe("scanning as veterinary staff", () => {
 
   test("owner contact details are shown to staff who may see them", async ({ page }) => {
     await page.goto("/scan");
-    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByLabel("Tag ID").fill(SEEDED_TAG);
     await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
 
     await expect(page.getByText("Carmela")).toBeVisible();
@@ -65,7 +65,7 @@ test.describe("scanning as field personnel", () => {
    */
   test("owner contact details are withheld", async ({ page }) => {
     await page.goto("/scan");
-    await page.getByLabel(/tag code/i).fill(SEEDED_TAG);
+    await page.getByLabel("Tag ID").fill(SEEDED_TAG);
     await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
 
     await expect(page.getByText("Bantay")).toBeVisible();
@@ -76,14 +76,15 @@ test.describe("scanning as field personnel", () => {
   test("an unknown code says so, and says nothing else", async ({ page }) => {
     await page.goto("/scan");
 
-    await page.getByLabel(/tag code/i).fill("f".repeat(32));
+    await page.getByLabel("Tag ID").fill("f".repeat(32));
     await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
 
     /*
       No near match, no "belongs to someone you may not see", no distinction
       between never-existed and not-yours. One answer.
     */
-    await expect(page.getByText(/not recognised|unknown/i)).toBeVisible();
+    // A typed code that matches nothing: "No tag has this ID" (a read tag says "Tag not recognised").
+    await expect(page.getByText(/no tag has this id|not recognised/i).first()).toBeVisible();
     await expect(page.getByText("Bantay")).toHaveCount(0);
   });
 });
@@ -133,7 +134,7 @@ test.describe("a tag between issued and verified", () => {
     expect(payload).toMatch(/^identipet:v1:[0-9a-f]{32}$/);
 
     await page.goto("/scan");
-    await page.getByLabel(/tag code/i).fill(payload);
+    await page.getByLabel("Tag ID").fill(payload);
     await page.getByRole("button", { name: /look up|resolve|scan/i }).click();
 
     await expect(page.getByText(/issued but not yet verified/i)).toBeVisible();

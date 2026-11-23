@@ -49,25 +49,10 @@ export default function OfflinePage() {
       <h1 className="mt-4 text-xl font-semibold tracking-tight">You are offline</h1>
 
       <p className="text-text-muted mt-2 text-sm leading-relaxed">
-        This screen needs a connection and has not been opened on this device before, so there is no
-        saved copy to show you.
+        Reconnect and reload to open the web register.
       </p>
-
-      <div className="border-border-base bg-surface-raised mt-5 rounded-xl border p-4">
-        <h2 className="text-sm font-semibold">What is safe</h2>
-        <ul className="text-text-muted mt-2 space-y-1.5 text-sm">
-          <li>
-            Registrations you captured are stored on this device and will send themselves once you
-            have signal.
-          </li>
-          <li>Screens you have already opened still work while offline.</li>
-          <li>Nothing you entered has been lost.</li>
-        </ul>
-      </div>
-
-      <p className="text-text-subtle mt-5 text-xs">
-        Move somewhere with a signal and this page will recover on its own. You do not need to
-        re-enter anything.
+      <p className="text-text-muted mt-2 text-sm leading-relaxed">
+        Use the IdentiPet field app to open records saved on your phone.
       </p>
     </main>
   );
