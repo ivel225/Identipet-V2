@@ -31,6 +31,8 @@ import { save } from "../outbox";
 import { tokenDigest } from "../scan-digest";
 import { NFC_READ, isPrintedId, normaliseTagId, rememberRecent } from "../recents";
 import { RecentChips } from "../components/search-start";
+import { confirmOfflineTagByPayload, currentLabel } from "../offline-tags";
+import { StockTagLink } from "../components/stock-tag-link";
 import { IdentifiedLater } from "../components/identified-later";
 import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
@@ -75,6 +77,8 @@ export function ScanScreen({
   const [nfc, setNfc] = useState<NfcAvailability | null>(null);
   const [scanning, setScanning] = useState(false);
   const [nfcNote, setNfcNote] = useState<string | null>(null);
+  /** The ID of a tag numbered on this phone that a tap just confirmed. */
+  const [confirmedTag, setConfirmedTag] = useState<string | null>(null);
 
   /*
     A blank tag is its own outcome, not a failure.
@@ -324,6 +328,7 @@ export function ScanScreen({
 
     setScanning(true);
     setNfcNote(null);
+    setConfirmedTag(null);
     setOutcome(null);
     setBlank(false);
 
@@ -333,6 +338,18 @@ export function ScanScreen({
       const result = await readTagPayload(NFC_PROMPT);
 
       if (result.kind === "read") {
+        // A tag this phone numbered and wrote: this tap is its read-back.
+        const mine = session
+          ? await confirmOfflineTagByPayload(result.payload, {
+              profileId: session.profileId,
+              baseUrl,
+            })
+          : null;
+        if (mine) {
+          setConfirmedTag(currentLabel(mine));
+          onScanLogged?.();
+          return;
+        }
         /*
           Straight to the same lookup the typed code uses. The payload is not
           parsed here: `/api/scan/resolve` decides what a token means, and a
@@ -361,6 +378,56 @@ export function ScanScreen({
       setScanning(false);
     }
   }
+
+  /*
+    What a lookup found, shown under the control that started it: a collar tap
+    under "Scan a tag", a typed ID under "Look up". Shown at the bottom of the
+    page for both, an NFC result landed below the fold while the person was
+    still holding the phone to the collar, so the tap looked like it did nothing.
+  */
+  const results = (
+    <>
+      {scanLog ? (
+        scanLog.kind === "saved" ? (
+          <Banner tone="info" title="Identification unavailable offline">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>
+              Scan saved locally. The register could not be reached, so the animal was not
+              identified; the scan is logged without a tag identifier or animal and is sent when
+              there is signal.
+            </Text>
+            {logItem ? (
+              <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
+            ) : null}
+            {logItem?.identification ? (
+              <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
+            ) : null}
+          </Banner>
+        ) : (
+          <Banner tone="bad" title="Scan not saved">
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>
+              The register could not be reached and this phone could not save a log of the scan.
+              Scan the tag again.
+            </Text>
+          </Banner>
+        )
+      ) : null}
+
+      <Outcome
+        outcome={
+          scanLog?.kind === "saved" &&
+          (outcome?.kind === "offline" || outcome?.kind === "server_error")
+            ? null
+            : outcome
+        }
+        typed={typed}
+        onOpenPet={onOpenPet}
+        onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
+        confirming={confirming}
+        confirmed={confirmed}
+        link={canAssign && scanned ? { baseUrl, role } : null}
+      />
+    </>
+  );
 
   return (
     <View style={{ gap: 16 }}>
@@ -421,12 +488,30 @@ export function ScanScreen({
           </>
         )}
 
+        {confirmedTag ? (
+          <Banner tone="ok" title={`Tag ${confirmedTag} confirmed`}>
+            <Text style={{ fontSize: 13, lineHeight: 19 }}>
+              This tag was numbered on this phone, and this tap read it back. It is sent with the
+              numbering when the phone has a signal; link it to an animal from Tag storage.
+            </Text>
+          </Banner>
+        ) : null}
+
         {nfcNote ? (
           <Banner tone="warn" title="Nothing was read">
             <Text style={{ fontSize: 13, lineHeight: 19 }}>{nfcNote}</Text>
           </Banner>
         ) : null}
+        {!typed ? results : null}
       </Card>
+
+      {/*
+        The assignment flow, only where it can be honoured. The server checks
+        `manage_tags` on both endpoints it uses — this decides what to offer.
+      */}
+      {blank && canAssign ? (
+        <TagAssign baseUrl={baseUrl} role={role} onDone={() => setBlank(false)} />
+      ) : null}
 
       <Card>
         <CardTitle>{nfc === "ready" ? "Or enter the tag ID" : "Enter the tag ID"}</CardTitle>
@@ -435,6 +520,7 @@ export function ScanScreen({
           scope={staffScope}
           kind="lookup"
           title="Recent lookups"
+          emptyText="No recent lookups."
           refreshKey={recentKey}
           showWhen
           // A collar tap with no ID cannot be run again from here; tap the collar.
@@ -458,53 +544,8 @@ export function ScanScreen({
           disabled={!code.trim() || scanning}
         />
 
-        {scanLog ? (
-          scanLog.kind === "saved" ? (
-            <Banner tone="info" title="Identification unavailable offline">
-              <Text style={{ fontSize: 13, lineHeight: 19 }}>
-                Scan saved locally. The register could not be reached, so the animal was not
-                identified; the scan is logged without a tag identifier or animal and is sent when
-                there is signal.
-              </Text>
-              {logItem ? (
-                <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
-              ) : null}
-              {logItem?.identification ? (
-                <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
-              ) : null}
-            </Banner>
-          ) : (
-            <Banner tone="bad" title="Scan not saved">
-              <Text style={{ fontSize: 13, lineHeight: 19 }}>
-                The register could not be reached and this phone could not save a log of the scan.
-                Scan the tag again.
-              </Text>
-            </Banner>
-          )
-        ) : null}
-
-        <Outcome
-          outcome={
-            scanLog?.kind === "saved" &&
-            (outcome?.kind === "offline" || outcome?.kind === "server_error")
-              ? null
-              : outcome
-          }
-          typed={typed}
-          onOpenPet={onOpenPet}
-          onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
-          confirming={confirming}
-          confirmed={confirmed}
-        />
+        {typed ? results : null}
       </Card>
-
-      {/*
-        The assignment flow, only where it can be honoured. The server checks
-        `manage_tags` on both endpoints it uses — this decides what to offer.
-      */}
-      {blank && canAssign ? (
-        <TagAssign baseUrl={baseUrl} role={role} onDone={() => setBlank(false)} />
-      ) : null}
     </View>
   );
 }
@@ -516,6 +557,7 @@ function Outcome({
   onConfirm,
   confirming,
   confirmed,
+  link,
 }: {
   outcome: ScanRequestOutcome | null;
   typed: boolean;
@@ -524,6 +566,8 @@ function Outcome({
   onConfirm: (() => void) | null;
   confirming: boolean;
   confirmed: string | null;
+  /** Null unless a chip was READ and this person may manage tags. */
+  link: { baseUrl: string; role: UserRole } | null;
 }) {
   const styles = useStyles();
   const theme = useTheme();
@@ -651,6 +695,11 @@ function Outcome({
             <View style={{ marginTop: 10 }}>
               <Button label="Confirm this tag" onPress={onConfirm} busy={confirming} />
             </View>
+          ) : null}
+
+          {/* What Tag storage tells people to come here for. */}
+          {!r.awaitingVerification && r.label && link ? (
+            <StockTagLink label={r.label} baseUrl={link.baseUrl} role={link.role} />
           ) : null}
         </Banner>
       );

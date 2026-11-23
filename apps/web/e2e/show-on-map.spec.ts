@@ -146,7 +146,7 @@ test.describe("the map, opened on one household", () => {
 
     await expect(page.getByText(/no location you can be shown/)).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: /map/i })).toBeVisible();
-    await expect(page.getByLabel("Barangay")).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Barangay", exact: true })).toBeVisible();
   });
 
   test("gives the same answer for an owner that does not exist", async ({ page }) => {

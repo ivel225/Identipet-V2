@@ -114,3 +114,35 @@ test("Map shows the legend, fits the selected barangay, and describes active fil
   await expect(page.getByRole("combobox", { name: "Species", exact: true })).toHaveValue("");
   await expect(page.getByText(/^\d+ households? in view$/)).toBeVisible();
 });
+
+test("Map jumps to a displayed household by name and lets staff hide household markers", async ({
+  page,
+}) => {
+  await viewAs(page);
+  await page.goto("/map");
+  await expect(page.getByText(/^\d+ households? in view$/)).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "Jump to a household" });
+  await search.fill("no matching household");
+  await expect(page.getByText("No matching households in this view.")).toBeVisible();
+
+  await search.fill("aQUINO");
+  const results = page.getByRole("list", { name: "Matching households" });
+  const aquino = results.getByRole("button", { name: /Carmela B\. Aquino/ });
+  await expect(aquino).toBeVisible();
+  await Promise.all([
+    page.waitForResponse((response) => response.url().includes("/api/map/households?")),
+    aquino.click(),
+  ]);
+  const map = page.getByRole("application", { name: "Map of registered households" });
+  const record = map.getByRole("link", { name: "Open record" });
+  await expect(record).toHaveAttribute("href", "/owners/c0000000-0000-4000-8000-000000000001");
+  await expect(page).toHaveURL(/\/map$/);
+
+  const households = page.getByRole("checkbox", { name: "Households", exact: true });
+  await households.uncheck();
+  await expect(record).toHaveCount(0);
+  await search.fill("Aquino");
+  await aquino.click();
+  await expect(households).toBeChecked();
+  await expect(record).toBeVisible();
+});

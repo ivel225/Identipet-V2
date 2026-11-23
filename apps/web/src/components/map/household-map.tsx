@@ -33,6 +33,41 @@ import { CITY_BOUNDS, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
 const SOURCE = "households";
 const BOUNDARY_SOURCE = "barangays";
 const GROUP_SOURCE = "barangay-groups";
+const MAP_LAYERS = [
+  {
+    id: "boundaries",
+    label: "Barangay boundaries",
+    layers: ["barangay-fill", "barangay-outline", "barangay-label"],
+  },
+  {
+    id: "households",
+    label: "Households",
+    layers: [
+      "household",
+      "clusters",
+      "cluster-count",
+      "barangay-group",
+      "barangay-group-count",
+      "barangay-group-name",
+    ],
+  },
+] as const;
+
+type LayerGroup = (typeof MAP_LAYERS)[number]["id"];
+type LayerVisibility = Record<LayerGroup, boolean>;
+
+interface HouseholdDetails {
+  ownerId: string;
+  ownerName: string;
+  barangayName: string | null;
+  petCount: number;
+  worstVaccinationStanding: string;
+}
+
+interface HouseholdFeature {
+  geometry: { coordinates: [number, number] };
+  properties: HouseholdDetails;
+}
 
 /**
  * Where households stop being pins and become barangays.
@@ -73,7 +108,7 @@ const EMPTY_FILTERS: MapFilters = { barangayId: "", species: "", vaccination: ""
 type LoadState =
   | { kind: "idle" }
   | { kind: "loading" }
-  | { kind: "ready"; count: number }
+  | { kind: "ready"; households: HouseholdFeature[] }
   | { kind: "error"; message: string };
 
 /**
@@ -100,9 +135,26 @@ export function HouseholdMap({
 }) {
   const container = useRef<HTMLDivElement | null>(null);
   const map = useRef<MapLibreMap | null>(null);
+  const popup = useRef<Popup | null>(null);
   const [filters, setFilters] = useState<MapFilters>(EMPTY_FILTERS);
   const [load, setLoad] = useState<LoadState>({ kind: "idle" });
+  const [householdQuery, setHouseholdQuery] = useState("");
+  const [visibility, setVisibility] = useState<LayerVisibility>({
+    boundaries: true,
+    households: true,
+  });
+  const visibilityRef = useRef(visibility);
   const activeRequest = useRef<AbortController | null>(null);
+  const householdTerm = householdQuery.trim().toLocaleLowerCase();
+  const matches =
+    householdTerm && load.kind === "ready"
+      ? load.households
+          .filter(({ properties }) =>
+            properties.ownerName.toLocaleLowerCase().includes(householdTerm),
+          )
+          .sort((a, b) => a.properties.ownerName.localeCompare(b.properties.ownerName))
+          .slice(0, 8)
+      : [];
 
   // Held in a ref so the moveend handler always reads current filters without
   // being torn down and rebound on every filter change. Written in an effect,
@@ -130,6 +182,34 @@ export function HouseholdMap({
     const source = m.getSource(GROUP_SOURCE) as GeoJSONSource | undefined;
     await source?.setData(groupByBarangay(householdsRef.current, placesRef.current));
   }, []);
+
+  const openHousehold = useCallback(
+    (m: MapLibreMap, point: [number, number], details: HouseholdDetails) => {
+      popup.current?.remove();
+      popup.current = openHouseholdPopup(m, point, details);
+    },
+    [],
+  );
+
+  function setLayer(group: LayerGroup, visible: boolean) {
+    const next = { ...visibilityRef.current, [group]: visible };
+    visibilityRef.current = next;
+    setVisibility(next);
+    if (!visible && group === "households") popup.current?.remove();
+    if (!map.current) return;
+    applyLayerVisibility(map.current, next);
+    if (group === "boundaries") observeBoundaryRendering(map.current, container.current);
+  }
+
+  function jumpToHousehold(household: HouseholdFeature) {
+    const m = map.current;
+    if (!m) return;
+    const point = household.geometry.coordinates;
+    setHouseholdQuery("");
+    if (!visibility.households) setLayer("households", true);
+    m.jumpTo({ center: point, zoom: Math.max(17, m.getZoom()) });
+    openHousehold(m, point, household.properties);
+  }
 
   /**
    * Fetches the households in view.
@@ -195,7 +275,7 @@ export function HouseholdMap({
         householdsRef.current = collection.features;
         await regroup(m);
 
-        if (!request.signal.aborted) setLoad({ kind: "ready", count: collection.features.length });
+        if (!request.signal.aborted) setLoad({ kind: "ready", households: collection.features });
       } catch {
         if (!request.signal.aborted)
           setLoad({ kind: "error", message: "The map data could not be loaded." });
@@ -340,10 +420,7 @@ export function HouseholdMap({
           source and the layer has drawn, so it cannot be satisfied by a fetch
           alone. That is the whole reason it is used here.
         */
-        m.once("idle", () => {
-          const drawn = m.queryRenderedFeatures({ layers: ["barangay-fill"] });
-          container.current?.setAttribute("data-boundaries", drawn.length > 0 ? "drawn" : "none");
-        });
+        observeBoundaryRendering(m, container.current);
       });
 
       m.addSource(SOURCE, {
@@ -617,36 +694,11 @@ export function HouseholdMap({
         const feature = event.features?.[0];
         if (!feature) return;
 
-        const p = feature.properties as Record<string, string>;
-        const [lng, lat] = pointCoordinates(feature.geometry);
-
-        const standingLabel =
-          p.worstVaccinationStanding === "overdue"
-            ? "Overdue"
-            : p.worstVaccinationStanding === "due_soon"
-              ? "Due soon"
-              : p.worstVaccinationStanding === "current"
-                ? "Up to date"
-                : "No records";
-
-        // Directions open in Google Maps. Deliberately a plain external link:
-        // building routing is out of scope and would add a dependency for a
-        // problem every phone already solves.
-        const directions = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
-
-        new Popup({ closeButton: true, maxWidth: "280px" })
-          .setLngLat([lng, lat])
-          .setHTML(
-            `<div style="font-family:inherit;font-size:13px;line-height:1.45">
-              <strong>${escapeHtml(p.ownerName)}</strong><br />
-              ${escapeHtml(p.barangayName || "No barangay recorded")}<br />
-              ${p.petCount} pet${p.petCount === "1" ? "" : "s"} · Vaccination: ${standingLabel}<br />
-              <a href="/owners/${encodeURIComponent(p.ownerId)}">Open record</a>
-              &nbsp;·&nbsp;
-              <a href="${directions}" target="_blank" rel="noopener noreferrer">Directions</a>
-            </div>`,
-          )
-          .addTo(m);
+        openHousehold(
+          m,
+          pointCoordinates(feature.geometry),
+          feature.properties as HouseholdDetails,
+        );
       });
 
       for (const layer of ["clusters", "household", "barangay-group"]) {
@@ -658,6 +710,7 @@ export function HouseholdMap({
         });
       }
 
+      applyLayerVisibility(m, visibilityRef.current);
       void refresh(m);
     });
 
@@ -695,6 +748,7 @@ export function HouseholdMap({
 
     return () => {
       activeRequest.current?.abort();
+      popup.current?.remove();
       m.remove();
       map.current = null;
     };
@@ -708,7 +762,7 @@ export function HouseholdMap({
       to move an existing map should ease it, not replace it.
     */
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refresh]);
+  }, [openHousehold, refresh]);
 
   // Publish the current filters and re-query, without waiting for a pan.
   useEffect(() => {
@@ -761,11 +815,70 @@ export function HouseholdMap({
         ) : null}
       </fieldset>
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor="household-jump" className="mb-1 block text-xs font-medium">
+            Jump to a household
+          </label>
+          <input
+            id="household-jump"
+            type="search"
+            value={householdQuery}
+            onChange={(event) => setHouseholdQuery(event.target.value)}
+            placeholder="Search by household name"
+            autoComplete="off"
+            aria-describedby="household-jump-scope"
+            className="border-border-strong bg-surface-raised min-h-11 w-full rounded-lg border px-3 text-sm"
+          />
+          <p id="household-jump-scope" className="text-text-muted mt-1 text-xs">
+            Searches households in the current map view and filters.
+          </p>
+          {matches.length ? (
+            <ul aria-label="Matching households" className="mt-1 space-y-1">
+              {matches.map((household) => {
+                const { ownerId, ownerName, barangayName } = household.properties;
+                return (
+                  <li key={ownerId}>
+                    <button
+                      type="button"
+                      onClick={() => jumpToHousehold(household)}
+                      className="border-border-strong hover:bg-surface-sunken min-h-11 w-full rounded-lg border px-3 text-left text-sm"
+                    >
+                      {ownerName}
+                      {barangayName ? (
+                        <span className="text-text-muted"> · {barangayName}</span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : householdTerm && load.kind === "ready" ? (
+            <p role="status" className="text-text-muted mt-1 text-sm">
+              No matching households in this view.
+            </p>
+          ) : null}
+        </div>
+        <fieldset className="flex flex-wrap items-start gap-x-4">
+          <legend className="mb-1 text-xs font-medium">Map layers</legend>
+          {MAP_LAYERS.map(({ id, label }) => (
+            <label key={id} className="flex min-h-11 items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={visibility[id]}
+                onChange={(event) => setLayer(id, event.target.checked)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      </div>
+
       <p aria-live="polite" className="text-text-subtle text-xs">
         {load.kind === "loading"
           ? "Loading households…"
           : load.kind === "ready"
-            ? `${load.count} household${load.count === 1 ? "" : "s"} in view${activeFilters.length ? ` · ${activeFilters.join(" · ")}` : ""}`
+            ? `${load.households.length} household${load.households.length === 1 ? "" : "s"} in view${activeFilters.length ? ` · ${activeFilters.join(" · ")}` : ""}`
             : load.kind === "error"
               ? load.message
               : ""}
@@ -804,6 +917,48 @@ export function HouseholdMap({
       />
     </div>
   );
+}
+
+function applyLayerVisibility(map: MapLibreMap, visibility: LayerVisibility) {
+  for (const { id, layers } of MAP_LAYERS) {
+    for (const layer of layers) {
+      if (map.getLayer(layer)) {
+        map.setLayoutProperty(layer, "visibility", visibility[id] ? "visible" : "none");
+      }
+    }
+  }
+}
+
+function observeBoundaryRendering(map: MapLibreMap, container: HTMLDivElement | null) {
+  if (!map.getLayer("barangay-fill")) return;
+  map.once("idle", () => {
+    const drawn = map.queryRenderedFeatures({ layers: ["barangay-fill"] });
+    container?.setAttribute("data-boundaries", drawn.length > 0 ? "drawn" : "none");
+  });
+}
+
+function openHouseholdPopup(
+  map: MapLibreMap,
+  [lng, lat]: [number, number],
+  details: HouseholdDetails,
+) {
+  const standing =
+    VACCINATION_STANDINGS.find(({ value }) => value === details.worstVaccinationStanding)?.label ??
+    "No records";
+  const directions = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+  return new Popup({ closeButton: true, maxWidth: "280px" })
+    .setLngLat([lng, lat])
+    .setHTML(
+      `<div style="font-family:inherit;font-size:13px;line-height:1.45">
+        <strong>${escapeHtml(details.ownerName)}</strong><br />
+        ${escapeHtml(details.barangayName || "No barangay recorded")}<br />
+        ${Number(details.petCount)} pet${Number(details.petCount) === 1 ? "" : "s"} · Vaccination: ${standing}<br />
+        <a href="/owners/${encodeURIComponent(details.ownerId)}">Open record</a>
+        &nbsp;·&nbsp;
+        <a href="${directions}" target="_blank" rel="noopener noreferrer">Directions</a>
+      </div>`,
+    )
+    .addTo(map);
 }
 
 function zoomToBarangay(map: MapLibreMap, place?: BarangayPlace) {

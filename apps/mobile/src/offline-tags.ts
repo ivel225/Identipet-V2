@@ -1,7 +1,7 @@
 import { sealedList } from "./sealed-list";
 import * as SecureStore from "expo-secure-store";
 import { getRandomBytes, randomUUID } from "expo-crypto";
-import { formatTagPayload, type UserRole } from "@identipet/domain";
+import { formatTagPayload, parseTagPayload, type UserRole } from "@identipet/domain";
 import { serialise } from "./serial";
 import { registerOfflineTag, type RequestIdentity } from "./api";
 import type { QueueOwner } from "./queue-owner";
@@ -169,6 +169,38 @@ export async function markOfflineTagConfirmed(id: string): Promise<void> {
   await update(id, (tag) => {
     tag.stage = "confirmed";
   });
+}
+
+/**
+ * A collar tapped on the Scan tab that this account numbered on this phone and
+ * wrote but has not read back: the tap IS the read-back, so it is confirmed
+ * here, with or without a signal. The write screen tells people they can do
+ * exactly that ("or scan it on the Scan tab later"); offline, the tap used to
+ * be logged as an unidentified scan instead, and the tag stayed unconfirmed.
+ *
+ * Matched by the chip code kept in the Keystore, so only a tag this phone
+ * wrote can match. Returns the tag it confirmed, or null.
+ */
+export async function confirmOfflineTagByPayload(
+  payload: string,
+  who: { profileId: string; baseUrl: string },
+): Promise<OfflineTag | null> {
+  const parsed = parseTagPayload(payload);
+  if (!parsed.ok) return null;
+  const waiting = (await read()).filter(
+    (tag) =>
+      (tag.stage === "written" || tag.stage === "writing") &&
+      tag.owner.profileId === who.profileId &&
+      tag.owner.baseUrl === who.baseUrl,
+  );
+  for (const tag of waiting) {
+    const token = await SecureStore.getItemAsync(tokenKey(tag.id));
+    if (token !== null && token === parsed.token) {
+      await markOfflineTagConfirmed(tag.id);
+      return { ...tag, stage: "confirmed" };
+    }
+  }
+  return null;
 }
 
 /** The person has written the new ID on a renumbered tag. */

@@ -99,7 +99,7 @@ test.describe("the map screen", () => {
       the one nobody would notice breaking.
     */
     await expect(page.getByRole("heading", { level: 1, name: /map/i })).toBeVisible();
-    await expect(page.getByLabel("Barangay")).toBeVisible();
+    await expect(page.getByLabel("Barangay", { exact: true })).toBeVisible();
   });
 
   test("actually applies the outlines it fetched", async ({ page }) => {
@@ -131,5 +131,11 @@ test.describe("the map screen", () => {
     await expect(page.locator("[data-boundaries]")).toHaveAttribute("data-boundaries", "drawn", {
       timeout: 30_000,
     });
+
+    const boundaries = page.getByRole("checkbox", { name: "Barangay boundaries" });
+    await boundaries.uncheck();
+    await expect(page.locator("[data-boundaries]")).toHaveAttribute("data-boundaries", "none");
+    await boundaries.check();
+    await expect(page.locator("[data-boundaries]")).toHaveAttribute("data-boundaries", "drawn");
   });
 });

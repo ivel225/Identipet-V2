@@ -22,6 +22,7 @@ export function RecentChips({
   onPick,
   refreshKey,
   showWhen = false,
+  emptyText,
 }: {
   scope: StaffScope | null;
   kind: RecentKind;
@@ -31,9 +32,11 @@ export function RecentChips({
   refreshKey?: unknown;
   /** Add when each entry was made ("5 minutes ago"). */
   showWhen?: boolean;
+  /** Said when there is nothing yet, as the console does ("No recent searches."). */
+  emptyText: string;
 }) {
   const styles = useStyles();
-  const [entries, setEntries] = useState<RecentEntry[]>([]);
+  const [entries, setEntries] = useState<RecentEntry[] | null>(null);
   useEffect(() => {
     let live = true;
     void recentEntries(scope, kind).then((next) => live && setEntries(next));
@@ -42,7 +45,16 @@ export function RecentChips({
     };
   }, [scope, kind, refreshKey]);
 
-  if (entries.length === 0) return null;
+  // Nothing drawn until read, so an empty history does not flash on a full one.
+  if (entries === null) return null;
+  if (entries.length === 0) {
+    return (
+      <View style={{ gap: 8 }}>
+        <SectionLabel>{title}</SectionLabel>
+        <Text style={styles.hint}>{emptyText}</Text>
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
@@ -114,6 +126,7 @@ export function SearchStart({
         scope={scope}
         kind="search"
         title="Recent searches"
+        emptyText="No recent searches."
         onPick={(entry) => onSearch(entry.text)}
       />
 

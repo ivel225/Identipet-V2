@@ -72,6 +72,30 @@ beforeEach(() => {
   linkTagToPet.mockReset();
 });
 
+describe("confirming from the Scan tab", () => {
+  it("confirms this account's written tag when its chip is tapped, and nothing else", async () => {
+    const { id, payload } = await writtenTag("CDO-000050", "written");
+    const other = await writtenTag("CDO-000051", "written");
+
+    expect(
+      await tags.confirmOfflineTagByPayload(payload, {
+        profileId: "someone-else",
+        baseUrl: SERVER,
+      }),
+    ).toBeNull();
+    expect(
+      await tags.confirmOfflineTagByPayload("identipet:v1:" + "0".repeat(32), OWNER),
+    ).toBeNull();
+
+    const confirmed = await tags.confirmOfflineTagByPayload(payload, OWNER);
+    expect(confirmed?.proposedLabel).toBe("CDO-000050");
+    expect((await tags.offlineTag(id))?.stage).toBe("confirmed");
+    expect((await tags.offlineTag(other.id))?.stage).toBe("written");
+    // Already confirmed: a second tap is an ordinary scan.
+    expect(await tags.confirmOfflineTagByPayload(payload, OWNER)).toBeNull();
+  });
+});
+
 describe("numbering offline", () => {
   it("keeps the chip code in the Keystore, not with the queue, before anything is written", async () => {
     const { id, payload } = await tags.prepareOfflineTag("CDO-000046", OWNER);

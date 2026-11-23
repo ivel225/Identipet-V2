@@ -181,6 +181,23 @@ export function useOutbox(options: {
     const signedIn = Boolean(identity.scope);
     const accessToken = (await identity.getToken?.(identity.baseUrl)) ?? null;
 
+    /*
+      Tags numbered offline go FIRST. They hang on no record (a link to an
+      animal is a separate step, sent after the records below), and a scan of
+      such a tag queued with it is identified when it lands — so the tag must
+      already be registered by then, or a collar numbered and tapped in the
+      same field visit is reported as "not registered".
+    */
+    const numbered = identity.profileId
+      ? await drainOfflineTags({
+          baseUrl: identity.baseUrl,
+          role: identity.role,
+          accessToken,
+          profileId: identity.profileId,
+        })
+      : 0;
+    if (!isCurrentGeneration(generation)) return;
+
     const sync: { attempt: ReturnType<typeof beginAttempt> } = { attempt: null };
     let result: Awaited<ReturnType<typeof drain>>;
     try {
@@ -238,16 +255,6 @@ export function useOutbox(options: {
       resolvePetId: (clientOperationId) => applied.get(clientOperationId),
     });
     if (photos.uploaded > 0 && isCurrentGeneration(generation)) setRevision((n) => n + 1);
-
-    if (!isCurrentGeneration(generation)) return;
-    const numbered = identity.profileId
-      ? await drainOfflineTags({
-          baseUrl: identity.baseUrl,
-          role: identity.role,
-          accessToken,
-          profileId: identity.profileId,
-        })
-      : 0;
 
     if (!isCurrentGeneration(generation)) return;
     const hadTagLinks = (await tagLinks()).some((link) => link.status === "pending");

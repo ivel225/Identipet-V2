@@ -92,3 +92,208 @@ describe("the map page handed to the WebView", () => {
     expect(page).toContain('type: "bounds"');
   });
 });
+
+type Listener = (event: { data: string }) => void;
+
+async function bootEmbeddedMap(sampleFeature: {
+  properties: Record<string, unknown>;
+  geometry: { coordinates: [number, number] };
+}) {
+  const page = embeddedPage();
+  const scriptStart = page.indexOf('<script type="module">');
+  const scriptEnd = page.indexOf("</script>", scriptStart);
+  const rawScript = page.slice(scriptStart + '<script type="module">'.length, scriptEnd);
+
+  const runnable = rawScript
+    .replace('await import("${assets}/maplibre-gl.mjs")', "mockLib")
+    .replaceAll("${assets}", "https://example.test")
+    .replaceAll("${PIN_ZOOM}", "14")
+    .replaceAll("${fade0}", "13")
+    .replaceAll("${FADE}", "1")
+    .replaceAll("${JSON.stringify(STYLE_URL)}", '"https://example.test/style.json"')
+    .replaceAll("${JSON.stringify(CENTER)}", "[124.64, 8.48]")
+    .replaceAll("${ZOOM}", "12")
+    .replaceAll("${JSON.stringify(CITY_BOUNDS)}", "[[124.5, 8.3], [124.8, 8.6]]");
+
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const onceListeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const layers = new Map<string, { visibility: string }>();
+  const visibilityAtJumpTo: Array<string | undefined> = [];
+  const popups: Array<{ removed: boolean }> = [];
+  let messageHandler: Listener | null = null;
+
+  class FakePopup {
+    removed = false;
+    setLngLat() {
+      return this;
+    }
+    setDOMContent() {
+      return this;
+    }
+    addTo() {
+      popups.push(this);
+      return this;
+    }
+    remove() {
+      this.removed = true;
+    }
+  }
+
+  class FakeMap {
+    addControl() {}
+    addSource() {}
+    getSource() {
+      return { setData() {} };
+    }
+    addLayer(def: { id: string }) {
+      layers.set(def.id, { visibility: "visible" });
+    }
+    getLayer(id: string) {
+      return layers.get(id);
+    }
+    setLayoutProperty(id: string, prop: string, value: string) {
+      if (prop === "visibility") {
+        const layer = layers.get(id);
+        if (layer) layer.visibility = value;
+      }
+    }
+    getZoom() {
+      return 17;
+    }
+    getBounds() {
+      return {
+        getWest: () => 124.5,
+        getSouth: () => 8.3,
+        getEast: () => 124.8,
+        getNorth: () => 8.6,
+      };
+    }
+    on(event: string, second: unknown, third?: unknown) {
+      const key = typeof second === "string" ? event + ":" + second : event;
+      const fn = (typeof second === "string" ? third : second) as (...args: unknown[]) => void;
+      const list = listeners.get(key) ?? [];
+      list.push(fn);
+      listeners.set(key, list);
+    }
+    once(event: string, fn: (...args: unknown[]) => void) {
+      const list = onceListeners.get(event) ?? [];
+      list.push(fn);
+      onceListeners.set(event, list);
+    }
+    jumpTo() {
+      visibilityAtJumpTo.push(layers.get("household")?.visibility);
+    }
+    fitBounds() {}
+    project(coords: [number, number]) {
+      return coords;
+    }
+    queryRenderedFeatures(_pt: unknown, opts?: { layers?: string[] }) {
+      const wanted = opts?.layers ?? ["household"];
+      if (wanted.includes("household") && layers.get("household")?.visibility !== "none") {
+        return [sampleFeature];
+      }
+      return [];
+    }
+  }
+
+  const fakeEl = () => ({
+    href: "",
+    textContent: "",
+    appendChild() {},
+    addEventListener() {},
+  });
+
+  const fakeWindow = {
+    ReactNativeWebView: { postMessage() {} },
+    addEventListener(type: string, fn: Listener) {
+      if (type === "message") messageHandler = fn;
+    },
+  };
+  const fakeDocument = {
+    createElement: fakeEl,
+    createTextNode: fakeEl,
+    addEventListener() {},
+  };
+  const mockLib = {
+    Map: FakeMap,
+    NavigationControl: class {},
+    Popup: FakePopup,
+    setWorkerUrl() {},
+  };
+
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+    ...args: string[]
+  ) => (w: unknown, d: unknown, lib: unknown) => Promise<void>;
+  const run = new AsyncFunction("window", "document", "mockLib", runnable);
+  await run(fakeWindow, fakeDocument, mockLib);
+
+  const emit = (event: string, payload?: unknown) => {
+    for (const fn of listeners.get(event) ?? []) fn(payload);
+    const once = onceListeners.get(event) ?? [];
+    onceListeners.delete(event);
+    for (const fn of once) fn(payload);
+  };
+
+  const sendToWebView = (type: string, data: unknown) => {
+    expect(messageHandler).not.toBeNull();
+    messageHandler!({ data: JSON.stringify({ type, data }) });
+  };
+
+  emit("load");
+
+  return { layers, popups, visibilityAtJumpTo, emit, sendToWebView };
+}
+
+describe("layer switches and household jump inside the embedded map page", () => {
+  const sampleFeature = {
+    properties: {
+      ownerId: "owner-1",
+      ownerName: "Santos Household",
+      barangayName: "Carmen",
+      petCount: 2,
+      worstVaccinationStanding: "current",
+    },
+    geometry: { coordinates: [124.64, 8.48] as [number, number] },
+  };
+
+  it("closes an open household popup when Households is switched off", async () => {
+    const map = await bootEmbeddedMap(sampleFeature);
+
+    map.sendToWebView("jump", { ownerId: "owner-1", longitude: 124.64, latitude: 8.48 });
+    map.emit("idle");
+    expect(map.popups).toHaveLength(1);
+    expect(map.popups[0]?.removed).toBe(false);
+
+    map.sendToWebView("layers", { boundaries: true, households: false });
+    expect(map.layers.get("household")?.visibility).toBe("none");
+    expect(map.popups[0]?.removed).toBe(true);
+  });
+
+  it("turns Households back on before jumping so the popup still opens when Households was off", async () => {
+    const map = await bootEmbeddedMap(sampleFeature);
+
+    map.sendToWebView("layers", { boundaries: false, households: false });
+    expect(map.layers.get("household")?.visibility).toBe("none");
+    expect(map.layers.get("barangay-outline")?.visibility).toBe("none");
+
+    // Even if "jump" reaches the WebView before a matching "layers" message,
+    // household layers must be visible before jumpTo and the idle query.
+    map.sendToWebView("jump", { ownerId: "owner-1", longitude: 124.64, latitude: 8.48 });
+    expect(map.visibilityAtJumpTo).toEqual(["visible"]);
+    expect(map.layers.get("barangay-outline")?.visibility).toBe("none");
+
+    map.emit("idle");
+    expect(map.popups).toHaveLength(1);
+    expect(map.popups[0]?.removed).toBe(false);
+  });
+
+  it("does not open a popup on idle if Households was switched off before idle fired", async () => {
+    const map = await bootEmbeddedMap(sampleFeature);
+
+    map.sendToWebView("jump", { ownerId: "owner-1", longitude: 124.64, latitude: 8.48 });
+    map.sendToWebView("layers", { boundaries: true, households: false });
+    map.emit("idle");
+
+    expect(map.popups).toHaveLength(0);
+  });
+});

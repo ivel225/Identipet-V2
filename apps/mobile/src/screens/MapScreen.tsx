@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { UserRole } from "@identipet/domain";
 import { Text } from "../components/text";
-import { Banner, Button, EmptyState, PageHeader, useStyles } from "../components/ui";
+import { Banner, Button, Chip, EmptyState, Field, PageHeader, useStyles } from "../components/ui";
 import { Select } from "../components/select";
 import {
   fetchBarangays,
@@ -86,7 +86,7 @@ type Feature = {
   tests/map-page.test.ts enforces the rule.
 
   Messages out: bounds, failed, openOwner, directions.
-  Messages in: households, barangays, groups.
+  Messages in: households, barangays, groups, focus, fit, jump, layers.
 */
 function page(assets: string): string {
   const fade0 = PIN_ZOOM - FADE;
@@ -270,7 +270,18 @@ function page(assets: string): string {
     map.on("click", "household", function (e) {
       if (!pinsLead()) return;
       var feature = e.features && e.features[0];
-      if (!feature) return;
+      if (feature) popupFor(feature);
+    });
+
+    ready = true;
+    showLayers();
+    for (var key in pending) apply(key, pending[key]);
+    pending = {};
+    report();
+  });
+
+  var openPopup = null;
+  var popupFor = function (feature) {
       var p = feature.properties;
       var coords = feature.geometry.coordinates;
       var standing = p.worstVaccinationStanding === "overdue" ? "Overdue"
@@ -307,14 +318,32 @@ function page(assets: string): string {
       });
       box.appendChild(directions);
 
-      new Popup({ closeButton: true, maxWidth: "260px" }).setLngLat(coords).setDOMContent(box).addTo(map);
-    });
+      if (openPopup) openPopup.remove();
+      openPopup = new Popup({ closeButton: true, maxWidth: "260px" }).setLngLat(coords).setDOMContent(box).addTo(map);
+  };
 
-    ready = true;
-    for (var key in pending) apply(key, pending[key]);
-    pending = {};
-    report();
-  });
+  /*
+    Layer switches. Visibility only: what is fetched, counted and filtered is
+    the same whichever layers are drawn.
+  */
+  var LAYERS = {
+    boundaries: ["barangay-fill", "barangay-outline", "barangay-label"],
+    households: ["clusters", "cluster-count", "household", "barangay-group", "barangay-group-count", "barangay-group-name"]
+  };
+  var shown = { boundaries: true, households: true };
+  var showLayers = function () {
+    for (var group in LAYERS) {
+      for (var i = 0; i < LAYERS[group].length; i++) {
+        if (map.getLayer(LAYERS[group][i])) {
+          map.setLayoutProperty(LAYERS[group][i], "visibility", shown[group] ? "visible" : "none");
+        }
+      }
+    }
+    if (!shown.households && openPopup) {
+      openPopup.remove();
+      openPopup = null;
+    }
+  };
 
   var apply = function (type, data) {
     var id = type === "groups" ? "barangay-groups" : type;
@@ -344,6 +373,36 @@ function page(assets: string): string {
         map.jumpTo({ center: [target.longitude, target.latitude], zoom: 17 });
       };
       if (ready) go(); else map.once("load", go);
+      return;
+    }
+    if (message.type === "layers") {
+      shown = message.data;
+      if (ready) showLayers();
+      return;
+    }
+    /*
+      "Find a household": centre on one of the points already loaded, then
+      open its popup once it is drawn there.
+    */
+    if (message.type === "jump") {
+      var to = message.data;
+      var jump = function () {
+        if (!shown.households) {
+          shown = { boundaries: shown.boundaries, households: true };
+          showLayers();
+        }
+        map.jumpTo({ center: [to.longitude, to.latitude], zoom: 17 });
+        map.once("idle", function () {
+          if (!shown.households) return;
+          var hits = map.queryRenderedFeatures(map.project([to.longitude, to.latitude]), { layers: ["household"] });
+          var hit = null;
+          for (var i = 0; i < hits.length; i++) {
+            if (String(hits[i].properties.ownerId) === String(to.ownerId)) hit = hits[i];
+          }
+          if (hit || hits[0]) popupFor(hit || hits[0]);
+        });
+      };
+      if (ready) jump(); else map.once("load", jump);
       return;
     }
     if (message.type === "fit") {
@@ -409,6 +468,11 @@ export function MapScreen({
   const householdsRef = useRef<Feature[]>([]);
   const outlinesSent = useRef(false);
   const [barangays, setBarangays] = useState<{ id: string; label: string }[]>([]);
+  /** The points in view, for "Find a household" — nothing fetched for it. */
+  const [loaded, setLoaded] = useState<Feature[]>([]);
+  const [find, setFind] = useState("");
+  // The console's two switches, in its words.
+  const [layers, setLayers] = useState({ boundaries: true, households: true });
 
   const post = useCallback((type: string, data: unknown) => {
     web.current?.postMessage(JSON.stringify({ type, data }));
@@ -437,6 +501,7 @@ export function MapScreen({
       setProblem(null);
       setCount(households.data.features.length);
       householdsRef.current = households.data.features as Feature[];
+      setLoaded(householdsRef.current);
       post("households", households.data);
       regroup();
     } else {
@@ -476,6 +541,28 @@ export function MapScreen({
     filtersRef.current = filters;
     void loadHouseholds();
   }, [filters, loadHouseholds]);
+
+  // The page starts with every layer on; a reloaded page is told again.
+  useEffect(() => {
+    post("layers", layers);
+  }, [layers, html, post]);
+
+  const matches = useMemo(() => {
+    const term = find.trim().toLowerCase();
+    if (term === "") return [];
+    return loaded
+      .map((f) => ({
+        ownerId: String(f.properties?.ownerId ?? ""),
+        name: typeof f.properties?.ownerName === "string" ? f.properties.ownerName : "",
+        barangay:
+          typeof f.properties?.barangayName === "string"
+            ? f.properties.barangayName
+            : "No barangay recorded",
+        at: Array.isArray(f.geometry?.coordinates) ? (f.geometry.coordinates as number[]) : null,
+      }))
+      .filter((h) => h.at && h.name.toLowerCase().includes(term))
+      .slice(0, 5);
+  }, [find, loaded]);
 
   /*
     Choosing a barangay moves the map to it, so its households are the ones in
@@ -660,6 +747,59 @@ export function MapScreen({
           onPress={() => setFilters({ barangayId: "", species: "", vaccination: "" })}
         />
       ) : null}
+
+      <View style={{ gap: 8 }}>
+        <Field
+          label="Jump to a household"
+          value={find}
+          onChangeText={setFind}
+          placeholder="Search by household name"
+          hint="Searches households in the current map view and filters."
+          autoCapitalize="words"
+        />
+        {find.trim() === "" ? null : matches.length === 0 ? (
+          <Text style={styles.hint}>No matching households in this view.</Text>
+        ) : (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {matches.map((h) => (
+              <Chip
+                key={h.ownerId}
+                label={`${h.name} · ${h.barangay}`}
+                active={false}
+                onPress={() => {
+                  // A household cannot be shown with households switched off.
+                  if (!layers.households) {
+                    const next = { ...layers, households: true };
+                    setLayers(next);
+                    post("layers", next);
+                  }
+                  post("jump", { ownerId: h.ownerId, longitude: h.at![0], latitude: h.at![1] });
+                }}
+              />
+            ))}
+          </View>
+        )}
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Text style={own.filterLabel}>Map layers</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {(
+            [
+              ["boundaries", "Barangay boundaries"],
+              ["households", "Households"],
+            ] as const
+          ).map(([key, label]) => (
+            <Chip
+              key={key}
+              label={label}
+              active={layers[key]}
+              onPress={() => setLayers((current) => ({ ...current, [key]: !current[key] }))}
+              accessibilityLabel={`${label}: ${layers[key] ? "shown" : "hidden"}. Change.`}
+            />
+          ))}
+        </View>
+      </View>
 
       {problem ? (
         <Banner
