@@ -68,6 +68,10 @@ export async function GET(request: NextRequest) {
   const rows: DeviceOwnerSummary[] = result.rows.map((owner) => ({
     id: owner.id,
     name: owner.fullName,
+    version: owner.version,
+    firstName: owner.firstName,
+    middleName: owner.middleName,
+    lastName: owner.lastName,
     barangayId: owner.barangayId,
     barangayName: owner.barangayName,
     address: [owner.addressLine, owner.barangayName].filter(Boolean).join(", ") || null,

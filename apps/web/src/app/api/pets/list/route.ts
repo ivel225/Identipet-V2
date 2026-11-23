@@ -80,6 +80,7 @@ export async function GET(request: NextRequest) {
       return {
         id: pet.id,
         ownerId: pet.ownerId,
+        version: pet.version,
         name: pet.name,
         species: pet.species,
         breed: pet.breed,

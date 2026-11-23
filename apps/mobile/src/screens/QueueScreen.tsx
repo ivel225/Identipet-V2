@@ -5,6 +5,8 @@ import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/
 import { clearCompleted, discard, type ItemReason, type QueueItem } from "../outbox";
 import { describeDelay, idsInOpenRuns } from "../sync-runs";
 import { SyncBadge } from "../components/sync-badge";
+import { CorrectCapture, canCorrect } from "../components/correct-capture";
+import { describeIdentification } from "../components/identified-later";
 import { ago } from "../use-saved-records";
 import { discardPhotosFor, referencedPetOperations } from "../photos";
 import {
@@ -43,7 +45,9 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 
   const live = snap.items.filter((i) => i.state !== "synced");
   const done = snap.items.filter((i) => i.state === "synced");
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string; title?: string } | null>(null);
+  /** The refused capture whose fix-and-resend form is open, if any. */
+  const [fixing, setFixing] = useState<string | null>(null);
 
   /* Collar tags chosen at registration, waiting for their animal to land. */
   const [links, setLinks] = useState<QueuedTagLink[]>([]);
@@ -284,7 +288,10 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
         ))}
 
         {note ? (
-          <Banner tone={note.ok ? "ok" : "warn"} title={note.ok ? "Discarded" : "Not discarded"}>
+          <Banner
+            tone={note.ok ? "ok" : "warn"}
+            title={note.title ?? (note.ok ? "Discarded" : "Not discarded")}
+          >
             <Text style={styles.bodyText}>{note.text}</Text>
           </Banner>
         ) : null}
@@ -295,13 +302,34 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
           </Hint>
         ) : null}
 
-        {live.map((item) => (
-          <QueueRow
-            key={item.operation.clientOperationId}
-            item={item}
-            onDiscard={(label) => confirmDiscard(item, label)}
-          />
-        ))}
+        {live.map((item) =>
+          fixing === item.operation.clientOperationId ? (
+            <CorrectCapture
+              key={item.operation.clientOperationId}
+              item={item}
+              scope={outbox.scope}
+              onCancel={() => setFixing(null)}
+              onDone={(label) => {
+                setFixing(null);
+                setNote({
+                  ok: true,
+                  title: "Corrected",
+                  text: `${label || "The capture"} was corrected and is sent with the queue.`,
+                });
+                void outbox.refresh().then(() => outbox.syncNow());
+              }}
+            />
+          ) : (
+            <QueueRow
+              key={item.operation.clientOperationId}
+              item={item}
+              onDiscard={(label) => confirmDiscard(item, label)}
+              onFix={
+                canCorrect(item) ? () => setFixing(item.operation.clientOperationId) : undefined
+              }
+            />
+          ),
+        )}
 
         {myLinks.length > 0 ? (
           <>
@@ -319,7 +347,11 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
                       },
                     ]}
                   >
-                    {link.status === "failed" ? "Not linked" : "Links once its animal is sent"}
+                    {link.status === "failed"
+                      ? "Not linked"
+                      : link.petId
+                        ? `Links to ${link.petName ?? "the animal"} when there is a signal`
+                        : "Links once its animal is sent"}
                   </Text>
                   {link.lastError ? <Text style={rowStyles.error}>{link.lastError}</Text> : null}
                 </View>
@@ -396,10 +428,13 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 function QueueRow({
   item,
   onDiscard,
+  onFix,
 }: {
   item: QueueItem;
   /** Offered on anything not yet sent. */
   onDiscard?: (label: string) => void;
+  /** Offered on a refused household or animal: fix it and send it again. */
+  onFix?: () => void;
 }) {
   const theme = useTheme();
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
@@ -416,7 +451,11 @@ function QueueRow({
         ? item.operation.payload.name
         : item.operation.entity === "scan_event"
           ? `Tag scan, ${new Date(item.operation.capturedAt).toLocaleTimeString()}`
-          : "Household location";
+          : item.operation.entity === "pet_update" || item.operation.entity === "owner_update"
+            ? `Edit to ${item.subjectName ?? "a register record"}`
+            : item.operation.entity === "pet_archive" || item.operation.entity === "owner_archive"
+              ? `Archive ${item.subjectName ?? "a register record"}`
+              : "Household location";
 
   const detail = [
     `${item.attempts} attempt${item.attempts === 1 ? "" : "s"}`,
@@ -436,11 +475,24 @@ function QueueRow({
         <SyncBadge state={item.state} needsAttention={Boolean(item.needsAttention)} />
         <Text style={rowStyles.status}>{detail}</Text>
         {item.lastError ? <Text style={rowStyles.error}>{item.lastError}</Text> : null}
+        {item.identification ? (
+          <Text style={rowStyles.status}>{describeIdentification(item.identification)}</Text>
+        ) : null}
         {item.correctedBy ? (
           <Text style={rowStyles.error}>Corrected by a later capture.</Text>
         ) : null}
       </View>
-      {onDiscard ? (
+      {onFix ? (
+        <Button
+          label="Fix"
+          accessibilityLabel={`Fix and resend ${label || "this capture"}`}
+          variant="secondary"
+          inline
+          compact
+          onPress={onFix}
+        />
+      ) : null}
+      {onDiscard && !item.correctedBy ? (
         <Button
           label="Discard"
           accessibilityLabel={`Discard ${label || "untitled capture"}`}
@@ -485,7 +537,11 @@ export function reasonText(reason: ItemReason | undefined): string | null {
     case "forbidden":
       return "this account may not send it; ask the office";
     case "conflict":
-      return "changed in the register meanwhile; ask the office";
+      return "the record changed in the register meanwhile; open it with a signal, check it, and change it again";
+    case "waiting_earlier_change":
+      return "waiting for an earlier change to this record to be confirmed";
+    case "earlier_change_rejected":
+      return "an earlier change to this record was refused; discard this and change it again with a signal";
     case "parent_rejected":
       return "its household needs attention first";
     case "receipt_scope_mismatch":

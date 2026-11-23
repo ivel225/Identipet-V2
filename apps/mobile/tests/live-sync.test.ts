@@ -171,3 +171,102 @@ live("phone outbox against the real database", () => {
     );
   }, 120_000);
 });
+
+live("phase 2 against the real database", () => {
+  const VET = "lito.santos@cdo.local";
+  const SEEDED_TAG = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+  let vetToken = "";
+  let vetId = "";
+
+  beforeAll(async () => {
+    (await import("../src/vault")).setCipher(testCipher());
+    const signIn = await fetch(`${BASE}/api/auth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ grant: "password", email: VET, password: PASSWORD }),
+    });
+    expect(signIn.status).toBe(200);
+    const session = (await signIn.json()) as { accessToken: string; profileId: string };
+    vetToken = session.accessToken;
+    vetId = session.profileId;
+  }, 60_000);
+
+  it("edits an animal offline, refuses a stale second copy, and identifies an offline scan later", async () => {
+    const ob = await import("../src/outbox");
+    const { createHash } = await import("node:crypto");
+    const scope = { profileId: vetId, deployment: `${BASE}-phase2` };
+    const H = { Authorization: `Bearer ${vetToken}` };
+
+    // An animal and the version the phone would have saved.
+    const list = (await (await fetch(`${BASE}/api/pets/list?q=Bantay`, { headers: H })).json()) as {
+      rows: { id: string }[];
+    };
+    const petId = list.rows[0]!.id;
+    const pet = (await (await fetch(`${BASE}/api/pets/${petId}`, { headers: H })).json()) as {
+      version: number;
+      markings: string | null;
+    };
+    const marks = `Offline edit ${Date.now().toString(36)}`;
+
+    await ob.queueRecordChange(
+      { entity: "pet_update", petId, payload: { distinguishingMarks: marks } } as never,
+      pet.version,
+      scope,
+      "Bantay",
+    );
+    // A second phone's copy, now stale.
+    const stale = await ob.queueRecordChange(
+      { entity: "pet_update", petId, payload: { color: "stale" } } as never,
+      pet.version,
+      scope,
+    );
+    // Make the second one look like it was queued on another device (same base).
+    const items = await ob.storedItems(scope);
+    (
+      items.find((i) => i.operation.clientOperationId === stale.clientOperationId)!.operation as {
+        baseVersion: number;
+      }
+    ).baseVersion = pet.version;
+    const vault = await import("../src/vault");
+    await vault.vaultWrite(scope, "outbox.v2", items);
+
+    // An offline scan of the seeded tag, carrying only the fingerprint.
+    const digest = createHash("sha256").update(SEEDED_TAG, "utf8").digest("hex");
+    const scan = await ob.save(
+      {
+        entity: "scan_event",
+        payload: { method: "nfc", outcome: "unresolved_offline", tokenDigest: digest },
+      },
+      { scope },
+    );
+
+    await ob.drain({
+      scope,
+      baseUrl: BASE!,
+      role: "veterinary_staff",
+      accessToken: vetToken,
+      requireCredential: true,
+    });
+    const after = (await ob.snapshot(scope)).items;
+    const edit = after.find((i) => i.subjectName === "Bantay")!;
+    const conflict = after.find((i) => i.operation.clientOperationId === stale.clientOperationId)!;
+    const scanned = after.find((i) => i.operation.clientOperationId === scan.clientOperationId)!;
+
+    expect(edit.state, edit.lastError).toBe("synced");
+    expect(edit.recordVersion).toBe(pet.version + 1);
+    expect(conflict).toMatchObject({
+      state: "failed",
+      reason: "conflict",
+      currentVersion: pet.version + 1,
+    });
+    expect(scanned.state, scanned.lastError).toBe("synced");
+    expect(scanned.identification).toMatchObject({ result: "known", pet: { name: "Bantay" } });
+
+    const fresh = (await (await fetch(`${BASE}/api/pets/${petId}`, { headers: H })).json()) as {
+      markings: string | null;
+      version: number;
+    };
+    expect(fresh.markings).toBe(marks);
+    expect(fresh.version).toBe(pet.version + 1);
+  }, 120_000);
+});

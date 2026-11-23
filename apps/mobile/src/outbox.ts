@@ -7,6 +7,7 @@ import {
   syncOperationSchema,
   type SyncOperation,
   type SyncOperationOutcome,
+  type ScanResolution,
   type SyncReceipt,
   type UserRole,
 } from "@identipet/domain";
@@ -16,6 +17,7 @@ import { parseServerTiming, type ServerSplit } from "@identipet/domain";
 import { activeScope, scopeFor, scopeId, type StaffScope } from "./scope";
 import { vaultMutator, vaultRead, vaultWrite } from "./vault";
 import { monoNow, type MonoStamp } from "./clock";
+import { notifyQueued } from "./queue-events";
 
 /**
  * The offline outbox, version 2.
@@ -81,6 +83,7 @@ export type ItemReason =
   | "waiting_network"
   | "waiting_credentials"
   | "waiting_parent"
+  | "waiting_earlier_change"
   | "backoff"
   // after a dispatch whose outcome is unknown
   | "uncertain"
@@ -97,6 +100,7 @@ export type ItemReason =
   | "forbidden"
   | "conflict"
   | "parent_rejected"
+  | "earlier_change_rejected"
   | "receipt_scope_mismatch"
   | "legacy_rejected";
 
@@ -152,6 +156,17 @@ export interface QueueItem {
   correctedBy?: string;
   /** Send alone: an earlier batch containing it was refused as a whole. */
   isolate?: boolean;
+  /** For the Queue: the record an edit or archive is for, as it was named then. */
+  subjectName?: string;
+  /** An edit or archive applied: the record's version after it. */
+  recordVersion?: number;
+  /** An edit refused as stale: the version the register holds now. */
+  currentVersion?: number;
+  /**
+   * An offline scan the server identified when it arrived, already redacted
+   * for this account exactly as an online scan would be. Sealed with the queue.
+   */
+  identification?: ScanResolution;
 }
 
 export interface OutboxSnapshot {
@@ -262,13 +277,15 @@ async function readItems(scope: StaffScope): Promise<QueueItem[]> {
 
 export function summarise(items: QueueItem[], storageProblem: string | null): OutboxSnapshot {
   const count = (fn: (i: QueueItem) => boolean) => items.filter(fn).length;
-  const needsAttention = count((i) => i.state === "failed" && i.needsAttention === true);
+  // A rejected capture that was corrected and resent is history, not a failure to act on.
+  const open = (i: QueueItem) => !i.correctedBy;
+  const needsAttention = count((i) => open(i) && i.state === "failed" && i.needsAttention === true);
   return {
     items,
     pending: count((i) => i.state === "pending"),
     syncing: count((i) => i.state === "syncing"),
     synced: count((i) => i.state === "synced"),
-    failed: count((i) => i.state === "failed"),
+    failed: count((i) => open(i) && i.state === "failed"),
     needsAttention,
     rejected: needsAttention,
     storageProblem,
@@ -412,6 +429,20 @@ type OwnerDraftOp = Extract<SyncOperation, { entity: "owner_draft" }>;
 type PetDraftOp = Extract<SyncOperation, { entity: "pet_draft" }>;
 type LocationOp = Extract<SyncOperation, { entity: "household_location" }>;
 type ScanOp = Extract<SyncOperation, { entity: "scan_event" }>;
+type RecordOp = Extract<
+  SyncOperation,
+  { entity: "pet_update" | "owner_update" | "pet_archive" | "owner_archive" }
+>;
+
+/** The existing record an edit or archive is for. */
+export function recordTargetOf(op: SyncOperation): { kind: "pet" | "owner"; id: string } | null {
+  if (op.entity === "pet_update" || op.entity === "pet_archive")
+    return { kind: "pet", id: op.petId };
+  if (op.entity === "owner_update" || op.entity === "owner_archive") {
+    return { kind: "owner", id: op.ownerId };
+  }
+  return null;
+}
 
 export type CapturePayload =
   | { entity: "owner_draft"; payload: OwnerDraftOp["payload"] }
@@ -432,7 +463,8 @@ export type CapturePayload =
       ownerClientOperationId?: string;
       payload: LocationOp["payload"];
     }
-  | { entity: "scan_event"; payload: ScanOp["payload"] };
+  | { entity: "scan_event"; payload: ScanOp["payload"] }
+  | Omit<RecordOp, "clientOperationId" | "capturedAt">;
 
 export class CaptureNotSaved extends Error {
   constructor(
@@ -466,6 +498,7 @@ export async function save(
     clientOperationId?: string;
     capturedAt?: number;
     correctionOf?: string;
+    subjectName?: string;
   } = {},
 ): Promise<SavedCapture> {
   // Read now: a sign-in change while the write waits must not re-home it.
@@ -497,10 +530,32 @@ export async function save(
         localSavedAt: null,
         queuedAt: null,
         ...(options.correctionOf ? { correctionOf: options.correctionOf } : {}),
+        ...(options.subjectName ? { subjectName: options.subjectName } : {}),
       });
       if (options.correctionOf) {
         const original = items.find((i) => i.operation.clientOperationId === options.correctionOf);
         if (original) original.correctedBy = clientOperationId;
+        /*
+          The original's dependants follow the correction. A pet or location
+          queued against the rejected household was never applied (its parent
+          never was), so pointing it at the corrected household changes nothing
+          the server holds — and lifts the "household needs attention first"
+          block, since the household it waits for now has a chance.
+        */
+        for (const child of items) {
+          const ref = child.operation as { ownerClientOperationId?: string };
+          if (ref.ownerClientOperationId !== options.correctionOf || child.state === "synced") {
+            continue;
+          }
+          ref.ownerClientOperationId = clientOperationId;
+          if (child.reason === "parent_rejected") {
+            child.state = "pending";
+            delete child.reason;
+            delete child.needsAttention;
+            delete child.lastError;
+            child.nextAttemptAt = 0;
+          }
+        }
       }
     });
   } catch {
@@ -530,12 +585,68 @@ export async function save(
     */
     localSavedAt = null;
   }
+  notifyQueued();
   return { clientOperationId, localSavedAt };
 }
 
 /** Records a capture and returns its operation id. Throws if it was not saved. */
 export async function enqueue(capture: CapturePayload): Promise<string> {
   return (await save(capture)).clientOperationId;
+}
+
+/**
+ * Queue an edit or archive of a record already in the register.
+ *
+ * `cachedVersion` is the version of the saved copy the person edited. Each
+ * change the server applies moves the version on by one, so a second change to
+ * the same record queued before the first is sent is based on the version the
+ * first will produce — they are sent in order, and if the first is refused the
+ * second is refused as stale too, rather than overwriting anything. A change
+ * whose record changed meanwhile on the server comes back as a conflict, which
+ * the Queue shows; nothing is ever merged silently.
+ */
+export async function queueRecordChange(
+  change: Omit<RecordOp, "clientOperationId" | "capturedAt" | "baseVersion">,
+  cachedVersion: number,
+  scope: StaffScope = workScope(),
+  subjectName?: string,
+): Promise<SavedCapture> {
+  const target = recordTargetOf(change as SyncOperation)!;
+  const items = await readItems(scope);
+  const earlier = items.filter((i) => {
+    const other = recordTargetOf(i.operation);
+    return (
+      other?.kind === target.kind &&
+      other.id === target.id &&
+      i.state !== "synced" &&
+      !i.correctedBy &&
+      !(i.state === "failed" && i.needsAttention)
+    );
+  });
+  // A change already applied moved the record on, even if the saved copy has not caught up.
+  const known = items
+    .filter((i) => {
+      const other = recordTargetOf(i.operation);
+      return other?.kind === target.kind && other.id === target.id && i.state === "synced";
+    })
+    .reduce((version, i) => Math.max(version, i.recordVersion ?? 0), cachedVersion);
+  const chained = earlier.reduce(
+    (version, i) => Math.max(version, ((i.operation as RecordOp).baseVersion ?? 0) + 1),
+    known,
+  );
+  return save({ ...change, baseVersion: chained } as CapturePayload, { scope, subjectName });
+}
+
+/** Unsent edits and archives for one record, oldest first, for its screen. */
+export async function pendingRecordChanges(
+  kind: "pet" | "owner",
+  id: string,
+  scope: StaffScope = workScope(),
+): Promise<QueueItem[]> {
+  return (await readItems(scope)).filter((i) => {
+    const target = recordTargetOf(i.operation);
+    return target?.kind === kind && target.id === id && i.state !== "synced" && !i.correctedBy;
+  });
 }
 
 /**
@@ -715,9 +826,61 @@ export function selectDue(items: QueueItem[], now: number): Selection {
     }
   }
 
+  /*
+    Changes to one register record go strictly in order. Each was based on the
+    version the change before it will produce (`queueRecordChange`), so a later
+    one sent while an earlier one waits — backing off, isolated, or not yet
+    confirmed — would be refused as stale for good. A later change waits, at no
+    cost in attempts; if an earlier one is refused, the later ones are marked:
+    they were based on a version that will never exist.
+  */
+  const earlierFor = (item: QueueItem): QueueItem | undefined => {
+    const target = recordTargetOf(item.operation);
+    if (!target) return undefined;
+    let earlier: QueueItem | undefined;
+    for (const other of items) {
+      if (other === item) break;
+      const t = recordTargetOf(other.operation);
+      if (
+        t?.kind === target.kind &&
+        t.id === target.id &&
+        other.state !== "synced" &&
+        !other.correctedBy
+      ) {
+        earlier = other;
+      }
+    }
+    return earlier;
+  };
+  for (const item of items) {
+    const earlier = earlierFor(item);
+    if (
+      earlier &&
+      (earlier.needsAttention ||
+        waiting.get(earlier.operation.clientOperationId) === "earlier_change_rejected") &&
+      (item.state === "pending" || item.state === "failed") &&
+      !item.needsAttention &&
+      !item.inFlight
+    ) {
+      waiting.set(item.operation.clientOperationId, "earlier_change_rejected");
+    }
+  }
+
   for (const item of candidates) {
     if (batch.length >= MAX_BATCH) break;
     if (waiting.has(item.operation.clientOperationId)) continue;
+    // Checked before its own backoff, so the Queue says what it is really waiting for.
+    const earlier = earlierFor(item);
+    if (
+      earlier &&
+      !chosen.has(earlier.operation.clientOperationId) &&
+      (item.state === "pending" || item.state === "failed") &&
+      !item.needsAttention &&
+      !item.inFlight
+    ) {
+      waiting.set(item.operation.clientOperationId, "waiting_earlier_change");
+      continue;
+    }
     if (!sendable(item)) continue;
     if (!isolated && item.isolate) continue;
     if (!syncOperationSchema.safeParse(item.operation).success) {
@@ -860,6 +1023,11 @@ async function drainOnce(scope: StaffScope, options: DrainOptions): Promise<Drai
           item.needsAttention = true;
           item.lastError =
             "Its household could not be registered. Correct or discard the household first.";
+        } else if (wait === "earlier_change_rejected") {
+          item.state = "failed";
+          item.needsAttention = true;
+          item.lastError =
+            "An earlier change to this record was refused, so this one was based on a version that does not exist. Discard it and make the change again with a signal.";
         } else if (item.state !== "failed") {
           item.state = "pending";
         }
@@ -1082,6 +1250,9 @@ function applyOutcome(
     item.cloudAckReceivedAt = received.iso;
     item.cloudAckMono = received.mono;
     item.reconciledAt = stamp;
+    if (typeof outcome.version === "number") item.recordVersion = outcome.version;
+    // A scan identified later by the server, projected for this account.
+    if (outcome.identification) item.identification = outcome.identification;
     if (outcome.status === "applied") result.applied += 1;
     else result.duplicate += 1;
     return;
@@ -1091,13 +1262,16 @@ function applyOutcome(
     item.needsAttention = true;
     item.reason = (outcome.reasonCode as ItemReason | undefined) ?? "invalid_payload";
     item.lastError = outcome.reason;
+    // A stale edit: what the register holds now, so the Queue can say so.
+    if (typeof outcome.currentVersion === "number") item.currentVersion = outcome.currentVersion;
     delete item.isolate;
     result.rejected += 1;
     return;
   }
   // failed: retryable
-  const code = outcome.reasonCode;
-  item.lastError = outcome.reason;
+  const failed = outcome as Extract<SyncOperationOutcome, { status: "failed" }>;
+  const code = failed.reasonCode;
+  item.lastError = failed.reason;
   if (code === "parent_pending" || code === "parent_retryable") {
     item.state = "pending";
     item.reason = "waiting_parent";

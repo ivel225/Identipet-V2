@@ -31,11 +31,12 @@ const CONTRACT = join(root, "../../packages/domain/src/sync-contract.ts");
 const MIGRATIONS = join(root, "../../supabase/migrations");
 
 /** The schemas that travel as `payload` in a sync operation. */
-const PAYLOAD_SCHEMAS = [
-  "ownerInputSchema",
-  "petInputSchema",
-  "householdLocationSchema",
-  "offlineScanPayloadSchema",
+const PAYLOAD_SCHEMAS = ["ownerInputSchema", "petInputSchema", "householdLocationSchema"];
+const PHASE_TWO_SCHEMAS = [
+  "unresolvedOfflineScanPayloadSchema",
+  "petUpdatePayloadSchema",
+  "ownerUpdatePayloadSchema",
+  "archivePayloadSchema",
 ];
 
 /**
@@ -63,7 +64,7 @@ function schemaFields(source, name) {
   const start = source.indexOf(`export const ${name}`);
   if (start === -1) return null;
 
-  const declaration = /^export const \w+ = z\.(?:object|strictObject)\(\{/.exec(
+  const declaration = /^export const \w+ = z\s*\.(?:object|strictObject)\(\{/.exec(
     source.slice(start),
   );
   const open = declaration ? start + declaration[0].length - 1 : -1;
@@ -100,7 +101,7 @@ function schemaFields(source, name) {
     }
     if (before !== 1) continue;
 
-    const m = /^\s{2}(\w+):/.exec(line);
+    const m = /^\s+(\w+):/.exec(line);
     if (m) fields.push(m[1]);
   }
 
@@ -110,7 +111,7 @@ function schemaFields(source, name) {
 /** Payload keys the PL/pgSQL function reads. */
 function payloadKeysRead(sql) {
   const keys = new Set();
-  for (const m of sql.matchAll(/p_payload\s*->>?\s*'(\w+)'/g)) keys.add(m[1]);
+  for (const m of sql.matchAll(/(?:p_payload|v_after|v_patch)\s*->>?\s*'(\w+)'/g)) keys.add(m[1]);
   return keys;
 }
 
@@ -191,10 +192,15 @@ const apply =
     sql,
   );
 const read = payloadKeysRead(apply?.[1] ?? "");
+const phaseTwo =
+  /create or replace function public\.apply_sync_operation_v2\([\s\S]*?\$fn\$([\s\S]*?)\$fn\$/.exec(
+    sql,
+  );
+const readPhaseTwo = payloadKeysRead(phaseTwo?.[1] ?? "");
 
-if (read.size === 0) {
+if (read.size === 0 || readPhaseTwo.size === 0) {
   console.error(
-    "No p_payload key reads found in apply_sync_operation_with_receipt. The function has\n" +
+    "No payload key reads found in one of the sync apply functions. The function has\n" +
       "moved or been renamed, and this check is looking at nothing.",
   );
   process.exit(1);
@@ -203,7 +209,7 @@ if (read.size === 0) {
 const problems = [];
 let checked = 0;
 
-for (const name of PAYLOAD_SCHEMAS) {
+for (const name of [...PAYLOAD_SCHEMAS, ...PHASE_TWO_SCHEMAS]) {
   const declared = schemaFields(source, name);
 
   if (declared === null || declared.length === 0) {
@@ -221,7 +227,7 @@ for (const name of PAYLOAD_SCHEMAS) {
 
     checked++;
 
-    if (!read.has(field)) {
+    if (!(PHASE_TWO_SCHEMAS.includes(name) ? readPhaseTwo : read).has(field)) {
       problems.push(
         `${key} is never read by apply_sync_operation.\n` +
           "    Anything captured offline loses this field silently — the operation\n" +
@@ -233,8 +239,8 @@ for (const name of PAYLOAD_SCHEMAS) {
 }
 
 console.log(
-  `Checked ${checked} payload field(s) across ${PAYLOAD_SCHEMAS.length} schema(s) ` +
-    `against ${read.size} key(s) read by apply_sync_operation.`,
+  `Checked ${checked} payload field(s) across ${PAYLOAD_SCHEMAS.length + PHASE_TWO_SCHEMAS.length} schema(s) ` +
+    `against ${read.size} original and ${readPhaseTwo.size} phase 2 keys.`,
 );
 
 if (problems.length) {

@@ -238,3 +238,75 @@ describe("correlated online scans", () => {
     );
   });
 });
+
+describe("phase 2 fixture sync", () => {
+  it("projects identification using the current role when replaying", async () => {
+    const tag = store().tags.find((candidate) => candidate.status === "active" && candidate.petId)!;
+    const original = scan();
+    const operation = { ...original, payload: { ...original.payload, tokenDigest: tag.tokenHash } };
+    const input = { operations: [operation] };
+    const first = await sync(request(input));
+    const {
+      outcomes: [applied],
+    } = await first.json();
+    expect(applied).toMatchObject({
+      status: "applied",
+      identification: { result: "known", pet: { owner: null } },
+    });
+    expect(JSON.stringify(applied)).not.toContain(tag.tokenHash);
+    expect(
+      store().scanEvents.find((entry) => entry.clientOperationId === operation.clientOperationId),
+    ).toMatchObject({ source: "offline_queued", result: "unresolved", petId: null });
+
+    viewer.mockResolvedValue({ ...FIELD, role: "veterinary_staff" });
+    const second = await sync(request(input));
+    const {
+      outcomes: [duplicate],
+    } = await second.json();
+    expect(duplicate).toMatchObject({
+      status: "duplicate",
+      entityId: applied.entityId,
+      persistedAt: applied.persistedAt,
+      identification: { result: "known", pet: { owner: { fullName: expect.any(String) } } },
+    });
+  });
+
+  it("checks versions, grants and archive rules before writing", async () => {
+    const pet = store().pets.find(
+      (candidate) => !candidate.archivedAt && candidate.registrationStatus === "verified",
+    )!;
+    const input = (entity: string, target: object, payload: object, baseVersion: number) => ({
+      clientOperationId: crypto.randomUUID(),
+      capturedAt: Date.now(),
+      entity,
+      ...target,
+      baseVersion,
+      payload,
+    });
+    const current = pet.version;
+    const edit = input("pet_update", { petId: pet.id }, { name: "Phase two animal" }, current);
+    const apply = async (...operations: unknown[]) => {
+      const response = await sync(request({ operations }));
+      const { outcomes } = await response.json();
+      return outcomes;
+    };
+    expect(await apply(edit)).toMatchObject([{ status: "rejected", reasonCode: "forbidden" }]);
+    viewer.mockResolvedValue({ ...FIELD, grants: { edit_verified_records: true } });
+    const [applied] = await apply(edit);
+    expect(applied).toMatchObject({ status: "applied", version: current + 1 });
+    expect(await apply(edit)).toEqual([{ ...applied, status: "duplicate" }]);
+    expect(await apply(input("pet_archive", { petId: pet.id }, {}, current))).toMatchObject([
+      { status: "rejected", reasonCode: "conflict", currentVersion: current + 1 },
+    ]);
+    const owner = store().owners.find((candidate) => candidate.id === pet.ownerId)!;
+    expect(
+      await apply(input("owner_archive", { ownerId: owner.id }, {}, owner.version)),
+    ).toMatchObject([
+      {
+        status: "rejected",
+        reasonCode: "conflict",
+        reason: expect.stringContaining("registered animals"),
+      },
+    ]);
+  });
+});

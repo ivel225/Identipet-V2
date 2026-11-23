@@ -704,3 +704,178 @@ describe("review fixes", () => {
     expect([...storage.values()].join("\n")).not.toContain("09171234567");
   });
 });
+
+describe("fix and resend", () => {
+  it("moves a refused household's waiting animals onto the correction and unblocks them", async () => {
+    const household = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const pet = (await ob.save(petOf(household), { scope: ANA })).clientOperationId;
+    serve((op) =>
+      op.clientOperationId === household
+        ? { status: "rejected", reason: "bad", reasonCode: "invalid_payload" }
+        : { status: "failed", reason: "parent", reasonCode: "parent_pending" },
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    let child = (await ob.snapshot(ANA)).items.find((i) => i.operation.clientOperationId === pet)!;
+    expect(child.reason).toBe("parent_rejected");
+
+    const fixed = await ob.resubmitCorrected(household, owner(), ANA);
+    const snap = await ob.snapshot(ANA);
+    child = snap.items.find((i) => i.operation.clientOperationId === pet)!;
+    expect((child.operation as { ownerClientOperationId?: string }).ownerClientOperationId).toBe(
+      fixed.clientOperationId,
+    );
+    expect(child.state).toBe("pending");
+    expect(child.needsAttention).toBeFalsy();
+    // The corrected original no longer counts as needing attention.
+    expect(snap.needsAttention).toBe(0);
+
+    const server = serve(() => applied("s"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(server)).toEqual([fixed.clientOperationId, pet]);
+  });
+});
+
+describe("offline edits and archives of register records", () => {
+  const PET = "00000000-0000-4000-8000-0000000000aa";
+
+  it("chains the base version of a second change to the same record", async () => {
+    await ob.queueRecordChange(
+      { entity: "pet_update", petId: PET, payload: { name: "Bantay II" } } as never,
+      4,
+      ANA,
+      "Bantay",
+    );
+    await ob.queueRecordChange({ entity: "pet_archive", petId: PET, payload: {} } as never, 4, ANA);
+    const ops = (await ob.snapshot(ANA)).items.map((i) => i.operation as { baseVersion?: number });
+    expect(ops.map((o) => o.baseVersion)).toEqual([4, 5]);
+    expect((await ob.snapshot(ANA)).items[0]?.subjectName).toBe("Bantay");
+    expect(await ob.pendingRecordChanges("pet", PET, ANA)).toHaveLength(2);
+  });
+
+  it("keeps the new version on success, and the register's version on a conflict", async () => {
+    const a = await ob.queueRecordChange(
+      { entity: "pet_update", petId: PET, payload: { breed: "Aspin" } } as never,
+      4,
+      ANA,
+    );
+    serve(() => ({ ...applied(PET), version: 5 }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect((await ob.snapshot(ANA)).items[0]).toMatchObject({ state: "synced", recordVersion: 5 });
+
+    const b = await ob.queueRecordChange(
+      { entity: "pet_update", petId: PET, payload: { color: "brown" } } as never,
+      4, // a stale copy
+      ANA,
+    );
+    serve(() => ({
+      status: "rejected",
+      reason: "This record changed since it was saved on the phone.",
+      reasonCode: "conflict",
+      currentVersion: 7,
+    }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const stale = (await ob.snapshot(ANA)).items.find(
+      (i) => i.operation.clientOperationId === b.clientOperationId,
+    )!;
+    expect(stale).toMatchObject({
+      state: "failed",
+      needsAttention: true,
+      reason: "conflict",
+      currentVersion: 7,
+    });
+    expect(a.clientOperationId).not.toBe(b.clientOperationId);
+  });
+
+  it("refuses an empty edit on the phone", async () => {
+    await expect(
+      ob.queueRecordChange({ entity: "pet_update", petId: PET, payload: {} } as never, 4, ANA),
+    ).rejects.toBeInstanceOf(ob.CaptureNotSaved);
+  });
+});
+
+describe("deferred identification of an offline scan", () => {
+  it("carries a fingerprint, never the token, and keeps the server's identification", async () => {
+    const digest = "a".repeat(64);
+    await ob.save(
+      {
+        entity: "scan_event",
+        payload: { method: "nfc", outcome: "unresolved_offline", tokenDigest: digest },
+      },
+      { scope: ANA, clientOperationId: uuid(700) },
+    );
+    serve(() => ({
+      ...applied("scan-1"),
+      identification: {
+        result: "known",
+        pet: {
+          petId: "p-1",
+          name: "Bantay",
+          species: "dog",
+          breed: null,
+          color: null,
+          distinguishingMarks: null,
+          registrationStatus: "verified",
+          vaccinationStanding: "current",
+          owner: null,
+        },
+      },
+    }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const [item] = (await ob.snapshot(ANA)).items;
+    expect(item?.identification).toMatchObject({ result: "known", pet: { name: "Bantay" } });
+    expect(JSON.stringify(item)).not.toMatch(/identipet:v1:/);
+  });
+});
+
+describe("changes to one record, in order (review fix)", () => {
+  const PET = "00000000-0000-4000-8000-0000000000bb";
+  const edit = (payload: object) => ({ entity: "pet_update", petId: PET, payload }) as never;
+
+  it("holds a later change, at no cost, while the earlier one backs off", async () => {
+    await ob.queueRecordChange(edit({ name: "A" }), 4, ANA);
+    const second = await ob.queueRecordChange(edit({ breed: "B" }), 4, ANA);
+    serve(() => ({ status: "failed", reason: "busy", reasonCode: "server_error" }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const server = serve(() => applied(PET));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" }); // first still backing off
+    expect(sent(server)).toEqual([]);
+    const later = (await ob.snapshot(ANA)).items.find(
+      (i) => i.operation.clientOperationId === second.clientOperationId,
+    )!;
+    expect(later.reason).toBe("waiting_earlier_change");
+    expect(later.attempts).toBe(1); // only the batch it was first sent in
+  });
+
+  it("marks a later change when the earlier one is refused", async () => {
+    await ob.queueRecordChange(edit({ name: "A" }), 4, ANA);
+    const second = await ob.queueRecordChange(edit({ breed: "B" }), 4, ANA);
+    serve((op) =>
+      (op as { baseVersion?: number }).baseVersion === 4
+        ? { status: "rejected", reason: "stale", reasonCode: "conflict", currentVersion: 6 }
+        : { status: "failed", reason: "busy", reasonCode: "server_error" },
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const later = (await ob.snapshot(ANA)).items.find(
+      (i) => i.operation.clientOperationId === second.clientOperationId,
+    )!;
+    expect(later).toMatchObject({
+      state: "failed",
+      needsAttention: true,
+      reason: "earlier_change_rejected",
+    });
+  });
+
+  it("starts a new change from the version an applied one produced", async () => {
+    await ob.queueRecordChange(edit({ name: "A" }), 4, ANA);
+    serve(() => ({ ...applied(PET), version: 5 }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    // The saved copy still says 4; the applied receipt says 5.
+    await ob.queueRecordChange(edit({ breed: "B" }), 4, ANA);
+    const ops = (await ob.snapshot(ANA)).items.map(
+      (i) => (i.operation as { baseVersion: number }).baseVersion,
+    );
+    expect(ops).toEqual([4, 5]);
+  });
+});

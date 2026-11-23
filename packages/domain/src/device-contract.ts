@@ -194,6 +194,10 @@ export const deviceBrowseQuerySchema = z.object({
 export interface DeviceOwnerSummary {
   id: string;
   name: string;
+  version?: number;
+  firstName?: string;
+  middleName?: string | null;
+  lastName?: string;
   barangayId?: string | null;
   barangayName?: string | null;
   /**
@@ -222,6 +226,7 @@ export interface DeviceOwnerSummary {
 export interface DevicePetSummary {
   id: string;
   ownerId?: string;
+  version?: number;
   name: string;
   species: PetSpecies;
   breed: string | null;

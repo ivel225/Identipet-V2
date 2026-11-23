@@ -1,6 +1,57 @@
+import { createHash, randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { SEEDED_TAG, statePath } from "./support/accounts";
 import { createPet, uniqueName } from "./support/records";
+
+for (const role of ["field_personnel", "veterinary_staff"] as const) {
+  test.describe(`deferred identification as ${role}`, () => {
+    test.use({ storageState: statePath(role) });
+
+    test("projects the stored identification exactly like online resolution", async ({
+      request,
+    }) => {
+      const operation = {
+        clientOperationId: randomUUID(),
+        entity: "scan_event",
+        capturedAt: Date.now(),
+        payload: {
+          method: "nfc",
+          outcome: "unresolved_offline",
+          tokenDigest: createHash("sha256").update(SEEDED_TAG).digest("hex"),
+        },
+      };
+      const sync = () => request.post("/api/sync", { data: { operations: [operation] } });
+      const first = await sync();
+      expect(first.status()).toBe(200);
+      const {
+        outcomes: [applied],
+      } = await first.json();
+      expect(applied).toMatchObject({ status: "applied", identification: { result: "known" } });
+      expect(applied.identification.pet.name).toBe("Bantay");
+      if (role === "field_personnel") {
+        expect(applied.identification.pet.owner).toBeNull();
+      } else {
+        expect(applied.identification.pet.owner).toMatchObject({
+          fullName: expect.stringContaining("Carmela"),
+          contactNumber: expect.any(String),
+        });
+      }
+
+      const duplicate = await sync();
+      expect(await duplicate.json()).toEqual({ outcomes: [{ ...applied, status: "duplicate" }] });
+      const lookup = await request.post("/api/sync/receipts", {
+        data: { clientOperationIds: [operation.clientOperationId] },
+      });
+      expect(await lookup.json()).toMatchObject({
+        receipts: [
+          { status: "applied", entityId: applied.entityId, identification: applied.identification },
+        ],
+      });
+      const live = await request.post("/api/scan/resolve", { data: { payload: SEEDED_TAG } });
+      expect(await live.json()).toMatchObject(applied.identification);
+    });
+  });
+}
 
 /**
  * Tag resolution, against PostgreSQL.

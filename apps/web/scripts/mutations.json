@@ -488,8 +488,8 @@
     "file": "src/lib/scan/resolve.ts",
     "edits": [
       {
-        "find": "        tag?.status === \"issued\"\n          ? \"This tag has been issued but not yet verified. It may not have been written to a collar.\"\n          : tag?.status === \"replaced\"",
-        "replace": "        tag?.status === \"replaced\" /* MUTANT: issued branch removed */",
+        "find": "  return tag?.status === \"issued\"\n    ? \"This tag has been issued but not yet verified. It may not have been written to a collar.\"\n    : tag?.status === \"replaced\"",
+        "replace": "  return tag?.status === \"replaced\" /* MUTANT: issued branch removed */",
         "occurrences": 1
       }
     ],
@@ -1672,7 +1672,7 @@
     "file": "src/lib/sync/apply.supabase.ts",
     "edits": [
       {
-        "find": "      clientOperationId,\n      status: row.status,\n      reason: row.reason,\n      reasonCode: row.reason_code,\n    };\n  }\n  if (row.status === \"failed\")",
+        "find": "      clientOperationId,\n      status: row.status,\n      reason: row.reason,\n      reasonCode: row.reason_code,\n      ...(row.current_version != null ? { currentVersion: row.current_version } : {}),\n    };\n  }\n  if (row.status === \"failed\")",
         "replace": "      clientOperationId,\n      status: \"failed\",\n      reason: row.reason,\n      reasonCode: \"server_error\",\n    };\n  }\n  if (row.status === \"failed\")",
         "occurrences": 1
       }

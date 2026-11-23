@@ -28,6 +28,8 @@ import { SyncBadge } from "../components/sync-badge";
 import { useOutboxSnapshot } from "../local-records";
 import { useReachable } from "../connectivity";
 import { save } from "../outbox";
+import { tokenDigest } from "../scan-digest";
+import { IdentifiedLater } from "../components/identified-later";
 import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
 
@@ -183,13 +185,22 @@ export function ScanScreen({
           !online && result.kind === "resolved" && result.resolution.result === "malformed";
         if (eventId && staffScope && (unreachable || malformedOffline)) {
           try {
+            /*
+              An unresolved scan carries the tag's fingerprint (never its code)
+              so the server can identify it when the log arrives; see
+              scan-digest.ts. A malformed read has nothing to identify.
+            */
+            const digest = unreachable ? await tokenDigest(payload).catch(() => null) : null;
             await save(
               {
                 entity: "scan_event",
-                payload: {
-                  method: "nfc",
-                  outcome: unreachable ? "unresolved_offline" : "malformed",
-                },
+                payload: unreachable
+                  ? {
+                      method: "nfc",
+                      outcome: "unresolved_offline",
+                      ...(digest ? { tokenDigest: digest } : {}),
+                    }
+                  : { method: "nfc", outcome: "malformed" },
               },
               { scope: staffScope, clientOperationId: eventId, capturedAt },
             );
@@ -418,6 +429,9 @@ export function ScanScreen({
               </Text>
               {logItem ? (
                 <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
+              ) : null}
+              {logItem?.identification ? (
+                <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
               ) : null}
             </Banner>
           ) : (

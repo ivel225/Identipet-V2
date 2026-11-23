@@ -5,6 +5,8 @@ import { EditOwnerForm } from "../components/edit-owner";
 import { EditPetForm } from "../components/edit-pet";
 import { ReplacementWriter, TagActions } from "../components/tag-actions";
 import { PetPhoto } from "../components/pet-photo";
+import { OfflineTagLink } from "../components/offline-tag-link";
+import { OfflineRecordChange } from "../components/offline-record-change";
 import { VaccinationForm } from "../components/vaccination-form";
 import { Text } from "../components/text";
 import type { DeviceOwnerDetail, DevicePetDetail, UserRole } from "@identipet/domain";
@@ -592,6 +594,14 @@ export function PetRecordScreen({
           collar that was plainly active, inviting a link the server could only
           refuse — the replace actions below are the way to change that collar.
         */}
+        {/*
+          With no signal the tags are not in the saved copy, so whether this
+          animal has one is the server's to say: the link is queued and the
+          server refuses it if the animal was tagged meanwhile.
+        */}
+        {!live && canManageTags ? (
+          <OfflineTagLink baseUrl={baseUrl} role={role} petId={record.id} petName={record.name} />
+        ) : null}
         {live && canManageTags && liveTags.length === 0 ? (
           <Card>
             <Field
@@ -660,6 +670,7 @@ export function PetRecordScreen({
         thing on the screen and belongs after everything somebody came here to
         read.
       */}
+      {!live && canArchive ? <OfflineRecordChange kind="pet" record={record} /> : null}
       {live && canArchive ? (
         <ArchiveCard
           kind="pet"
@@ -915,6 +926,7 @@ export function OwnerRecordScreen({
         </Card>
       </View>
 
+      {!live && canArchive ? <OfflineRecordChange kind="owner" record={record} /> : null}
       {live && canArchive ? (
         <ArchiveCard
           kind="owner"

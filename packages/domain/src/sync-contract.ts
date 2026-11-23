@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { householdLocationSchema, ownerInputSchema, petInputSchema } from "./schemas";
+import type { ScanResolution } from "./scan-contract";
+import {
+  archiveSchema,
+  householdLocationSchema,
+  ownerInputSchema,
+  petInputSchema,
+} from "./schemas";
 
 /**
  * The offline sync contract.
@@ -26,24 +32,95 @@ import { householdLocationSchema, ownerInputSchema, petInputSchema } from "./sch
 export const SYNC_PATH = "/api/sync";
 export const SYNC_RECEIPTS_PATH = "/api/sync/receipts";
 
-/** What kinds of work the first release may queue offline. */
+/** What kinds of work a device may queue offline. */
 export const syncEntitySchema = z.enum([
   "owner_draft",
   "pet_draft",
   "household_location",
   "scan_event",
+  "pet_update",
+  "owner_update",
+  "pet_archive",
+  "owner_archive",
 ]);
 export type SyncEntity = z.infer<typeof syncEntitySchema>;
 
 const capturedAtSchema = z.number().int().nonnegative().max(8_640_000_000_000_000);
 
-export const offlineScanPayloadSchema = z.strictObject({
+export const unresolvedOfflineScanPayloadSchema = z.strictObject({
   method: z.literal("nfc"),
-  outcome: z.enum(["unresolved_offline", "malformed"]),
+  outcome: z.literal("unresolved_offline"),
+  tokenDigest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
+
+export const offlineScanPayloadSchema = z.discriminatedUnion("outcome", [
+  unresolvedOfflineScanPayloadSchema,
+  z.strictObject({ method: z.literal("nfc"), outcome: z.literal("malformed") }),
+]);
+
+export const petUpdatePayloadSchema = z
+  .strictObject({
+    name: petInputSchema.shape.name.optional(),
+    species: petInputSchema.shape.species.optional(),
+    sex: petInputSchema.shape.sex.optional(),
+    breed: petInputSchema.shape.breed.optional(),
+    color: petInputSchema.shape.color.optional(),
+    distinguishingMarks: petInputSchema.shape.distinguishingMarks.optional(),
+  })
+  .refine((payload) => Object.values(payload).some((value) => value !== undefined), {
+    message: "Send at least one animal field.",
+  });
+
+export const ownerUpdatePayloadSchema = z
+  .strictObject({
+    firstName: ownerInputSchema.shape.firstName.optional(),
+    middleName: ownerInputSchema.shape.middleName.optional(),
+    lastName: ownerInputSchema.shape.lastName.optional(),
+    barangayId: ownerInputSchema.shape.barangayId.optional(),
+  })
+  .refine((payload) => Object.values(payload).some((value) => value !== undefined), {
+    message: "Send at least one household field.",
+  });
+
+export const archivePayloadSchema = z.strictObject({
+  reason: archiveSchema.shape.reason.optional(),
+});
+
+const recordOperation = {
+  clientOperationId: z.uuid(),
+  capturedAt: capturedAtSchema,
+  baseVersion: z.number().int().min(1).max(2_147_483_647),
+};
 
 export const syncOperationSchema = z
   .discriminatedUnion("entity", [
+    z.strictObject({
+      ...recordOperation,
+      entity: z.literal("pet_update"),
+      petId: z.uuid(),
+      payload: petUpdatePayloadSchema,
+    }),
+    z.strictObject({
+      ...recordOperation,
+      entity: z.literal("owner_update"),
+      ownerId: z.uuid(),
+      payload: ownerUpdatePayloadSchema,
+    }),
+    z.strictObject({
+      ...recordOperation,
+      entity: z.literal("pet_archive"),
+      petId: z.uuid(),
+      payload: archivePayloadSchema,
+    }),
+    z.strictObject({
+      ...recordOperation,
+      entity: z.literal("owner_archive"),
+      ownerId: z.uuid(),
+      payload: archivePayloadSchema,
+    }),
     z.strictObject({
       clientOperationId: z.uuid(),
       entity: z.literal("scan_event"),
@@ -101,7 +178,7 @@ export const syncOperationSchema = z
     }),
   ])
   .superRefine((operation, ctx) => {
-    if (operation.entity === "owner_draft" || operation.entity === "scan_event") return;
+    if (operation.entity !== "pet_draft" && operation.entity !== "household_location") return;
 
     /*
       Exactly one owner reference. Both is ambiguous and neither is unusable,
@@ -127,6 +204,10 @@ export const syncOperationSchema = z
   });
 
 export type SyncOperation = z.infer<typeof syncOperationSchema>;
+export type SyncRecordOperation = Extract<
+  SyncOperation,
+  { entity: "pet_update" | "owner_update" | "pet_archive" | "owner_archive" }
+>;
 
 /** Validate the envelope first, then parse each entry with syncOperationSchema. */
 export const syncRequestSchema = z.object({
@@ -147,6 +228,8 @@ export type SyncReceipt =
       entityId: string;
       persistedAt: string;
       entity: SyncEntity;
+      version?: number;
+      identification?: ScanResolution;
     }
   | { clientOperationId: string; status: "not_found" };
 
@@ -164,11 +247,24 @@ export type SyncRejectedReasonCode =
 
 export type SyncReasonCode = SyncRetryableReasonCode | SyncRejectedReasonCode;
 
+interface AppliedOutcomeFields {
+  entityId: string;
+  persistedAt?: string;
+  profileId?: string;
+  version?: number;
+  identification?: ScanResolution;
+}
+
 /** Optional receipt fields allow clients to read replies from pre-upgrade servers. */
 export type SyncOperationOutcome = { clientOperationId: string; index?: number } & (
-  | { status: "applied"; entityId: string; persistedAt?: string; profileId?: string }
-  | { status: "duplicate"; entityId: string; persistedAt?: string; profileId?: string }
-  | { status: "rejected"; reason: string; reasonCode?: SyncRejectedReasonCode }
+  | ({ status: "applied" } & AppliedOutcomeFields)
+  | ({ status: "duplicate" } & AppliedOutcomeFields)
+  | {
+      status: "rejected";
+      reason: string;
+      reasonCode?: SyncRejectedReasonCode;
+      currentVersion?: number;
+    }
   | { status: "failed"; reason: string; reasonCode?: SyncRetryableReasonCode }
 );
 

@@ -80,7 +80,16 @@ export interface SyncRun {
 }
 
 /** The kinds the headline metric covers. Locations, photos and tags are reported beside it. */
-export const MEASURED_ENTITIES = new Set(["owner_draft", "pet_draft", "scan_event"]);
+export const MEASURED_ENTITIES = new Set([
+  "owner_draft",
+  "pet_draft",
+  "scan_event",
+  // Offline edits and archives of existing records are owner and pet work too.
+  "owner_update",
+  "pet_update",
+  "owner_archive",
+  "pet_archive",
+]);
 
 const NAME = "runs.v1";
 const MAX_CLOSED = 30;

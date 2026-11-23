@@ -1,13 +1,19 @@
 import { appendFixtureScan } from "@/lib/scan/fixture-events";
 import { BARANGAYS } from "@/lib/data/fixtures";
 import { newId, store } from "@/lib/data/store";
-import type { ScanViewer } from "@/lib/scan/resolve";
+import { diffFields } from "@/lib/audit/record";
+import { setArchiveState, updateOwner, updatePet } from "@/lib/data/writes.fixtures";
+import {
+  projectScanIdentification,
+  type ScanIdentification,
+  type ScanViewer,
+} from "@/lib/scan/resolve";
 import {
   SYNCED_LOCATION_REASON,
   canViewExactLocation,
   recordFixtureLocationAudit,
 } from "@/lib/location/access";
-import { can } from "@identipet/domain";
+import { can, resolveScanOutcome } from "@identipet/domain";
 import type {
   Owner,
   Pet,
@@ -15,6 +21,7 @@ import type {
   SyncOperation,
   SyncOperationOutcome,
   SyncReceipt,
+  SyncRecordOperation,
 } from "@identipet/domain";
 
 interface LedgerEntry {
@@ -22,6 +29,8 @@ interface LedgerEntry {
   entity: SyncEntity;
   persistedAt: string;
   profileId: string;
+  version?: number;
+  identification?: ScanIdentification;
 }
 
 const LEDGER_KEY = Symbol.for("identipet.synledger");
@@ -52,13 +61,31 @@ function findReceipt(id: string): LedgerEntry | undefined {
 }
 
 export async function lookupReceipts(ids: string[], viewer: ScanViewer): Promise<SyncReceipt[]> {
-  return ids.map((clientOperationId) => {
-    const entry = findReceipt(clientOperationId.toLowerCase());
-    if (!viewer.active || entry?.profileId !== viewer.id)
-      return { clientOperationId, status: "not_found" };
-    const { entityId, persistedAt, entity } = entry;
-    return { clientOperationId, status: "applied", entityId, persistedAt, entity };
-  });
+  return Promise.all(
+    ids.map(async (clientOperationId): Promise<SyncReceipt> => {
+      const entry = findReceipt(clientOperationId.toLowerCase());
+      if (!viewer.active || entry?.profileId !== viewer.id)
+        return { clientOperationId, status: "not_found" };
+      const { entityId, persistedAt, entity } = entry;
+      return {
+        clientOperationId,
+        status: "applied",
+        entityId,
+        persistedAt,
+        entity,
+        ...(await details(entry, viewer)),
+      };
+    }),
+  );
+}
+
+async function details(entry: LedgerEntry, viewer: ScanViewer) {
+  return {
+    ...(entry.version !== undefined ? { version: entry.version } : {}),
+    ...(entry.identification
+      ? { identification: await projectScanIdentification(entry.identification, viewer) }
+      : {}),
+  };
 }
 
 export async function isFixtureSyncIdTaken(id: string): Promise<boolean> {
@@ -151,14 +178,27 @@ async function applyOnce(
       entityId: existing.entityId,
       persistedAt: existing.persistedAt,
       profileId: viewer.id,
+      ...(await details(existing, viewer)),
     };
   }
 
   const now = new Date().toISOString();
 
-  function applied(entityId: string, persistedAt = now): SyncOperationOutcome {
-    ledger().set(clientOperationId, { entityId, entity, persistedAt, profileId: viewer.id });
-    return { clientOperationId, status: "applied", entityId, persistedAt, profileId: viewer.id };
+  async function applied(
+    entityId: string,
+    persistedAt = now,
+    extra: Pick<LedgerEntry, "version" | "identification"> = {},
+  ): Promise<SyncOperationOutcome> {
+    const entry = { entityId, entity, persistedAt, profileId: viewer.id, ...extra };
+    ledger().set(clientOperationId, entry);
+    return {
+      clientOperationId,
+      status: "applied",
+      entityId,
+      persistedAt,
+      profileId: viewer.id,
+      ...(await details(entry, viewer)),
+    };
   }
 
   if (operation.entity === "scan_event") {
@@ -170,13 +210,33 @@ async function applyOnce(
       capturedAt: new Date(operation.capturedAt).toISOString(),
       result: operation.payload.outcome === "malformed" ? "malformed" : "unresolved",
     });
-    return applied(event.id, event.occurredAt);
+    const digest =
+      operation.payload.outcome === "unresolved_offline"
+        ? operation.payload.tokenDigest
+        : undefined;
+    const tag = digest ? store().tags.find((candidate) => candidate.tokenHash === digest) : null;
+    const petIsLive =
+      !!tag?.petId && store().pets.some((pet) => pet.id === tag.petId && !pet.archivedAt);
+    const identification = digest
+      ? {
+          ...resolveScanOutcome({ tag: tag ?? null, petIsLive }),
+          tag: tag
+            ? { status: tag.status, label: tag.label, revokedReason: tag.revokedReason }
+            : null,
+        }
+      : undefined;
+    return applied(event.id, event.occurredAt, { identification });
   }
 
   // Phone captures are verified on save, like every record (migration 044).
   const registrationStatus = "verified" as const;
 
   try {
+    if ("baseVersion" in operation) {
+      const result = await applyFixtureRecord(operation, viewer);
+      if ("status" in result) return result;
+      return applied(result.id, now, { version: result.version });
+    }
     if (operation.entity === "owner_draft") {
       const input = operation.payload;
       const barangay = BARANGAYS.find((b) => b.id === input.barangayId) ?? null;
@@ -322,4 +382,110 @@ async function applyOnce(
       reason: "The operation could not be applied. It will be retried.",
     };
   }
+}
+
+async function applyFixtureRecord(
+  operation: SyncRecordOperation,
+  viewer: ScanViewer,
+): Promise<SyncOperationOutcome | { id: string; version: number }> {
+  const { clientOperationId, entity, baseVersion, payload } = operation;
+  const archive = entity === "pet_archive" || entity === "owner_archive";
+  const reject = (
+    reasonCode: "invalid_reference" | "forbidden" | "conflict",
+    reason: string,
+    currentVersion?: number,
+  ): SyncOperationOutcome => ({
+    clientOperationId,
+    status: "rejected",
+    reasonCode,
+    reason,
+    ...(currentVersion !== undefined ? { currentVersion } : {}),
+  });
+  const owner =
+    "ownerId" in operation
+      ? store().owners.find((row) => row.id === operation.ownerId.toLowerCase())
+      : undefined;
+  const pet =
+    "petId" in operation
+      ? store().pets.find((row) => row.id === operation.petId.toLowerCase())
+      : undefined;
+  const record = owner ?? pet;
+  if (
+    (archive ||
+      (record &&
+        record.registrationStatus !== "draft" &&
+        record.registrationStatus !== "pending")) &&
+    !can(viewer, "edit_verified_records")
+  ) {
+    return reject("forbidden", "You do not have permission to change this record.");
+  }
+  if (!record || record.archivedAt)
+    return reject("invalid_reference", "That record no longer exists or is archived.");
+  if (record.version !== baseVersion) {
+    return reject(
+      "conflict",
+      "The record has changed since it was saved on this device.",
+      record.version,
+    );
+  }
+  const profile = store().profiles.find((row) => row.id === viewer.id);
+  const actor = { id: viewer.id, name: profile?.displayName ?? "Field worker", role: viewer.role };
+
+  if (archive) {
+    if (owner && store().pets.some((row) => row.ownerId === owner.id && !row.archivedAt)) {
+      return reject(
+        "conflict",
+        "This household still has registered animals. Archive or reassign them first.",
+      );
+    }
+    const result = await setArchiveState(
+      owner ? "owners" : "pets",
+      record.id,
+      true,
+      payload.reason ?? null,
+      {
+        actor,
+        action: owner ? "owner.archived" : "pet.archived",
+        reason: payload.reason ?? null,
+        changes: [{ field: "archivedAt", before: null, after: "archived" }],
+      },
+    );
+    return result.ok
+      ? result.value
+      : reject("invalid_reference", "That record no longer exists or is archived.");
+  }
+
+  if (entity === "owner_update" && owner) {
+    const input = { ...owner, ...payload };
+    if (input.barangayId && !BARANGAYS.some((barangay) => barangay.id === input.barangayId)) {
+      return reject("invalid_reference", "A referenced record is unavailable.");
+    }
+    const result = await updateOwner(owner.id, baseVersion, input, {
+      actor,
+      action: "owner.updated",
+      changes: diffFields({ ...owner }, input, Object.keys(payload)),
+    });
+    if (result.ok) return result.value;
+    if (result.reason === "conflict")
+      return reject(
+        "conflict",
+        "The record has changed since it was saved on this device.",
+        result.currentVersion,
+      );
+  } else if (entity === "pet_update" && pet) {
+    const input = { ...pet, ...payload };
+    const result = await updatePet(pet.id, baseVersion, input, {
+      actor,
+      action: "pet.updated",
+      changes: diffFields({ ...pet }, input, Object.keys(payload)),
+    });
+    if (result.ok) return result.value;
+    if (result.reason === "conflict")
+      return reject(
+        "conflict",
+        "The record has changed since it was saved on this device.",
+        result.currentVersion,
+      );
+  }
+  return reject("invalid_reference", "That record no longer exists or is archived.");
 }

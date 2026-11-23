@@ -174,3 +174,54 @@ describe("offline scan and receipt lookup contracts", () => {
     ).toBe(false);
   });
 });
+describe("phase 2 sync payloads", () => {
+  const operation = { clientOperationId: OP_ID, capturedAt: 0, baseVersion: 1 };
+  it("normalizes explicit clears without sending omitted fields", () => {
+    const result = syncOperationSchema.parse({
+      ...operation,
+      entity: "owner_update",
+      ownerId: OP_ID,
+      payload: { middleName: "  " },
+    });
+    expect(result.payload).toEqual({ middleName: null });
+  });
+  it("allows an empty archive payload", () => {
+    expect(
+      syncOperationSchema.safeParse({
+        ...operation,
+        entity: "pet_archive",
+        petId: OP_ID,
+        payload: {},
+      }).success,
+    ).toBe(true);
+  });
+  it.each([
+    { entity: "owner_update", ownerId: OP_ID, payload: {} },
+    { entity: "owner_update", ownerId: OP_ID, payload: { contactNumber: null } },
+    { entity: "pet_update", petId: OP_ID, payload: { ownerId: OP_ID } },
+    { entity: "pet_update", petId: OP_ID, payload: { birthDate: null } },
+    { entity: "pet_update", petId: OP_ID, payload: { name: "  " } },
+    { entity: "pet_update", petId: OP_ID, baseVersion: 0, payload: { name: "Animal" } },
+    { entity: "pet_update", petId: "local", payload: { name: "Animal" } },
+    { entity: "pet_archive", petId: OP_ID, payload: { reason: "x".repeat(501) } },
+  ])("rejects an invalid or uneditable field in %#", (fields) => {
+    expect(syncOperationSchema.safeParse({ ...operation, ...fields }).success).toBe(false);
+  });
+  it("accepts only a lowercase digest on an unresolved NFC scan", () => {
+    const scan = { clientOperationId: OP_ID, capturedAt: 0, entity: "scan_event" };
+    for (const [outcome, digest, allowed] of [
+      ["unresolved_offline", "ab".repeat(32), true],
+      ["unresolved_offline", "AB".repeat(32), false],
+      ["unresolved_offline", "ab".repeat(16), false],
+      ["malformed", "ab".repeat(32), false],
+      ["malformed", undefined, true],
+    ] as const) {
+      expect(
+        syncOperationSchema.safeParse({
+          ...scan,
+          payload: { method: "nfc", outcome, ...(digest ? { tokenDigest: digest } : {}) },
+        }).success,
+      ).toBe(allowed);
+    }
+  });
+});

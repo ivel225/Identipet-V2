@@ -9,7 +9,7 @@ import {
   toTagPayload,
   vaccinationStanding,
 } from "@identipet/domain";
-import type { NfcTag, Pet, ScanResolution, ScannedPetSummary, UserRole } from "@identipet/domain";
+import type { NfcTag, Pet, ScanResolution, ScannedPetSummary, Viewer } from "@identipet/domain";
 
 // The response shape is the shared wire contract, not a web-local type — the
 // Expo app consumes the identical definition.
@@ -36,11 +36,9 @@ export type { ScanResolution, ScannedPetSummary };
  *      from one device is precisely the signal worth having.
  */
 
-export interface ScanViewer {
+export interface ScanViewer extends Viewer {
   /** Profile id of the person scanning. Needed to attribute the scan_event. */
   id: string;
-  role: UserRole;
-  active: boolean;
 }
 
 /**
@@ -50,10 +48,15 @@ export interface ScanViewer {
  * session with a real Supabase one touches this function and nothing else.
  */
 export function toScanViewer(
-  session: { profile: { id: string }; role: UserRole; active: boolean } | null,
+  session: (Viewer & { profile: { id: string } }) | null,
 ): ScanViewer | null {
   if (!session) return null;
-  return { id: session.profile.id, role: session.role, active: session.active };
+  return {
+    id: session.profile.id,
+    role: session.role,
+    active: session.active,
+    grants: session.grants,
+  };
 }
 
 /**
@@ -162,69 +165,58 @@ export async function resolveScan(
   if (outcome.result === "rate_limited") return { result: "rate_limited", retryAfterSeconds: 60 };
 
   if (outcome.result === "unauthorized") return { result: "unauthorized" };
-  if (outcome.result === "unknown") return { result: "unknown", ...receipt };
-
-  if (outcome.result === "unassigned") {
-    /*
-      Stock. One read for the ID printed on it and whether it still needs
-      scanning back — the backend already settled and recorded the outcome, and
-      neither fact names or leads to an animal.
-    */
-    const tag = await findTagByTokenHash(tokenHash);
-    return {
-      result: "unassigned",
-      label: tag?.label ?? null,
-      awaitingVerification: tag?.status === "issued",
-      ...receipt,
-    };
+  const result = outcome.result;
+  if (result !== "known" && result !== "inactive" && result !== "unassigned") {
+    return { result: "unknown", ...receipt };
   }
+  const tag =
+    result === "inactive" || result === "unassigned" ? await findTagByTokenHash(tokenHash) : null;
+  return {
+    ...(await projectScanIdentification({ result, petId: outcome.petId, tag }, viewer)),
+    ...receipt,
+  };
+}
 
-  if (outcome.result === "inactive") {
-    /*
-      One extra read, on this branch only, purely for the sentence.
+type IdentificationTag = Pick<NfcTag, "label" | "revokedReason"> & {
+  status: NfcTag["status"] | null;
+};
 
-      The backend settled WHAT happened; the tag row is fetched here to say why
-      in words the person holding the collar can act on. It is an ordinary read
-      any staff member is entitled to, and it happens after the outcome is
-      already recorded, so it cannot change what was logged.
-    */
-    const tag = await findTagByTokenHash(tokenHash);
-    /*
-      Three genuinely different situations, found to have been collapsed into
-      one wrong sentence by actually issuing a tag and scanning it back: a
-      freshly issued, unverified tag reported "This tag was deactivated,"
-      which is simply false — nobody deactivated anything, staff just have not
-      finished writing and confirming it yet. `issued` gets the sentence that
-      matches what is actually true, rather than falling through to the
-      revoked branch with no reason to show for it.
-    */
-    return {
-      result: "inactive",
-      ...receipt,
-      detail:
-        tag?.status === "issued"
-          ? "This tag has been issued but not yet verified. It may not have been written to a collar."
-          : tag?.status === "replaced"
-            ? "This tag has been replaced by a newer one. Check the pet's current collar tag."
-            : `This tag was deactivated. ${tag?.revokedReason ?? ""}`.trim(),
-    };
+export interface ScanIdentification {
+  result: "known" | "unknown" | "inactive" | "unassigned";
+  petId: string | null;
+  tag: IdentificationTag | null;
+}
+
+/** Project a resolver result for this viewer without recording a new scan. */
+export async function projectScanIdentification(
+  outcome: ScanIdentification,
+  viewer: ScanViewer,
+): Promise<ScanResolution> {
+  switch (outcome.result) {
+    case "known": {
+      const pet = outcome.petId ? await getPet(outcome.petId) : null;
+      return pet && !pet.archivedAt ? describeKnown(pet, viewer) : { result: "unknown" };
+    }
+    case "unassigned":
+      return {
+        result: "unassigned",
+        label: outcome.tag?.label ?? null,
+        awaitingVerification: outcome.tag?.status === "issued",
+      };
+    case "inactive":
+      return { result: "inactive", detail: inactiveDetail(outcome.tag) };
+    case "unknown":
+      return { result: "unknown" };
   }
-
-  if (outcome.result !== "known" || !outcome.petId) return { result: "unknown", ...receipt };
-
-  const pet = await getPet(outcome.petId);
-  if (!pet) return { result: "unknown", ...receipt };
-
-  return { ...(await describeKnown(pet, viewer)), ...receipt };
 }
 
 /** Why a tag that is not active does not resolve, in words staff can act on. */
-function inactiveDetail(tag: NfcTag): string {
-  return tag.status === "issued"
+function inactiveDetail(tag: IdentificationTag | null): string {
+  return tag?.status === "issued"
     ? "This tag has been issued but not yet verified. It may not have been written to a collar."
-    : tag.status === "replaced"
+    : tag?.status === "replaced"
       ? "This tag has been replaced by a newer one. Check the pet's current collar tag."
-      : `This tag was deactivated. ${tag.revokedReason ?? ""}`.trim();
+      : `This tag was deactivated. ${tag?.revokedReason ?? ""}`.trim();
 }
 
 /** Resolution by printed tag ID. See the note in `resolveScan`. */

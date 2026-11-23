@@ -27,15 +27,22 @@ export { base64Bytes, utf8Decode, utf8Encode } from "./text-bytes";
  * server's shape — never spread — so a field added to the API later is not
  * saved by accident:
  *
- *   * Owner: id, display name, barangay (id and name), registration status,
- *     and the ids of its animals.
+ *   * Owner: id, display name and its parts (first, middle, last), barangay
+ *     (id and name), registration status, the row version, and the ids of its
+ *     animals.
  *   * Pet: id, name, species, sex, breed, colour, markings, formatted age,
- *     registration status, owner id and display name, and the vaccination
- *     STANDING (current / due soon / overdue / none) with the time it was read.
+ *     registration status, row version, owner id and display name, and the
+ *     vaccination STANDING (current / due soon / overdue / none) with the time
+ *     it was read.
+ *
+ * The row version and the name parts are what an offline edit needs: the
+ * version is sent with the edit so the server can refuse it if the record
+ * changed meanwhile, and a household's name is edited in its parts. Neither is
+ * contact information.
  *
  * NOT kept: phone number, email, street address, coordinates (never in these
  * shapes anyway), photographs, vaccination rows, tag labels or tokens,
- * credentials, row versions.
+ * credentials.
  *
  * ## Limits
  *
@@ -70,6 +77,11 @@ export interface CachedOwner {
   kind: "owner";
   id: string;
   displayName: string;
+  firstName: string | null;
+  middleName: string | null;
+  lastName: string | null;
+  /** The row version, for an offline edit; null if the source did not send it. */
+  version: number | null;
   barangayId: string | null;
   barangayName: string | null;
   registrationStatus: RegistrationStatus;
@@ -91,6 +103,8 @@ export interface CachedPet {
   markings: string | null;
   age: string;
   registrationStatus: RegistrationStatus;
+  /** The row version, for an offline edit; null if the source did not send it. */
+  version: number | null;
   ownerId: string | null;
   ownerDisplayName: string;
   vaccination: VaccinationStanding;
@@ -117,16 +131,23 @@ const NAME = "records.v2";
 type OwnerSource = (DeviceOwnerSummary | DeviceOwnerDetail) & {
   barangayId?: string | null;
   barangayName?: string | null;
+  firstName?: string | null;
+  middleName?: string | null;
+  lastName?: string | null;
+  version?: number;
   pets?: DevicePetSummary[];
 };
 
 type PetSource = (DevicePetSummary | DevicePetDetail) & {
   ownerId?: string | null;
   sex?: string | null;
+  version?: number;
 };
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;
+const num = (value: unknown): number | null =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
 
 export function projectOwner(
   source: OwnerSource,
@@ -138,6 +159,10 @@ export function projectOwner(
     kind: "owner",
     id: String(source.id),
     displayName: String(source.name ?? ""),
+    firstName: str(source.firstName),
+    middleName: str(source.middleName),
+    lastName: str(source.lastName),
+    version: num(source.version),
     barangayId: str(source.barangayId),
     barangayName: str(source.barangayName),
     registrationStatus: source.registrationStatus,
@@ -165,6 +190,7 @@ export function projectPet(
     markings: str(source.markings),
     age: String(source.age ?? ""),
     registrationStatus: source.registrationStatus,
+    version: num(source.version),
     ownerId: str(extra.ownerId ?? source.ownerId),
     ownerDisplayName: String(source.ownerName ?? ""),
     vaccination: source.vaccination,
@@ -463,12 +489,12 @@ export function ownerDetailFromCache(owner: CachedOwner, pets: CachedPet[]): Dev
     contactNumber: null,
     email: null,
     barangayName: owner.barangayName,
-    firstName: owner.displayName,
-    middleName: null,
-    lastName: "",
+    firstName: owner.firstName ?? owner.displayName,
+    middleName: owner.middleName,
+    lastName: owner.lastName ?? "",
     addressLine: null,
     barangayId: owner.barangayId,
-    version: 0,
+    version: owner.version ?? 0,
     archivedAt: null,
     archiveReason: null,
     pets: pets.map(petSummaryFromCache),
@@ -497,7 +523,7 @@ export function petDetailFromCache(pet: CachedPet): DevicePetDetail {
     sex: pet.sex ?? "unknown",
     ownerId: pet.ownerId ?? "",
     birthDate: null,
-    version: 0,
+    version: pet.version ?? 0,
     archivedAt: null,
     archiveReason: null,
     photoId: null,

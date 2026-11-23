@@ -94,6 +94,81 @@ async function postBatch(
 test.describe("a device draining its outbox", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
+  test("commits edits and archives with version checks and scoped receipts", async ({
+    request,
+  }) => {
+    const vet = await signIn(request, "veterinary_staff");
+    const field = await signIn(request, "field_personnel");
+    const ownerDraft = {
+      clientOperationId: randomUUID(),
+      entity: "owner_draft",
+      capturedAt: Date.now(),
+      payload: {
+        firstName: "Phase",
+        middleName: "Two",
+        lastName: `Household${Date.now()}`,
+        contactNumber: "",
+        email: "",
+        addressLine: "",
+        barangayId: "",
+      },
+    };
+    const [created] = await postBatch(request, field, [ownerDraft]);
+    expect(created.status).toBe("applied");
+    const ownerId = created.entityId;
+    const update = {
+      clientOperationId: randomUUID(),
+      entity: "owner_update",
+      capturedAt: Date.now(),
+      ownerId,
+      baseVersion: 1,
+      payload: { firstName: "Updated", middleName: null },
+    };
+    expect(await postBatch(request, field, [update])).toMatchObject([
+      { status: "rejected", reasonCode: "forbidden" },
+    ]);
+    const [applied] = await postBatch(request, vet, [update]);
+    expect(applied).toMatchObject({ status: "applied", entityId: ownerId, version: 2 });
+    expect(
+      await postBatch(request, vet, [{ ...update, clientOperationId: randomUUID() }]),
+    ).toMatchObject([{ status: "rejected", reasonCode: "conflict", currentVersion: 2 }]);
+
+    const headers = { Authorization: `Bearer ${vet}` };
+    const browse = await request.get("/api/owners/search", {
+      headers,
+      params: { q: ownerDraft.payload.lastName },
+    });
+    expect(await browse.json()).toMatchObject({
+      rows: [
+        {
+          id: ownerId,
+          version: 2,
+          firstName: "Updated",
+          middleName: null,
+          lastName: ownerDraft.payload.lastName,
+        },
+      ],
+    });
+    const archive = {
+      ...update,
+      clientOperationId: randomUUID(),
+      entity: "owner_archive",
+      baseVersion: 2,
+      payload: { reason: "Test archive" },
+    };
+    expect(await postBatch(request, vet, [archive, update])).toMatchObject([
+      { status: "applied", version: 3 },
+      { ...applied, index: 1, status: "duplicate" },
+    ]);
+    const lookup = await request.post("/api/sync/receipts", {
+      headers,
+      data: { clientOperationIds: [update.clientOperationId] },
+    });
+    expect(await lookup.json()).toMatchObject({
+      receipts: [{ status: "applied", entityId: ownerId, version: 2 }],
+    });
+  });
+
   /**
    * A round in airplane mode, drained in one go.
    *

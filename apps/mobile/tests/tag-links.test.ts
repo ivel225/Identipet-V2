@@ -94,3 +94,51 @@ describe("tag links", () => {
     expect((await tagLinks()).map((l) => l.label)).toEqual(["CDO-000008"]);
   });
 });
+
+describe("linking an animal already in the register, queued offline", () => {
+  const OPTIONS = {
+    baseUrl: "https://identipet.example",
+    role: "veterinary_staff" as const,
+    accessToken: "t",
+    resolvePetId: () => undefined,
+  };
+
+  it("is made with the animal's server id once there is a signal", async () => {
+    const { enqueueTagLink, drainTagLinks, tagLinks } = await import("../src/tag-links");
+    await enqueueTagLink({ petId: "pet-existing", petName: "Bantay", label: "CDO-000123" });
+    linkTagToPet.mockResolvedValue({ kind: "linked", label: "CDO-000123", message: "Linked." });
+    await drainTagLinks(OPTIONS);
+    expect(linkTagToPet).toHaveBeenCalledWith("pet-existing", "CDO-000123", expect.anything());
+    expect(await tagLinks()).toEqual([]);
+  });
+
+  it("keeps the server's refusal, with its reason, when the animal was tagged meanwhile", async () => {
+    const { enqueueTagLink, drainTagLinks, tagLinks } = await import("../src/tag-links");
+    await enqueueTagLink({ petId: "pet-tagged", label: "CDO-000124" });
+    linkTagToPet.mockResolvedValue({
+      kind: "refused",
+      message: "This animal already has a live tag.",
+    });
+    await drainTagLinks(OPTIONS);
+    const [link] = await tagLinks();
+    expect(link?.status).toBe("failed");
+    expect(link?.lastError).toMatch(/already has a live tag/);
+  });
+
+  it("waits, untouched, while there is no signal", async () => {
+    const { enqueueTagLink, drainTagLinks, tagLinks } = await import("../src/tag-links");
+    await enqueueTagLink({ petId: "pet-wait", label: "CDO-000125" });
+    linkTagToPet.mockResolvedValue({ kind: "offline", message: "No signal." });
+    await drainTagLinks(OPTIONS);
+    expect((await tagLinks())[0]?.status).toBe("pending");
+  });
+});
+
+describe("a corrected animal's tag link (review fix)", () => {
+  it("follows the correction", async () => {
+    const { enqueueTagLink, retargetTagLinksFor, tagLinks } = await import("../src/tag-links");
+    await enqueueTagLink({ petClientOperationId: "pet-old", label: "CDO-000200" });
+    await retargetTagLinksFor("pet-old", "pet-new");
+    expect((await tagLinks())[0]?.petClientOperationId).toBe("pet-new");
+  });
+});

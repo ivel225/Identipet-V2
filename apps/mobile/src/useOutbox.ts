@@ -16,6 +16,7 @@ import { drainOfflineTags, offlineTags } from "./offline-tags";
 import { refreshStockQuietly } from "./stock-cache";
 import { beginAttempt, complete, drainPerformance } from "./perf";
 import { useNetwork } from "./connectivity";
+import { onQueued } from "./queue-events";
 import { currentGeneration, isCurrentGeneration, scopeId, type StaffScope } from "./scope";
 import {
   listRuns,
@@ -294,6 +295,9 @@ export function useOutbox(options: {
     inFlight.current = entry;
     return entry.promise;
   }, [refresh, runSync]);
+
+  // Recount as soon as anything is queued, wherever it was queued from.
+  useEffect(() => onQueued(() => void refresh()), [refresh]);
 
   // Initial load, and again whenever the account changes.
   useEffect(() => {

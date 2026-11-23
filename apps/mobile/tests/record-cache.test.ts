@@ -107,12 +107,16 @@ describe("the allowlist", () => {
         "barangayName",
         "cachedAt",
         "displayName",
+        "firstName",
         "id",
         "kind",
+        "lastName",
+        "middleName",
         "origin",
         "packBarangayId",
         "petIds",
         "registrationStatus",
+        "version",
       ].sort(),
     );
   });

@@ -424,3 +424,23 @@ export async function referencedPetOperations(): Promise<Set<string>> {
       .filter((operation): operation is string => typeof operation === "string"),
   );
 }
+
+/**
+ * Move waiting photographs from a refused animal capture to its correction.
+ *
+ * Fixing and resending an animal queues a NEW capture (outbox
+ * `resubmitCorrected`); its photographs were keyed to the refused one and
+ * would otherwise wait for an animal that will never exist.
+ */
+export async function retargetPhotosFor(
+  fromPetOperation: string,
+  toPetOperation: string,
+): Promise<void> {
+  await mutate((items) => {
+    for (const item of items) {
+      if (item.status !== "done" && item.petClientOperationId === fromPetOperation) {
+        item.petClientOperationId = toPetOperation;
+      }
+    }
+  });
+}
