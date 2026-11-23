@@ -111,6 +111,18 @@ An independent read-only review (by an agent that wrote neither track) passed th
 
 Left as noted: fixture `applyBatch` returns per-item `forbidden` for an inactive viewer, while the route refuses with HTTP 401 before it is called. No React renderer is set up, so the screen and hook behaviour above is covered by typecheck and inspection, not component tests.
 
+## Second review (after commit 6e53b1b)
+
+A second review (Codex, Gemini-Hydrogen) confirmed the first review's fixes and found one high and three smaller issues. All are fixed; not yet committed.
+
+- **High — photos could skip metadata removal.** Active staff could put an image straight into the `pet-photos` bucket and have it linked and served without the server's EXIF/GPS stripping. Migration `20261123000055_require_sanitized_pet_photos.sql`: staff can no longer write to the bucket; only the server publishes, after sanitising, using the service-role client for that one upload (`src/lib/photos/store.supabase.ts`; `check-root-credential` allows exactly that call and flags any other). Reading or linking a photo requires proof it came through that path, including via the older photo-path function and direct pet writes. First-photo access for field personnel, the replace permission and cleanup are unchanged. SQL and e2e-db regressions cover direct uploads and untrusted objects.
+  - **Rollout impact:** photographs uploaded before this migration carry no proof of sanitising. They stay in storage but are not shown until an authorised editor re-uploads them through the app.
+- **Offline tag numbering froze on a save failure** (`tag-assign.tsx`): it now resets and says nothing was written to the tag.
+- **A sealed shared queue that could not be read or preserved could be overwritten** (`sealed-list.ts`): writes are now refused, as in the outbox. Test added.
+- **Every photo failure said "loads when there is a signal"** (`pet-photo.tsx`): now offline, sign in again, not available to this account, or could not be shown.
+
+Checks after these fixes: `prettier --check .`, `pnpm -r typecheck`, `pnpm lint` pass; mobile 419 passed + 1 skipped; web 1,501 passed; `check:sql` (55 migrations), `check:root-credential`, `check:rpcs`, `check:columns`, `check:mutations`, `check:bundle` pass; after `supabase db reset --local`, `pnpm check:db` passes all 10 suites, and `test:e2e:db` is 96 passed, 1 failed (the known revoked-device message gap).
+
 ## Database results
 
 The local database was at migration 47 with migration 48 half-applied, so it was backed up with `pg_dumpall` and reset (`supabase db reset --local`; nothing remote was touched). All 54 migrations applied from scratch. The first `check:db` run found one regression: migration 53 had changed the legacy `apply_sync_operation` to return `rejected` for a deactivated account instead of raising, which `sync-and-bulk.sql` pins. The wrapper raises again; `check:db` then passed in full.

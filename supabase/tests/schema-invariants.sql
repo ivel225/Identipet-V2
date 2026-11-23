@@ -852,6 +852,12 @@ insert into results (area, what, expected, actual) values
   old pointer must remain so the route can safely discard its new orphaned
   object without losing the prior photograph.
 */
+insert into storage.objects (bucket_id, name, user_metadata) values
+  ('pet-photos', '0123456789abcdef0123456789abcdef.jpeg',
+   '{"sanitizedUploader":"11111111-1111-4111-8111-111111111111"}'),
+  ('pet-photos', 'fedcba9876543210fedcba9876543210.jpeg',
+   '{"sanitizedUploader":"11111111-1111-4111-8111-111111111111"}');
+
 select public.set_pet_photo_path_audited(
   (select id from public.pets where name = 'Atomic Pet'), '0123456789abcdef0123456789abcdef.jpeg',
   'pet.updated', 'photo atomic update probe', null,

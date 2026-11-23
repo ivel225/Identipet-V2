@@ -547,33 +547,33 @@ insert into results (persona, what, expected, actual) values
 insert into results (persona, what, expected, actual) values
   ('bucket', 'pet-photos is private', 'false',
      (select public::text from storage.buckets where id = 'pet-photos')),
-  ('administrator', 'store a photograph', 'ALLOWED', pg_temp.write_allowed(:admin,
+  ('administrator', 'write directly to the photo bucket', 'DENIED', pg_temp.write_allowed(:admin,
      $q$insert into storage.objects (bucket_id, name, owner_id)
         values ('pet-photos', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg',
                 '11111111-1111-4111-8111-111111111111')$q$)),
-  ('field_personnel', 'store their own staged photograph', 'ALLOWED', pg_temp.write_allowed(:field,
-     $q$insert into storage.objects (bucket_id, name, owner_id)
+  ('field_personnel', 'write a photo with claimed server provenance', 'DENIED', pg_temp.write_allowed(:field,
+     $q$insert into storage.objects (bucket_id, name, owner_id, user_metadata)
         values ('pet-photos', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpeg',
-                '33333333-3333-4333-8333-333333333333')$q$)),
-  ('deactivated', 'read a stored photograph', '0', pg_temp.rows_from(:gone,
-     $q$select 1 from storage.objects where bucket_id = 'pet-photos'$q$));
+                null, '{"sanitizedUploader":"33333333-3333-4333-8333-333333333333"}')$q$));
 
-/*
-  A separate statement, for the snapshot reason given above: the object this
-  probe reads was created by the statement before this one.
+-- Trusted and legacy rows are test metadata. Only the Storage API writes bytes.
+insert into storage.objects (bucket_id, name, owner_id, user_metadata) values
+  ('pet-photos', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg', null,
+   '{"sanitizedUploader":"11111111-1111-4111-8111-111111111111"}'),
+  ('pet-photos', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpeg', '33333333-3333-4333-8333-333333333333',
+   '{"sanitizedUploader":"33333333-3333-4333-8333-333333333333"}');
 
-  Scoped to THAT object by name, not counted across the bucket. The count was
-  `'1'`, which meant this passed only against a bucket holding nothing else —
-  and the end-to-end suite stores a photograph and leaves it there, so the
-  probe began reporting 2 and reading as a policy failure. Naming the object
-  is also the better assertion: a bucket-wide count of one is equally satisfied
-  by somebody else's photograph and a store that silently did nothing.
-*/
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'read the photograph just stored', '1', pg_temp.rows_from(:field,
+  ('deactivated', 'read a stored photograph', '0', pg_temp.rows_from(:gone,
+     $q$select 1 from storage.objects where bucket_id = 'pet-photos'$q$)),
+  ('field_personnel', 'read a server-published photograph', '1', pg_temp.rows_from(:field,
      $q$select 1 from storage.objects
          where bucket_id = 'pet-photos'
-           and name = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg'$q$));
+           and name = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg'$q$)),
+  ('field_personnel', 'read a legacy staff-owned photograph', '0', pg_temp.rows_from(:field,
+     $q$select 1 from storage.objects
+         where bucket_id = 'pet-photos'
+           and name = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.jpeg'$q$));
 
 /*
   Deletion is NOT probed by attempting one, and the reason is worth recording.

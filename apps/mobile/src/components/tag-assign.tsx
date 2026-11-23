@@ -143,6 +143,17 @@ export function TagAssign({
         setStage({ kind: "searching" });
         setNote(result.message);
       }
+    } catch {
+      /*
+        The numbering could not be saved on this phone (storage or Keystore
+        refused). Nothing was written to the chip — the write only starts from
+        `ready` — so say so and give the buttons back for another try, rather
+        than leaving every row disabled under a stage with nothing in flight.
+      */
+      setStage({ kind: "searching" });
+      setNote(
+        "This phone could not save the tag's numbering, so nothing was written to the tag. Try again.",
+      );
     } finally {
       issuing.current = false;
       setBusy(false);
@@ -195,7 +206,14 @@ export function TagAssign({
         setNote(parsed.ok ? "The tag needs an ID." : parsed.message);
         return;
       }
-      await setOfflineTagLabel(issued.offlineId, parsed.label);
+      try {
+        await setOfflineTagLabel(issued.offlineId, parsed.label);
+      } catch {
+        setNote(
+          "This phone could not save the corrected ID. The tag keeps its earlier ID; try again.",
+        );
+        return;
+      }
       setStage({ kind: "ready", issued: { ...issued, label: parsed.label } });
       setIdDraft(parsed.label);
       return;

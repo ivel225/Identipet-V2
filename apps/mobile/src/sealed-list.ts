@@ -61,14 +61,26 @@ export function sealedList<T>(name: string, legacyKey: string) {
     await moved;
   }
 
+  /*
+    Set when the stored list could not be read AND its bytes could not be
+    preserved elsewhere: the original is still under its name, so a write
+    would replace the only copy. Writes are refused until a read succeeds or
+    the vault manages to preserve it — the outbox's rule (vault.ts).
+  */
+  let blocked = false;
+
   return {
     async read(): Promise<T[]> {
       await ensureMoved();
       const result = await vaultRead<T[]>(DEVICE_SCOPE, name);
+      blocked = result.kind === "unreadable" && result.preservedAs === null;
       return result.kind === "ok" && Array.isArray(result.value) ? result.value : [];
     },
     async write(items: T[]): Promise<void> {
       await ensureMoved();
+      if (blocked) {
+        throw new Error("The stored queue could not be read or preserved; not overwriting it.");
+      }
       await vaultWrite(DEVICE_SCOPE, name, items);
     },
   };

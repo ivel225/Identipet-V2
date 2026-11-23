@@ -43,6 +43,10 @@ insert into public.owners (id, first_name, last_name, barangay_id, registration_
   ('bbbbbbbb-0000-4000-8000-000000000009', 'Moved', 'Away',
    'b1000000-0000-4000-8000-000000000001', 'verified', now(), 'Moved out of the city.');
 
+insert into storage.objects (bucket_id, name, user_metadata) values
+  ('pet-photos', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg',
+   '{"sanitizedUploader":"22222222-2222-4222-8222-222222222222"}');
+
 insert into public.pets (id, owner_id, name, species, sex, registration_status, photo_path) values
   ('cccccccc-0000-4000-8000-000000000001', 'bbbbbbbb-0000-4000-8000-000000000001',
    'Bantay', 'dog', 'male', 'verified', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg');

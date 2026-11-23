@@ -35,23 +35,29 @@ export function PetPhoto({
   identity: () => Promise<RequestIdentity>;
 }) {
   const [uri, setUri] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** Why it is not shown: no connection, or the server said no. */
+  const [failed, setFailed] = useState<null | "offline" | "signed_out" | "refused" | "unreadable">(
+    null,
+  );
 
   useEffect(() => {
     let live = true;
     setUri(null);
-    setFailed(false);
+    setFailed(null);
     void (async () => {
       try {
         const who = await identity();
         const response = await fetch(photoUrl(baseUrl, photoId), {
           headers: identityHeaders(who),
         });
-        if (!response.ok) throw new Error(`photo ${response.status}`);
+        if (!response.ok) {
+          if (live) setFailed(response.status === 401 ? "signed_out" : "refused");
+          return;
+        }
         const dataUri = await blobToDataUri(await response.blob());
         if (live) setUri(dataUri);
       } catch {
-        if (live) setFailed(true);
+        if (live) setFailed("offline");
       }
     })();
     return () => {
@@ -59,8 +65,11 @@ export function PetPhoto({
     };
   }, [baseUrl, identity, photoId]);
 
-  if (failed)
+  if (failed === "offline")
     return <Hint>The photograph could not be loaded. It loads when there is a signal.</Hint>;
+  if (failed === "signed_out") return <Hint>Sign in again to see this photograph.</Hint>;
+  if (failed === "refused") return <Hint>This photograph is not available to this account.</Hint>;
+  if (failed === "unreadable") return <Hint>This photograph could not be shown.</Hint>;
   if (!uri) return null;
 
   return (
@@ -70,7 +79,7 @@ export function PetPhoto({
         source={{ uri }}
         style={{ width: "100%", aspectRatio: 4 / 3 }}
         resizeMode="cover"
-        onError={() => setFailed(true)}
+        onError={() => setFailed("unreadable")}
       />
     </View>
   );

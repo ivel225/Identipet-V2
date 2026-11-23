@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { crc32 } from "node:zlib";
 import { test, expect } from "@playwright/test";
 import { statePath } from "./support/accounts";
 
 /**
- * The private photo bucket, and the three Storage policies over it.
+ * The private photo bucket, exercised through the sanitising upload route.
  *
  * This is the only part of the application whose authorization lives in
  * `storage.objects` rather than in a table policy, and it is the part with the
@@ -34,6 +35,21 @@ const ONE_PIXEL_PNG = Buffer.from(
   "base64",
 );
 
+function pngWithMetadata(): Buffer {
+  const body = Buffer.from("Comment\0SYNTHETIC-GPS-METADATA");
+  const chunk = Buffer.alloc(body.length + 12);
+  chunk.writeUInt32BE(body.length, 0);
+  chunk.write("tEXt", 4);
+  body.copy(chunk, 8);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
+  const afterHeader = 33; // PNG signature plus its IHDR chunk.
+  return Buffer.concat([
+    ONE_PIXEL_PNG.subarray(0, afterHeader),
+    chunk,
+    ONE_PIXEL_PNG.subarray(afterHeader),
+  ]);
+}
+
 /** Bruno, whose photograph no other test depends on. */
 const PET = "d0000000-0000-4000-8000-000000000002";
 
@@ -42,11 +58,16 @@ test.describe("storing a photograph", () => {
 
   test("is allowed for staff who may edit records, and strips metadata", async ({ request }) => {
     const response = await request.post(`/api/pets/${PET}/photo`, {
-      data: ONE_PIXEL_PNG,
+      data: pngWithMetadata(),
       headers: { "content-type": "image/png" },
     });
 
     expect(response.status(), await response.text()).toBe(201);
+    const { photoId, metadataSegmentsRemoved } = await response.json();
+    expect(metadataSegmentsRemoved).toBe(1);
+    const served = await request.get(`/api/photos/${photoId}`);
+    expect(served.status()).toBe(200);
+    expect(await served.body()).toEqual(ONE_PIXEL_PNG);
   });
 });
 

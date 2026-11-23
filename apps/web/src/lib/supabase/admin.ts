@@ -21,6 +21,9 @@ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
  *   * Creating a staff member's `auth.users` row, which Supabase Auth owns and
  *     no application role may write — the policy matrix proves an
  *     administrator is refused there.
+ *   * Publishing sanitized bytes to the private pet photo bucket. Staff
+ *     cannot write objects there directly. Reads, linking and cleanup use the
+ *     request's authenticated client and keep their database policies.
  *
  * NOT a legitimate caller: anything that "needs to see all the rows". If a
  * signed-in user cannot read something they should be able to read, the fix is

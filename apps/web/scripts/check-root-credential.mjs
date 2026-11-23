@@ -1,5 +1,5 @@
 /**
- * Keep the service-role client to the one job it is for.
+ * Keep the service-role client to explicitly approved operations.
  *
  * `createAdminClient()` returns a client that bypasses every policy in
  * migration 004. That is what it is for — Supabase Auth owns `auth.users` and
@@ -25,8 +25,9 @@
  *
  *   1. Every call site is listed below, with a reason. A new one fails until
  *      somebody writes down why it needs a root credential.
- *   2. An admin client may only be used for `auth.admin.*`. Table, RPC and
- *      storage access through it is the RLS bypass this exists to catch.
+ *   2. An admin client may only use Auth administration or publish sanitized
+ *      bytes to the fixed pet photo bucket. All other table, RPC and storage
+ *      access through it is the RLS bypass this exists to catch.
  *
  *   node scripts/check-root-credential.mjs
  *   node scripts/check-root-credential.mjs --self-test
@@ -41,6 +42,8 @@ const SRC = join(root, "src");
 
 /** The module that mints the credential. Not itself a call site. */
 const FACTORY = "src/lib/supabase/admin.ts";
+const PHOTO_PUBLISHER = "src/lib/photos/store.supabase.ts";
+const PHOTO_UPLOAD = /^\.storage\s*\.from\s*\(\s*["']pet-photos["']\s*\)\s*\.upload\s*\(/;
 
 /**
  * Where a root credential is permitted, and why.
@@ -57,6 +60,7 @@ const ALLOWED_CALL_SITES = new Map([
       "belongs to Supabase Auth and the policy matrix proves no application " +
       "role may write it",
   ],
+  [PHOTO_PUBLISHER, "only the server can publish bytes after photo sanitization"],
 ]);
 
 /**
@@ -105,7 +109,7 @@ function sourceFiles(dir) {
  * nobody can read is a check nobody maintains — but it must at least see
  * across the line break that formatting will inevitably introduce.
  */
-function inspect(source) {
+function inspect(source, path) {
   const calls = [];
   const misuses = [];
 
@@ -135,6 +139,13 @@ function inspect(source) {
       const forbidden = new RegExp(`\\b${site.name}\\s*${use.source}`, "g");
 
       for (const hit of scope.matchAll(forbidden)) {
+        if (
+          path === PHOTO_PUBLISHER &&
+          use.what === "object storage (.storage)" &&
+          PHOTO_UPLOAD.test(scope.slice(hit.index + site.name.length).trimStart())
+        ) {
+          continue;
+        }
         misuses.push({
           line: lineOf(site.index + hit.index),
           name: site.name,
@@ -172,7 +183,28 @@ if (process.argv.includes("--self-test")) {
     },
     {
       name: "flags storage access through an admin client",
+      path: PHOTO_PUBLISHER,
       source: `const admin = createAdminClient();\nawait admin.storage.from("pet-photos").remove([]);`,
+      expect: (r) => r.misuses.length === 1,
+    },
+    {
+      name: "permits the publisher's single fixed-bucket upload",
+      path: PHOTO_PUBLISHER,
+      source:
+        'const admin = createAdminClient(); await admin.storage.from("pet-photos").upload(id, bytes);',
+      expect: (r) => r.misuses.length === 0,
+    },
+    {
+      name: "flags the photo publisher using another bucket",
+      path: PHOTO_PUBLISHER,
+      source:
+        'const admin = createAdminClient(); await admin.storage.from("other").upload(id, bytes);',
+      expect: (r) => r.misuses.length === 1,
+    },
+    {
+      name: "flags another module publishing pet photos",
+      source:
+        'const admin = createAdminClient(); await admin.storage.from("pet-photos").upload(id, bytes);',
       expect: (r) => r.misuses.length === 1,
     },
     {
@@ -194,7 +226,7 @@ if (process.argv.includes("--self-test")) {
 
   let bad = 0;
   for (const c of cases) {
-    const ok = c.expect(inspect(c.source));
+    const ok = c.expect(inspect(c.source, c.path));
     if (!ok) bad++;
     console.log(`[self-test] ${ok ? "ok      " : "FAILED  "} ${c.name}`);
   }
@@ -218,7 +250,7 @@ for (const file of sourceFiles(SRC)) {
   const source = readFileSync(file, "utf8");
   if (!source.includes("createAdminClient")) continue;
 
-  const { calls, misuses } = inspect(source);
+  const { calls, misuses } = inspect(source, rel);
   callSites += calls.length;
 
   if (calls.length > 0 && !ALLOWED_CALL_SITES.has(rel)) {
@@ -263,4 +295,6 @@ if (problems.length) {
   process.exit(1);
 }
 
-console.log("\nThe service-role client is used only where it is allowed, and only for auth.admin.");
+console.log(
+  "\nThe service-role client is limited to Auth administration and sanitized photo publication.",
+);

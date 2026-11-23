@@ -177,12 +177,30 @@ select pg_temp.assert((
 ) = 'forbidden', 'inactive staff cannot link photos');
 reset role;
 
--- Use the same object ownership metadata the Storage API attaches to an upload.
+-- Simulate the server-published rows that the Storage API creates.
+insert into storage.objects (bucket_id, name, owner_id, user_metadata) values
+  ('pet-photos', 'fb000000000000000000000000000001.png', null,
+   '{"sanitizedUploader":"fb000000-0000-4000-8000-000000000001"}'),
+  ('pet-photos', 'fb000000000000000000000000000002.png', null,
+   '{"sanitizedUploader":"fb000000-0000-4000-8000-000000000001"}'),
+  ('pet-photos', 'fb000000000000000000000000000003.png', null,
+   '{"sanitizedUploader":"fb000000-0000-4000-8000-000000000002"}'),
+  ('pet-photos', 'fb000000000000000000000000000004.png',
+   'fb000000-0000-4000-8000-000000000001',
+   '{"sanitizedUploader":"fb000000-0000-4000-8000-000000000001"}');
+
 select set_config('request.jwt.claims', '{"sub":"fb000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
-insert into storage.objects (bucket_id, name, owner_id) values
-  ('pet-photos', 'fb000000000000000000000000000001.png', auth.uid()::text),
-  ('pet-photos', 'fb000000000000000000000000000002.png', auth.uid()::text);
+select pg_temp.assert(not exists (
+  select 1 from storage.objects where bucket_id = 'pet-photos'
+    and name = 'fb000000000000000000000000000004.png'
+), 'a staff-owned legacy object stays unreadable even if its metadata contains the marker');
+select pg_temp.assert((
+  select status from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000004.png')
+) = 'not_found', 'a staff-owned legacy object cannot be linked');
+select pg_temp.assert((
+  select status from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000003.png')
+) = 'not_found', 'field staff cannot link a photo published for another uploader');
 select pg_temp.assert(exists (
   select 1 from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000001.png')
   where status = 'linked' and updated_at is not null and previous_photo_path is null
@@ -222,8 +240,15 @@ reset role;
 
 select set_config('request.jwt.claims', '{"sub":"fb000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 set local role authenticated;
-insert into storage.objects (bucket_id, name, owner_id) values
-  ('pet-photos', 'fb000000000000000000000000000003.png', auth.uid()::text);
+do $$
+begin
+  perform public.set_pet_photo_path_audited(
+    'fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000004.png',
+    'pet.updated', 'Legacy photo link should be refused', null, null);
+  raise exception 'Legacy photo setter published an untrusted photo';
+exception when check_violation then
+  null;
+end $$;
 select pg_temp.assert(exists (
   select 1 from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000003.png')
   where status = 'linked' and previous_photo_path = 'fb000000000000000000000000000001.png'

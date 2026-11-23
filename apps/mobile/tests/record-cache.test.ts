@@ -302,3 +302,26 @@ describe("the device's shared queues", () => {
     expect(await links.read()).toHaveLength(1);
   });
 });
+
+describe("a shared queue that cannot be read or preserved", () => {
+  it("refuses to overwrite it", async () => {
+    const { sealedList } = await import("../src/sealed-list");
+    const links = sealedList<{ id: string }>("taglinks.v2", "identipet.taglinks.v1");
+    await links.write([{ id: "l-1" }]);
+    const key = [...storage.keys()].find((k) => k.endsWith(".taglinks.v2"))!;
+    storage.set(key, "garbage-that-will-not-open");
+    // Preserving fails too: the copy write throws.
+    const original = storage.set.bind(storage);
+    storage.set = ((k: string, v: string) => {
+      if (k.includes(".unreadable.")) throw new Error("disk full");
+      return original(k, v);
+    }) as typeof storage.set;
+    try {
+      expect(await links.read()).toEqual([]);
+      await expect(links.write([{ id: "l-2" }])).rejects.toThrow(/not overwriting/);
+      expect(storage.get(key)).toBe("garbage-that-will-not-open");
+    } finally {
+      storage.set = original;
+    }
+  });
+});

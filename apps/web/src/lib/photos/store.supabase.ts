@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { photoFormat, type PhotoBytes, type StoredPhoto } from "./store.types";
 
@@ -11,8 +12,8 @@ import { photoFormat, type PhotoBytes, type StoredPhoto } from "./store.types";
  * streams the bytes — see migration 009 for why a URL that works for whoever
  * holds it would make that check decorative.
  *
- * The request's authenticated client lets Storage enforce ownership of staged
- * uploads and only remove objects that are no longer linked to a pet.
+ * Only the server can publish the sanitized bytes. Reads and cleanup still
+ * use the request's authenticated client and are subject to RLS.
  */
 
 const BUCKET = "pet-photos";
@@ -30,11 +31,14 @@ export async function putPhoto(input: {
   bytes: Uint8Array;
   uploadedBy: string;
 }): Promise<StoredPhoto> {
-  const supabase = await createClient();
   const id = `${newPhotoId()}.${input.format}`;
 
-  const { error } = await supabase.storage.from(BUCKET).upload(id, input.bytes, {
+  const publisher = createAdminClient();
+  const { error } = await publisher.storage.from("pet-photos").upload(id, input.bytes, {
     contentType: input.format === "jpeg" ? "image/jpeg" : "image/png",
+    // Storage leaves owner_id null on a server upload. RLS and the link RPC
+    // use that fact plus this server-written attribute to identify its uploader.
+    metadata: { sanitizedUploader: input.uploadedBy },
     /*
       No upsert, deliberately. Every id is fresh, so an upsert could only ever
       mean a collision — and silently overwriting somebody else's photograph on
