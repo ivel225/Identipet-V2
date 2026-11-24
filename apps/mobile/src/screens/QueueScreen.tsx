@@ -247,8 +247,12 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
               const referenced = await referencedPetOperations();
               for (const id of await referencedTagLinkOperations()) referenced.add(id);
               // And what an unfinished reconnect run still measures.
-              await clearCompleted(referenced, outbox.scope, await idsInOpenRuns(outbox.scope));
-              await outbox.refresh();
+              try {
+                await clearCompleted(referenced, outbox.scope, await idsInOpenRuns(outbox.scope));
+                await outbox.refresh();
+              } catch {
+                setNote({ ok: false, text: "Could not clear sent work. Try again." });
+              }
             }}
           />
         ) : null}

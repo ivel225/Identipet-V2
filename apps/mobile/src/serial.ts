@@ -34,13 +34,13 @@
 export function serialise<Item>(
   read: () => Promise<Item[]>,
   write: (items: Item[]) => Promise<void>,
-): <T>(change: (items: Item[]) => T) => Promise<T> {
+): <T>(change: (items: Item[]) => T | Promise<T>) => Promise<T> {
   let tail: Promise<unknown> = Promise.resolve();
 
-  return function mutate<T>(change: (items: Item[]) => T): Promise<T> {
+  return function mutate<T>(change: (items: Item[]) => T | Promise<T>): Promise<T> {
     const run = tail.then(async () => {
       const items = await read();
-      const result = change(items);
+      const result = await change(items);
       await write(items);
       return result;
     });

@@ -14,6 +14,7 @@ import {
   MONTH_NAMES,
   pilotToday,
   REPORT_KINDS,
+  SYNC_LOG_PATH,
   sortByBarangayName,
   parsePerformanceFilters,
   performanceSince,
@@ -236,6 +237,24 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
           </li>
         ))}
       </ul>
+
+      <Card className="mt-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold">Mobile sync logs</h2>
+            <p className="text-text-muted mt-1 text-sm">
+              Download sync timing, status and attempts sent automatically by the field app.
+            </p>
+          </div>
+          <a
+            href={SYNC_LOG_PATH}
+            download
+            className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium"
+          >
+            Download sync logs CSV
+          </a>
+        </div>
+      </Card>
 
       <ScanPerformanceOverview
         overview={overview}

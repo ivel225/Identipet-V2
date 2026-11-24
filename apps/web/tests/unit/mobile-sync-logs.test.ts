@@ -1,0 +1,99 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { SYNC_LOG_PATH, type SyncOperationLog } from "@identipet/domain";
+
+const { getApiViewer, getExplicitViewer } = vi.hoisted(() => ({
+  getApiViewer: vi.fn(),
+  getExplicitViewer: vi.fn(),
+}));
+vi.mock("@/lib/session/viewer", () => ({ getApiViewer, getExplicitViewer }));
+vi.mock("@/lib/data/source", () => ({ DATA_SOURCE: "fixtures" }));
+
+import { GET, POST } from "@/app/api/sync-logs/route";
+
+const staff = {
+  active: true,
+  role: "field_personnel",
+  grants: [],
+  profile: { id: "internal-staff-id", displayName: "Staff Name" },
+};
+const admin = { ...staff, role: "administrator" };
+const instant = "2026-11-24T02:00:05.000Z";
+
+function operation(): SyncOperationLog {
+  return {
+    entry_id: crypto.randomUUID(),
+    log_kind: "operation",
+    entity: "scan_event",
+    status: "pending",
+    local_saved_at: instant,
+    queued_at: instant,
+    latest_attempt_started_at: null,
+    latest_attempt_finished_at: null,
+    sync_finished_at: null,
+    cloud_ack_at: null,
+    persisted_at: null,
+    attempt_count: 0,
+  };
+}
+
+function request(body?: unknown, mobile = body !== undefined) {
+  return new NextRequest(`https://identipet.test${SYNC_LOG_PATH}`, {
+    method: body === undefined ? "GET" : "POST",
+    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: mobile ? { authorization: "Bearer test-field-session" } : undefined,
+  });
+}
+
+beforeEach(() => {
+  getApiViewer.mockReset().mockResolvedValue(staff);
+  getExplicitViewer.mockReset().mockResolvedValue(staff);
+});
+
+describe("mobile sync log transfer", () => {
+  it("exports the same log once after retry and updates its confirmed status", async () => {
+    const entry = operation();
+    expect(await (await POST(request({ entries: [entry] }))).json()).toEqual({ received: 1 });
+    const synced = { ...entry, status: "synced", persisted_at: instant, attempt_count: 1 };
+    expect((await POST(request({ entries: [synced] }))).status).toBe(200);
+    expect((await POST(request({ entries: [synced] }))).status).toBe(200);
+    getExplicitViewer.mockResolvedValue(admin);
+
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toMatch(/attachment.*\.csv/);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const csv = await response.text();
+    const entries = csv.split("\r\n").filter((line) => line.includes(entry.entry_id));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toContain(",scan_event,synced,");
+    expect(entries[0]).toContain(instant);
+    expect(csv).not.toContain(staff.profile.id);
+    expect(csv).not.toContain(staff.profile.displayName);
+  });
+
+  it("refuses non-log data, duplicate IDs in one batch, and unauthorized exports", async () => {
+    const entry = operation();
+    expect(
+      (await POST(request({ entries: [{ ...entry, payload: { name: "Private" } }] }))).status,
+    ).toBe(400);
+    expect((await POST(request({ entries: [entry, entry] }))).status).toBe(400);
+    expect((await POST(request({ entries: [entry] }, false))).status).toBe(401);
+    expect((await GET(request())).status).toBe(403);
+
+    getApiViewer.mockResolvedValue({ ...admin, active: false });
+    getExplicitViewer.mockResolvedValue({ ...admin, active: false });
+    expect((await POST(request({ entries: [entry] }))).status).toBe(401);
+    expect((await GET(request())).status).toBe(401);
+  });
+
+  it("refuses CSV export to a mobile bearer session even for an administrator", async () => {
+    getApiViewer.mockResolvedValue(admin);
+    getExplicitViewer.mockResolvedValue(admin);
+
+    expect((await GET(request(undefined, true))).status).toBe(401);
+    expect(getExplicitViewer).not.toHaveBeenCalled();
+    expect((await GET(request())).status).toBe(200);
+  });
+});

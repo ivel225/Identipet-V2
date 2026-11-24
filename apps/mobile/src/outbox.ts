@@ -16,6 +16,7 @@ import { identityHeaders, type RequestTiming } from "./api";
 import { parseServerTiming, type ServerSplit } from "@identipet/domain";
 import { activeScope, scopeFor, scopeId, type StaffScope } from "./scope";
 import { vaultMutator, vaultRead, vaultWrite } from "./vault";
+import { archiveSyncOperations } from "./sync-log-archive";
 import { monoNow, type MonoStamp } from "./clock";
 import { notifyQueued } from "./queue-events";
 
@@ -222,7 +223,10 @@ const recovered = new Set<string>();
  * The drain never holds this across its POST: it reads, releases, sends, and
  * comes back through here to apply outcomes to the queue as it is by then.
  */
-async function mutate<R>(scope: StaffScope, change: (items: QueueItem[]) => R): Promise<R> {
+async function mutate<R>(
+  scope: StaffScope,
+  change: (items: QueueItem[]) => R | Promise<R>,
+): Promise<R> {
   await migrateLegacyQueue(scope);
   const id = scopeId(scope);
   return rawMutate(scope, (items) => {
@@ -675,23 +679,27 @@ export async function clearCompleted(
   scope: StaffScope = workScope(),
   keepIds: ReadonlySet<string> = new Set(),
 ): Promise<void> {
-  await mutate(scope, (items) => {
+  await mutate(scope, async (items) => {
     const childRefs = new Set(
       items
         .filter((i) => i.state !== "synced")
         .map((i) => (i.operation as { ownerClientOperationId?: string }).ownerClientOperationId)
         .filter((id): id is string => Boolean(id)),
     );
-    const keep = items.filter((i) => {
+    const keep: QueueItem[] = [];
+    const cleared: QueueItem[] = [];
+    for (const i of items) {
       const id = i.operation.clientOperationId;
-      return (
+      const shouldKeep =
         i.state !== "synced" ||
         keepReferenced.has(id) ||
         keepIds.has(id) ||
         childRefs.has(id) ||
-        Boolean(i.correctedBy || i.correctionOf)
-      );
-    });
+        Boolean(i.correctedBy || i.correctionOf);
+      (shouldKeep ? keep : cleared).push(i);
+    }
+    // Commit timing evidence first. On failure the original items remain available.
+    await archiveSyncOperations(scope, cleared);
     items.length = 0;
     items.push(...keep);
   });

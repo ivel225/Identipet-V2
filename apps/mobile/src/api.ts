@@ -1,5 +1,12 @@
 import Constants from "expo-constants";
-import { looksLikeTagLabel, parseServerTiming, type ServerSplit } from "@identipet/domain";
+import {
+  looksLikeTagLabel,
+  parseServerTiming,
+  SYNC_LOG_PATH,
+  syncLogUploadResponseSchema,
+  type ServerSplit,
+  type SyncLogEntry,
+} from "@identipet/domain";
 import {
   DEV_ROLE_HEADER,
   OWNERS_SEARCH_PATH,
@@ -805,6 +812,25 @@ async function postJson<T>(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export function uploadSyncLogBatch(entries: SyncLogEntry[], options: RequestIdentity) {
+  return postJson(
+    SYNC_LOG_PATH,
+    { entries },
+    options,
+    "The office could not store the sync logs.",
+    (body) => {
+      const parsed = syncLogUploadResponseSchema.safeParse(body);
+      if (!parsed.success || parsed.data.received !== entries.length) {
+        return {
+          kind: "refused" as const,
+          message: "The office did not confirm the sync log upload.",
+        };
+      }
+      return { kind: "ok" as const };
+    },
+  );
 }
 
 /**

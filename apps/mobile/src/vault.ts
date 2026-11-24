@@ -183,7 +183,7 @@ export function vaultMutator<T>(
 ) {
   const lanes = new Map<string, ReturnType<typeof serialise<T>>>();
 
-  return function mutate<R>(scope: StaffScope, change: (items: T[]) => R): Promise<R> {
+  return function mutate<R>(scope: StaffScope, change: (items: T[]) => R | Promise<R>): Promise<R> {
     const id = scopeId(scope);
     let lane = lanes.get(id);
     if (!lane) {

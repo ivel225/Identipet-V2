@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
+import { SYNC_LOG_ENTITIES } from "@identipet/domain";
 import type { Observation } from "./network-observation";
 import { currentProcessId, monoNow, type MonoStamp } from "./clock";
 import type { QueueItem } from "./outbox";
@@ -77,19 +78,12 @@ export interface SyncRun {
   delayMs: number | null;
   quality: Quality | null;
   qualityReason: string | null;
+  /** Counts frozen before a completed entry can be cleared or corrected. */
+  closedCounts?: { confirmed: number; attempts: number | null };
 }
 
 /** The kinds the headline metric covers. Locations, photos and tags are reported beside it. */
-export const MEASURED_ENTITIES = new Set([
-  "owner_draft",
-  "pet_draft",
-  "scan_event",
-  // Offline edits and archives of existing records are owner and pet work too.
-  "owner_update",
-  "pet_update",
-  "owner_archive",
-  "pet_archive",
-]);
+export const MEASURED_ENTITIES = new Set<string>(SYNC_LOG_ENTITIES);
 
 const NAME = "runs.v1";
 const MAX_CLOSED = 30;
@@ -355,6 +349,7 @@ export function progress(run: SyncRun, byId: Map<string, QueueItem>, items: Queu
         .sort()
         .pop() ?? null;
     run.status = "complete";
+    run.closedCounts = closedCounts(confirmed.length, members);
     run.reasons = [];
     Object.assign(run, measure(run));
     return;
@@ -363,10 +358,20 @@ export function progress(run: SyncRun, byId: Map<string, QueueItem>, items: Queu
   if (outstanding.length === 0 && (discarded > 0 || attention.length > 0)) {
     // Nothing left that can finish by itself: closed, and never as a success.
     run.status = "incomplete";
+    run.closedCounts = closedCounts(confirmed.length, members);
     run.delayMs = null;
     run.quality = "unavailable";
     run.qualityReason = "backlog_not_confirmed";
   }
+}
+
+function closedCounts(confirmed: number, members: (QueueItem | undefined)[]) {
+  return {
+    confirmed,
+    attempts: members.every((member) => member !== undefined)
+      ? members.reduce((sum, member) => sum + (member?.attempts ?? 0), 0)
+      : null,
+  };
 }
 
 export function measure(

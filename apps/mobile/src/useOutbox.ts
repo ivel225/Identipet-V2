@@ -18,6 +18,7 @@ import { beginAttempt, complete, drainPerformance } from "./perf";
 import { useNetwork } from "./connectivity";
 import { onQueued } from "./queue-events";
 import { currentGeneration, isCurrentGeneration, scopeId, type StaffScope } from "./scope";
+import { sendSyncLogs } from "./sync-log-upload";
 import {
   listRuns,
   observe,
@@ -238,6 +239,11 @@ export function useOutbox(options: {
     await updateRuns(forScope, after.items, result.attempted > 0 && !result.offline);
     const current = isCurrentGeneration(generation);
     if (result.applied + result.duplicate > 0 && current) setRevision((n) => n + 1);
+
+    // Reporting follows persisted sync results and never delays the record queue.
+    if (current && signedIn && accessToken && !result.offline) {
+      void sendSyncLogs(forScope, identity.role, accessToken).catch(() => undefined);
+    }
 
     /*
       Photographs, tags, tag links, Tag storage and timings go after the

@@ -523,6 +523,89 @@ describe("tidying", () => {
     expect(ids).toEqual([a, b]);
     expect(ids).not.toContain(c);
   });
+
+  it("uploads only timing metadata, including logs for already-cleared work", async () => {
+    const scope = await import("../src/scope");
+    const runs = await import("../src/sync-runs");
+    const { sendSyncLogs } = await import("../src/sync-log-upload");
+    scope.setActiveScope(ANA);
+    const { clientOperationId } = await ob.save(owner(), { scope: ANA });
+    await ob.save(scan(), { scope: LITO });
+    await runs.observe(ANA, "offline", (await ob.snapshot(ANA)).items);
+    await runs.observe(ANA, "reachable", (await ob.snapshot(ANA)).items);
+    serve(() => applied("internal-server-record-id"));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await runs.update(ANA, (await ob.snapshot(ANA)).items, true);
+    await ob.clearCompleted(new Set(), ANA);
+    expect((await ob.snapshot(ANA)).items).toHaveLength(0);
+
+    const upload = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ received: body.entries.length }));
+    });
+    vi.stubGlobal("fetch", upload);
+    expect(await sendSyncLogs(ANA, BASE.role, "test-token")).toBe(2);
+    expect(await sendSyncLogs(ANA, BASE.role, "test-token")).toBe(0);
+    expect(upload).toHaveBeenCalledTimes(1);
+    const [url, init] = upload.mock.calls[0]!;
+    expect(url).toBe(`${ANA.deployment}/api/sync-logs`);
+    expect(init.headers).toMatchObject({ Authorization: "Bearer test-token" });
+    const body = String(init.body);
+    expect(JSON.parse(body).entries).toMatchObject([
+      {
+        log_kind: "run",
+        status: "complete",
+        backlog_count: 1,
+        confirmed_count: 1,
+        attempt_count: 1,
+      },
+      {
+        log_kind: "operation",
+        entry_id: clientOperationId,
+        entity: "owner_draft",
+        status: "synced",
+        attempt_count: 1,
+      },
+    ]);
+    for (const privateValue of [
+      OWNER_PAYLOAD.contactNumber,
+      OWNER_PAYLOAD.addressLine,
+      "internal-server-record-id",
+      "payload",
+    ]) {
+      expect(body).not.toContain(privateValue);
+    }
+    await expect(sendSyncLogs(LITO, BASE.role, "test-token")).rejects.toThrow("Sign in");
+  });
+
+  it("retries an unconfirmed upload and sends changed log entries only", async () => {
+    const { setActiveScope } = await import("../src/scope");
+    const { setClockForTests } = await import("../src/clock");
+    const { sendSyncLogs } = await import("../src/sync-log-upload");
+    let now = 100;
+    setClockForTests({ mono: () => now });
+    setActiveScope(ANA);
+    const first = (await ob.save(owner(), { scope: ANA })).clientOperationId;
+    const upload = vi.fn(async (_url: string, init: RequestInit) => {
+      const { entries } = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ received: entries.length }));
+    });
+    upload.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", upload);
+
+    await expect(sendSyncLogs(ANA, BASE.role, "test-token")).rejects.toThrow();
+    expect(await sendSyncLogs(ANA, BASE.role, "test-token")).toBe(0);
+    expect(upload).toHaveBeenCalledTimes(1);
+
+    now += 60_000;
+    expect(await sendSyncLogs(ANA, BASE.role, "test-token")).toBe(1);
+    expect(JSON.parse(String(upload.mock.calls[1]?.[1].body)).entries[0].entry_id).toBe(first);
+
+    const second = (await ob.save(scan(), { scope: ANA })).clientOperationId;
+    expect(await sendSyncLogs(ANA, BASE.role, "test-token")).toBe(1);
+    const { entries } = JSON.parse(String(upload.mock.calls[2]?.[1].body));
+    expect(entries.map((entry: { entry_id: string }) => entry.entry_id)).toEqual([second]);
+  });
 });
 
 describe("the version 1 queue", () => {

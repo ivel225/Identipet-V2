@@ -29,6 +29,7 @@ export * from "./performance";
 export * from "./schemas";
 export * from "./scan-contract";
 export * from "./sync-contract";
+export * from "./sync-log-contract";
 export * from "./location-quality";
 export * from "./rate-limit";
 export * from "./temporary-password";
