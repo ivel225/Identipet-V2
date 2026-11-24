@@ -14,7 +14,7 @@ import {
   RegistrationBadge,
   useStyles,
 } from "../components/ui";
-import { FieldPackCard } from "../components/field-pack-card";
+import { RegisterStatusHint } from "../components/register-status-hint";
 import {
   ListFilters,
   NO_FILTERS,
@@ -27,6 +27,7 @@ import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
 import { ago, mentions, useSavedRecords } from "../use-saved-records";
+import { showSavedList } from "../list-source";
 import { ownerDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { projectOwner, saveCopies } from "../record-cache";
 import { useSession } from "../use-session";
@@ -108,8 +109,13 @@ export function OwnersScreen({
 
   const loaded = owners.data?.rows ?? [];
   const offline = owners.problem?.kind === "offline";
-  const useSaved = offline && loaded.length === 0;
-  const saved = useSavedRecords("owner", useSaved);
+  /*
+    With no signal, the phone's saved copy of the whole register is the list,
+    even if a page was already open: that page is one stale page of results.
+    It stays on screen only when nothing has been saved on this phone yet.
+  */
+  const saved = useSavedRecords("owner", offline);
+  const useSaved = showSavedList(offline, saved.records.length, loaded.length);
   const savedRows = saved.records.filter(
     (owner) =>
       (filters.status === "all" || owner.registrationStatus === filters.status) &&
@@ -160,7 +166,7 @@ export function OwnersScreen({
             {accessBlocked
               ? " Saved copies are hidden: this account has not been checked online for seven days. Connect to continue."
               : useSaved && saved.records.length > 0
-                ? ` Showing ${saved.records.length} saved copies — only part of the register. Refreshed ${ago(saved.newest!)}${saved.oldest !== saved.newest ? ` (oldest ${ago(saved.oldest!)})` : ""}.`
+                ? ` Showing the ${saved.records.length} records saved on this phone. Updated ${ago(saved.newest!)}${saved.oldest !== saved.newest ? ` (oldest ${ago(saved.oldest!)})` : ""}.`
                 : loaded.length > 0
                   ? " Showing what was loaded last."
                   : ""}
@@ -249,9 +255,7 @@ export function OwnersScreen({
         </>
       )}
 
-      {!offline && scope ? (
-        <FieldPackCard baseUrl={baseUrl} role={role} onPrepared={owners.reload} />
-      ) : null}
+      {scope ? <RegisterStatusHint scope={scope} refreshKey={loaded.length} /> : null}
     </View>
   );
 }

@@ -72,10 +72,38 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   default: { getItem: async () => null, setItem: async () => undefined },
 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => "photo-1" }));
+const manip = vi.hoisted(() => ({
+  resized: [] as unknown[],
+  saved: [] as unknown[],
+  fail: false,
+}));
+vi.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg" },
+  ImageManipulator: {
+    manipulate: (uri: string) => ({
+      resize(size: unknown) {
+        manip.resized.push(size);
+        return this;
+      },
+      async renderAsync() {
+        if (manip.fail) throw new Error("no decoder");
+        return {
+          async saveAsync(options: unknown) {
+            manip.saved.push(options);
+            return { uri };
+          },
+        };
+      },
+    }),
+  },
+}));
 vi.mock("expo-image-picker", () => ({
   requestCameraPermissionsAsync: async () => ({ granted: true }),
   requestMediaLibraryPermissionsAsync: async () => ({ granted: true }),
-  launchCameraAsync: async () => ({ canceled: false, assets: [{ uri: "camera/shot.jpg" }] }),
+  launchCameraAsync: async () => ({
+    canceled: false,
+    assets: [{ uri: "camera/shot.jpg", width: 4000, height: 3000 }],
+  }),
   launchImageLibraryAsync: async () => ({ canceled: false, assets: [{ uri: "camera/shot.jpg" }] }),
 }));
 vi.mock("@identipet/domain", async (actual) => ({
@@ -116,5 +144,26 @@ describe("taking a photograph", () => {
     await capturePhoto("camera");
 
     expect(files.has("cache/identipet-photos/earlier.jpeg")).toBe(true);
+  });
+});
+
+describe("resizing on capture", () => {
+  beforeEach(() => {
+    manip.resized.length = 0;
+    manip.saved.length = 0;
+    manip.fail = false;
+  });
+
+  it("scales a 4000×3000 camera photo to 1280 px wide and saves it as JPEG 0.7", async () => {
+    const result = await capturePhoto("camera");
+    expect(result.ok).toBe(true);
+    expect(manip.resized).toEqual([{ width: 1280 }]);
+    expect(manip.saved).toEqual([{ compress: 0.7, format: "jpeg" }]);
+  });
+
+  it("keeps the original photograph if the phone cannot resize it", async () => {
+    manip.fail = true;
+    const result = await capturePhoto("camera");
+    expect(result.ok).toBe(true);
   });
 });

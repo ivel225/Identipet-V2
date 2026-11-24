@@ -35,6 +35,8 @@ import { RecentChips } from "../components/search-start";
 import { confirmOfflineTagByPayload, currentLabel } from "../offline-tags";
 import { StockTagLink } from "../components/stock-tag-link";
 import { IdentifiedLater } from "../components/identified-later";
+import { identifyOffline, type OfflineIdentification } from "../offline-register";
+import { ago } from "../use-saved-records";
 import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
 
@@ -45,6 +47,23 @@ import { useTheme } from "../use-theme";
  * for a developer: it says what to do with the phone, not what the app is doing.
  */
 const NFC_PROMPT = "Hold the top of your phone against the collar tag.";
+
+/** One sentence for a tag identified from the phone's saved register. */
+export function describeOffline(found: OfflineIdentification): string {
+  const age = `This phone's copy of the register was updated ${ago(found.asOf)}.`;
+  switch (found.resolution.result) {
+    case "known":
+      return `${found.resolution.pet.name} — identified from this phone's saved register. ${age}`;
+    case "unassigned":
+      return `This tag${found.resolution.label ? ` (${found.resolution.label})` : ""} is in storage, not on an animal. ${age}`;
+    case "inactive":
+      return `${found.resolution.detail} ${age}`;
+    case "unauthorized":
+      return `This tag is on an animal this account cannot open offline. ${age}`;
+    default:
+      return `This tag is not in this phone's saved register. It may have been issued since the last update; the office checks it when the scan is sent. ${age}`;
+  }
+}
 
 export function ScanScreen({
   baseUrl,
@@ -62,6 +81,8 @@ export function ScanScreen({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ScanRequestOutcome | null>(null);
+  /** What this phone's saved register said about a tag tapped with no signal. */
+  const [offlineFound, setOfflineFound] = useState<OfflineIdentification | null>(null);
 
   /*
     Availability is established by asking the native module, once.
@@ -161,6 +182,7 @@ export function ScanScreen({
       setOutcome(null);
       setRewritePayload(null);
       setScanLog(null);
+      setOfflineFound(null);
       /*
         A tapped collar gets its event id BEFORE the lookup. If the lookup
         never answers, the scan log saved below reuses it, so a request that
@@ -221,6 +243,19 @@ export function ScanScreen({
           } catch {
             setScanLog({ kind: "not_saved" });
           }
+        }
+        /*
+          No signal: identify the collar from this phone's saved register.
+          The tag's digest is compared with the digests the office sent; the
+          code itself is never stored. The scan is still logged above and is
+          identified again by the office when it arrives.
+        */
+        let openOffline: string | null = null;
+        if (unreachable && source === "nfc" && staffScope) {
+          const digest = await tokenDigest(payload).catch(() => null);
+          const found = digest ? await identifyOffline(staffScope, digest).catch(() => null) : null;
+          setOfflineFound(found);
+          if (found?.resolution.result === "known") openOffline = found.resolution.pet.petId;
         }
         if (attempt) {
           if (
@@ -288,6 +323,8 @@ export function ScanScreen({
           result.resolution.result === "known"
         ) {
           onOpenPet(result.resolution.pet.petId);
+        } else if (openOffline) {
+          onOpenPet(openOffline);
         }
       } finally {
         setBusy(false);
@@ -336,6 +373,7 @@ export function ScanScreen({
     setOutcome(null);
     setBlank(false);
     setRewritePayload(null);
+    setOfflineFound(null);
 
     // Pressing Scan to the tag being read: the NFC wait, for performance timing.
     const pressedAt = performance.now();
@@ -392,6 +430,24 @@ export function ScanScreen({
   */
   const results = (
     <>
+      {offlineFound ? (
+        <Banner
+          tone={offlineFound.resolution.result === "known" ? "ok" : "info"}
+          title="Checked on this phone (no signal)"
+        >
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>{describeOffline(offlineFound)}</Text>
+          {offlineFound.resolution.result === "known" ? (
+            <Button
+              label={`Open ${offlineFound.resolution.pet.name}`}
+              variant="secondary"
+              onPress={() =>
+                offlineFound.resolution.result === "known" &&
+                onOpenPet(offlineFound.resolution.pet.petId)
+              }
+            />
+          ) : null}
+        </Banner>
+      ) : null}
       {scanLog ? (
         scanLog.kind === "saved" ? (
           <Banner tone="info" title="Identification unavailable offline">

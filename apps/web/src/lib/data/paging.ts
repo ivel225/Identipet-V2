@@ -45,6 +45,10 @@ export interface PageResult {
  * @param build called once per page with the row window to ask for — inclusive
  *   at both ends, as `range()` is — so the caller keeps ownership of its own
  *   filters and ordering.
+ * @param requireStableCount refuse an incomplete read when the total is missing,
+ *   changes, or does not match the result. Used when a client may remove records
+ *   absent from the result.
+ * @param maxPages upper bound on the read, including its first page.
  *
  * Ordering matters more than usual here, and it is the CALLER's job. Paging an
  * unordered query can return one row on two pages and another on none, because
@@ -65,19 +69,35 @@ export interface PageResult {
 export async function fetchEveryPage(
   what: string,
   build: (from: number, to: number) => PromiseLike<PageResult>,
+  requireStableCount = false,
+  maxPages = MAX_PAGES,
 ): Promise<unknown[]> {
   const rows: unknown[] = [];
   let total: number | null = null;
 
-  for (let page = 0; page < MAX_PAGES; page += 1) {
+  for (let page = 0; page < maxPages; page += 1) {
     const from = page * MAX_ROWS_PER_RESPONSE;
     const result = await build(from, from + MAX_ROWS_PER_RESPONSE - 1);
 
     if (result.error) throw new Error(`${what}: ${result.error.message}`);
     if (result.data === null) throw new Error(`${what}: no data and no error`);
 
+    if (
+      requireStableCount &&
+      (result.count === null || (total !== null && result.count !== total))
+    ) {
+      throw new Error(`${what}: row count is missing or changed during pagination`);
+    }
     if (total === null) total = result.count;
     rows.push(...result.data);
+
+    if (requireStableCount && total !== null) {
+      if (rows.length === total) return rows;
+      if (rows.length > total || result.data.length < MAX_ROWS_PER_RESPONSE) {
+        throw new Error(`${what}: returned rows do not match the expected total`);
+      }
+      continue;
+    }
 
     // A short page is the end of the set. Checked before the count, because a
     // server that declines to count still has to be able to finish.
@@ -86,7 +106,7 @@ export async function fetchEveryPage(
   }
 
   throw new Error(
-    `${what}: still not finished after ${MAX_PAGES} pages of ${MAX_ROWS_PER_RESPONSE}. ` +
+    `${what}: still not finished after ${maxPages} pages of ${MAX_ROWS_PER_RESPONSE}. ` +
       "Either the register is far larger than this pilot expects or the paging is looping; " +
       "either way, refusing rather than reading forever.",
   );

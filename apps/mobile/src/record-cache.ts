@@ -11,6 +11,7 @@ import type {
 } from "@identipet/domain";
 import { isCurrentGeneration, offlineAccess, type OfflineAccess, type StaffScope } from "./scope";
 import { serialise } from "./serial";
+import { readRegister, updateRegister } from "./register-store";
 import { vaultRead, vaultScopes, vaultWipe, vaultWrite } from "./vault";
 import { DEVICE_SCOPE } from "./sealed-list";
 import { scopeId } from "./scope";
@@ -118,8 +119,11 @@ export interface CachedPet {
 export type CachedRecord = CachedOwner | CachedPet;
 
 export const MAX_RECENT = 30;
-export const MAX_PACK_OWNERS = 300;
-export const MAX_PACK_PETS = 600;
+/*
+  No cap on the register: it is kept in shards (register-store.ts), so its
+  size is bounded by storage, not by one value. Only the "recently opened"
+  copies in this module's own value are capped, at MAX_RECENT.
+*/
 export const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 const NAME = "records.v2";
@@ -264,19 +268,21 @@ function lane(scope: StaffScope) {
 
 const keyOf = (r: { kind: RecordKind; id: string }) => `${r.kind}:${r.id}`;
 
-/** Expiry, then the caps: recent and pack entries counted separately. */
+/** Fresh copies only: neither past the offline window nor from the future. */
+export function isFresh(record: CachedRecord, now: number): boolean {
+  return now - record.cachedAt < MAX_AGE_MS && record.cachedAt <= now + 5 * 60_000;
+}
+
+/**
+ * This module's own value holds only recently opened copies, newest first,
+ * capped. Register copies live in register-store.ts; any "pack" entry left
+ * here by an older version of the app is dropped, as the register replaces it.
+ */
 export function prune(records: CachedRecord[], now: number): CachedRecord[] {
-  const live = records
-    .filter((r) => now - r.cachedAt < MAX_AGE_MS && r.cachedAt <= now + 5 * 60_000)
-    .sort((a, b) => b.cachedAt - a.cachedAt);
-  const recent = live.filter((r) => r.origin === "recent").slice(0, MAX_RECENT);
-  const packOwners = live
-    .filter((r) => r.origin === "pack" && r.kind === "owner")
-    .slice(0, MAX_PACK_OWNERS);
-  const packPets = live
-    .filter((r) => r.origin === "pack" && r.kind === "pet")
-    .slice(0, MAX_PACK_PETS);
-  return [...recent, ...packOwners, ...packPets];
+  return records
+    .filter((r) => r.origin === "recent" && isFresh(r, now))
+    .sort((a, b) => b.cachedAt - a.cachedAt)
+    .slice(0, MAX_RECENT);
 }
 
 /**
@@ -362,13 +368,15 @@ export async function saveCopies(
 }
 
 /**
- * Drop pack entries for a barangay that a COMPLETE refresh of it did not
- * return — archived, moved, or no longer this person's to see. Only called
- * after every page of that barangay was read successfully.
+ * Keep only the records a COMPLETE register snapshot returned.
+ *
+ * The snapshot is everything this account may see, so a copy it did not return
+ * — archived, moved out of reach, or deleted — goes, whether it was saved by a
+ * pack, a refresh or by opening it. Only called when the server said the
+ * snapshot was complete.
  */
-export async function retainPack(
+export async function retainRegister(
   scope: StaffScope,
-  barangayId: string,
   present: { owners: Set<string>; pets: Set<string> },
   guard: WriteGuard,
 ): Promise<void> {
@@ -377,11 +385,8 @@ export async function retainPack(
       if (!isCurrentGeneration(guard.generation)) return;
       replaceAll(
         records,
-        records.filter(
-          (r) =>
-            r.origin !== "pack" ||
-            r.packBarangayId !== barangayId ||
-            (r.kind === "owner" ? present.owners.has(r.id) : present.pets.has(r.id)),
+        records.filter((r) =>
+          r.kind === "owner" ? present.owners.has(r.id) : present.pets.has(r.id),
         ),
       );
     });
@@ -405,7 +410,15 @@ export async function savedRecords<K extends RecordKind>(
     await purgeLegacyCache();
     const read = await vaultRead<CachedRecord[]>(scope, NAME);
     const all = read.kind === "ok" && Array.isArray(read.value) ? read.value : [];
-    const records = prune(all, Date.now()).filter((r) => r.kind === kind) as (K extends "owner"
+    const now = Date.now();
+    // The register and recently opened copies; the newer copy of a record wins.
+    const byId = new Map<string, CachedRecord>();
+    for (const record of [...(await readRegister(scope)), ...prune(all, now)]) {
+      if (record.kind !== kind || !isFresh(record, now)) continue;
+      const held = byId.get(record.id);
+      if (!held || held.cachedAt <= record.cachedAt) byId.set(record.id, record);
+    }
+    const records = [...byId.values()].sort((a, b) => b.cachedAt - a.cachedAt) as (K extends "owner"
       ? CachedOwner
       : CachedPet)[];
     return { access, records };
@@ -429,6 +442,15 @@ export async function recallRecord<K extends RecordKind>(
 
 /** Drop one record — it was refused, is gone, or was archived. */
 export async function forgetRecord(scope: StaffScope, kind: RecordKind, id: string): Promise<void> {
+  try {
+    await updateRegister(scope, (records) =>
+      records.some((r) => r.kind === kind && r.id === id)
+        ? records.filter((r) => !(r.kind === kind && r.id === id))
+        : null,
+    );
+  } catch {
+    // The next complete refresh removes it anyway.
+  }
   try {
     await lane(scope)((records) => {
       replaceAll(

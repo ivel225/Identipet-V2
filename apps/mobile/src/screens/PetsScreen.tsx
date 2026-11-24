@@ -29,6 +29,7 @@ import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchPets } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
 import { ago, mentions, useSavedRecords } from "../use-saved-records";
+import { showSavedList } from "../list-source";
 import { petDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { projectPet, saveCopies } from "../record-cache";
 import { useSession } from "../use-session";
@@ -102,8 +103,13 @@ export function PetsScreen({
 
   const loaded = pets.data?.rows ?? [];
   const offline = pets.problem?.kind === "offline";
-  const useSaved = offline && loaded.length === 0;
-  const saved = useSavedRecords("pet", useSaved);
+  /*
+    With no signal, the phone's saved copy of the whole register is the list,
+    even if a page was already open: that page is one stale page of results.
+    It stays on screen only when nothing has been saved on this phone yet.
+  */
+  const saved = useSavedRecords("pet", offline);
+  const useSaved = showSavedList(offline, saved.records.length, loaded.length);
   const savedRows = saved.records.filter(
     (pet) =>
       (species === "all" || pet.species === species) &&
@@ -119,7 +125,7 @@ export function PetsScreen({
 
   const accessBlocked = useSaved && saved.access !== null && !saved.access.allowed;
   // Offline, the barangays of the saved field-visit copies stand in for the list.
-  const savedOwners = useSavedRecords("owner", useSaved);
+  const savedOwners = useSavedRecords("owner", offline);
   const savedPacks = new Set(saved.records.map((pet) => pet.packBarangayId).filter(Boolean));
   const barangays = useBarangayOptions(
     identity,
@@ -164,7 +170,7 @@ export function PetsScreen({
             {accessBlocked
               ? " Saved copies are hidden: this account has not been checked online for seven days. Connect to continue."
               : useSaved && saved.records.length > 0
-                ? ` Showing ${saved.records.length} saved copies — only part of the register. Refreshed ${ago(saved.newest!)}${saved.oldest !== saved.newest ? ` (oldest ${ago(saved.oldest!)})` : ""}.`
+                ? ` Showing the ${saved.records.length} records saved on this phone. Updated ${ago(saved.newest!)}${saved.oldest !== saved.newest ? ` (oldest ${ago(saved.oldest!)})` : ""}.`
                 : loaded.length > 0
                   ? " Showing what was loaded last."
                   : ""}

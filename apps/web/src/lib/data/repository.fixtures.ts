@@ -26,6 +26,8 @@ import type {
 import type {
   DashboardCounts,
   DuplicateOwnerMatch,
+  OfflineRegisterDetails,
+  OfflineRegisterTag,
   OwnerFilters,
   Page,
   PageRequest,
@@ -401,6 +403,14 @@ export async function listTrustedDevices(): Promise<TrustedDevice[]> {
 /** Every active tag, for reports that need one lookup per pet. */
 export async function listActiveTags(): Promise<NfcTag[]> {
   return store().tags.filter((t) => t.status === "active");
+}
+
+export async function listOfflineRegisterDetails(): Promise<OfflineRegisterDetails> {
+  const { tags, vaccinations } = store();
+  return {
+    tags: tags.filter((tag): tag is NfcTag & OfflineRegisterTag => tag.status !== "issued"),
+    vaccinations: vaccinations.filter((row) => row.archivedAt === null),
+  };
 }
 
 /** Live tags and tags in storage whose printed ID contains `search`. See the Supabase twin. */

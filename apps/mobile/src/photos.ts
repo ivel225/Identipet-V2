@@ -4,6 +4,8 @@ import { randomUUID } from "expo-crypto";
 import { serialise } from "./serial";
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { PHOTO_JPEG_QUALITY, resizeTarget } from "./photo-size";
 import { sanitiseImage, type UserRole } from "@identipet/domain";
 import { identityHeaders } from "./api";
 
@@ -152,7 +154,26 @@ export async function capturePhoto(source: "camera" | "library"): Promise<Captur
 
   if (result.canceled || !result.assets[0]) return { ok: false, cancelled: true };
 
-  const picked = new File(result.assets[0].uri);
+  /*
+    Scale down before anything is stored or sent (photo-size.ts). Re-encoding
+    as JPEG also drops the original's metadata blocks; the sanitiser below
+    still checks and strips whatever remains. If the phone cannot resize, the
+    original is kept rather than losing the photograph.
+  */
+  const asset = result.assets[0];
+  let uri = asset.uri;
+  try {
+    const target = resizeTarget(asset.width, asset.height);
+    const context = ImageManipulator.manipulate(asset.uri);
+    if (target) context.resize(target);
+    const image = await context.renderAsync();
+    const saved = await image.saveAsync({ compress: PHOTO_JPEG_QUALITY, format: SaveFormat.JPEG });
+    uri = saved.uri;
+  } catch {
+    // Keep the picker's copy; it is still sanitised and size-checked.
+  }
+
+  const picked = new File(uri);
   const raw = await picked.bytes();
 
   const sanitised = sanitiseImage(raw);

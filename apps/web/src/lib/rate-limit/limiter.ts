@@ -3,6 +3,7 @@ import "server-only";
 import { createHash, createHmac } from "node:crypto";
 import {
   AUTH_RATE_LIMIT,
+  OFFLINE_REGISTER_RATE_LIMIT,
   PET_SEARCH_RATE_LIMIT,
   SCAN_RATE_LIMIT,
   SYNC_RATE_LIMIT,
@@ -43,7 +44,8 @@ import { createClient } from "@/lib/supabase/server";
  * backends key on the same value and the parity is real rather than nominal.
  */
 
-export type RateLimitBucket = "scan" | "sync" | "signin" | "tag_issue" | "pet_search";
+export type RateLimitBucket =
+  "scan" | "sync" | "signin" | "tag_issue" | "pet_search" | "offline_register";
 
 /**
  * The budgets, for the in-memory backend.
@@ -58,6 +60,7 @@ const OPTIONS: Record<RateLimitBucket, RateLimitOptions> = {
   signin: AUTH_RATE_LIMIT,
   tag_issue: TAG_ISSUE_RATE_LIMIT,
   pet_search: PET_SEARCH_RATE_LIMIT,
+  offline_register: OFFLINE_REGISTER_RATE_LIMIT,
 };
 
 export interface RateLimitVerdict {
@@ -216,7 +219,9 @@ export async function spendRateLimit(
   cost = 1,
   now = Date.now(),
 ): Promise<RateLimitVerdict> {
-  if (DATA_SOURCE !== "supabase") return inMemory(bucket).check(subject, now, cost);
+  if (DATA_SOURCE !== "supabase" || bucket === "offline_register") {
+    return inMemory(bucket).check(subject, now, cost);
+  }
   return askDatabase(bucket, subject, cost, true);
 }
 
@@ -234,7 +239,9 @@ export async function peekRateLimit(
   cost = 1,
   now = Date.now(),
 ): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
-  if (DATA_SOURCE !== "supabase") return inMemory(bucket).peek(subject, now, cost);
+  if (DATA_SOURCE !== "supabase" || bucket === "offline_register") {
+    return inMemory(bucket).peek(subject, now, cost);
+  }
 
   const verdict = await askDatabase(bucket, subject, cost, false);
   return { allowed: verdict.allowed, retryAfterSeconds: verdict.retryAfterSeconds };

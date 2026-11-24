@@ -1,4 +1,13 @@
-import type { Owner, Pet, RegistrationStatus } from "@identipet/domain";
+import type { NfcTag, Owner, Pet, RegistrationStatus, VaccinationRecord } from "@identipet/domain";
+
+export type OfflineRegisterTag = Pick<NfcTag, "tokenHash" | "label" | "status" | "petId"> & {
+  status: Exclude<NfcTag["status"], "issued">;
+};
+
+export interface OfflineRegisterDetails {
+  tags: OfflineRegisterTag[];
+  vaccinations: VaccinationRecord[];
+}
 
 /**
  * The read-side contract, shared by both backends.

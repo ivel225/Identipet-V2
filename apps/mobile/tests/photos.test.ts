@@ -25,6 +25,31 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 
 let uuidCounter = 0;
 vi.mock("expo-crypto", () => ({ randomUUID: () => `ph-${++uuidCounter}` }));
+const manip = vi.hoisted(() => ({
+  resized: [] as unknown[],
+  saved: [] as unknown[],
+  fail: false,
+}));
+vi.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg" },
+  ImageManipulator: {
+    manipulate: (uri: string) => ({
+      resize(size: unknown) {
+        manip.resized.push(size);
+        return this;
+      },
+      async renderAsync() {
+        if (manip.fail) throw new Error("no decoder");
+        return {
+          async saveAsync(options: unknown) {
+            manip.saved.push(options);
+            return { uri };
+          },
+        };
+      },
+    }),
+  },
+}));
 vi.mock("expo-image-picker", () => ({
   requestCameraPermissionsAsync: async () => ({ granted: true }),
   requestMediaLibraryPermissionsAsync: async () => ({ granted: true }),

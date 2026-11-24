@@ -11,6 +11,7 @@ import {
   DEV_ROLE_HEADER,
   OWNERS_SEARCH_PATH,
   OWNER_DETAIL_PATH,
+  OFFLINE_REGISTER_PATH,
   PETS_LIST_PATH,
   PET_DETAIL_PATH,
   PETS_SEARCH_PATH,
@@ -456,6 +457,22 @@ export async function fetchPets(
   options: RequestIdentity,
 ): Promise<BrowseResult<DeviceBrowsePage<DevicePetSummary>>> {
   return readJson(PETS_LIST_PATH, query, options, "That list was refused.");
+}
+
+/**
+ * Every household, animal and tag digest this account may see, for the
+ * phone's offline copy (offline-register.ts). Parsed by the caller.
+ */
+export async function fetchOfflineRegister(
+  options: RequestIdentity,
+  part = 1,
+): Promise<BrowseResult<unknown>> {
+  return readJson(
+    OFFLINE_REGISTER_PATH,
+    { part },
+    { ...options, timeoutMs: options.timeoutMs ?? 30_000 },
+    "The office refused the offline register.",
+  );
 }
 
 /** One animal's record, as its row opens it. */

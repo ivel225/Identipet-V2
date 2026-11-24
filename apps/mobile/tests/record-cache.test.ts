@@ -230,31 +230,19 @@ describe("for how long", () => {
     }
   });
 
-  it("the caps: 30 recent, and pack entries counted apart", () => {
+  it("keeps only the 30 most recently opened copies here; the register lives in its own store", () => {
     const now = 100 * DAY;
     const recent = Array.from({ length: 40 }, (_, i) =>
       cache.projectPet({ ...ownerDetail.pets[0], id: `r${i}` } as never, now - i * 1000, "recent"),
     );
+    // Left behind by an older app version's field-visit download.
     const pack = Array.from({ length: 50 }, (_, i) =>
       cache.projectOwner({ ...ownerDetail, id: `k${i}` } as never, now - 5000, "pack", "b-carmen"),
     );
     const kept = cache.prune([...recent, ...pack], now);
-    expect(kept.filter((r) => r.origin === "recent")).toHaveLength(cache.MAX_RECENT);
-    expect(kept.filter((r) => r.origin === "pack")).toHaveLength(50);
+    expect(kept).toHaveLength(cache.MAX_RECENT);
+    expect(kept.every((r) => r.origin === "recent")).toBe(true);
     expect(cache.MAX_RECENT).toBe(30);
-  });
-});
-
-describe("refreshing a prepared barangay", () => {
-  it("a complete refresh drops what the server no longer lists; nothing else does", async () => {
-    const at = Date.now();
-    const copies = ["k1", "k2"].map((id) =>
-      cache.projectOwner({ ...ownerDetail, id } as never, at, "pack", "b-carmen"),
-    );
-    await cache.saveCopies(ANA, copies, guard());
-    await cache.retainPack(ANA, "b-carmen", { owners: new Set(["k1"]), pets: new Set() }, guard());
-    const ids = (await cache.savedRecords(ANA, "owner")).records.map((r) => r.id);
-    expect(ids).toEqual(["k1"]);
   });
 });
 

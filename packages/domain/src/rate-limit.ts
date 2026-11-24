@@ -308,6 +308,12 @@ export const SCAN_RATE_LIMIT: RateLimitOptions = { limit: 60, windowMs: 60_000 }
  */
 export const SYNC_RATE_LIMIT: RateLimitOptions = { limit: 300, windowMs: 60_000 };
 
+/** Requests for offline register parts per staff profile and server instance. */
+export const OFFLINE_REGISTER_RATE_LIMIT: RateLimitOptions = {
+  limit: 240,
+  windowMs: 60 * 60_000,
+};
+
 /**
  * Most operations one sync request may carry.
  *

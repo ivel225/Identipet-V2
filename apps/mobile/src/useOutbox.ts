@@ -19,6 +19,7 @@ import { useNetwork } from "./connectivity";
 import { onQueued } from "./queue-events";
 import { currentGeneration, isCurrentGeneration, scopeId, type StaffScope } from "./scope";
 import { sendSyncLogs } from "./sync-log-upload";
+import { refreshOfflineRegister, registerStatus, type RegisterStatus } from "./offline-register";
 import {
   listRuns,
   observe,
@@ -73,6 +74,8 @@ export interface OutboxState {
   /** The latest reconnect run, summarised (counts only), and the one before it. */
   runs: RunSummary[];
   lastSuccessAt: string | null;
+  /** The phone's saved copy of the register, for offline use; null if none yet. */
+  register: RegisterStatus | null;
   /** Moves each time a sync lands records on the server. See `RevisionProvider`. */
   revision: number;
   scope: StaffScope;
@@ -100,6 +103,7 @@ export function useOutbox(options: {
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [register, setRegister] = useState<RegisterStatus | null>(null);
 
   const optionsRef = useRef(options);
   useEffect(() => {
@@ -111,6 +115,16 @@ export function useOutbox(options: {
   const scopeRef = useRef(scope);
   useEffect(() => {
     scopeRef.current = scope;
+    // The saved register's age, so an offline start can say how old it is.
+    let live = true;
+    void registerStatus(scope)
+      .then((saved) => {
+        if (live) setRegister(saved);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopeKey]);
 
@@ -174,6 +188,8 @@ export function useOutbox(options: {
   }, []);
 
   const inFlight = useRef<{ promise: Promise<OutboxSnapshot>; again: boolean } | null>(null);
+  /** Set when the phone comes back online: the next sync refreshes the register at once. */
+  const reconnected = useRef(false);
 
   const runSync = useCallback(async (): Promise<void> => {
     const identity = optionsRef.current;
@@ -243,6 +259,22 @@ export function useOutbox(options: {
     // Reporting follows persisted sync results and never delays the record queue.
     if (current && signedIn && accessToken && !result.offline) {
       void sendSyncLogs(forScope, identity.role, accessToken).catch(() => undefined);
+      /*
+        Keep the whole register on the phone for offline use. Forced when
+        this sync landed records, so what this phone registered offline comes
+        back as the server's copy straight away; otherwise every few minutes.
+      */
+      const force = result.applied + result.duplicate > 0 || reconnected.current;
+      reconnected.current = false;
+      void refreshOfflineRegister(
+        forScope,
+        { baseUrl: identity.baseUrl, role: identity.role, accessToken },
+        { force },
+      ).then((refreshed) => {
+        if (refreshed.kind === "refreshed" && isCurrentGeneration(generation)) {
+          setRegister(refreshed.status);
+        }
+      });
     }
 
     /*
@@ -333,6 +365,7 @@ export function useOutbox(options: {
       await refresh();
       if (network.observation === "reachable") {
         // Back online: the open lists re-read the register (records added elsewhere).
+        reconnected.current = true;
         setRevision((n) => n + 1);
         void syncNow();
       }
@@ -379,6 +412,7 @@ export function useOutbox(options: {
     totals,
     runs,
     lastSuccessAt,
+    register,
     revision,
     scope,
     syncNow,

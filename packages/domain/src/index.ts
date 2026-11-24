@@ -21,6 +21,7 @@ export * from "./missing-info";
 export * from "./labels";
 export * from "./vaccines";
 export * from "./device-contract";
+export * from "./offline-register-contract";
 export * from "./similarity";
 export * from "./image-sanitise";
 export * from "./tag-token";

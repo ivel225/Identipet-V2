@@ -8,7 +8,7 @@ import {
 } from "@identipet/domain";
 import { createClient } from "@/lib/supabase/server";
 import { assertComplete } from "./completeness";
-import { fetchEveryPage } from "./paging";
+import { fetchEveryPage, MAX_PAGES } from "./paging";
 import { resolvePage, toPage } from "./page-request";
 import type {
   Barangay,
@@ -28,6 +28,8 @@ import type {
 import type {
   DashboardCounts,
   DuplicateOwnerMatch,
+  OfflineRegisterDetails,
+  OfflineRegisterTag,
   OwnerFilters,
   Page,
   PageRequest,
@@ -103,6 +105,10 @@ function orThrowComplete<T>(
   assertComplete(what, rows, result.count);
   return rows;
 }
+
+// Offline sync needs to serve the whole register, including vaccination history.
+// Keep the smaller default for existing report and map callers.
+const OFFLINE_REGISTER_MAX_PAGES = 250;
 
 // ---------------------------------------------------------------------------
 // Row shapes and mapping
@@ -363,14 +369,19 @@ function likePattern(search: string): string {
  * should call — this one is for the paths that genuinely need the whole set,
  * which is the CSV exports and the map's join.
  */
-export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
+export async function listOwners(
+  filters: OwnerFilters = {},
+  requireStableCount = false,
+): Promise<Owner[]> {
   const supabase = await createClient();
 
-  const rows = (await fetchEveryPage("listOwners", (from, to) => {
-    let query = supabase
-      .from("owners")
-      .select(`${OWNER_COLUMNS}, barangays ( name )`, { count: "exact" })
-      .is("archived_at", null)
+  const rows = (await fetchEveryPage(
+    "listOwners",
+    (from, to) => {
+      let query = supabase
+        .from("owners")
+        .select(`${OWNER_COLUMNS}, barangays ( name )`, { count: "exact" })
+        .is("archived_at", null);
       /*
         Ordered, and it is the paging that makes this load-bearing rather than
         cosmetic. Without a stable order the server may return a row on two
@@ -378,15 +389,15 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
         duplicate and lose households. `id` breaks ties, because two people
         can share a full name.
       */
-      .order("full_name")
-      .order("id");
+      if (!requireStableCount) query = query.order("full_name");
+      query = query.order("id");
 
-    if (filters.barangayId) query = query.eq("barangay_id", filters.barangayId);
-    if (filters.status) query = query.eq("registration_status", filters.status);
+      if (filters.barangayId) query = query.eq("barangay_id", filters.barangayId);
+      if (filters.status) query = query.eq("registration_status", filters.status);
 
-    const search = filters.search?.trim();
-    if (search) {
-      /*
+      const search = filters.search?.trim();
+      if (search) {
+        /*
         Matches the fixture behaviour — a case-insensitive substring across the
         same fields — rather than reaching for full-text search. The two
         backends have to agree about what a search RETURNS, and `to_tsquery`
@@ -395,18 +406,21 @@ export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
         The term is escaped by `likePattern`, which is where the reasons about
         wildcards and commas live — stated once so the two cannot drift.
       */
-      const like = likePattern(search);
-      query = query.or(
-        [
-          `full_name.ilike.${like}`,
-          `contact_number.ilike.${like}`,
-          `address_line.ilike.${like}`,
-        ].join(","),
-      );
-    }
+        const like = likePattern(search);
+        query = query.or(
+          [
+            `full_name.ilike.${like}`,
+            `contact_number.ilike.${like}`,
+            `address_line.ilike.${like}`,
+          ].join(","),
+        );
+      }
 
-    return query.range(from, to);
-  })) as unknown as OwnerRow[];
+      return query.range(from, to);
+    },
+    requireStableCount,
+    requireStableCount ? OFFLINE_REGISTER_MAX_PAGES : MAX_PAGES,
+  )) as unknown as OwnerRow[];
 
   return rows.map(toOwner);
 }
@@ -577,41 +591,49 @@ export async function findPossibleDuplicateOwners(
 // Pets
 // ---------------------------------------------------------------------------
 
-export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
+export async function listPets(
+  filters: PetFilters = {},
+  requireStableCount = false,
+): Promise<Pet[]> {
   const supabase = await createClient();
   const ownerJoin = filters.barangayId ? ", owners!inner(id)" : "";
 
-  const rows = (await fetchEveryPage("listPets", (from, to) => {
-    let query = supabase
-      .from("pets")
-      .select(PET_COLUMNS + ownerJoin, { count: "exact" })
-      .is("archived_at", null)
+  const rows = (await fetchEveryPage(
+    "listPets",
+    (from, to) => {
+      let query = supabase
+        .from("pets")
+        .select(PET_COLUMNS + ownerJoin, { count: "exact" })
+        .is("archived_at", null);
       // Ordered for the paging, not for the display. See `listOwners`.
-      .order("name")
-      .order("id");
+      if (!requireStableCount) query = query.order("name");
+      query = query.order("id");
 
-    if (filters.barangayId) {
-      query = query.eq("owners.barangay_id", filters.barangayId).is("owners.archived_at", null);
-    }
-    if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
-    if (filters.species) query = query.eq("species", filters.species);
-    if (filters.status) query = query.eq("registration_status", filters.status);
+      if (filters.barangayId) {
+        query = query.eq("owners.barangay_id", filters.barangayId).is("owners.archived_at", null);
+      }
+      if (filters.ownerId) query = query.eq("owner_id", filters.ownerId);
+      if (filters.species) query = query.eq("species", filters.species);
+      if (filters.status) query = query.eq("registration_status", filters.status);
 
-    const search = filters.search?.trim();
-    if (search) {
-      const like = likePattern(search);
-      query = query.or(
-        [
-          `name.ilike.${like}`,
-          `breed.ilike.${like}`,
-          `color.ilike.${like}`,
-          `distinguishing_marks.ilike.${like}`,
-        ].join(","),
-      );
-    }
+      const search = filters.search?.trim();
+      if (search) {
+        const like = likePattern(search);
+        query = query.or(
+          [
+            `name.ilike.${like}`,
+            `breed.ilike.${like}`,
+            `color.ilike.${like}`,
+            `distinguishing_marks.ilike.${like}`,
+          ].join(","),
+        );
+      }
 
-    return query.range(from, to);
-  })) as unknown as PetRow[];
+      return query.range(from, to);
+    },
+    requireStableCount,
+    requireStableCount ? OFFLINE_REGISTER_MAX_PAGES : MAX_PAGES,
+  )) as unknown as PetRow[];
 
   return rows.map(toPet);
 }
@@ -1221,6 +1243,51 @@ export async function listActiveTags(): Promise<NfcTag[]> {
     replacedTagId: r.replaced_tag_id,
     label: r.label,
   }));
+}
+
+/** Read the offline lookup data with the same user and RLS as the register lists. */
+export async function listOfflineRegisterDetails(): Promise<OfflineRegisterDetails> {
+  const supabase = await createClient();
+  const [tagRows, vaccinationRows] = await Promise.all([
+    fetchEveryPage(
+      "offline register tags",
+      (from, to) =>
+        supabase
+          .from("nfc_tags")
+          .select("token_hash, label, status, pet_id", { count: "exact" })
+          .in("status", ["active", "replaced", "revoked"])
+          .order("id")
+          .range(from, to),
+      true,
+      OFFLINE_REGISTER_MAX_PAGES,
+    ),
+    fetchEveryPage(
+      "offline register vaccinations",
+      (from, to) =>
+        supabase
+          .from("vaccination_records")
+          .select(VACCINATION_COLUMNS, { count: "exact" })
+          .is("archived_at", null)
+          .order("id")
+          .range(from, to),
+      true,
+      OFFLINE_REGISTER_MAX_PAGES,
+    ),
+  ]);
+  const tags = tagRows as Array<
+    Pick<TagRow, "token_hash" | "label" | "pet_id"> & {
+      status: OfflineRegisterTag["status"];
+    }
+  >;
+  return {
+    tags: tags.map((row) => ({
+      tokenHash: row.token_hash,
+      label: row.label,
+      status: row.status,
+      petId: row.pet_id,
+    })),
+    vaccinations: (vaccinationRows as VaccinationRow[]).map(toVaccination),
+  };
 }
 
 /**

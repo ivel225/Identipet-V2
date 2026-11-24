@@ -31,6 +31,31 @@ function server(total: number, count: number | null = total) {
 }
 
 describe("reading every page", () => {
+  it("requires every counted row before marking an offline read complete", async () => {
+    const full = server(MAX_ROWS_PER_RESPONSE + 5);
+    await expect(fetchEveryPage("offline owners", full.build, true)).resolves.toHaveLength(
+      MAX_ROWS_PER_RESPONSE + 5,
+    );
+    const short = server(3, 4);
+    await expect(fetchEveryPage("offline owners", short.build, true)).rejects.toThrow(
+      /do not match/,
+    );
+  });
+
+  it("refuses an offline read when a later page reports a different count", async () => {
+    const full = server(MAX_ROWS_PER_RESPONSE + 1);
+    await expect(
+      fetchEveryPage(
+        "offline owners",
+        async (from, to) => {
+          const result = await full.build(from, to);
+          return { ...result, count: result.count! + (from === 0 ? 0 : 1) };
+        },
+        true,
+      ),
+    ).rejects.toThrow(/changed during pagination/);
+  });
+
   it("returns a single short page without asking for a second", async () => {
     const s = server(3);
     const rows = await fetchEveryPage("owners", s.build);

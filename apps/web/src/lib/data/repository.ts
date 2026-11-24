@@ -18,6 +18,7 @@ import type {
 import type {
   DashboardCounts,
   DuplicateOwnerMatch,
+  OfflineRegisterDetails,
   OwnerFilters,
   Page,
   PageRequest,
@@ -102,8 +103,11 @@ export async function listOwnersPage(
   return backend().listOwnersPage(filters, request);
 }
 
-export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
-  return backend().listOwners(filters);
+export async function listOwners(
+  filters: OwnerFilters = {},
+  requireStableCount = false,
+): Promise<Owner[]> {
+  return backend().listOwners(filters, requireStableCount);
 }
 
 /**
@@ -146,8 +150,11 @@ export async function listPetsPage(
   return backend().listPetsPage(filters, request);
 }
 
-export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
-  return backend().listPets(filters);
+export async function listPets(
+  filters: PetFilters = {},
+  requireStableCount = false,
+): Promise<Pet[]> {
+  return backend().listPets(filters, requireStableCount);
 }
 
 /** One pet, INCLUDING archived. See getOwner for why. */
@@ -250,6 +257,10 @@ export async function listTrustedDevices(): Promise<TrustedDevice[]> {
 /** Every active tag, for reports that would otherwise query once per pet. */
 export async function listActiveTags(): Promise<NfcTag[]> {
   return backend().listActiveTags();
+}
+
+export async function listOfflineRegisterDetails(): Promise<OfflineRegisterDetails> {
+  return backend().listOfflineRegisterDetails();
 }
 
 /** Stock: tags with an ID and no animal yet, issued or confirmed. */
