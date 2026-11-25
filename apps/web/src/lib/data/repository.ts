@@ -18,7 +18,6 @@ import type {
 import type {
   DashboardCounts,
   DuplicateOwnerMatch,
-  OfflineRegisterDetails,
   OwnerFilters,
   Page,
   PageRequest,
@@ -254,18 +253,14 @@ export async function listTrustedDevices(): Promise<TrustedDevice[]> {
   return backend().listTrustedDevices();
 }
 
-/** Every active tag, for reports that would otherwise query once per pet. */
-export async function listActiveTags(): Promise<NfcTag[]> {
-  return backend().listActiveTags();
-}
-
-export async function listOfflineRegisterDetails(): Promise<OfflineRegisterDetails> {
-  return backend().listOfflineRegisterDetails();
-}
-
 /** Stock: tags with an ID and no animal yet, issued or confirmed. */
 export async function listUnassignedTags(): Promise<NfcTag[]> {
   return backend().listUnassignedTags();
+}
+
+/** Every active tag, for reports that need one lookup per pet. */
+export async function listActiveTags(): Promise<NfcTag[]> {
+  return backend().listActiveTags();
 }
 
 /** Live and stock tags whose printed ID contains `search`: the first `limit`, and how many in all. */

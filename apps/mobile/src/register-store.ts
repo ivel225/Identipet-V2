@@ -31,12 +31,20 @@ import { vaultRead, vaultRemove, vaultWrite } from "./vault";
  */
 
 export const SHARD_SIZE = 1500;
+const MAX_READ_ATTEMPTS = 4;
 
 interface Manifest {
   set: "a" | "b";
   shards: number;
   savedAt: number;
+  revision?: number;
 }
+
+const sameManifest = (a: Manifest, b: Manifest): boolean =>
+  a.set === b.set &&
+  a.shards === b.shards &&
+  a.savedAt === b.savedAt &&
+  (a.revision ?? 0) === (b.revision ?? 0);
 
 /** A list kept across shards under one name. See the notes above. */
 function shardedList<T>(name: string) {
@@ -44,6 +52,8 @@ function shardedList<T>(name: string) {
   const shardName = (set: "a" | "b", i: number) => `${name}.${set}.${i}`;
   let memo: { scope: string; generation: number; set: string; items: T[] } | null = null;
   const tails = new Map<string, Promise<unknown>>();
+  const activeReaders = new Map<string, number>();
+  const deferredCleanups = new Map<string, () => Promise<void>>();
 
   async function manifestOf(scope: StaffScope): Promise<Manifest | null> {
     const read = await vaultRead<Manifest>(scope, manifestName);
@@ -51,24 +61,71 @@ function shardedList<T>(name: string) {
   }
 
   async function read(scope: StaffScope): Promise<{ items: T[]; savedAt: number | null }> {
-    const manifest = await manifestOf(scope);
-    if (!manifest) return { items: [], savedAt: null };
     const id = scopeId(scope);
     const generation = currentGeneration();
-    const setKey = `${manifest.set}:${manifest.savedAt}`;
-    if (memo && memo.scope === id && memo.generation === generation && memo.set === setKey) {
-      return { items: memo.items, savedAt: manifest.savedAt };
+
+    for (let attempt = 0; attempt < MAX_READ_ATTEMPTS; attempt++) {
+      const manifest = await manifestOf(scope);
+      if (!manifest) return { items: [], savedAt: null };
+      const setKey = `${manifest.set}:${manifest.savedAt}:${manifest.revision ?? 0}`;
+      if (memo && memo.scope === id && memo.generation === generation && memo.set === setKey) {
+        return { items: memo.items, savedAt: manifest.savedAt };
+      }
+
+      const readerKey = `${id}:${manifest.set}`;
+      activeReaders.set(readerKey, (activeReaders.get(readerKey) ?? 0) + 1);
+      let items: T[] | null = [];
+      try {
+        for (let i = 0; i < manifest.shards; i++) {
+          const shard = await vaultRead<T[]>(scope, shardName(manifest.set, i));
+          // A missing or unreadable shard means this set is not whole; if a swap
+          // moved the manifest underneath us, retry from the new manifest below.
+          if (shard.kind !== "ok" || !Array.isArray(shard.value)) {
+            items = null;
+            break;
+          }
+          items.push(...shard.value);
+        }
+      } finally {
+        const remaining = (activeReaders.get(readerKey) ?? 1) - 1;
+        if (remaining <= 0) {
+          activeReaders.delete(readerKey);
+          const cleanup = deferredCleanups.get(readerKey);
+          if (cleanup) {
+            deferredCleanups.delete(readerKey);
+            void cleanup();
+          }
+        } else {
+          activeReaders.set(readerKey, remaining);
+        }
+      }
+
+      const latest = await manifestOf(scope);
+      const moved = latest !== null && !sameManifest(latest, manifest);
+
+      if (items === null) {
+        if (moved) continue;
+        return { items: [], savedAt: null };
+      }
+
+      // Guard against two rapid swaps cycling back onto this same set mid-read.
+      if (
+        latest &&
+        latest.set === manifest.set &&
+        (latest.savedAt !== manifest.savedAt || (latest.revision ?? 0) !== (manifest.revision ?? 0))
+      ) {
+        continue;
+      }
+
+      // The manifest switched while this read was running: the shards just read
+      // may mix two sets, so read again from the new manifest.
+      if (moved) continue;
+
+      memo = { scope: id, generation, set: setKey, items };
+      return { items, savedAt: manifest.savedAt };
     }
-    const items: T[] = [];
-    for (let i = 0; i < manifest.shards; i++) {
-      const shard = await vaultRead<T[]>(scope, shardName(manifest.set, i));
-      // A missing or unreadable shard means the set is not whole: show nothing
-      // rather than a list with a silent hole in it.
-      if (shard.kind !== "ok" || !Array.isArray(shard.value)) return { items: [], savedAt: null };
-      items.push(...shard.value);
-    }
-    memo = { scope: id, generation, set: setKey, items };
-    return { items, savedAt: manifest.savedAt };
+
+    return { items: [], savedAt: null };
   }
 
   /* One writer per account at a time; a failed write never blocks the next. */
@@ -86,26 +143,47 @@ function shardedList<T>(name: string) {
   }
 
   async function replace(scope: StaffScope, items: T[], now: number) {
-    memo = null;
+    const id = scopeId(scope);
     const previous = await manifestOf(scope);
     const set: "a" | "b" = previous?.set === "a" ? "b" : "a";
+    const targetKey = `${id}:${set}`;
+    // Cancel any deferred cleanup for the inactive set we are now writing into.
+    deferredCleanups.delete(targetKey);
+
     const shards = Math.ceil(items.length / SHARD_SIZE);
     for (let i = 0; i < shards; i++) {
       await vaultWrite(scope, shardName(set, i), items.slice(i * SHARD_SIZE, (i + 1) * SHARD_SIZE));
     }
-    // The switch: until this write lands, readers still see the previous set.
-    await vaultWrite(scope, manifestName, { set, shards, savedAt: now } satisfies Manifest);
-    memo = null;
-    if (previous) {
-      for (let i = 0; i < previous.shards; i++) {
-        await vaultRemove(scope, shardName(previous.set, i)).catch(() => undefined);
-      }
-    }
-    // Leftovers of this set from an earlier, larger write.
+    // Leftovers of this set from an earlier, larger write, removed before switching.
     for (let i = shards; ; i++) {
       const stale = await vaultRead(scope, shardName(set, i));
       if (stale.kind === "empty") break;
       await vaultRemove(scope, shardName(set, i)).catch(() => undefined);
+    }
+
+    // The switch: until this write lands, readers still see the previous complete set.
+    const nextManifest: Manifest = {
+      set,
+      shards,
+      savedAt: now,
+      revision: (previous?.revision ?? 0) + 1,
+    };
+    await vaultWrite(scope, manifestName, nextManifest);
+    if (memo?.scope === id) memo = null;
+
+    if (previous && previous.set !== set) {
+      const previousKey = `${id}:${previous.set}`;
+      const removePrevious = async () => {
+        for (let i = 0; i < previous.shards; i++) {
+          await vaultRemove(scope, shardName(previous.set, i)).catch(() => undefined);
+        }
+      };
+      // Keep the old set intact until any reader currently scanning it finishes.
+      if ((activeReaders.get(previousKey) ?? 0) > 0) {
+        deferredCleanups.set(previousKey, removePrevious);
+      } else {
+        await removePrevious();
+      }
     }
   }
 

@@ -35,7 +35,13 @@ import { RecentChips } from "../components/search-start";
 import { confirmOfflineTagByPayload, currentLabel } from "../offline-tags";
 import { StockTagLink } from "../components/stock-tag-link";
 import { IdentifiedLater } from "../components/identified-later";
-import { identifyOffline, type OfflineIdentification } from "../offline-register";
+import {
+  identifyLabelOffline,
+  identifyOffline,
+  planOfflineScanBanners,
+  refreshOfflineRegister,
+  type OfflineIdentification,
+} from "../offline-register";
 import { ago } from "../use-saved-records";
 import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
@@ -251,11 +257,26 @@ export function ScanScreen({
           identified again by the office when it arrives.
         */
         let openOffline: string | null = null;
-        if (unreachable && source === "nfc" && staffScope) {
-          const digest = await tokenDigest(payload).catch(() => null);
-          const found = digest ? await identifyOffline(staffScope, digest).catch(() => null) : null;
-          setOfflineFound(found);
-          if (found?.resolution.result === "known") openOffline = found.resolution.pet.petId;
+        let foundOffline: OfflineIdentification | null = null;
+        if (unreachable && staffScope) {
+          if (source === "nfc") {
+            const digest = await tokenDigest(payload).catch(() => null);
+            foundOffline = digest
+              ? await identifyOffline(staffScope, digest).catch(() => null)
+              : null;
+            if (foundOffline?.resolution.result === "known") {
+              openOffline = foundOffline.resolution.pet.petId;
+            }
+          } else {
+            foundOffline = await identifyLabelOffline(staffScope, payload).catch(() => null);
+            if (!foundOffline) {
+              const digest = await tokenDigest(payload).catch(() => null);
+              foundOffline = digest
+                ? await identifyOffline(staffScope, digest).catch(() => null)
+                : null;
+            }
+          }
+          setOfflineFound(foundOffline);
         }
         if (attempt) {
           if (
@@ -299,7 +320,10 @@ export function ScanScreen({
         if (remembered) {
           void rememberRecent(staffScope, "lookup", {
             text: remembered,
-            outcome: lookupOutcome(result),
+            outcome:
+              foundOffline && foundOffline.resolution.result !== "unknown"
+                ? lookupOutcome({ kind: "resolved", resolution: foundOffline.resolution })
+                : lookupOutcome(result),
           }).then(() => setRecentKey((n) => n + 1));
         }
         /*
@@ -428,9 +452,41 @@ export function ScanScreen({
     page for both, an NFC result landed below the fold while the person was
     still holding the phone to the collar, so the tap looked like it did nothing.
   */
+  async function refreshAfterStockLink(linkedLabel: string) {
+    try {
+      const accessToken = await token(baseUrl);
+      const refreshed = await resolveTag(scanned ?? linkedLabel, {
+        baseUrl,
+        role,
+        accessToken,
+      });
+      if (refreshed.kind === "resolved") {
+        setConfirmed(null);
+        setOutcome(refreshed);
+      }
+      if (staffScope && accessToken) {
+        void refreshOfflineRegister(
+          staffScope,
+          { baseUrl, role, accessToken },
+          { force: true },
+        ).catch(() => undefined);
+      }
+    } catch {
+      // Keep the existing card state if refreshing fails.
+    }
+  }
+
+  const bannerPlan = planOfflineScanBanners(
+    offlineFound,
+    scanLog?.kind ?? null,
+    outcome?.kind ?? null,
+  );
+  const identifiedOffline = bannerPlan.showIdentified;
+  const suppressServerError = bannerPlan.suppressServerError;
+
   const results = (
     <>
-      {offlineFound ? (
+      {identifiedOffline && offlineFound ? (
         <Banner
           tone={offlineFound.resolution.result === "known" ? "ok" : "info"}
           title="Checked on this phone (no signal)"
@@ -446,42 +502,58 @@ export function ScanScreen({
               }
             />
           ) : null}
+          {scanLog?.kind === "saved" ? (
+            <>
+              <Text style={{ fontSize: 12, lineHeight: 18 }}>
+                Scan queued on this phone to record with the office when there is signal.
+              </Text>
+              {logItem ? (
+                <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
+              ) : null}
+              {logItem?.identification ? (
+                <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
+              ) : null}
+            </>
+          ) : null}
         </Banner>
       ) : null}
-      {scanLog ? (
-        scanLog.kind === "saved" ? (
-          <Banner tone="info" title="Identification unavailable offline">
-            <Text style={{ fontSize: 13, lineHeight: 19 }}>
-              Scan saved locally. The register could not be reached, so the animal was not
-              identified; the scan is logged without a tag identifier or animal and is sent when
-              there is signal.
-            </Text>
-            {logItem ? (
-              <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
-            ) : null}
-            {logItem?.identification ? (
-              <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
-            ) : null}
-          </Banner>
-        ) : (
-          <Banner tone="bad" title="Scan not saved">
-            <Text style={{ fontSize: 13, lineHeight: 19 }}>
-              The register could not be reached and this phone could not save a log of the scan.
-              Scan the tag again.
-            </Text>
-          </Banner>
-        )
+
+      {scanLog?.kind === "not_saved" ? (
+        <Banner tone="bad" title="Scan not saved">
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>
+            The register could not be reached and this phone could not save a log of the scan. Scan
+            the tag again.
+          </Text>
+        </Banner>
+      ) : !identifiedOffline && scanLog?.kind === "saved" ? (
+        <Banner
+          tone="info"
+          title={
+            offlineFound
+              ? "Not in this phone's saved register"
+              : "Identification unavailable offline"
+          }
+        >
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>
+            {offlineFound
+              ? `${describeOffline(offlineFound)} Scan saved locally.`
+              : "Scan saved locally. The register could not be reached and no offline register is saved on this phone yet; the office will check the scan when there is signal."}
+          </Text>
+          {logItem ? (
+            <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
+          ) : null}
+          {logItem?.identification ? (
+            <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
+          ) : null}
+        </Banner>
+      ) : !identifiedOffline && offlineFound ? (
+        <Banner tone="warn" title="Not in this phone's saved register">
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>{describeOffline(offlineFound)}</Text>
+        </Banner>
       ) : null}
 
       <Outcome
-        outcome={
-          rewritePayload
-            ? null
-            : scanLog?.kind === "saved" &&
-                (outcome?.kind === "offline" || outcome?.kind === "server_error")
-              ? null
-              : outcome
-        }
+        outcome={rewritePayload || suppressServerError ? null : outcome}
         typed={typed}
         onOpenPet={onOpenPet}
         onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
@@ -496,7 +568,15 @@ export function ScanScreen({
         }
         confirming={confirming}
         confirmed={confirmed}
-        link={canAssign && scanned ? { baseUrl, role } : null}
+        link={
+          canAssign && (scanned || (typed && outcome?.kind === "resolved"))
+            ? {
+                baseUrl,
+                role,
+                onLinked: (_pet, linkedLabel) => void refreshAfterStockLink(linkedLabel),
+              }
+            : null
+        }
       />
     </>
   );
@@ -653,8 +733,15 @@ function Outcome({
   onRewrite: (() => void) | null;
   confirming: boolean;
   confirmed: string | null;
-  /** Null unless a chip was READ and this person may manage tags. */
-  link: { baseUrl: string; role: UserRole } | null;
+  /** Null unless this person may manage tags on an unassigned stock result. */
+  link: {
+    baseUrl: string;
+    role: UserRole;
+    onLinked?: (
+      pet: { id: string; name: string; species: string; ownerName: string; hasLiveTag: boolean },
+      label: string,
+    ) => void;
+  } | null;
 }) {
   const styles = useStyles();
   const theme = useTheme();
@@ -800,7 +887,12 @@ function Outcome({
 
           {/* What Tag storage tells people to come here for. */}
           {!r.awaitingVerification && r.label && link ? (
-            <StockTagLink label={r.label} baseUrl={link.baseUrl} role={link.role} />
+            <StockTagLink
+              label={r.label}
+              baseUrl={link.baseUrl}
+              role={link.role}
+              onLinked={link.onLinked}
+            />
           ) : null}
         </Banner>
       );

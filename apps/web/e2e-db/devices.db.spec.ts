@@ -70,6 +70,16 @@ test.describe("an administrator revoking somebody's device", () => {
     */
     const held = await signInFresh(browser);
     await expect(held.page).not.toHaveURL(/sign-in/);
+    const cacheName = "identipet-revocation-test";
+    const activityKey = "identipet.recent.v1:search:revocation-test";
+    await held.page.evaluate(
+      async ({ cacheName, activityKey }) => {
+        const cache = await caches.open(cacheName);
+        await cache.put("/audit-cache-marker", new Response("Synthetic cache marker"));
+        sessionStorage.setItem(activityKey, JSON.stringify(["Synthetic household search"]));
+      },
+      { cacheName, activityKey },
+    );
 
     await page.goto("/users");
     const card = page.getByRole("listitem").filter({ hasText: FIELD.name }).first();
@@ -112,6 +122,10 @@ test.describe("an administrator revoking somebody's device", () => {
     await held.page.goto("/owners");
     await expect(held.page).toHaveURL(/sign-in/);
     await expect(held.page.getByText(/an administrator revoked it/)).toBeVisible();
+    await expect.poll(() => held.page.evaluate((name) => caches.has(name), cacheName)).toBe(false);
+    await expect
+      .poll(() => held.page.evaluate((key) => sessionStorage.getItem(key), activityKey))
+      .toBeNull();
 
     await held.context.close();
   });

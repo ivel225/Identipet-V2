@@ -323,3 +323,6 @@ export const OFFLINE_REGISTER_RATE_LIMIT: RateLimitOptions = {
  * left as two numbers in different files that happen to be compatible today.
  */
 export const MAX_SYNC_OPERATIONS_PER_REQUEST = 50;
+
+/** A device may upload existing log batches after reconnecting. */
+export const SYNC_LOG_RATE_LIMIT: RateLimitOptions = { limit: 60, windowMs: 60_000 };

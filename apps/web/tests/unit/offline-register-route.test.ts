@@ -34,8 +34,11 @@ function request(headers: HeadersInit = {}, query = "") {
   return new Request(new URL(OFFLINE_REGISTER_PATH + query, "https://identipet.test"), { headers });
 }
 
-const phone = (part?: number) =>
-  request({ Authorization: "Bearer fixture-token" }, part === undefined ? "" : `?part=${part}`);
+const phone = (part?: number, snapshotId?: string) =>
+  request(
+    { Authorization: "Bearer fixture-token" },
+    part === undefined ? "" : "?part=" + part + (snapshotId ? "&snapshotId=" + snapshotId : ""),
+  );
 
 beforeEach(() => {
   resetStore();
@@ -121,13 +124,9 @@ describe("offline register", () => {
 
   it("refuses an oversized response without publishing a partial register", async () => {
     store().pets[0]!.distinguishingMarks = "é".repeat(2_000_000);
-    const first = offlineRegisterSnapshotSchema.parse(await (await GET(phone(1))).json());
-    const responses = await Promise.all(
-      Array.from({ length: first.parts! - 1 }, (_, i) => GET(phone(i + 2))),
-    );
-    const refusal = responses.find((response) => response.status === 413);
-    expect(refusal).toBeDefined();
-    expect(await refusal!.json()).toEqual({ error: "register_too_large", complete: false });
+    const refusal = await GET(phone(1));
+    expect(refusal.status).toBe(413);
+    expect(await refusal.json()).toEqual({ error: "register_too_large", complete: false });
   });
 
   it("returns one empty part for an empty register and rejects malformed part numbers", async () => {
@@ -145,7 +144,7 @@ describe("offline register", () => {
       tags: [],
     });
 
-    for (const query of ["?part=0", "?part=2", "?part=1.5", "?part=", "?part=1&part=1"]) {
+    for (const query of ["?part=0", "?part=1.5", "?part=", "?part=1&part=1"]) {
       const refused = await GET(request({ Authorization: "Bearer fixture-token" }, query));
       expect(refused.status).toBe(400);
       expect(await refused.json()).toEqual({ error: "invalid_part", complete: false });
@@ -180,8 +179,8 @@ describe("offline register", () => {
       });
     }
 
-    async function read(part: number) {
-      const response = await GET(phone(part));
+    async function read(part: number, snapshotId?: string) {
+      const response = await GET(phone(part, snapshotId));
       expect(response.status).toBe(200);
       const body = await response.text();
       expect(Buffer.byteLength(body)).toBeLessThanOrEqual(3_000_000);
@@ -193,7 +192,7 @@ describe("offline register", () => {
     expect(first.owners[0]?.id).toBe("owner-0");
     expect(first.barangays.length).toBeGreaterThan(0);
     const parts: OfflineRegisterSnapshot[] = [first];
-    for (let part = 2; part <= first.parts!; part++) parts.push(await read(part));
+    for (let part = 2; part <= first.parts!; part++) parts.push(await read(part, first.snapshotId));
 
     const seenOwners = new Set<string>();
     const seenPets = new Set<string>();
@@ -203,6 +202,7 @@ describe("offline register", () => {
         part: i + 1,
         parts: parts.length,
         generatedAt: first.generatedAt,
+        snapshotId: first.snapshotId,
         complete: true,
       });
       if (i !== 0) expect(page.barangays).toEqual([]);
@@ -224,7 +224,7 @@ describe("offline register", () => {
     expect(parts.reduce((sum, page) => sum + page.owners.length, 0)).toBe(seenOwners.size);
     expect(parts.reduce((sum, page) => sum + page.pets.length, 0)).toBe(seenPets.size);
     expect(parts.reduce((sum, page) => sum + page.tags.length, 0)).toBe(seenTags.size);
-    expect((await GET(phone(parts.length + 1))).status).toBe(400);
+    expect((await GET(phone(parts.length + 1, first.snapshotId))).status).toBe(400);
     expect((await GET(phone())).status).toBe(409);
   }, 20_000);
 
@@ -249,64 +249,88 @@ describe("offline register", () => {
     expect((await GET(phone(1))).status).toBe(200);
   });
 
-  it("keeps the existing phone copy when PostgREST reports a short page", async () => {
-    backend.value = "supabase";
-    transport.mockImplementation(async (input) => {
-      const { pathname } = new URL(String(input));
-      if (pathname.endsWith("/nfc_tags")) {
-        return Response.json([], { headers: { "Content-Range": "*/1" } });
-      }
-      return Response.json([], { headers: { "Content-Range": "*/0" } });
+  it("pins every continuation to the original copy during concurrent downloads", async () => {
+    const data = store();
+    const original = data.owners[0]!;
+    data.owners.push(
+      ...Array.from({ length: 11_000 }, (_, i) => ({
+        ...original,
+        id: "scale-" + i.toString().padStart(5, "0"),
+        fullName: "Sample ".repeat(20),
+      })),
+    );
+    const first = offlineRegisterSnapshotSchema.parse(await (await GET(phone(1))).json());
+    const continuation = await GET(phone(2, first.snapshotId));
+    expect(continuation.status).toBe(200);
+    const oldSecond = await continuation.text();
+    data.owners.splice(0, 1);
+    const newer = offlineRegisterSnapshotSchema.parse(await (await GET(phone(1))).json());
+    expect(newer.snapshotId).not.toBe(first.snapshotId);
+    expect(await (await GET(phone(2, first.snapshotId))).text()).toBe(oldSecond);
+    const missingId = await GET(phone(2));
+    expect(missingId.status).toBe(409);
+    expect(await missingId.json()).toMatchObject({ error: "snapshot_required" });
+    viewer.mockResolvedValue({ active: true, profile: { id: crypto.randomUUID() } });
+    expect(await (await GET(phone(2, first.snapshotId))).json()).toMatchObject({
+      error: "snapshot_expired",
     });
-
-    const response = await GET(phone());
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "register_unavailable", complete: false });
-    const tagQuery = transport.mock.calls
-      .map(([input]) => new URL(String(input)))
-      .find(({ pathname }) => pathname.endsWith("/nfc_tags"));
-    expect(tagQuery?.searchParams.get("status")).toBe("in.(active,replaced,revoked)");
-    expect(tagQuery?.searchParams.get("order")).toBe("id.asc");
   });
 
-  it("walks beyond the general database page limit while building the offline register", async () => {
+  it("fetches the production source as one scalar database snapshot", async () => {
     backend.value = "supabase";
-    const total = 21_001;
-    const offsets: number[] = [];
-    transport.mockImplementation(async (input) => {
-      const { pathname, searchParams } = new URL(String(input));
-      if (!pathname.endsWith("/owners")) {
-        return Response.json([], { headers: { "Content-Range": "*/0" } });
-      }
-      const offset = Number(searchParams.get("offset"));
-      const count = Math.min(Number(searchParams.get("limit")), total - offset);
-      offsets.push(offset);
-      const rows = Array.from({ length: count }, (_, i) => ({
-        id: `owner-${String(offset + i).padStart(5, "0")}`,
-        first_name: "Offline",
-        middle_name: null,
-        last_name: "Fixture",
-        full_name: "Offline Fixture",
-        barangay_id: null,
-        registration_status: "verified",
-        version: 1,
-      }));
-      return Response.json(rows, {
-        headers: { "Content-Range": `${offset}-${offset + count - 1}/${total}` },
-      });
-    });
+    transport.mockResolvedValue(
+      Response.json({
+        owners: [],
+        pets: [],
+        barangays: [],
+        tags: [],
+        vaccinations: [],
+      }),
+    );
+    expect((await GET(phone())).status).toBe(200);
+    expect(transport.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
+      "/rest/v1/rpc/read_offline_register_source",
+    ]);
+  });
 
-    let owners = 0;
-    let parts = 1;
-    for (let i = 1; i <= parts; i++) {
-      const response = await GET(phone(i));
+  it("fails safely when the database cannot materialize a source or find a continuation", async () => {
+    backend.value = "supabase";
+    transport.mockResolvedValueOnce(Response.json({ message: "unavailable" }, { status: 503 }));
+    expect(await (await GET(phone())).json()).toMatchObject({
+      error: "register_unavailable",
+      complete: false,
+    });
+    transport.mockResolvedValueOnce(Response.json(null));
+    expect(await (await GET(phone(2, crypto.randomUUID()))).json()).toMatchObject({
+      error: "snapshot_expired",
+      complete: false,
+    });
+  });
+
+  it("splits more than 22,000 stock or inactive tags without omission", async () => {
+    const data = store();
+    const seed = data.tags[0]!;
+    data.tags = Array.from({ length: 22_001 }, (_, i) => ({
+      ...seed,
+      tokenHash: i.toString(16).padStart(64, "0"),
+      label: "CDO-" + i.toString().padStart(6, "0"),
+      status: i % 2 === 0 ? "active" : "revoked",
+      petId: null,
+    }));
+    const first = offlineRegisterSnapshotSchema.parse(await (await GET(phone(1))).json());
+    expect(first.parts).toBeGreaterThan(1);
+    const seen = new Set(first.tags.map(({ tokenDigest }) => tokenDigest));
+    let rows = first.tags.length;
+    for (let part = 2; part <= first.parts!; part++) {
+      const response = await GET(phone(part, first.snapshotId));
       expect(response.status).toBe(200);
-      const page = offlineRegisterSnapshotSchema.parse(await response.json());
-      parts = page.parts!;
-      owners += page.owners.length;
+      const body = await response.text();
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(3_000_000);
+      const next = offlineRegisterSnapshotSchema.parse(JSON.parse(body));
+      next.tags.forEach(({ tokenDigest }) => seen.add(tokenDigest));
+      rows += next.tags.length;
     }
-    expect(owners).toBe(total);
-    expect(offsets).toHaveLength(22);
-    expect(offsets.at(-1)).toBe(21_000);
+    expect(rows).toBe(data.tags.length);
+    expect(seen.size).toBe(rows);
   });
 });

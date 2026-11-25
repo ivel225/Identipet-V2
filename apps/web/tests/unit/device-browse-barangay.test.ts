@@ -50,13 +50,13 @@ beforeEach(() => {
 });
 
 describe("device list query", () => {
-  it.each([owners, pets])("rejects an invalid barangay or a page above 200", async (route) => {
-    for (const query of ["barangay=not-a-uuid", "barangay=", "page=201"]) {
+  it.each([owners, pets])("rejects an invalid barangay or an unsafe page number", async (route) => {
+    for (const query of ["barangay=not-a-uuid", "barangay=", "page=9007199254740992"]) {
       const response = await route(request(query));
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({ error: "invalid_query" });
     }
-    expect((await route(request("page=200"))).status).toBe(200);
+    expect((await route(request("page=201"))).status).toBe(200);
   });
 
   it.each([owners, pets])("requires an active viewer for filtered lists", async (route) => {

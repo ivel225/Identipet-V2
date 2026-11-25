@@ -70,11 +70,27 @@ async function knownScopes(): Promise<string[]> {
   }
 }
 
-async function rememberScope(id: string): Promise<void> {
-  const scopes = await knownScopes();
-  if (scopes.includes(id)) return;
-  scopes.push(id);
-  await AsyncStorage.setItem(SCOPES_KEY, JSON.stringify(scopes));
+const indexLocks = new Map<string, Promise<unknown>>();
+
+function withIndexLock<R>(key: string, work: () => Promise<R>): Promise<R> {
+  const run = (indexLocks.get(key) ?? Promise.resolve()).then(work);
+  indexLocks.set(
+    key,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return run;
+}
+
+function rememberScope(id: string): Promise<void> {
+  return withIndexLock("__scopes", async () => {
+    const scopes = await knownScopes();
+    if (scopes.includes(id)) return;
+    scopes.push(id);
+    await AsyncStorage.setItem(SCOPES_KEY, JSON.stringify(scopes));
+  });
 }
 
 /** Names written per scope, so a wipe can find them without listing all keys. */
@@ -88,11 +104,13 @@ async function namesOf(scope: string): Promise<string[]> {
   }
 }
 
-async function rememberName(scope: string, name: string): Promise<void> {
-  const names = await namesOf(scope);
-  if (names.includes(name)) return;
-  names.push(name);
-  await AsyncStorage.setItem(itemKey(scope, "__names"), JSON.stringify(names));
+function rememberName(scope: string, name: string): Promise<void> {
+  return withIndexLock(scope, async () => {
+    const names = await namesOf(scope);
+    if (names.includes(name)) return;
+    names.push(name);
+    await AsyncStorage.setItem(itemKey(scope, "__names"), JSON.stringify(names));
+  });
 }
 
 export async function vaultRead<T>(scope: StaffScope, name: string): Promise<VaultRead<T>> {
@@ -149,19 +167,23 @@ export async function vaultWipe(
   keep: (name: string) => boolean = () => false,
 ): Promise<void> {
   const id = typeof scope === "string" ? scope : scopeId(scope);
-  const names = await namesOf(id);
-  const kept = names.filter(keep);
-  for (const name of names) {
-    if (!kept.includes(name)) await AsyncStorage.removeItem(itemKey(id, name));
-  }
-  if (kept.length === 0) {
-    await AsyncStorage.removeItem(itemKey(id, "__names"));
-    await (await activeCipher()).dropKey(id);
-    const scopes = (await knownScopes()).filter((s) => s !== id);
-    await AsyncStorage.setItem(SCOPES_KEY, JSON.stringify(scopes));
-  } else {
-    await AsyncStorage.setItem(itemKey(id, "__names"), JSON.stringify(kept));
-  }
+  await withIndexLock(id, async () => {
+    const names = await namesOf(id);
+    const kept = names.filter(keep);
+    for (const name of names) {
+      if (!kept.includes(name)) await AsyncStorage.removeItem(itemKey(id, name));
+    }
+    if (kept.length === 0) {
+      await AsyncStorage.removeItem(itemKey(id, "__names"));
+      await (await activeCipher()).dropKey(id);
+      await withIndexLock("__scopes", async () => {
+        const scopes = (await knownScopes()).filter((s) => s !== id);
+        await AsyncStorage.setItem(SCOPES_KEY, JSON.stringify(scopes));
+      });
+    } else {
+      await AsyncStorage.setItem(itemKey(id, "__names"), JSON.stringify(kept));
+    }
+  });
 }
 
 /** Every scope that has stored anything, for wiping read copies of the others. */

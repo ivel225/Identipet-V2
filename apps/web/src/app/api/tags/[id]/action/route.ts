@@ -2,6 +2,7 @@ import { getTag } from "@/lib/data/repository";
 import {
   deactivateTag,
   markTagVerified,
+  releaseUnwrittenTagNumber,
   replaceTag,
   replaceTagWithStock,
   restoreRemovedTag,
@@ -39,6 +40,7 @@ import type { NextRequest } from "next/server";
  *     collar on an animal, and with the console's own softer rule: the reason
  *     is optional there, and an absent one is recorded as absent.
  *   * `restore` puts a tag removed from storage back into it.
+ *   * `release_unwritten` retires this user's unwritten stock reservation and frees its number.
  *   * `verify` is the read-back after writing: the scanned payload must hash to
  *     this tag's stored digest, and only then does it become active.
  *
@@ -68,6 +70,7 @@ const RESTORE_MESSAGES: Record<string, string> = {
   not_found: "That tag could not be found.",
   linked: "That tag was on a pet, so it is history rather than stock and cannot be restored.",
   not_removed: "That tag is already in storage.",
+  released: "That reservation was retired after its number was released.",
 };
 
 const ACTIONS = [
@@ -75,6 +78,7 @@ const ACTIONS = [
   "replace_from_storage",
   "deactivate",
   "remove",
+  "release_unwritten",
   "restore",
   "verify",
 ] as const;
@@ -144,6 +148,17 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   if (!tag) return notFound();
 
   const actor = actorFrom(viewer);
+
+  if (action === "release_unwritten") {
+    try {
+      if (await releaseUnwrittenTagNumber(id, actor)) {
+        return ok({ message: "Unused tag number released." });
+      }
+    } catch {
+      return refusal("Could not release the unused tag number. Try again.", 503);
+    }
+    return refusal("This tag is not an eligible unwritten reservation.");
+  }
 
   if (action === "restore") {
     const result = await restoreRemovedTag(id, {

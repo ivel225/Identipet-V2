@@ -28,8 +28,6 @@ import type {
 import type {
   DashboardCounts,
   DuplicateOwnerMatch,
-  OfflineRegisterDetails,
-  OfflineRegisterTag,
   OwnerFilters,
   Page,
   PageRequest,
@@ -106,9 +104,8 @@ function orThrowComplete<T>(
   return rows;
 }
 
-// Offline sync needs to serve the whole register, including vaccination history.
-// Keep the smaller default for existing report and map callers.
-const OFFLINE_REGISTER_MAX_PAGES = 250;
+// Complete exports allow up to 250,000 rows per source. Fail if it cannot fit.
+const COMPLETE_REGISTER_MAX_PAGES = 250;
 
 // ---------------------------------------------------------------------------
 // Row shapes and mapping
@@ -419,7 +416,7 @@ export async function listOwners(
       return query.range(from, to);
     },
     requireStableCount,
-    requireStableCount ? OFFLINE_REGISTER_MAX_PAGES : MAX_PAGES,
+    requireStableCount ? COMPLETE_REGISTER_MAX_PAGES : MAX_PAGES,
   )) as unknown as OwnerRow[];
 
   return rows.map(toOwner);
@@ -504,15 +501,20 @@ export async function getOwner(id: string): Promise<Owner | null> {
 
 export async function listArchivedOwners(): Promise<Owner[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("owners")
-    .select(`${OWNER_COLUMNS}, barangays ( name )`)
-    .not("archived_at", "is", null)
-    .order("archived_at", { ascending: false })
-    .order("id");
-
-  if (error) throw new Error(`listArchivedOwners: ${error.message}`);
-  return (data as unknown as OwnerRow[]).map(toOwner);
+  const rows = (await fetchEveryPage(
+    "listArchivedOwners",
+    (from, to) =>
+      supabase
+        .from("owners")
+        .select(`${OWNER_COLUMNS}, barangays ( name )`, { count: "exact" })
+        .not("archived_at", "is", null)
+        .order("archived_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    true,
+    COMPLETE_REGISTER_MAX_PAGES,
+  )) as OwnerRow[];
+  return rows.map(toOwner);
 }
 
 /**
@@ -632,7 +634,7 @@ export async function listPets(
       return query.range(from, to);
     },
     requireStableCount,
-    requireStableCount ? OFFLINE_REGISTER_MAX_PAGES : MAX_PAGES,
+    requireStableCount ? COMPLETE_REGISTER_MAX_PAGES : MAX_PAGES,
   )) as unknown as PetRow[];
 
   return rows.map(toPet);
@@ -707,15 +709,20 @@ export async function getPet(id: string): Promise<Pet | null> {
 
 export async function listArchivedPets(): Promise<Pet[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("pets")
-    .select(PET_COLUMNS)
-    .not("archived_at", "is", null)
-    .order("archived_at", { ascending: false })
-    .order("id");
-
-  if (error) throw new Error(`listArchivedPets: ${error.message}`);
-  return (data as unknown as PetRow[]).map(toPet);
+  const rows = (await fetchEveryPage(
+    "listArchivedPets",
+    (from, to) =>
+      supabase
+        .from("pets")
+        .select(PET_COLUMNS, { count: "exact" })
+        .not("archived_at", "is", null)
+        .order("archived_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    true,
+    COMPLETE_REGISTER_MAX_PAGES,
+  )) as PetRow[];
+  return rows.map(toPet);
 }
 
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
@@ -1221,14 +1228,18 @@ export async function listTrustedDevices(): Promise<TrustedDevice[]> {
  */
 export async function listActiveTags(): Promise<NfcTag[]> {
   const supabase = await createClient();
-  const rows = (await fetchEveryPage("listActiveTags", (from, to) =>
-    supabase
-      .from("nfc_tags")
-      .select(TAG_COLUMNS, { count: "exact" })
-      .eq("status", "active")
-      // One live tag per animal, so `id` alone is a stable order.
-      .order("id")
-      .range(from, to),
+  const rows = (await fetchEveryPage(
+    "listActiveTags",
+    (from, to) =>
+      supabase
+        .from("nfc_tags")
+        .select(TAG_COLUMNS, { count: "exact" })
+        .eq("status", "active")
+        // One live tag per animal, so `id` alone is a stable order.
+        .order("id")
+        .range(from, to),
+    true,
+    COMPLETE_REGISTER_MAX_PAGES,
   )) as unknown as TagRow[];
 
   return rows.map((r) => ({
@@ -1243,51 +1254,6 @@ export async function listActiveTags(): Promise<NfcTag[]> {
     replacedTagId: r.replaced_tag_id,
     label: r.label,
   }));
-}
-
-/** Read the offline lookup data with the same user and RLS as the register lists. */
-export async function listOfflineRegisterDetails(): Promise<OfflineRegisterDetails> {
-  const supabase = await createClient();
-  const [tagRows, vaccinationRows] = await Promise.all([
-    fetchEveryPage(
-      "offline register tags",
-      (from, to) =>
-        supabase
-          .from("nfc_tags")
-          .select("token_hash, label, status, pet_id", { count: "exact" })
-          .in("status", ["active", "replaced", "revoked"])
-          .order("id")
-          .range(from, to),
-      true,
-      OFFLINE_REGISTER_MAX_PAGES,
-    ),
-    fetchEveryPage(
-      "offline register vaccinations",
-      (from, to) =>
-        supabase
-          .from("vaccination_records")
-          .select(VACCINATION_COLUMNS, { count: "exact" })
-          .is("archived_at", null)
-          .order("id")
-          .range(from, to),
-      true,
-      OFFLINE_REGISTER_MAX_PAGES,
-    ),
-  ]);
-  const tags = tagRows as Array<
-    Pick<TagRow, "token_hash" | "label" | "pet_id"> & {
-      status: OfflineRegisterTag["status"];
-    }
-  >;
-  return {
-    tags: tags.map((row) => ({
-      tokenHash: row.token_hash,
-      label: row.label,
-      status: row.status,
-      petId: row.pet_id,
-    })),
-    vaccinations: (vaccinationRows as VaccinationRow[]).map(toVaccination),
-  };
 }
 
 /**
@@ -1376,6 +1342,7 @@ export async function listRemovedStockTags(): Promise<NfcTag[]> {
       .select(TAG_COLUMNS)
       .is("pet_id", null)
       .eq("status", "revoked")
+      .is("number_released_at", null)
       .order("revoked_at", { ascending: false }),
   );
 

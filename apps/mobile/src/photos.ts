@@ -139,10 +139,9 @@ export async function capturePhoto(source: "camera" | "library"): Promise<Captur
 
   const options: ImagePicker.ImagePickerOptions = {
     mediaTypes: "images",
-    // Compressed on capture. A full-resolution phone photo is several
-    // megabytes, and every one of those has to cross a connection that is
-    // often not there.
-    quality: 0.6,
+    // Keep full quality from the picker so the picture is JPEG-encoded only once
+    // during resizing below (at PHOTO_JPEG_QUALITY = 0.7).
+    quality: 1,
     exif: false,
     allowsEditing: false,
   };
@@ -155,40 +154,59 @@ export async function capturePhoto(source: "camera" | "library"): Promise<Captur
   if (result.canceled || !result.assets[0]) return { ok: false, cancelled: true };
 
   /*
-    Scale down before anything is stored or sent (photo-size.ts). Re-encoding
-    as JPEG also drops the original's metadata blocks; the sanitiser below
-    still checks and strips whatever remains. If the phone cannot resize, the
-    original is kept rather than losing the photograph.
+    Scale down before anything is stored or sent (photo-size.ts), encoding JPEG
+    once at 0.7. Delete both the picker's raw cache copy (which can still hold
+    camera GPS EXIF) and the manipulator's intermediate file once the stripped
+    copy is written.
   */
   const asset = result.assets[0];
+  const tempUris = new Set<string>([asset.uri]);
   let uri = asset.uri;
+  let storedUri: string | null = null;
   try {
-    const target = resizeTarget(asset.width, asset.height);
-    const context = ImageManipulator.manipulate(asset.uri);
-    if (target) context.resize(target);
-    const image = await context.renderAsync();
-    const saved = await image.saveAsync({ compress: PHOTO_JPEG_QUALITY, format: SaveFormat.JPEG });
-    uri = saved.uri;
-  } catch {
-    // Keep the picker's copy; it is still sanitised and size-checked.
+    try {
+      const target = resizeTarget(asset.width, asset.height);
+      const context = ImageManipulator.manipulate(asset.uri);
+      if (target) context.resize(target);
+      const image = await context.renderAsync();
+      const saved = await image.saveAsync({
+        compress: PHOTO_JPEG_QUALITY,
+        format: SaveFormat.JPEG,
+      });
+      uri = saved.uri;
+      tempUris.add(saved.uri);
+    } catch {
+      // Keep the picker's copy; it is still sanitised and size-checked.
+    }
+
+    const picked = new File(uri);
+    const raw = await picked.bytes();
+
+    const sanitised = sanitiseImage(raw);
+    if (!sanitised.ok) return { ok: false, reason: sanitised.reason };
+
+    const target = new File(photoDirectory(), `${randomUUID()}.${sanitised.format}`);
+    target.create({ overwrite: true });
+    target.write(sanitised.bytes);
+    storedUri = target.uri;
+
+    return {
+      ok: true,
+      fileUri: target.uri,
+      byteLength: sanitised.bytes.byteLength,
+      strippedSegments: sanitised.strippedSegments,
+    };
+  } finally {
+    for (const tempUri of tempUris) {
+      if (tempUri === storedUri) continue;
+      try {
+        const tempFile = new File(tempUri);
+        if (tempFile.exists) tempFile.delete();
+      } catch {
+        // Best-effort cleanup of cache copies.
+      }
+    }
   }
-
-  const picked = new File(uri);
-  const raw = await picked.bytes();
-
-  const sanitised = sanitiseImage(raw);
-  if (!sanitised.ok) return { ok: false, reason: sanitised.reason };
-
-  const target = new File(photoDirectory(), `${randomUUID()}.${sanitised.format}`);
-  target.create({ overwrite: true });
-  target.write(sanitised.bytes);
-
-  return {
-    ok: true,
-    fileUri: target.uri,
-    byteLength: sanitised.bytes.byteLength,
-    strippedSegments: sanitised.strippedSegments,
-  };
 }
 
 /** Queue a captured photograph against the animal it belongs to. */

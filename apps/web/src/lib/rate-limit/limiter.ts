@@ -7,6 +7,7 @@ import {
   PET_SEARCH_RATE_LIMIT,
   SCAN_RATE_LIMIT,
   SYNC_RATE_LIMIT,
+  SYNC_LOG_RATE_LIMIT,
   SlidingWindowRateLimiter,
   TAG_ISSUE_RATE_LIMIT,
   type RateLimitOptions,
@@ -45,7 +46,7 @@ import { createClient } from "@/lib/supabase/server";
  */
 
 export type RateLimitBucket =
-  "scan" | "sync" | "signin" | "tag_issue" | "pet_search" | "offline_register";
+  "scan" | "sync" | "signin" | "tag_issue" | "pet_search" | "offline_register" | "sync_logs";
 
 /**
  * The budgets, for the in-memory backend.
@@ -57,6 +58,7 @@ export type RateLimitBucket =
 const OPTIONS: Record<RateLimitBucket, RateLimitOptions> = {
   scan: SCAN_RATE_LIMIT,
   sync: SYNC_RATE_LIMIT,
+  sync_logs: SYNC_LOG_RATE_LIMIT,
   signin: AUTH_RATE_LIMIT,
   tag_issue: TAG_ISSUE_RATE_LIMIT,
   pet_search: PET_SEARCH_RATE_LIMIT,

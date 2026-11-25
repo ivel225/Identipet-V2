@@ -43,6 +43,21 @@ beforeEach(() => {
 });
 
 describe("offline sync routes", () => {
+  it("checks the viewer before consuming a request body", async () => {
+    viewer.mockResolvedValue(null);
+    const upload = request({ operations: [] });
+    expect((await sync(upload)).status).toBe(401);
+    expect(upload.bodyUsed).toBe(false);
+    expect(budget).not.toHaveBeenCalled();
+  });
+
+  it("refuses a body larger than 512 KiB without Content-Length", async () => {
+    const upload = request({ operations: [], padding: "\u00e9".repeat(270_000) });
+    expect(upload.headers.get("content-length")).toBeNull();
+    expect((await sync(upload)).status).toBe(413);
+    expect(budget).not.toHaveBeenCalled();
+  });
+
   it("applies valid neighbors and indexes a malformed item without echoing its ID", async () => {
     const first = scan();
     const second = scan();

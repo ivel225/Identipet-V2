@@ -291,21 +291,92 @@ export function prune(records: CachedRecord[], now: number): CachedRecord[] {
  * A record already held as part of a pack stays a pack entry when it is also
  * opened, so browsing never pushes a prepared record out of the pack's limit.
  */
+/**
+ * Merge two copies of the same record field by field, never replacing a whole
+ * copy with a narrower projection (such as a list row without `sex` or
+ * `packBarangayId`). Newer non-empty values win; nullable descriptive fields
+ * are cleared only when the server row `version` actually advanced.
+ */
+export function mergeCachedRecord<T extends CachedRecord>(
+  first: T,
+  second: T,
+  preservePackOrigin = true,
+): T {
+  const [older, newer] = first.cachedAt <= second.cachedAt ? [first, second] : [second, first];
+  const versionAdvanced =
+    newer.version !== null && older.version !== null && newer.version > older.version;
+  const origin: CacheOrigin =
+    preservePackOrigin && (older.origin === "pack" || newer.origin === "pack")
+      ? "pack"
+      : newer.origin;
+
+  if (older.kind === "owner" && newer.kind === "owner") {
+    const barangayChanged = Boolean(
+      newer.barangayId && older.barangayId && newer.barangayId !== older.barangayId,
+    );
+    const hasNameParts = newer.firstName !== null || newer.lastName !== null;
+    const merged: CachedOwner = {
+      kind: "owner",
+      id: newer.id,
+      displayName: newer.displayName || older.displayName,
+      firstName: newer.firstName ?? older.firstName,
+      middleName:
+        versionAdvanced && hasNameParts ? newer.middleName : (newer.middleName ?? older.middleName),
+      lastName: newer.lastName ?? older.lastName,
+      version: newer.version ?? older.version,
+      barangayId: newer.barangayId ?? older.barangayId,
+      barangayName: barangayChanged
+        ? newer.barangayName
+        : (newer.barangayName ?? older.barangayName),
+      registrationStatus: newer.registrationStatus ?? older.registrationStatus,
+      petIds: newer.petIds.length > 0 ? newer.petIds : older.petIds,
+      cachedAt: Math.max(older.cachedAt, newer.cachedAt),
+      origin,
+      packBarangayId: barangayChanged
+        ? (newer.packBarangayId ?? newer.barangayId)
+        : (newer.packBarangayId ?? older.packBarangayId),
+    };
+    return merged as T;
+  }
+
+  if (older.kind === "pet" && newer.kind === "pet") {
+    const ownerChanged = Boolean(newer.ownerId && older.ownerId && newer.ownerId !== older.ownerId);
+    const merged: CachedPet = {
+      kind: "pet",
+      id: newer.id,
+      name: newer.name || older.name,
+      species: newer.species ?? older.species,
+      sex: newer.sex ?? older.sex,
+      breed: versionAdvanced ? newer.breed : (newer.breed ?? older.breed),
+      color: versionAdvanced ? newer.color : (newer.color ?? older.color),
+      markings: versionAdvanced ? newer.markings : (newer.markings ?? older.markings),
+      age: newer.age || older.age,
+      registrationStatus: newer.registrationStatus ?? older.registrationStatus,
+      version: newer.version ?? older.version,
+      ownerId: newer.ownerId ?? older.ownerId,
+      ownerDisplayName: newer.ownerDisplayName || older.ownerDisplayName,
+      vaccination: newer.vaccination ?? older.vaccination,
+      vaccinationAsOf:
+        newer.vaccinationAsOf >= older.vaccinationAsOf
+          ? newer.vaccinationAsOf
+          : older.vaccinationAsOf,
+      cachedAt: Math.max(older.cachedAt, newer.cachedAt),
+      origin,
+      packBarangayId: ownerChanged
+        ? newer.packBarangayId
+        : (newer.packBarangayId ?? older.packBarangayId),
+    };
+    return merged as T;
+  }
+
+  return newer as T;
+}
+
 function upsert(records: CachedRecord[], incoming: CachedRecord[], now: number): CachedRecord[] {
   const byKey = new Map(records.map((r) => [keyOf(r), r]));
   for (const next of incoming) {
     const held = byKey.get(keyOf(next));
-    if (held && held.cachedAt > next.cachedAt) continue;
-    const keepPack = held?.origin === "pack" && next.origin === "recent";
-    byKey.set(keyOf(next), {
-      ...next,
-      origin: keepPack ? "pack" : next.origin,
-      packBarangayId: keepPack ? held.packBarangayId : next.packBarangayId,
-      // An owner list row carries no animals; keep the links already known.
-      ...(next.kind === "owner" && held?.kind === "owner" && next.petIds.length === 0
-        ? { petIds: held.petIds }
-        : {}),
-    } as CachedRecord);
+    byKey.set(keyOf(next), held ? mergeCachedRecord(held, next, true) : next);
   }
   return prune([...byKey.values()], now);
 }
@@ -411,12 +482,12 @@ export async function savedRecords<K extends RecordKind>(
     const read = await vaultRead<CachedRecord[]>(scope, NAME);
     const all = read.kind === "ok" && Array.isArray(read.value) ? read.value : [];
     const now = Date.now();
-    // The register and recently opened copies; the newer copy of a record wins.
+    // Merge per field so a newer summary row never drops sex, packBarangayId or petIds.
     const byId = new Map<string, CachedRecord>();
     for (const record of [...(await readRegister(scope)), ...prune(all, now)]) {
       if (record.kind !== kind || !isFresh(record, now)) continue;
       const held = byId.get(record.id);
-      if (!held || held.cachedAt <= record.cachedAt) byId.set(record.id, record);
+      byId.set(record.id, held ? mergeCachedRecord(held, record, true) : record);
     }
     const records = [...byId.values()].sort((a, b) => b.cachedAt - a.cachedAt) as (K extends "owner"
       ? CachedOwner

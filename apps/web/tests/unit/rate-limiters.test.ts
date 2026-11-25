@@ -45,6 +45,7 @@ const SHARED_CALLERS: [file: string, bucket: string][] = [
   ["app/api/pets/search/route.ts", "pet_search"],
   ["app/api/scan/resolve/route.ts", "scan"],
   ["app/api/sync/route.ts", "sync"],
+  ["app/api/sync-logs/route.ts", "sync_logs"],
   ["app/api/tags/issue/route.ts", "tag_issue"],
   ["lib/auth/attempts.ts", "signin"],
 ];

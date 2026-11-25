@@ -48,6 +48,30 @@ export function toCsv(headers: readonly string[], rows: readonly unknown[][]): s
   return `﻿${lines.join("\r\n")}\r\n`;
 }
 
+/** Stream an already validated export without allocating another copy of the CSV. */
+export function streamCsv(
+  headers: readonly string[],
+  rows: readonly unknown[][],
+): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let offset = 0;
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(toCsv(headers, [])));
+    },
+    pull(controller) {
+      const batch = rows.slice(offset, offset + 250);
+      if (batch.length === 0) {
+        controller.close();
+        return;
+      }
+      const lines = batch.map((row) => row.map(csvField).join(",")).join("\r\n");
+      controller.enqueue(encoder.encode(lines + "\r\n"));
+      offset += batch.length;
+    },
+  });
+}
+
 /**
  * Filename-safe timestamp, e.g. 2026-09-01T0714 — on the pilot's clock.
  *

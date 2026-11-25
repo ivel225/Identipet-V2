@@ -160,7 +160,7 @@ export type TagRenameResult = "renamed" | "unchanged" | "taken" | "not_found" | 
  * `restore_stock_tag_audited`: `linked` for a tag that was ever on a pet, which
  * is history rather than stock, and `not_removed` for one still in service.
  */
-export type TagRestoreResult = "restored" | "not_found" | "linked" | "not_removed";
+export type TagRestoreResult = "restored" | "not_found" | "linked" | "not_removed" | "released";
 
 /**
  * What replacing a pet's tag with one from storage did. Mirrors

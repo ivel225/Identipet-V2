@@ -57,6 +57,7 @@
       "./plugins/with-release-signing",
       "./plugins/with-build-memory",
       "./plugins/with-storage-size",
+      "./plugins/with-no-backup",
       [
         "expo-font",
         {

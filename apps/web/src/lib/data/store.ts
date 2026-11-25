@@ -32,11 +32,13 @@ import type {
  * Deleted wholesale in Chunk 10 when the repository talks to Supabase.
  */
 
+export type FixtureTag = NfcTag & { issuedBy?: string; numberReleasedAt?: string };
+
 interface MutableStore {
   owners: Owner[];
   pets: Pet[];
   vaccinations: VaccinationRecord[];
-  tags: NfcTag[];
+  tags: FixtureTag[];
   /**
    * Tags numbered on a phone with no signal: the phone's operation id to the
    * tag it created. The database keeps this as `nfc_tags.client_operation_id`

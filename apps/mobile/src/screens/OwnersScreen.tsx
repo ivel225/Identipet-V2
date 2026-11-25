@@ -27,7 +27,7 @@ import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
 import { ago, mentions, useSavedRecords } from "../use-saved-records";
-import { showSavedList } from "../list-source";
+import { showSavedList, sliceOfflinePage } from "../list-source";
 import { ownerDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { projectOwner, saveCopies } from "../record-cache";
 import { useSession } from "../use-session";
@@ -122,6 +122,7 @@ export function OwnersScreen({
       (!filters.barangay || owner.barangayId === filters.barangay) &&
       mentions(settled, owner.displayName, owner.barangayName),
   );
+  const offlinePage = sliceOfflinePage(savedRows, page);
 
   const outbox = useOutboxSnapshot();
   const drafts = unshown(ownerDrafts(outbox?.items ?? []), new Set(loaded.map((o) => o.id))).filter(
@@ -202,23 +203,32 @@ export function OwnersScreen({
             have it.
           </EmptyState>
         ) : (
-          <List title="Saved on this phone">
-            {savedRows.map((owner, index) => (
-              <ListRow
-                key={owner.id}
-                first={index === 0}
-                title={owner.displayName}
-                meta={owner.barangayName ?? "Barangay not saved"}
-                badges={
-                  <>
-                    <RegistrationBadge status={owner.registrationStatus} />
-                    <SavedCopyBadge label={`Saved copy · ${ago(owner.cachedAt)}`} />
-                  </>
-                }
-                onPress={() => onOpen(owner.id)}
-              />
-            ))}
-          </List>
+          <>
+            <List title="Saved on this phone">
+              {offlinePage.rows.map((owner, index) => (
+                <ListRow
+                  key={owner.id}
+                  first={index === 0}
+                  title={owner.displayName}
+                  meta={owner.barangayName ?? "Barangay not saved"}
+                  badges={
+                    <>
+                      <RegistrationBadge status={owner.registrationStatus} />
+                      <SavedCopyBadge label={`Saved copy · ${ago(owner.cachedAt)}`} />
+                    </>
+                  }
+                  onPress={() => onOpen(owner.id)}
+                />
+              ))}
+            </List>
+
+            <Text style={styles.hint}>
+              {offlinePage.pageCount > 1
+                ? `${offlinePage.total} match. Showing ${offlinePage.rows.length} on this page.`
+                : `${offlinePage.total} saved on this phone.`}
+            </Text>
+            <Pager page={offlinePage.page} pageCount={offlinePage.pageCount} onPage={setPage} />
+          </>
         )
       ) : loaded.length === 0 ? (
         <EmptyState title="No households match">

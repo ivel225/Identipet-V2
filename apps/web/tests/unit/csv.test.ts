@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { csvField, toCsv } from "@/lib/reports/csv";
+import { csvField, streamCsv, toCsv } from "@/lib/reports/csv";
 
 describe("csvField — RFC 4180 quoting", () => {
   it("leaves a plain value alone", () => {
@@ -56,6 +56,16 @@ describe("csvField — spreadsheet formula injection", () => {
 });
 
 describe("toCsv", () => {
+  it("streams the same bytes across batches", async () => {
+    const rows = Array.from({ length: 501 }, (_, i) => [
+      i,
+      i % 2 === 0 ? "Caf\u00e9" : 'one, "two"',
+    ]);
+    const response = new Response(streamCsv(["number", "name"], rows));
+    expect(Array.from(new Uint8Array(await response.arrayBuffer()))).toEqual(
+      Array.from(new TextEncoder().encode(toCsv(["number", "name"], rows))),
+    );
+  });
   it("emits a header row and CRLF line endings", () => {
     const csv = toCsv(["a", "b"], [[1, 2]]);
     expect(csv).toContain("a,b\r\n");

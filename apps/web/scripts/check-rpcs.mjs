@@ -44,7 +44,7 @@ export function parseFunctions(sql) {
   const functions = new Map();
 
   for (const m of sql.matchAll(
-    /create or replace function public\.(\w+)\s*\(([\s\S]*?)\)\s*\n?returns/g,
+    /create(?: or replace)? function public\.(\w+)\s*\(([\s\S]*?)\)\s*\n?returns/gi,
   )) {
     const parameters = [];
 
@@ -181,6 +181,10 @@ if (process.argv.includes("--self-test")) {
 
   const cases = [
     ["a function is parsed", declared.has("f")],
+    [
+      "CREATE FUNCTION without OR REPLACE is parsed",
+      parseFunctions("create function public.g() returns jsonb").has("g"),
+    ],
     [
       "its parameters are named",
       declared

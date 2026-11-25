@@ -414,11 +414,15 @@ test.describe("browsing the register from a device", () => {
       "address",
       "barangayId",
       "barangayName",
+      "firstName",
       "hasHouseholdLocation",
       "id",
+      "lastName",
+      "middleName",
       "missing",
       "name",
       "registrationStatus",
+      "version",
     ]);
     expect(typeof carmela!.hasHouseholdLocation).toBe("boolean");
 
@@ -668,5 +672,33 @@ test.describe("opening a record from a device", () => {
     expect(Array.isArray(body.rows)).toBe(true);
     // Labels and statuses only — the same rule the pet record is held to.
     expect(JSON.stringify(body)).not.toMatch(/[0-9a-f]{64}/);
+  });
+
+  test("reuses a released reservation's number on a new tag identity", async ({ request }) => {
+    const staff = await signIn(request, "veterinary_staff");
+    const headers = { Authorization: `Bearer ${staff.accessToken}` };
+    const issued = await request.post("/api/tags/stock", { headers });
+    expect(issued.status()).toBe(201);
+    const { tagId, label } = (await issued.json()) as { tagId: string; label: string };
+    expect(label).toMatch(/^CDO-\d{6}$/);
+
+    const path = `/api/tags/${tagId}/action`;
+    const released = await request.post(path, { headers, data: { action: "release_unwritten" } });
+    expect(released.status()).toBe(200);
+
+    const reused = await request.post("/api/tags/stock", { headers });
+    expect(reused.status()).toBe(201);
+    const next = (await reused.json()) as { tagId: string; label: string };
+    expect(next.label).toBe(label);
+    expect(next.tagId).not.toBe(tagId);
+
+    const archive = await request.get("/api/archive", { headers });
+    expect(archive.status()).toBe(200);
+    const { tags } = (await archive.json()) as { tags: { id: string }[] };
+    expect(tags.map((tag) => tag.id)).not.toContain(tagId);
+
+    const restore = await request.post(path, { headers, data: { action: "restore" } });
+    expect(restore.status()).toBe(422);
+    expect(await restore.json()).toMatchObject({ error: "released" });
   });
 });

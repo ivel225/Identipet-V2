@@ -4,7 +4,7 @@ import { appendFixtureScan } from "@/lib/scan/fixture-events";
 import { isFixtureSyncIdTaken } from "@/lib/sync/apply.fixtures";
 import type { AuditActor } from "@/lib/audit/record";
 import { BARANGAYS } from "./fixtures";
-import { newId, store, updateWithVersion } from "./store";
+import { newId, store, updateWithVersion, type FixtureTag } from "./store";
 import { record } from "@/lib/audit/record";
 import { hashTagToken } from "@/lib/tags/token";
 import type { AuditSpec, PasswordReset, RemovalAuditSpec } from "./writes";
@@ -344,7 +344,7 @@ export async function issueTag(
   input: TagIssueInput,
   audit: AuditSpec,
 ): Promise<WriteOutcome<NfcTag>> {
-  const tag: NfcTag = {
+  const tag: FixtureTag = {
     id: newId(),
     petId: input.petId,
     tokenHash: input.tokenHash,
@@ -352,6 +352,7 @@ export async function issueTag(
     // is a token that may or may not exist on any physical hardware.
     status: "issued",
     issuedAt: new Date().toISOString(),
+    issuedBy: audit.actor?.id,
     verifiedAt: null,
     revokedAt: null,
     revokedReason: null,
@@ -555,6 +556,7 @@ export async function restoreRemovedTag(
   if (!tag) return "not_found";
   if (tag.petId !== null) return "linked";
   if (tag.status !== "revoked") return "not_removed";
+  if (tag.numberReleasedAt) return "released";
 
   const original = { ...tag };
   tag.status = tag.verifiedAt ? "active" : "issued";
@@ -567,6 +569,47 @@ export async function restoreRemovedTag(
     throw error;
   }
   return "restored";
+}
+
+export async function releaseUnwrittenTagNumber(tagId: string, actor: AuditActor | null) {
+  const tag = store().tags.find((candidate) => candidate.id === tagId);
+  if (
+    !actor ||
+    !tag ||
+    tag.issuedBy !== actor.id ||
+    tag.status !== "issued" ||
+    tag.petId !== null ||
+    tag.verifiedAt !== null ||
+    tag.replacedTagId !== null ||
+    tag.label === null
+  ) {
+    return false;
+  }
+
+  const original = { ...tag };
+  const now = new Date().toISOString();
+  const reason = "Released unused tag reservation before writing.";
+  tag.label = null;
+  tag.status = "revoked";
+  tag.numberReleasedAt = now;
+  tag.revokedAt = now;
+  tag.revokedReason = reason;
+  try {
+    await audited("nfc_tags", tag.id, {
+      actor,
+      action: "tag.label_changed",
+      reason,
+      changes: [
+        { field: "label", before: original.label, after: null },
+        { field: "status", before: "issued", after: "revoked" },
+      ],
+    });
+  } catch (error) {
+    delete tag.numberReleasedAt;
+    Object.assign(tag, original);
+    throw error;
+  }
+  return true;
 }
 
 /**

@@ -142,3 +142,57 @@ describe("a corrected animal's tag link (review fix)", () => {
     expect((await tagLinks())[0]?.petClientOperationId).toBe("pet-new");
   });
 });
+
+describe("retrying transient tag-link failures with back-off (audit item 5)", () => {
+  it.each([401, 429, 500, 503])(
+    "keeps a %i response pending, backs off, and links once the server recovers",
+    async (status) => {
+      await enqueueTagLink({ petId: "pet-retry", label: "CDO-000300" });
+
+      linkTagToPet.mockResolvedValueOnce({
+        kind: "refused",
+        status,
+        message: `Temporary HTTP ${status}`,
+      });
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_000 });
+
+      const [afterFirst] = await tagLinks();
+      expect(afterFirst).toMatchObject({
+        status: "pending",
+        attempts: 1,
+        nextAttemptAt: 3_000,
+      });
+
+      // Before back-off expires: skipped without spending another request.
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 2_500 });
+      expect(linkTagToPet).toHaveBeenCalledTimes(1);
+
+      // Once back-off expires: retried and completed.
+      linkTagToPet.mockResolvedValueOnce({
+        kind: "linked",
+        label: "CDO-000300",
+        message: "Linked.",
+      });
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 3_000 });
+      expect(linkTagToPet).toHaveBeenCalledTimes(2);
+      expect(await tagLinks()).toEqual([]);
+    },
+  );
+
+  it.each([400, 403, 404, 409, 422])(
+    "treats validation and permission refusal %i as final",
+    async (status) => {
+      await enqueueTagLink({ petId: `pet-${status}`, label: "CDO-000301" });
+      linkTagToPet.mockResolvedValueOnce({
+        kind: "refused",
+        status,
+        message: "Permanent refusal.",
+      });
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_000 });
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 999_000 });
+
+      expect(linkTagToPet).toHaveBeenCalledTimes(1);
+      expect((await tagLinks())[0]?.status).toBe("failed");
+    },
+  );
+});

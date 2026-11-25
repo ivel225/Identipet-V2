@@ -5,6 +5,7 @@ import {
   type ScanResolution,
 } from "@identipet/domain";
 import { fetchOfflineRegister, type RequestIdentity } from "./api";
+import { isPrintedId, normaliseTagId } from "./recents";
 import {
   MAX_AGE_MS,
   projectOwner,
@@ -209,17 +210,29 @@ export const MAX_PARTS = 200;
 export async function fetchAllParts(
   identity: RequestIdentity,
 ): Promise<{ kind: "ok"; data: unknown } | { kind: "failed"; message: string }> {
-  const joined = {
+  const joined: {
+    generatedAt: string;
+    complete: boolean;
+    snapshotId?: string;
+    owners: unknown[];
+    pets: unknown[];
+    tags: unknown[];
+    barangays: unknown[];
+  } = {
     generatedAt: "",
     complete: true,
-    owners: [] as unknown[],
-    pets: [] as unknown[],
-    tags: [] as unknown[],
-    barangays: [] as unknown[],
+    owners: [],
+    pets: [],
+    tags: [],
+    barangays: [],
   };
   let parts = 1;
+  let snapshotId: string | undefined;
   for (let part = 1; part <= parts; part++) {
-    const response = await fetchOfflineRegister(identity, part);
+    const response =
+      snapshotId !== undefined
+        ? await fetchOfflineRegister(identity, part, snapshotId)
+        : await fetchOfflineRegister(identity, part);
     if (response.kind !== "ok") return { kind: "failed", message: response.message };
     const body = response.data as Record<string, unknown> | null;
     if (!body || typeof body !== "object") {
@@ -237,10 +250,26 @@ export async function fetchAllParts(
         }
         parts = declared as number;
       }
+      if (typeof body.snapshotId === "string" && body.snapshotId.length > 0) {
+        snapshotId = body.snapshotId;
+        joined.snapshotId = snapshotId;
+      } else if (body.snapshotId !== undefined) {
+        return { kind: "failed", message: "The office sent a register this app cannot read." };
+      }
       joined.generatedAt = String(body.generatedAt ?? "");
-    } else if (body.parts !== parts || body.part !== part) {
-      // The register changed shape while it was being read: try again later.
-      return { kind: "failed", message: "The register changed while it was being saved." };
+    } else {
+      /*
+        Every part must come from the same frozen snapshot (`snapshotId`).
+        Fall back to `generatedAt` only when talking to an older server that
+        does not send `snapshotId`.
+      */
+      const sameCopy =
+        snapshotId !== undefined || body.snapshotId !== undefined
+          ? body.snapshotId === snapshotId
+          : String(body.generatedAt ?? "") === joined.generatedAt;
+      if (body.parts !== parts || body.part !== part || !sameCopy) {
+        return { kind: "failed", message: "The register changed while it was being saved." };
+      }
     }
     if (body.complete !== true) joined.complete = false;
     for (const key of ["owners", "pets", "tags", "barangays"] as const) {
@@ -333,16 +362,11 @@ export interface OfflineIdentification {
  * not in a current list is reported as not found on this phone, which can be
  * wrong for a tag issued since the last refresh; the screen says so.
  */
-export async function identifyOffline(
+async function resolveSavedTagRow(
   scope: StaffScope,
-  digest: string,
-  now = Date.now(),
-): Promise<OfflineIdentification | null> {
-  const read = await tags().read(scope);
-  if (read.savedAt === null || now - read.savedAt >= MAX_AGE_MS) return null;
-  const asOf = read.savedAt;
-  const row = read.items.find((r) => r.tokenDigest === digest);
-
+  asOf: number,
+  row: OfflineTagRow | undefined,
+): Promise<OfflineIdentification> {
   if (!row) return { asOf, resolution: { result: "unknown" } };
   if (row.status !== "active") {
     return {
@@ -364,7 +388,6 @@ export async function identifyOffline(
   }
   const pet = row.petId ? await recallRecord(scope, "pet", row.petId) : null;
   if (!pet) {
-    // On an animal this account may not see, or not in the saved copy.
     return { asOf, resolution: { result: "unauthorized" } };
   }
   return {
@@ -383,5 +406,64 @@ export async function identifyOffline(
         owner: null,
       },
     },
+  };
+}
+
+export async function identifyOffline(
+  scope: StaffScope,
+  digest: string,
+  now = Date.now(),
+): Promise<OfflineIdentification | null> {
+  const read = await tags().read(scope);
+  if (read.savedAt === null || now - read.savedAt >= MAX_AGE_MS) return null;
+  const row = read.items.find((r) => r.tokenDigest === digest);
+  return resolveSavedTagRow(scope, read.savedAt, row);
+}
+
+/**
+ * Look up a printed Tag ID (such as `CDO-000021` or `21`) against the phone's
+ * saved `tag-index` when the server cannot be reached.
+ */
+export async function identifyLabelOffline(
+  scope: StaffScope,
+  typedInput: string,
+  now = Date.now(),
+): Promise<OfflineIdentification | null> {
+  const normalised = normaliseTagId(typedInput);
+  if (!isPrintedId(normalised)) return null;
+  const read = await tags().read(scope);
+  if (read.savedAt === null || now - read.savedAt >= MAX_AGE_MS) return null;
+  const needle = normalised.toUpperCase();
+  const row = read.items.find((r) => r.label !== null && r.label.toUpperCase() === needle);
+  return resolveSavedTagRow(scope, read.savedAt, row);
+}
+
+export interface OfflineScanBannerPlan {
+  /** Show the phone's offline identification banner ("Checked on this phone"). */
+  showIdentified: boolean;
+  /** Show a separate "not saved" storage-error banner. */
+  showNotSaved: boolean;
+  /** Show a separate "not in saved register / unavailable offline" banner. */
+  showUnidentifiedOffline: boolean;
+  /** Hide the generic HTTP offline/5xx error in Outcome because offline state already explains it. */
+  suppressServerError: boolean;
+}
+
+export function planOfflineScanBanners(
+  offlineFound: OfflineIdentification | null,
+  scanLogKind: "saved" | "not_saved" | null,
+  outcomeKind: string | null,
+): OfflineScanBannerPlan {
+  const identified = offlineFound !== null && offlineFound.resolution.result !== "unknown";
+  return {
+    showIdentified: identified,
+    showNotSaved: scanLogKind === "not_saved",
+    showUnidentifiedOffline:
+      scanLogKind !== "not_saved" &&
+      !identified &&
+      (scanLogKind === "saved" || offlineFound !== null),
+    suppressServerError:
+      (offlineFound !== null || scanLogKind === "saved") &&
+      (outcomeKind === "offline" || outcomeKind === "server_error"),
   };
 }

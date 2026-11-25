@@ -152,12 +152,41 @@ describe("a Tag ID that could not be saved", () => {
   });
 });
 
-describe("the write screen", () => {
-  it("reserves a Tag ID as soon as it opens, so an empty tag goes straight to writing", () => {
-    expect(SCREEN).toContain('useState<Stage>({ kind: "issuing", petId: STOCK_ROW })');
-    expect(SCREEN).toMatch(/useEffect\(\(\) => \{\s*void prepare\(\);/);
-    // The old two-step start ("Number as stock" before any write button) is gone.
+describe("the write screen (audit item 8)", () => {
+  it("starts without reserving a Tag ID on mount, and reserves only when Write to tag is pressed", () => {
+    expect(SCREEN).toContain('useState<Stage>({ kind: "searching" })');
+    expect(SCREEN).not.toMatch(/useEffect\(\(\) => \{\s*void (?:prepare|reserveTag)\(\);/);
+    expect(SCREEN).toContain("const issued = existingIssued ?? (await reserveTag());");
     expect(SCREEN).not.toContain("Number as stock");
+  });
+
+  it("releases an unwritten reservation if the person cancels or leaves before writing", () => {
+    expect(SCREEN).toMatch(/actOnTag\(\s*tag\.tagId,\s*"remove"/);
+    expect(SCREEN).toContain("discardOfflineTag(tag.offlineId)");
+    expect(SCREEN).toMatch(/if \(result\.kind === "written"\) \{\s*unwrittenRef\.current = null;/);
+  });
+
+  it("gives the number back with release_unwritten, falling back to remove on an older server", () => {
+    expect(SCREEN).toMatch(/actOnTag\(tag\.tagId, "release_unwritten", reason, who\)/);
+    expect(SCREEN).toMatch(
+      /released\.kind === "refused" && released\.status === 400\) \{\s*await actOnTag\(tag\.tagId, "remove", reason, who\);/,
+    );
+  });
+
+  it("never releases while the chip write is awaiting its result", () => {
+    expect(SCREEN).toContain("chipWriteInFlight.current) return;");
+    expect(SCREEN).toMatch(
+      /chipWriteInFlight\.current = true;[\s\S]*?await writeTagPayload[\s\S]*?finally \{\s*chipWriteInFlight\.current = false;/,
+    );
+  });
+
+  it("never releases an ID whose write ended in an error, since the chip may hold it", () => {
+    expect(SCREEN).toMatch(
+      /result\.kind === "error"\) \{[\s\S]*?if \(result\.writeStarted\) mayBeOnChip\.current\.add\(current\.tagId\);/,
+    );
+    // An error before anything reached the chip leaves an offline tag unwritten.
+    expect(SCREEN).toContain('(result.kind === "error" && !result.writeStarted)');
+    expect(SCREEN).toContain("if (!tag || mayBeOnChip.current.has(tag.tagId) ||");
   });
 
   it("puts the reserved ID back in the field when a typed ID is refused", () => {

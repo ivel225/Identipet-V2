@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { DATA_SOURCE } from "@/lib/data/source";
 import { getViewer } from "@/lib/session/viewer";
+import { browserDeviceWasRevoked } from "@/lib/session/device";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { PurgeOnRevocation } from "@/components/auth/purge-on-revocation";
 import { PawMark } from "@/components/shell/paw-mark";
@@ -23,7 +24,7 @@ export const dynamic = "force-dynamic";
  * and a role switcher instead, and offering a sign-in form that authenticates
  * nothing would be worse than not offering one — it would look like security.
  */
-export default async function SignInPage({ searchParams }: PageProps<"/sign-in">) {
+export default async function SignInPage() {
   if (DATA_SOURCE !== "supabase") {
     /*
       Fixture mode has no accounts to sign in to. Sending someone to the
@@ -37,13 +38,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
   const viewer = await getViewer();
   if (viewer) redirect("/");
 
-  /*
-    Sent here by the layout when the device carrying the session has been
-    revoked. The flag only decides what is SAID and what is purged — it grants
-    nothing, and a hand-typed `?revoked=1` shows a sentence and empties that
-    browser's own caches, which is not a thing worth guarding against.
-  */
-  const revoked = (await searchParams).revoked === "1";
+  const revoked = await browserDeviceWasRevoked();
 
   return (
     /*

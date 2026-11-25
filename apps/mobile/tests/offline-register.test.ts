@@ -367,10 +367,11 @@ describe("refreshing automatically", () => {
 });
 
 describe("reading a large register in parts", () => {
+  const READ_AT = "2026-11-25T08:00:00.000Z";
   const part = (n: number, parts: number, extra: Record<string, unknown> = {}) => ({
     kind: "ok" as const,
     data: {
-      generatedAt: new Date().toISOString(),
+      generatedAt: READ_AT,
       complete: true,
       part: n,
       parts,
@@ -420,6 +421,18 @@ describe("reading a large register in parts", () => {
     expect((await cache.savedRecords(ANA, "pet")).records).toHaveLength(2);
   });
 
+  it("refuses to join parts taken from two different copies of the register", async () => {
+    await reg.applySnapshot(ANA, snapshot(), scope.currentGeneration());
+    api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) =>
+      part(n, 2, n === 2 ? { generatedAt: "2026-11-25T08:00:05.000Z" } : {}),
+    );
+    expect((await reg.refreshOfflineRegister(ANA, IDENTITY)).kind).toBe("failed");
+    expect((await cache.savedRecords(ANA, "pet")).records.map((p) => p.id).sort()).toEqual([
+      "p1",
+      "p2",
+    ]);
+  });
+
   it("gives up if the register changes shape mid-read, or claims too many parts", async () => {
     api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) =>
       part(n, n === 1 ? 3 : 4),
@@ -430,5 +443,220 @@ describe("reading a large register in parts", () => {
       part(n, reg.MAX_PARTS + 1),
     );
     expect((await reg.refreshOfflineRegister(ANA, IDENTITY)).kind).toBe("failed");
+  });
+});
+
+describe("snapshotId consistency across parts", () => {
+  const SNAP_A = "11111111-1111-4111-8111-111111111111";
+  const SNAP_B = "22222222-2222-4222-8222-222222222222";
+  const pagedPart = (n: number, parts: number, snapshotId: string, generatedAt: string) => ({
+    kind: "ok" as const,
+    data: {
+      generatedAt,
+      snapshotId,
+      complete: true,
+      part: n,
+      parts,
+      owners: [owner(n)],
+      pets: [pet(n, `o${n}`)],
+      tags: [],
+      barangays: n === 1 ? [{ id: "b-carmen", code: "CAR", name: "Carmen" }] : [],
+    },
+  });
+
+  it("passes snapshotId on continuation parts and joins parts with the same snapshotId", async () => {
+    api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) =>
+      pagedPart(n, 3, SNAP_A, "2026-11-25T08:00:00.000Z"),
+    );
+    const result = await reg.refreshOfflineRegister(ANA, IDENTITY);
+    expect(result).toMatchObject({ kind: "refreshed", status: { owners: 3, pets: 3 } });
+    expect(api.fetchOfflineRegister.mock.calls.map((c) => c.slice(1))).toEqual([
+      [1],
+      [2, SNAP_A],
+      [3, SNAP_A],
+    ]);
+  });
+
+  it("sends no snapshotId to an older server that never gave one", async () => {
+    api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) => ({
+      ...pagedPart(n, 2, SNAP_A, "2026-11-25T08:00:00.000Z"),
+      data: { ...pagedPart(n, 2, SNAP_A, "2026-11-25T08:00:00.000Z").data, snapshotId: undefined },
+    }));
+    expect((await reg.refreshOfflineRegister(ANA, IDENTITY)).kind).toBe("refreshed");
+    expect(api.fetchOfflineRegister.mock.calls.map((c) => c.slice(1))).toEqual([[1], [2]]);
+  });
+
+  it("keeps the earlier copy on 409 snapshot_expired, and starts again at part 1 next time", async () => {
+    await reg.applySnapshot(ANA, snapshot(), scope.currentGeneration());
+    api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) =>
+      n === 2
+        ? { kind: "refused", message: "snapshot_expired", status: 409 }
+        : pagedPart(n, 2, SNAP_A, "2026-11-25T08:00:00.000Z"),
+    );
+    expect((await reg.refreshOfflineRegister(ANA, IDENTITY)).kind).toBe("failed");
+    expect((await cache.savedRecords(ANA, "pet")).records.map((p) => p.id).sort()).toEqual([
+      "p1",
+      "p2",
+    ]);
+
+    reg.resetRefreshForTests();
+    api.fetchOfflineRegister.mockClear();
+    api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) =>
+      pagedPart(n, 2, SNAP_B, "2026-11-25T08:10:00.000Z"),
+    );
+    expect((await reg.refreshOfflineRegister(ANA, IDENTITY)).kind).toBe("refreshed");
+    expect(api.fetchOfflineRegister.mock.calls.map((c) => c.slice(1))).toEqual([[1], [2, SNAP_B]]);
+  });
+
+  it("rejects parts whose snapshotId differs even if generatedAt matches", async () => {
+    await reg.applySnapshot(ANA, snapshot(), scope.currentGeneration());
+    api.fetchOfflineRegister.mockImplementation(async (_: unknown, n: number) =>
+      pagedPart(n, 2, n === 1 ? SNAP_A : SNAP_B, "2026-11-25T08:00:00.000Z"),
+    );
+    expect((await reg.refreshOfflineRegister(ANA, IDENTITY)).kind).toBe("failed");
+    expect((await cache.savedRecords(ANA, "pet")).records.map((p) => p.id).sort()).toEqual([
+      "p1",
+      "p2",
+    ]);
+  });
+});
+
+describe("reading while a shard swap is running (audit item 2)", () => {
+  it("never returns an empty list when a swap finishes while a reader is mid-set", async () => {
+    const store = await import("../src/register-store");
+    const firstBatch = Array.from({ length: 3200 }, (_, i) =>
+      cache.projectOwner(owner(i + 1) as never, 1000, "pack", "b-carmen"),
+    );
+    const secondBatch = Array.from({ length: 3200 }, (_, i) =>
+      cache.projectOwner(owner(i + 10_001) as never, 2000, "pack", "b-carmen"),
+    );
+    await store.writeRegister(ANA, firstBatch, 1000);
+    store.resetRegisterMemoForTests();
+
+    let pauseGate: (() => void) | null = null;
+    const pausedAtShardZero = new Promise<void>((resolve) => {
+      pauseGate = resolve;
+    });
+    let releaseReader: (() => void) | null = null;
+    const waitForSwap = new Promise<void>((resolve) => {
+      releaseReader = resolve;
+    });
+
+    const originalGet = storage.get.bind(storage);
+    let intercepted = false;
+    storage.get = ((key: string) => {
+      if (!intercepted && key.endsWith(".register.a.1")) {
+        intercepted = true;
+        pauseGate?.();
+      }
+      return originalGet(key);
+    }) as typeof storage.get;
+
+    const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+    const realGetItem = AsyncStorage.getItem;
+    AsyncStorage.getItem = async (key: string) => {
+      if (key.endsWith(".register.a.1") && intercepted) {
+        await waitForSwap;
+      }
+      return realGetItem(key);
+    };
+
+    try {
+      const inFlightRead = store.readRegister(ANA);
+      await pausedAtShardZero;
+      await store.writeRegister(ANA, secondBatch, 2000);
+      releaseReader!();
+
+      const readDuringSwap = await inFlightRead;
+      expect(readDuringSwap).toHaveLength(3200);
+      // Never a mix of two refreshes: every record comes from one batch.
+      const fromNew = readDuringSwap.filter((o) => Number(o.id.slice(1)) > 10_000).length;
+      expect([0, 3200]).toContain(fromNew);
+
+      // Once the paused reader completes, the old set is cleaned up and new reads see set b.
+      await new Promise((r) => setTimeout(r, 10));
+      expect([...storage.keys()].filter((k) => k.includes(".register.a."))).toEqual([]);
+      const afterSwap = await store.readRegister(ANA);
+      expect(afterSwap).toHaveLength(3200);
+      expect(afterSwap[0]?.id).toBe("o10001");
+    } finally {
+      storage.get = originalGet;
+      AsyncStorage.getItem = realGetItem;
+    }
+  });
+
+  it("reads again from the new set when the switch lands between two shard reads", async () => {
+    const store = await import("../src/register-store");
+    const firstBatch = Array.from({ length: 3200 }, (_, i) =>
+      cache.projectOwner(owner(i + 1) as never, 1000, "pack", "b-carmen"),
+    );
+    const secondBatch = Array.from({ length: 3200 }, (_, i) =>
+      cache.projectOwner(owner(i + 10_001) as never, 2000, "pack", "b-carmen"),
+    );
+    await store.writeRegister(ANA, firstBatch, 1000);
+    store.resetRegisterMemoForTests();
+
+    let atSecondShard: (() => void) | null = null;
+    const reachedSecondShard = new Promise<void>((resolve) => {
+      atSecondShard = resolve;
+    });
+    let resume: (() => void) | null = null;
+    const swapDone = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+
+    const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+    const realGetItem = AsyncStorage.getItem;
+    let paused = false;
+    // Hold the reader just before its second shard, deterministically.
+    AsyncStorage.getItem = async (key: string) => {
+      if (!paused && key.endsWith(".register.a.1")) {
+        paused = true;
+        atSecondShard?.();
+        await swapDone;
+      }
+      return realGetItem(key);
+    };
+
+    try {
+      const inFlightRead = store.readRegister(ANA);
+      await reachedSecondShard;
+      await store.writeRegister(ANA, secondBatch, 2000);
+      resume!();
+
+      const result = await inFlightRead;
+      expect(result).toHaveLength(3200);
+      expect(result.every((o) => Number(o.id.slice(1)) > 10_000)).toBe(true);
+    } finally {
+      AsyncStorage.getItem = realGetItem;
+    }
+  });
+});
+
+describe("offline typed Tag ID lookup (audit item 6)", () => {
+  it("resolves bare numbers and CDO labels against the saved tag-index", async () => {
+    await reg.applySnapshot(ANA, snapshot(), scope.currentGeneration());
+
+    const knownByNumber = await reg.identifyLabelOffline(ANA, "1");
+    expect(knownByNumber?.resolution).toMatchObject({
+      result: "known",
+      pet: { petId: "p1", name: "Pet 1" },
+    });
+
+    const stockByLabel = await reg.identifyLabelOffline(ANA, "cdo-000017");
+    expect(stockByLabel?.resolution).toEqual({
+      result: "unassigned",
+      label: "CDO-000017",
+      awaitingVerification: false,
+    });
+
+    const inactive = await reg.identifyLabelOffline(ANA, "CDO-000009");
+    expect(inactive?.resolution).toMatchObject({ result: "inactive" });
+
+    const missing = await reg.identifyLabelOffline(ANA, "999");
+    expect(missing?.resolution).toEqual({ result: "unknown" });
+
+    // A raw chip token is never treated as a printed label.
+    expect(await reg.identifyLabelOffline(ANA, "identipet:v1:" + "a".repeat(32))).toBeNull();
   });
 });

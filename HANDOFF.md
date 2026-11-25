@@ -3236,3 +3236,5 @@ it is not the right thing to ship.
         this property; those probes have now run against a database rebuilt from scratch, and pass. Verifying that work found two gaps, both fixed: in fixtures mode the web action's location change wrote no audit entry at all and the sync path's entry said "captured" even for a replacement, so both now go through `recordFixtureLocationAudit`, which mirrors `write_household_location`; and in PostgreSQL, moving the entry into that function had dropped the "synced from a device" reason, so it now takes `p_reason`, `apply_sync_operation` passes it, and `location-audit-reason.test.ts` keeps that SQL literal equal to `SYNCED_LOCATION_REASON`.
 
 **Until every box above is ticked, this build is for localhost evaluation only.**
+
+Mobile sync logs upload to `/api/sync-logs` at up to 60 batches per staff account per minute. Exports allow 10,000 rows per CSV. Add `from` and `to` (UTC dates in YYYY-MM-DD, exclusive end) to select a shorter period.

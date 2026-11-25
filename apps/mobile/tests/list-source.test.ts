@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { showSavedList } from "../src/list-source";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { OFFLINE_PAGE_SIZE, showSavedList, sliceOfflinePage } from "../src/list-source";
 
 describe("which list Pets and Owners show", () => {
   it("shows the server's page while online", () => {
@@ -17,5 +19,38 @@ describe("which list Pets and Owners show", () => {
 
   it("shows the saved (empty) state offline when there is nothing at all", () => {
     expect(showSavedList(true, 0, 0)).toBe(true);
+  });
+});
+
+describe("paging offline lists at scale (audit item 3)", () => {
+  it("slices 50,000 saved records into 25-row pages without losing any", () => {
+    const rows = Array.from({ length: 50_005 }, (_, i) => `pet-${i + 1}`);
+    const first = sliceOfflinePage(rows, 1);
+    expect(first.page).toBe(1);
+    expect(first.pageCount).toBe(2001);
+    expect(first.rows).toHaveLength(OFFLINE_PAGE_SIZE);
+    expect(first.rows[0]).toBe("pet-1");
+
+    const last = sliceOfflinePage(rows, 2001);
+    expect(last.rows).toEqual(["pet-50001", "pet-50002", "pet-50003", "pet-50004", "pet-50005"]);
+
+    // Clamps out-of-range page numbers safely.
+    expect(sliceOfflinePage(rows, 9999).page).toBe(2001);
+    expect(sliceOfflinePage(rows, 0).page).toBe(1);
+    expect(sliceOfflinePage([], 3)).toEqual({ rows: [], total: 0, page: 1, pageCount: 1 });
+  });
+
+  it("wires paging into PetsScreen, OwnersScreen, and PetForHouseholdScreen (online and offline)", () => {
+    for (const screen of ["PetsScreen.tsx", "OwnersScreen.tsx", "PetForHouseholdScreen.tsx"]) {
+      const code = readFileSync(join(__dirname, "../src/screens", screen), "utf8");
+      expect(code, screen).toContain("sliceOfflinePage(savedRows, page)");
+      expect(code, screen).toContain("offlinePage.rows.map");
+      expect(code, screen).toContain("<Pager");
+    }
+    const householdPicker = readFileSync(
+      join(__dirname, "../src/screens/PetForHouseholdScreen.tsx"),
+      "utf8",
+    );
+    expect(householdPicker).toContain("fetchOwners({ q: settled.trim() || undefined, page }");
   });
 });

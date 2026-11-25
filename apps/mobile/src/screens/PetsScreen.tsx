@@ -29,7 +29,7 @@ import { SavedCopyBadge, SyncBadge } from "../components/sync-badge";
 import { fetchPets } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
 import { ago, mentions, useSavedRecords } from "../use-saved-records";
-import { showSavedList } from "../list-source";
+import { showSavedList, sliceOfflinePage } from "../list-source";
 import { petDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { projectPet, saveCopies } from "../record-cache";
 import { useSession } from "../use-session";
@@ -117,6 +117,7 @@ export function PetsScreen({
       (!filters.barangay || pet.packBarangayId === filters.barangay) &&
       mentions(settled, pet.name, pet.breed, pet.markings, pet.ownerDisplayName),
   );
+  const offlinePage = sliceOfflinePage(savedRows, page);
 
   const outbox = useOutboxSnapshot();
   const drafts = unshown(petDrafts(outbox?.items ?? []), new Set(loaded.map((p) => p.id))).filter(
@@ -208,28 +209,37 @@ export function PetsScreen({
             have it.
           </EmptyState>
         ) : (
-          <List title="Saved on this phone">
-            {savedRows.map((pet, index) => (
-              <ListRow
-                key={pet.id}
-                first={index === 0}
-                title={pet.name}
-                meta={[
-                  [pet.breed, pet.color, pet.age].filter(Boolean).join(" · "),
-                  `Owner: ${pet.ownerDisplayName}`,
-                ]
-                  .filter(Boolean)
-                  .join("\n")}
-                badges={
-                  <>
-                    <VaccinationBadge standing={pet.vaccination} />
-                    <SavedCopyBadge label={`Saved copy · ${ago(pet.cachedAt)}`} />
-                  </>
-                }
-                onPress={() => onOpen(pet.id)}
-              />
-            ))}
-          </List>
+          <>
+            <List title="Saved on this phone">
+              {offlinePage.rows.map((pet, index) => (
+                <ListRow
+                  key={pet.id}
+                  first={index === 0}
+                  title={pet.name}
+                  meta={[
+                    [pet.breed, pet.color, pet.age].filter(Boolean).join(" · "),
+                    `Owner: ${pet.ownerDisplayName}`,
+                  ]
+                    .filter(Boolean)
+                    .join("\n")}
+                  badges={
+                    <>
+                      <VaccinationBadge standing={pet.vaccination} />
+                      <SavedCopyBadge label={`Saved copy · ${ago(pet.cachedAt)}`} />
+                    </>
+                  }
+                  onPress={() => onOpen(pet.id)}
+                />
+              ))}
+            </List>
+
+            <Text style={styles.hint}>
+              {offlinePage.pageCount > 1
+                ? `${offlinePage.total} match. Showing ${offlinePage.rows.length} on this page.`
+                : `${offlinePage.total} saved on this phone.`}
+            </Text>
+            <Pager page={offlinePage.page} pageCount={offlinePage.pageCount} onPage={setPage} />
+          </>
         )
       ) : loaded.length === 0 ? (
         <EmptyState title="No pets match">

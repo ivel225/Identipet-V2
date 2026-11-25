@@ -1,69 +1,28 @@
-import {
-  listBarangays,
-  listOfflineRegisterDetails,
-  listOwners,
-  listPets,
-} from "@/lib/data/repository";
+import { randomUUID } from "node:crypto";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
 import { getApiViewer } from "@/lib/session/viewer";
-import {
-  formatAge,
-  type OfflineRegisterSnapshot,
-  type VaccinationRecord,
-  vaccinationStanding,
-} from "@identipet/domain";
-import { encodeRegisterParts, MAX_PART_BYTES, MAX_PARTS, type EncodedRegisterPart } from "./parts";
+import { formatAge, type OfflineRegisterSnapshot, vaccinationStanding } from "@identipet/domain";
+import { encodeRegisterParts, MAX_PART_BYTES, MAX_PARTS } from "./parts";
+import { loadRegisterSource, loadSnapshotPart, saveSnapshot, type RegisterSource } from "./store";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
-const SNAPSHOT_TTL_MS = 2 * 60_000;
-const CACHE_BYTES = 96_000_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-interface Snapshot {
-  parts: EncodedRegisterPart[];
-  bytes: number;
-  expires: number;
-}
-
-const snapshots = new Map<string, Snapshot>();
-const building = new Map<string, Promise<Snapshot>>();
-
-function remember(profileId: string, snapshot: Snapshot) {
-  const now = Date.now();
-  for (const [id, saved] of snapshots) {
-    if (saved.expires <= now) snapshots.delete(id);
-  }
-  snapshots.delete(profileId);
-  if (snapshot.bytes > CACHE_BYTES) return;
-  let total = snapshot.bytes;
-  for (const current of snapshots.values()) total += current.bytes;
-  for (const [id, current] of snapshots) {
-    if (total <= CACHE_BYTES) break;
-    snapshots.delete(id);
-    total -= current.bytes;
-  }
-  snapshots.set(profileId, snapshot);
-}
-
-async function buildSnapshot(): Promise<Snapshot> {
+async function buildSnapshot(snapshotId?: string): Promise<OfflineRegisterSnapshot> {
+  const { owners, pets, barangays, vaccinations, tags } = await loadRegisterSource();
   const generated = new Date();
-  const [owners, pets, barangays, details] = await Promise.all([
-    listOwners({}, true),
-    listPets({}, true),
-    listBarangays(),
-    listOfflineRegisterDetails(),
-  ]);
   const ownerNames = new Map(owners.map((owner) => [owner.id, owner.fullName]));
   const petIds = new Set(pets.map((pet) => pet.id));
-  const tagDigests = new Set(details.tags.map((tag) => tag.tokenHash));
+  const tagDigests = new Set(tags.map((tag) => tag.tokenHash));
   if (
     ownerNames.size !== owners.length ||
     petIds.size !== pets.length ||
-    tagDigests.size !== details.tags.length
+    tagDigests.size !== tags.length
   ) {
     throw new Error("Duplicate rows in offline register.");
   }
-  const doses = new Map<string, VaccinationRecord[]>();
-  for (const vaccination of details.vaccinations) {
+  const doses = new Map<string, RegisterSource["vaccinations"]>();
+  for (const vaccination of vaccinations) {
     const existing = doses.get(vaccination.petId);
     if (existing) existing.push(vaccination);
     else doses.set(vaccination.petId, [vaccination]);
@@ -72,6 +31,7 @@ async function buildSnapshot(): Promise<Snapshot> {
   const snapshot: OfflineRegisterSnapshot = {
     generatedAt: generated.toISOString(),
     complete: true,
+    snapshotId,
     owners: owners.map((owner) => ({
       id: owner.id,
       name: owner.fullName,
@@ -98,7 +58,7 @@ async function buildSnapshot(): Promise<Snapshot> {
       registrationStatus: pet.registrationStatus,
       vaccination: vaccinationStanding(doses.get(pet.id) ?? [], generated),
     })),
-    tags: details.tags.map((tag) => ({
+    tags: tags.map((tag) => ({
       tokenDigest: tag.tokenHash,
       label: tag.label,
       status: tag.status,
@@ -107,31 +67,7 @@ async function buildSnapshot(): Promise<Snapshot> {
     })),
     barangays: barangays.map(({ id, code, name }) => ({ id, code, name })),
   };
-  const parts = encodeRegisterParts(snapshot);
-  if (parts.length > MAX_PARTS) throw new Error("Too many offline register parts.");
-  return {
-    parts,
-    bytes: parts.reduce((sum, page) => sum + page.bytes, 0),
-    expires: Date.now() + SNAPSHOT_TTL_MS,
-  };
-}
-
-function getSnapshot(profileId: string, part: number): Promise<Snapshot> {
-  const pending = building.get(profileId);
-  if (pending) return pending;
-  const saved = snapshots.get(profileId);
-  if (part > 1 && saved && saved.expires > Date.now()) return Promise.resolve(saved);
-  snapshots.delete(profileId);
-
-  // A new read is fresh. Continuations can reuse its exact parts on this instance.
-  const fresh = buildSnapshot()
-    .then((snapshot) => {
-      remember(profileId, snapshot);
-      return snapshot;
-    })
-    .finally(() => building.delete(profileId));
-  building.set(profileId, fresh);
-  return fresh;
+  return snapshot;
 }
 
 function refusal(status: number, error: string, headers: Record<string, string> = {}) {
@@ -154,7 +90,10 @@ export async function GET(request: Request) {
     if (!budget.allowed) {
       return refusal(429, "rate_limited", { "Retry-After": String(budget.retryAfterSeconds) });
     }
-    const requested = new URL(request.url).searchParams.getAll("part");
+    const params = new URL(request.url).searchParams;
+    const requested = params.getAll("part");
+    const identifiers = params.getAll("snapshotId");
+    const snapshotId = identifiers[0];
     const part = requested.length === 0 ? 1 : Number(requested[0]);
     if (
       requested.length > 1 ||
@@ -165,18 +104,33 @@ export async function GET(request: Request) {
     ) {
       return refusal(400, "invalid_part");
     }
-    const snapshot = await getSnapshot(profileId, part);
-    const selected = snapshot.parts[part - 1];
-    if (!selected) return refusal(400, "invalid_part");
-    if (selected.bytes > MAX_PART_BYTES) return refusal(413, "register_too_large");
-
-    // An older app cannot assemble a paged result. Never let it save only part 1 as complete.
-    let body = selected.body;
-    if (requested.length === 0) {
-      if (snapshot.parts.length > 1) return refusal(409, "paging_required");
-      const { part: _part, parts: _parts, ...legacy } = JSON.parse(body) as OfflineRegisterSnapshot;
-      body = JSON.stringify(legacy);
+    if (
+      identifiers.length > 1 ||
+      (snapshotId !== undefined && (!requested.length || !UUID.test(snapshotId)))
+    ) {
+      return refusal(400, "invalid_snapshot");
     }
+
+    let body: string;
+    if (snapshotId) {
+      const saved = await loadSnapshotPart(profileId, snapshotId, part);
+      if (!saved) return refusal(409, "snapshot_expired");
+      if (saved.body === null) return refusal(400, "invalid_part");
+      body = saved.body;
+    } else {
+      if (part > 1) return refusal(409, "snapshot_required");
+      const snapshot = await buildSnapshot(requested.length ? randomUUID() : undefined);
+      const parts = encodeRegisterParts(snapshot);
+      if (parts.length > MAX_PARTS || parts.some(({ bytes }) => bytes > MAX_PART_BYTES)) {
+        return refusal(413, "register_too_large");
+      }
+      if (!requested.length && parts.length > 1) return refusal(409, "paging_required");
+      if (snapshot.snapshotId) {
+        await saveSnapshot(profileId, snapshot.snapshotId, parts);
+      }
+      body = requested.length ? parts[0]!.body : JSON.stringify(snapshot);
+    }
+
     return new Response(body, {
       headers: { ...NO_STORE, "Content-Type": "application/json" },
     });

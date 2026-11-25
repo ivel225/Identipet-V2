@@ -187,7 +187,7 @@ export const deviceBrowseQuerySchema = z.object({
   q: z.string().trim().max(80).optional(),
   status: z.enum(["draft", "pending", "verified", "rejected"]).optional(),
   species: z.enum(["dog", "cat", "other"]).optional(),
-  page: z.coerce.number().int().min(1).max(200).optional(),
+  page: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
 /** One household, as the field app's Owners tab lists it. */

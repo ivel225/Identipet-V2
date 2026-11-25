@@ -1,4 +1,5 @@
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
+import { readBoundedJson } from "@/lib/http/bounded-json";
 import { toScanViewer } from "@/lib/scan/resolve";
 import { getApiViewer } from "@/lib/session/viewer";
 import { lookupReceipts, simulatedReceipts } from "@/lib/sync/apply";
@@ -16,7 +17,11 @@ export async function POST(request: NextRequest) {
     return Response.json({ error: "unauthorized" }, { status: 401, headers: noStore });
   }
 
-  const parsed = syncReceiptRequestSchema.safeParse(await request.json().catch(() => null));
+  const body = await readBoundedJson(request, 16_384);
+  if (body.kind === "too_large") {
+    return Response.json({ error: "payload_too_large" }, { status: 413, headers: noStore });
+  }
+  const parsed = syncReceiptRequestSchema.safeParse(body.kind === "ok" ? body.data : null);
   if (!parsed.success) {
     return Response.json({ error: "invalid_body" }, { status: 400, headers: noStore });
   }

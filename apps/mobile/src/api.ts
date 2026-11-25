@@ -397,8 +397,33 @@ async function readJson<T>(
   options: RequestIdentity,
   refusalFallback: string,
 ): Promise<BrowseResult<T>> {
+  /*
+    One more try when the first one TIMED OUT, never when it failed fast.
+
+    Found on the phone: after the server has been idle, its first answer can
+    take longer than the timeout while it wakes, so the first tap on an online
+    screen said "No connection" and the second worked. A GET is safe to repeat,
+    and the second attempt meets a server that is awake. A phone with no signal
+    fails at once rather than timing out, so it still falls back to the saved
+    copy without waiting twice.
+  */
+  const first = await readJsonOnce<T>(path, query, options, refusalFallback);
+  if (!first.timedOut) return first.result;
+  return (await readJsonOnce<T>(path, query, options, refusalFallback)).result;
+}
+
+async function readJsonOnce<T>(
+  path: string,
+  query: Record<string, string | number | undefined>,
+  options: RequestIdentity,
+  refusalFallback: string,
+): Promise<{ result: BrowseResult<T>; timedOut: boolean }> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, options.timeoutMs ?? 8000);
   let served: Response | undefined;
 
   try {
@@ -419,15 +444,18 @@ async function readJson<T>(
 
     if (!response.ok) {
       return {
-        kind: "refused",
-        message: await problemMessage(response, refusalFallback),
-        status: response.status,
+        result: {
+          kind: "refused",
+          message: await problemMessage(response, refusalFallback),
+          status: response.status,
+        },
+        timedOut: false,
       };
     }
 
-    return { kind: "ok", data: (await response.json()) as T };
+    return { result: { kind: "ok", data: (await response.json()) as T }, timedOut: false };
   } catch {
-    return { kind: "offline", message: "Could not reach the server." };
+    return { result: { kind: "offline", message: "Could not reach the server." }, timedOut };
   } finally {
     // After the body has been read: received means received, not "headers arrived".
     options.timing?.end(splitOf(served));
@@ -466,10 +494,11 @@ export async function fetchPets(
 export async function fetchOfflineRegister(
   options: RequestIdentity,
   part = 1,
+  snapshotId?: string,
 ): Promise<BrowseResult<unknown>> {
   return readJson(
     OFFLINE_REGISTER_PATH,
-    { part },
+    snapshotId ? { part, snapshotId } : { part },
     { ...options, timeoutMs: options.timeoutMs ?? 30_000 },
     "The office refused the offline register.",
   );
@@ -905,7 +934,7 @@ export async function linkTagToPet(
   options: RequestIdentity,
 ): Promise<
   | { kind: "linked"; label: string; message: string }
-  | { kind: "refused"; message: string }
+  | { kind: "refused"; message: string; status?: number }
   | { kind: "offline"; message: string }
 > {
   return postJson(
@@ -1035,9 +1064,21 @@ export async function correctVaccinationRecord(
   );
 }
 
-/** What may be done to a tag, as the console's tag maintenance does it. */
+/**
+ * What may be done to a tag, as the console's tag maintenance does it.
+ *
+ * `release_unwritten` gives back the number of a reservation this phone made
+ * and never sent to a chip. A server older than it answers 400, and the caller
+ * falls back to `remove`, which keeps the number.
+ */
 export type TagAction =
-  "replace" | "replace_from_storage" | "deactivate" | "remove" | "restore" | "verify";
+  | "replace"
+  | "replace_from_storage"
+  | "deactivate"
+  | "remove"
+  | "release_unwritten"
+  | "restore"
+  | "verify";
 
 /**
  * Replace, deactivate, remove, restore or verify a tag.
@@ -1052,7 +1093,7 @@ export async function actOnTag(
   options: RequestIdentity,
 ): Promise<
   | { kind: "done"; message: string; issued?: StockTagIssued }
-  | { kind: "refused"; message: string }
+  | { kind: "refused"; message: string; status?: number }
   | { kind: "offline"; message: string }
 > {
   return postJson(

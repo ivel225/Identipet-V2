@@ -1,5 +1,11 @@
 import { Platform } from "react-native";
-import NfcManager, { Ndef, NfcEvents, NfcTech, type NdefRecord } from "react-native-nfc-manager";
+import NfcManager, {
+  Ndef,
+  NfcError,
+  NfcEvents,
+  NfcTech,
+  type NdefRecord,
+} from "react-native-nfc-manager";
 
 /**
  * Reading a collar tag over NFC.
@@ -270,6 +276,22 @@ export async function cancelRead(): Promise<void> {
  * which is the more expensive direction to be wrong in.
  */
 export function isCancellation(error: unknown): boolean {
+  /*
+    The library's own answer first. On Android a cancelled request rejects with
+    `NfcError.UserCancel` (iOS adds `SessionInvalidated`), and both carry an
+    EMPTY message, so the text match below never saw them: tapping Cancel on a
+    scan said "The tag could not be read", and on a write said "Not written".
+    Checked by class, not by name: release builds minify class names.
+  */
+  const UserCancel = NfcError?.UserCancel;
+  const SessionInvalidated = NfcError?.SessionInvalidated;
+  if (
+    (typeof UserCancel === "function" && error instanceof UserCancel) ||
+    (typeof SessionInvalidated === "function" && error instanceof SessionInvalidated)
+  ) {
+    return true;
+  }
+
   const text = String(
     (error as { message?: string })?.message ?? (error as string) ?? "",
   ).toLowerCase();
@@ -294,7 +316,11 @@ export type NfcWriteOutcome =
    */
   | { kind: "empty" }
   | { kind: "cancelled" }
-  | { kind: "error"; message: string };
+  /**
+   * `writeStarted`: the code may be on the chip — the write was sent, or the
+   * chip already held it — so the caller must not treat the ID as unused.
+   */
+  | { kind: "error"; message: string; writeStarted: boolean };
 
 /**
  * Write a payload onto a blank tag, and optionally lock it forever.
@@ -323,6 +349,8 @@ export async function writeTagPayload(
   alertMessage: string,
   options: { lock: boolean; allowOverwritePayload?: string },
 ): Promise<NfcWriteOutcome> {
+  // From here on the code may be on the chip, whatever happens next.
+  let writeStarted = false;
   try {
     await readerSound(true); // a real write beeps like one
     await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
@@ -356,10 +384,17 @@ export async function writeTagPayload(
     if (!alreadyOurs) {
       const bytes = Ndef.encodeMessage([Ndef.textRecord(payload)]);
       if (!bytes) {
-        return { kind: "error", message: "That code could not be encoded for a tag." };
+        return {
+          kind: "error",
+          message: "That code could not be encoded for a tag.",
+          writeStarted: false,
+        };
       }
 
+      writeStarted = true;
       await NfcManager.ndefHandler.writeNdefMessage(bytes);
+    } else {
+      writeStarted = true;
     }
 
     /*
@@ -375,6 +410,7 @@ export async function writeTagPayload(
       return {
         kind: "error",
         message: "The tag did not hold the code. Hold the phone still against it and try again.",
+        writeStarted,
       };
     }
 
@@ -404,11 +440,19 @@ export async function writeTagPayload(
 
     return { kind: "written", locked: options.lock };
   } catch (error) {
-    if (isCancellation(error)) return { kind: "cancelled" };
+    /*
+      A cancel before anything was sent to the chip is a plain cancel. A cancel
+      after the write went out is not: the code may already be on the tag, so it
+      is reported like a failed write, and the ID is kept for that tag.
+    */
+    if (isCancellation(error) && !writeStarted) return { kind: "cancelled" };
 
     return {
       kind: "error",
-      message: "The tag could not be written. Hold the phone flat against it and try again.",
+      message: writeStarted
+        ? "The write was interrupted, so the tag may already hold this code. Hold the same tag to the phone and tap the button again to finish."
+        : "The tag could not be written. Hold the phone flat against it and try again.",
+      writeStarted,
     };
   } finally {
     try {

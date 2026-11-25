@@ -45,9 +45,34 @@ export async function recordMobileSyncLogs(entries: SyncLogEntry[], profileId: s
   return data as number;
 }
 
-export async function listMobileSyncLogs(): Promise<unknown[][]> {
+const MAX_EXPORT_ROWS = 10_000;
+
+export class SyncLogExportTooLarge extends Error {
+  constructor() {
+    super(
+      "More than 10,000 sync log entries match. Use from and to UTC dates to export a shorter period.",
+    );
+  }
+}
+
+interface SyncLogExportRange {
+  from?: string;
+  to?: string;
+}
+
+export async function listMobileSyncLogs({ from, to }: SyncLogExportRange): Promise<unknown[][]> {
+  const fromInstant = from ? from + "T00:00:00.000Z" : undefined;
+  const toInstant = to ? to + "T00:00:00.000Z" : undefined;
   if (DATA_SOURCE === "fixtures") {
-    return Array.from(fixtures.values(), (row) => MOBILE_SYNC_LOG_COLUMNS.map((key) => row[key]));
+    const rows: unknown[][] = [];
+    for (const row of fixtures.values()) {
+      const uploadedAt = String(row.uploaded_at ?? "");
+      if ((fromInstant && uploadedAt < fromInstant) || (toInstant && uploadedAt >= toInstant))
+        continue;
+      if (rows.length === MAX_EXPORT_ROWS) throw new SyncLogExportTooLarge();
+      rows.push(MOBILE_SYNC_LOG_COLUMNS.map((key) => row[key]));
+    }
+    return rows;
   }
 
   const supabase = await createClient();
@@ -60,22 +85,32 @@ export async function listMobileSyncLogs(): Promise<unknown[][]> {
   if (latestError) throw new Error("Sync log export failed.");
   if (!latest) return [];
 
-  const rows: unknown[][] = [];
-  const pageSize = 500;
-  let after = 0;
-  while (after < latest.log_id) {
-    const { data, error } = await supabase
+  const columns = "log_id," + MOBILE_SYNC_LOG_COLUMNS.join(",");
+  function query(after: number) {
+    let read = supabase
       .from("mobile_sync_logs")
-      .select(`log_id,${MOBILE_SYNC_LOG_COLUMNS.join(",")}`)
+      .select(columns, { count: "exact" })
       .gt("log_id", after)
-      .lte("log_id", latest.log_id)
-      .order("log_id")
-      .limit(pageSize)
-      .returns<(ExportRow & { log_id: number })[]>();
-    if (error) throw new Error("Sync log export failed.");
-    for (const row of data) rows.push(MOBILE_SYNC_LOG_COLUMNS.map((key) => row[key]));
-    if (data.length < pageSize) break;
-    after = data[data.length - 1]!.log_id;
+      .lte("log_id", latest!.log_id);
+    if (fromInstant) read = read.gte("uploaded_at", fromInstant);
+    if (toInstant) read = read.lt("uploaded_at", toInstant);
+    return read.order("log_id").limit(500).returns<(ExportRow & { log_id: number })[]>();
   }
+
+  const rows: unknown[][] = [];
+  let after = 0;
+  let remaining: number | null = null;
+  do {
+    const { data, error, count } = await query(after);
+    if (error || count === null || (remaining !== null && count !== remaining)) {
+      throw new Error("Sync log export could not verify the row count.");
+    }
+    if (count + rows.length > MAX_EXPORT_ROWS) throw new SyncLogExportTooLarge();
+    if (data.length !== Math.min(count, 500))
+      throw new Error("Sync log export returned a short page.");
+    for (const row of data) rows.push(MOBILE_SYNC_LOG_COLUMNS.map((key) => row[key]));
+    remaining = count - data.length;
+    if (data.length) after = data[data.length - 1]!.log_id;
+  } while (remaining > 0);
   return rows;
 }

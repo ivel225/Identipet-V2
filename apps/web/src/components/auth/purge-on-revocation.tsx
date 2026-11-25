@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { purgeOfflineCaches } from "@/components/pwa/service-worker";
+import { clearActivityOnSignOut } from "./recent-activity";
 
 /**
  * Emptying a revoked device's cached pages, the moment it comes back.
@@ -13,7 +14,7 @@ import { purgeOfflineCaches } from "@/components/pwa/service-worker";
  * is what device revocation is for.
  *
  * Revocation refuses the device's next request, so it lands here — on the
- * sign-in page, carrying `?revoked=1`. That is the first moment the
+ * sign-in page, with its revocation notice token. That is the first moment the
  * application can run anything on that phone again, and it is where the purge
  * has to happen: a Server Action cannot reach into another device's Cache
  * Storage, and there is no push channel in a localhost pilot to ask it to.
@@ -34,26 +35,22 @@ import { purgeOfflineCaches } from "@/components/pwa/service-worker";
  * is a thing they may need to act on.
  */
 export function PurgeOnRevocation() {
-  const [purged, setPurged] = useState(false);
+  const [cleanup, setCleanup] = useState<"pending" | "cleared" | "failed">("pending");
 
   useEffect(() => {
     let cancelled = false;
 
+    // The recent-activity list in session storage names households too; clear it
+    // in every open tab, as sign-out does.
+    clearActivityOnSignOut();
+
     void (async () => {
       try {
         await purgeOfflineCaches();
+        if (!cancelled) setCleanup("cleared");
       } catch {
-        /*
-          Storage can refuse — a private window, a browser with site data
-          blocked, or a Cache API that throws on access. There is nothing more
-          this can do about it, and the session is already gone: the value of
-          reporting a failure here is lower than the confusion of an error on a
-          sign-in page.
-        */
+        if (!cancelled) setCleanup("failed");
       }
-      // Reported only after the attempt, so the sentence is never a claim made
-      // before the work.
-      if (!cancelled) setPurged(true);
     })();
 
     return () => {
@@ -67,9 +64,9 @@ export function PurgeOnRevocation() {
       className="border-warning/40 bg-warning/10 text-text-muted mb-6 rounded-lg border px-3 py-2 text-sm"
     >
       This device was signed out because an administrator revoked it.{" "}
-      {purged
-        ? "Its offline copies of the register have been cleared."
-        : "Clearing its offline copies…"}
+      {cleanup === "cleared" && "Its offline copies of the register have been cleared."}
+      {cleanup === "pending" && "Clearing its offline copies..."}
+      {cleanup === "failed" && "The browser could not clear its offline copies."}
     </p>
   );
 }

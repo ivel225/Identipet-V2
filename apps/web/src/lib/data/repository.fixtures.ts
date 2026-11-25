@@ -438,7 +438,7 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
 
 export async function listRemovedStockTags(): Promise<NfcTag[]> {
   return store()
-    .tags.filter((t) => t.petId === null && t.status === "revoked")
+    .tags.filter((t) => t.petId === null && t.status === "revoked" && !t.numberReleasedAt)
     .sort((a, b) => (b.revokedAt ?? "").localeCompare(a.revokedAt ?? ""));
 }
 

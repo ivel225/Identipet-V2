@@ -219,20 +219,7 @@ export async function listHouseholdPointsInBounds(bounds: {
 /** Every exact point, for the CSV export. Gated on export_reports as well. */
 export async function listAllHouseholdPoints(): Promise<HouseholdPoints> {
   const supabase = await createClient();
-  const { data, error, count } = await supabase.rpc(
-    "household_points_for_export",
-    {},
-    { count: "exact" },
-  );
-
-  if (error) return new Map();
-
-  /*
-    The same cap, and here it is worse than a short map: this backs a CSV the
-    office acts on. Reproduced at 1000 of 1128 against a seeded database with
-    a thousand extra households on it, with nothing in the payload to say the
-    file was short.
-  */
-  assertComplete("household_points_for_export", Array.isArray(data) ? data : [], count);
+  const { data, error } = await supabase.rpc("household_points_for_export_json");
+  if (error || !Array.isArray(data)) throw new Error("Report coordinates are unavailable.");
   return toPoints(data);
 }

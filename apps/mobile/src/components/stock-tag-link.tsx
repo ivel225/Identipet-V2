@@ -24,7 +24,7 @@ export function StockTagLink({
   label: string;
   baseUrl: string;
   role: UserRole;
-  onLinked?: () => void;
+  onLinked?: (pet: DeviceTaggablePet, label: string) => void;
 }) {
   const styles = useStyles();
   const { token } = useSession();
@@ -62,7 +62,7 @@ export function StockTagLink({
           ok: true,
           text: `${result.label} is now ${pet.name}'s tag. Tap it again to open the profile.`,
         });
-        onLinked?.();
+        onLinked?.(pet, result.label);
       } else {
         setNote({ ok: false, text: result.message });
       }

@@ -3,14 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { SYNC_LOG_PATH, type SyncOperationLog } from "@identipet/domain";
 
-const { getApiViewer, getExplicitViewer } = vi.hoisted(() => ({
+const { getApiViewer, getExplicitViewer, budget } = vi.hoisted(() => ({
   getApiViewer: vi.fn(),
   getExplicitViewer: vi.fn(),
+  budget: vi.fn(),
 }));
 vi.mock("@/lib/session/viewer", () => ({ getApiViewer, getExplicitViewer }));
+vi.mock("@/lib/rate-limit/limiter", () => ({ spendRateLimit: budget }));
 vi.mock("@/lib/data/source", () => ({ DATA_SOURCE: "fixtures" }));
 
 import { GET, POST } from "@/app/api/sync-logs/route";
+import { recordMobileSyncLogs } from "@/lib/reports/mobile-sync-logs";
 
 const staff = {
   active: true,
@@ -49,9 +52,26 @@ function request(body?: unknown, mobile = body !== undefined) {
 beforeEach(() => {
   getApiViewer.mockReset().mockResolvedValue(staff);
   getExplicitViewer.mockReset().mockResolvedValue(staff);
+  budget.mockReset().mockResolvedValue({ allowed: true });
 });
 
 describe("mobile sync log transfer", () => {
+  it("enforces the staff budget before reading the upload body", async () => {
+    budget.mockResolvedValue({ allowed: false, retryAfterSeconds: 12 });
+    const upload = request({ entries: [operation()] });
+    const response = await POST(upload);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("12");
+    expect(budget).toHaveBeenCalledWith("sync_logs", staff.profile.id);
+    expect(upload.bodyUsed).toBe(false);
+  });
+
+  it("rejects a body over 64 KiB without a declared length", async () => {
+    const upload = request({ entries: [], ignored: "\u00e9".repeat(40_000) });
+    expect(upload.headers.get("content-length")).toBeNull();
+    expect((await POST(upload)).status).toBe(413);
+  });
+
   it("exports the same log once after retry and updates its confirmed status", async () => {
     const entry = operation();
     expect(await (await POST(request({ entries: [entry] }))).json()).toEqual({ received: 1 });
@@ -95,5 +115,18 @@ describe("mobile sync log transfer", () => {
     expect((await GET(request(undefined, true))).status).toBe(401);
     expect(getExplicitViewer).not.toHaveBeenCalled();
     expect((await GET(request())).status).toBe(200);
+  });
+
+  it("refuses to return a partial CSV when the matching log exceeds the export bound", async () => {
+    await recordMobileSyncLogs(Array.from({ length: 10_001 }, operation), staff.profile.id);
+    getExplicitViewer.mockResolvedValue(admin);
+    const full = await GET(request());
+    expect(full.status).toBe(422);
+    expect(await full.json()).toMatchObject({ message: expect.stringContaining("10,000") });
+    const restricted = await GET(
+      new NextRequest("https://identipet.test" + SYNC_LOG_PATH + "?to=2000-01-01"),
+    );
+    expect(restricted.status).toBe(200);
+    expect((await restricted.text()).trim().split("\r\n")).toHaveLength(1);
   });
 });

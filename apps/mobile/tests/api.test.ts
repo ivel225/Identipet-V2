@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * suites and by `pnpm check:db`.
  */
 
-const { resolveTag, searchPets, issueTagForPet } = await import("../src/api");
+const { resolveTag, searchPets, issueTagForPet, fetchSummary } = await import("../src/api");
 
 const BASE = "http://localhost:3000";
 const VALID = "identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90";
@@ -34,6 +34,46 @@ function respondWith(status: number, body: unknown) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("reading while the server wakes up", () => {
+  /** A fetch that never answers until the app gives up on it. */
+  const hangs = (_: unknown, init?: { signal?: AbortSignal }) =>
+    new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  const ok = () =>
+    Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ owners: 8 }) });
+
+  it("tries once more when the first request timed out, and shows the answer", async () => {
+    const fetchMock = vi.fn().mockImplementationOnce(hangs).mockImplementationOnce(ok);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchSummary({ baseUrl: BASE, role: "field_personnel", timeoutMs: 20 });
+
+    expect(result).toEqual({ kind: "ok", data: { owners: 8 } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not try again when there is no signal at all", async () => {
+    const fetchMock = vi.fn(() => Promise.reject(new TypeError("Network request failed")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchSummary({ baseUrl: BASE, role: "field_personnel", timeoutMs: 20 });
+
+    expect(result.kind).toBe("offline");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up after the second timeout", async () => {
+    const fetchMock = vi.fn(hangs);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchSummary({ baseUrl: BASE, role: "field_personnel", timeoutMs: 20 });
+
+    expect(result.kind).toBe("offline");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe("resolving a tag", () => {
   it("sends a printed tag ID to the server rather than refusing it as a code", async () => {

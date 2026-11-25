@@ -46,6 +46,9 @@ const MUST_REFUSE = [
   "/api/map/households?west=124.4&south=8.1&east=124.9&north=8.6",
   "/api/map/barangays",
   "/api/reports/owners",
+  "/api/offline-register",
+  "/api/sync-logs",
+  "/api/sync/receipts",
 ];
 
 /** Headers a deployment must still be sending once a proxy has been through. */
@@ -59,13 +62,14 @@ const REQUIRED_HEADERS = [
 /** Words that would only appear in a page if the server were serving fixtures. */
 const FIXTURE_TELLS = ["Development session", "development role", "Role switcher"];
 
-async function get(url, headers = {}) {
+async function probe(url, { headers = {}, method = "GET" } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
   try {
     const response = await fetch(url, {
       headers,
+      method,
       redirect: "manual",
       signal: controller.signal,
     });
@@ -80,7 +84,7 @@ async function get(url, headers = {}) {
  * them responses without a server.
  */
 export const rules = {
-  refusesAnonymously(path, status, body) {
+  refusesAnonymously(path, status) {
     /*
       401 or 403 is the answer. A 200 is a disclosure; a redirect to sign-in is
       acceptable for a PAGE and not for an API route, which a phone calls and
@@ -103,7 +107,7 @@ export const rules = {
     return found.length > 0 ? `${path} refused but its body mentions ${found.join(", ")}.` : null;
   },
 
-  ignoresTheDevRoleHeader(status, body) {
+  ignoresTheDevRoleHeader(status) {
     /*
       The header that grants a role to whoever sends it. It is gated on the
       data source and on the build mode, and a deployment serving fixtures by
@@ -132,16 +136,16 @@ export const rules = {
 
 function selfTest() {
   const cases = [
-    ["a 200 to an anonymous API call is caught", rules.refusesAnonymously("/x", 200, "{}"), true],
-    ["a 401 is accepted", rules.refusesAnonymously("/x", 401, ""), false],
+    ["a 200 to an anonymous API call is caught", rules.refusesAnonymously("/x", 200), true],
+    ["a 401 is accepted", rules.refusesAnonymously("/x", 401), false],
     [
       "a refusal carrying rows is caught",
       rules.leaksNoRegisterData("/x", '{"ownerName":"Aquino"}'),
       true,
     ],
     ["an ordinary refusal is accepted", rules.leaksNoRegisterData("/x", '{"error":"x"}'), false],
-    ["an answered dev-role header is caught", rules.ignoresTheDevRoleHeader(200, ""), true],
-    ["a refused dev-role header is accepted", rules.ignoresTheDevRoleHeader(401, ""), false],
+    ["an answered dev-role header is caught", rules.ignoresTheDevRoleHeader(200), true],
+    ["a refused dev-role header is accepted", rules.ignoresTheDevRoleHeader(401), false],
     [
       "stripped headers are caught",
       rules.carriesSecurityHeaders(new Headers({ "x-frame-options": "DENY" })),
@@ -180,8 +184,10 @@ console.log(`Probing ${base} with no credentials.\n`);
 
 for (const path of MUST_REFUSE) {
   try {
-    const { status, body } = await get(`${base}${path}`);
-    const refusal = rules.refusesAnonymously(path, status, body);
+    const { status, body } = await probe(`${base}${path}`, {
+      method: path === "/api/sync/receipts" ? "POST" : "GET",
+    });
+    const refusal = rules.refusesAnonymously(path, status);
     const leak = rules.leaksNoRegisterData(path, body);
 
     if (refusal) failures.push(refusal);
@@ -193,7 +199,7 @@ for (const path of MUST_REFUSE) {
 }
 
 try {
-  const { status, headers, body } = await get(`${base}/sign-in`);
+  const { status, headers, body } = await probe(`${base}/sign-in`);
 
   const stripped = rules.carriesSecurityHeaders(headers);
   const fixtures = rules.isNotServingFixtures(body);
@@ -206,8 +212,8 @@ try {
 }
 
 try {
-  const { status } = await get(`${base}/api/summary`, {
-    "x-identipet-dev-role": "administrator",
+  const { status } = await probe(`${base}/api/summary`, {
+    headers: { "x-identipet-dev-role": "administrator" },
   });
 
   const forged = rules.ignoresTheDevRoleHeader(status);

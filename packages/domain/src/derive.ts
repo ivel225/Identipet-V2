@@ -81,7 +81,12 @@ const DUE_SOON_DAYS = 30;
  * cannot disagree about which dose decides. See `vaccinationStanding` for why
  * only the latest dose counts.
  */
-export function latestDoses(records: readonly VaccinationRecord[]): VaccinationRecord[] {
+type VaccinationSchedule = Pick<
+  VaccinationRecord,
+  "archivedAt" | "vaccineName" | "dateAdministered" | "nextDueDate"
+>;
+
+export function latestDoses<T extends VaccinationSchedule>(records: readonly T[]): T[] {
   /*
     The latest dose of each vaccine, and only that one.
 
@@ -97,7 +102,7 @@ export function latestDoses(records: readonly VaccinationRecord[]): VaccinationR
     Names are compared ignoring case and surrounding space, because "Other
     (type the name)" means the same vaccine can arrive typed two ways.
   */
-  const latest = new Map<string, VaccinationRecord>();
+  const latest = new Map<string, T>();
   for (const record of records) {
     if (record.archivedAt !== null) continue;
     const key = record.vaccineName.trim().toLowerCase();
@@ -170,7 +175,7 @@ function daysFrom(fromDate: string, toDate: string): number {
 }
 
 export function vaccinationStanding(
-  records: readonly VaccinationRecord[],
+  records: readonly VaccinationSchedule[],
   now: Date = new Date(),
 ): VaccinationStanding {
   const latest = latestDoses(records);

@@ -1,7 +1,10 @@
 import "server-only";
 
 import { cookies, headers } from "next/headers";
+import { createClient as createPublicClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
+import { DEVICE_COOKIE, DEVICE_COOKIE_OPTIONS, DEVICE_NOTICE_COOKIE } from "./device-cookie";
+export { DEVICE_COOKIE } from "./device-cookie";
 
 /**
  * Which device a browser session is being carried on, and whether it still may.
@@ -30,27 +33,6 @@ import { createClient } from "@/lib/supabase/server";
  * The cost is one extra query per request, which is the price of the guarantee
  * being about the next request rather than about the next hour.
  */
-
-/**
- * The cookie naming this browser's registered device.
- *
- * Unsigned, and it does not need to be. It carries a row id and grants
- * nothing: `device_is_trusted` checks that the row belongs to `auth.uid()`, so
- * pasting somebody else's device id makes a request LESS trusted rather than
- * more — the check fails and the session is refused. The value that
- * authenticates is still the Supabase session cookie beside it.
- */
-export const DEVICE_COOKIE = "identipet_device";
-
-/**
- * A year, and deliberately longer than a session.
- *
- * The point of the row is to outlive sign-ins so an administrator can revoke a
- * PHONE rather than a login. A cookie that expired with the session would mint
- * a new device row on every sign-in, and the device list would become a list of
- * sessions nobody can act on.
- */
-const DEVICE_COOKIE_MAX_AGE = 365 * 24 * 60 * 60;
 
 /** The device id this request carries, if any. */
 export async function currentDeviceId(): Promise<string | null> {
@@ -107,38 +89,25 @@ export async function deviceIsTrusted(): Promise<boolean> {
   return data === true;
 }
 
-/**
- * WHICH state this browser's device row is in, for what the interface may say.
- *
- * Not a gate, and not a second opinion on one: trust is decided by
- * `deviceIsTrusted` above, which collapses every untrusted reason into one
- * answer on purpose. This exists because the SENTENCE on the sign-in page was
- * being chosen from evidence that could not support it — the mere presence of
- * a device cookie was read as "an administrator revoked this device", so a
- * lapsed session, a cookie from another environment, and a local database
- * reset out from under a signed-in browser all accused an administrator of
- * something nobody had done.
- *
- * Answers only about the caller's own devices; anything else reads as
- * `unknown`. See migration 042.
- */
-export type DeviceState = "trusted" | "revoked" | "expired" | "unknown";
+/** Read only the revocation bit after the browser's Auth session has ended. */
+export async function browserDeviceWasRevoked(): Promise<boolean> {
+  const token = (await cookies()).get(DEVICE_NOTICE_COOKIE)?.value;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!token || !/^[0-9a-f-]{36}$/i.test(token) || !url || !key) return false;
+  const client = createPublicClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await client.rpc("browser_device_was_revoked", { p_notice: token });
+  return !error && data === true;
+}
 
-export async function deviceState(): Promise<DeviceState> {
-  const deviceId = await currentDeviceId();
-  if (!deviceId) return "unknown";
-
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("device_state", { p_device: deviceId });
-
-  /*
-    An error reads as `unknown`, which is the cautious direction for a claim:
-    the gate has already decided whether this request is allowed, and all that
-    is left to decide is whether to accuse somebody of a revocation. Saying
-    nothing is the safe way to be wrong.
-  */
-  if (error || typeof data !== "string") return "unknown";
-  return data === "revoked" || data === "expired" || data === "trusted" ? data : "unknown";
+async function rememberNotice(deviceId: string) {
+  const client = await createClient();
+  const jar = await cookies();
+  const { data } = await client.rpc("issue_browser_device_notice", { p_device: deviceId });
+  if (typeof data === "string") jar.set(DEVICE_NOTICE_COOKIE, data, DEVICE_COOKIE_OPTIONS);
+  else jar.delete(DEVICE_NOTICE_COOKIE);
 }
 
 /**
@@ -202,7 +171,10 @@ export async function registerDevice(profileId: string): Promise<void> {
       .select("id")
       .maybeSingle();
 
-    if (data) return;
+    if (data) {
+      await rememberNotice(data.id);
+      return;
+    }
   }
 
   const { data, error } = await supabase
@@ -227,18 +199,13 @@ export async function registerDevice(profileId: string): Promise<void> {
   */
   if (error || !data) return;
 
-  jar.set(DEVICE_COOKIE, data.id, {
-    httpOnly: true,
-    sameSite: "lax",
-    // Matches the session cookies: this is a localhost pilot served over http,
-    // and a Secure cookie would simply never be set.
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: DEVICE_COOKIE_MAX_AGE,
-  });
+  jar.set(DEVICE_COOKIE, data.id, DEVICE_COOKIE_OPTIONS);
+  await rememberNotice(data.id);
 }
 
 /** Forget the device cookie. Used when a revoked device is turned away. */
 export async function clearDeviceCookie(): Promise<void> {
-  (await cookies()).delete(DEVICE_COOKIE);
+  const jar = await cookies();
+  jar.delete(DEVICE_COOKIE);
+  jar.delete(DEVICE_NOTICE_COOKIE);
 }

@@ -147,6 +147,17 @@ as real seeded accounts through the real form, so every policy evaluates against
 between the two backends, not a second copy of the suite. Needs Docker and `npx supabase start`,
 which is why it has its own config and its own script rather than joining `test:e2e`.
 
+### Database-backed release checks
+
+Run `pnpm verify:db` after `pnpm verify` before releasing database or API changes. Start a
+disposable local Supabase stack with the current migrations and seed, and install Playwright
+Chromium. Export `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and
+`SUPABASE_SERVICE_ROLE_KEY` using the values from that local stack. The command checks that the
+Supabase API URL is on this machine and matches the only running Supabase database container.
+It runs the SQL permission/consistency suites and the database-backed browser tests, including the
+large CSV, mobile pagination, offline snapshot and revocation cleanup regressions. The browser
+suite creates test records, so use a disposable database with the repository seed.
+
 ```bash
 node apps/web/scripts/mutation-check.mjs
 ```

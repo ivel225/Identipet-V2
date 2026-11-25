@@ -47,6 +47,7 @@ const offlineTag = z
 export const offlineRegisterSnapshotSchema = z.strictObject({
   generatedAt: z.iso.datetime(),
   complete: z.boolean(),
+  snapshotId: z.uuid().optional(),
   part: z.number().int().positive().optional(),
   parts: z.number().int().positive().optional(),
   owners: z.array(offlineOwner),

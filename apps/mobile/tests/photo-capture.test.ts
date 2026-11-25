@@ -1,18 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-/**
- * Taking a photograph stores it in a FOLDER of photographs.
- *
- * The folder used to be created as a file (`new File(...).create()` where a
- * `Directory` was meant). The first photograph on a phone made an empty file
- * with the folder's name, every save into it failed, and the photograph was
- * never queued — "Take a photograph" did nothing. This filesystem double keeps
- * files and folders apart, which the one in photos.test.ts does not, so the
- * mistake is visible here.
- */
-
 const files = new Map<string, Uint8Array>();
 const folders = new Set<string>();
+const pickerOptions: unknown[] = [];
+let rejectSanitise = false;
 
 vi.mock("expo-file-system", () => {
   const join = (parts: unknown[]) =>
@@ -80,7 +71,7 @@ const manip = vi.hoisted(() => ({
 vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg" },
   ImageManipulator: {
-    manipulate: (uri: string) => ({
+    manipulate: () => ({
       resize(size: unknown) {
         manip.resized.push(size);
         return this;
@@ -90,7 +81,9 @@ vi.mock("expo-image-manipulator", () => ({
         return {
           async saveAsync(options: unknown) {
             manip.saved.push(options);
-            return { uri };
+            const manipUri = "cache/ImageManipulator/resized.jpg";
+            files.set(manipUri, Uint8Array.from([0xff, 0xd8, 0x01, 0xff, 0xd9]));
+            return { uri: manipUri };
           },
         };
       },
@@ -100,15 +93,26 @@ vi.mock("expo-image-manipulator", () => ({
 vi.mock("expo-image-picker", () => ({
   requestCameraPermissionsAsync: async () => ({ granted: true }),
   requestMediaLibraryPermissionsAsync: async () => ({ granted: true }),
-  launchCameraAsync: async () => ({
-    canceled: false,
-    assets: [{ uri: "camera/shot.jpg", width: 4000, height: 3000 }],
-  }),
-  launchImageLibraryAsync: async () => ({ canceled: false, assets: [{ uri: "camera/shot.jpg" }] }),
+  launchCameraAsync: async (opts: unknown) => {
+    pickerOptions.push(opts);
+    files.set("cache/ImagePicker/shot.jpg", Uint8Array.from([0xff, 0xd8, 0x99, 0xff, 0xd9]));
+    return {
+      canceled: false,
+      assets: [{ uri: "cache/ImagePicker/shot.jpg", width: 4000, height: 3000 }],
+    };
+  },
+  launchImageLibraryAsync: async (opts: unknown) => {
+    pickerOptions.push(opts);
+    files.set("cache/ImagePicker/picked.jpg", Uint8Array.from([0xff, 0xd8, 0x88, 0xff, 0xd9]));
+    return { canceled: false, assets: [{ uri: "cache/ImagePicker/picked.jpg" }] };
+  },
 }));
 vi.mock("@identipet/domain", async (actual) => ({
   ...(await actual<object>()),
-  sanitiseImage: (bytes: Uint8Array) => ({ ok: true, bytes, format: "jpeg", strippedSegments: 0 }),
+  sanitiseImage: (bytes: Uint8Array) =>
+    rejectSanitise
+      ? { ok: false, reason: "Unreadable image." }
+      : { ok: true, bytes, format: "jpeg", strippedSegments: 0 },
 }));
 
 const { capturePhoto } = await import("../src/photos");
@@ -116,6 +120,11 @@ const { capturePhoto } = await import("../src/photos");
 beforeEach(() => {
   files.clear();
   folders.clear();
+  pickerOptions.length = 0;
+  rejectSanitise = false;
+  manip.resized.length = 0;
+  manip.saved.length = 0;
+  manip.fail = false;
 });
 
 describe("taking a photograph", () => {
@@ -128,7 +137,7 @@ describe("taking a photograph", () => {
   });
 
   it("recovers a phone where an earlier build left a FILE in the folder's place", async () => {
-    files.set("cache/identipet-photos", new Uint8Array()); // what the old code made
+    files.set("cache/identipet-photos", new Uint8Array());
 
     const result = await capturePhoto("camera");
 
@@ -147,23 +156,36 @@ describe("taking a photograph", () => {
   });
 });
 
-describe("resizing on capture", () => {
-  beforeEach(() => {
-    manip.resized.length = 0;
-    manip.saved.length = 0;
-    manip.fail = false;
-  });
-
-  it("scales a 4000×3000 camera photo to 1280 px wide and saves it as JPEG 0.7", async () => {
+describe("resizing and cache cleanup on capture (audit item 4)", () => {
+  it("requests quality 1 from the picker and encodes JPEG once at 0.7", async () => {
     const result = await capturePhoto("camera");
     expect(result.ok).toBe(true);
+    expect(pickerOptions[0]).toMatchObject({ quality: 1, exif: false });
     expect(manip.resized).toEqual([{ width: 1280 }]);
     expect(manip.saved).toEqual([{ compress: 0.7, format: "jpeg" }]);
   });
 
-  it("keeps the original photograph if the phone cannot resize it", async () => {
+  it("deletes both ImagePicker and ImageManipulator cache files after writing the stripped copy", async () => {
+    const result = await capturePhoto("camera");
+    expect(result.ok).toBe(true);
+    expect(files.has("cache/ImagePicker/shot.jpg")).toBe(false);
+    expect(files.has("cache/ImageManipulator/resized.jpg")).toBe(false);
+    expect(files.has("cache/identipet-photos/photo-1.jpeg")).toBe(true);
+  });
+
+  it("still deletes temporary cache files when sanitisation refuses the image", async () => {
+    rejectSanitise = true;
+    const result = await capturePhoto("camera");
+    expect(result).toEqual({ ok: false, reason: "Unreadable image." });
+    expect(files.has("cache/ImagePicker/shot.jpg")).toBe(false);
+    expect(files.has("cache/ImageManipulator/resized.jpg")).toBe(false);
+  });
+
+  it("keeps the original photograph if the phone cannot resize it, and still removes the picker copy", async () => {
     manip.fail = true;
     const result = await capturePhoto("camera");
     expect(result.ok).toBe(true);
+    expect(files.has("cache/ImagePicker/shot.jpg")).toBe(false);
+    expect(files.has("cache/identipet-photos/photo-1.jpeg")).toBe(true);
   });
 });

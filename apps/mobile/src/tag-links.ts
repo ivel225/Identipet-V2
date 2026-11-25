@@ -51,6 +51,8 @@ export interface QueuedTagLink {
   /** Who chose it; only linked while they are signed in. See queue-owner.ts. */
   owner?: QueueOwner;
   status: "pending" | "failed" | "done";
+  attempts?: number;
+  nextAttemptAt?: number;
   lastError?: string;
 }
 
@@ -134,19 +136,36 @@ export async function discardTagLinksFor(petOperationIds: readonly string[]): Pr
  * Reads, releases, links, then records each outcome by id — the queue's own
  * rule, so a capture made meanwhile is never lost.
  */
+/** HTTP codes that mean "try again later" rather than a permanent validation/business refusal. */
+const RETRYABLE_TAG_LINK_STATUSES = new Set([401, 408, 425, 429]);
+
+export function isRetryableTagLinkError(status?: number): boolean {
+  return status !== undefined && (RETRYABLE_TAG_LINK_STATUSES.has(status) || status >= 500);
+}
+
+export function tagLinkBackoffMs(attempts: number): number {
+  return Math.min(2 ** Math.max(1, attempts) * 1000, 5 * 60_000);
+}
+
 export async function drainTagLinks(
   options: RequestIdentity & {
     role: UserRole;
     resolvePetId: (clientOperationId: string) => string | undefined;
     /** Who is signed in. Only their links, and ownerless ones, are made. */
     profileId?: string | null;
+    now?: number;
   },
 ): Promise<void> {
+  const now = options.now ?? Date.now();
   const petIdOf = (item: QueuedTagLink) =>
     item.petId ??
     (item.petClientOperationId ? options.resolvePetId(item.petClientOperationId) : undefined);
   const ready = (await read()).filter(
-    (item) => item.status === "pending" && sendableBy(item.owner, options) && petIdOf(item),
+    (item) =>
+      item.status === "pending" &&
+      (item.nextAttemptAt ?? 0) <= now &&
+      sendableBy(item.owner, options) &&
+      petIdOf(item),
   );
 
   for (const item of ready) {
@@ -177,6 +196,17 @@ export async function drainTagLinks(
       if (!current) return;
       if (result.kind === "linked") {
         current.status = "done";
+      } else if (isRetryableTagLinkError(result.status)) {
+        const attempts = (current.attempts ?? 0) + 1;
+        current.status = "pending";
+        current.attempts = attempts;
+        current.nextAttemptAt = now + tagLinkBackoffMs(attempts);
+        current.lastError =
+          result.status === 401
+            ? "Signed out. Sign in again and this will link itself."
+            : result.status === 429
+              ? "The office is busy. This will try again shortly."
+              : result.message;
       } else {
         current.status = "failed";
         current.lastError = result.message;

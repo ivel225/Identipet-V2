@@ -684,6 +684,15 @@ export async function restoreRemovedTag(
   return (data as TagRestoreResult | null) ?? "not_found";
 }
 
+export async function releaseUnwrittenTagNumber(tagId: string): Promise<boolean> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("release_unwritten_tag_number", {
+    p_tag_id: tagId,
+  });
+  if (error) throw new Error("Could not release the tag reservation.");
+  return data === true;
+}
+
 export async function markTagVerified(
   tagId: string,
   audit: AuditSpec,

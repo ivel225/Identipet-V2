@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
 import { Banner, EmptyState, Field, Hint, List, ListRow, useStyles } from "../components/ui";
+import { Pager } from "../components/list-filters";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
 import { mentions, useSavedRecords } from "../use-saved-records";
+import { sliceOfflinePage } from "../list-source";
 import { ownerDrafts, useOutboxSnapshot } from "../local-records";
 import { PetCaptureScreen } from "./PetCaptureScreen";
 
@@ -41,7 +43,10 @@ export function PetForHouseholdScreen({
   const styles = useStyles();
 
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
   const settled = useDebounced(query);
+  useEffect(() => setPage(1), [settled]);
+
   const [chosen, setChosen] = useState<
     | { kind: "registered"; id: string; name: string }
     | { kind: "draft"; ref: string; name: string }
@@ -51,8 +56,8 @@ export function PetForHouseholdScreen({
   const identity = useIdentity(baseUrl, role);
 
   const owners = useBrowse(
-    async () => fetchOwners({ q: settled.trim() || undefined }, await identity()),
-    [identity, settled],
+    async () => fetchOwners({ q: settled.trim() || undefined, page }, await identity()),
+    [identity, settled, page],
   );
 
   const rows = owners.data?.rows ?? [];
@@ -93,6 +98,7 @@ export function PetForHouseholdScreen({
     (d) => !d.needsAttention && mentions(settled, d.name),
   );
   const savedRows = saved.records.filter((o) => mentions(settled, o.displayName, o.barangayName));
+  const offlinePage = sliceOfflinePage(savedRows, page);
 
   return (
     <View style={{ gap: 12 }}>
@@ -140,19 +146,28 @@ export function PetForHouseholdScreen({
       ) : null}
 
       {offline && savedRows.length > 0 ? (
-        <List title="Saved on this phone">
-          {savedRows.map((owner, index) => (
-            <ListRow
-              key={owner.id}
-              first={index === 0}
-              title={owner.displayName}
-              meta={owner.barangayName ?? "Saved copy"}
-              onPress={() =>
-                setChosen({ kind: "registered", id: owner.id, name: owner.displayName })
-              }
-            />
-          ))}
-        </List>
+        <>
+          <List title="Saved on this phone">
+            {offlinePage.rows.map((owner, index) => (
+              <ListRow
+                key={owner.id}
+                first={index === 0}
+                title={owner.displayName}
+                meta={owner.barangayName ?? "Saved copy"}
+                onPress={() =>
+                  setChosen({ kind: "registered", id: owner.id, name: owner.displayName })
+                }
+              />
+            ))}
+          </List>
+
+          <Text style={styles.hint}>
+            {offlinePage.pageCount > 1
+              ? `${offlinePage.total} match. Showing ${offlinePage.rows.length} on this page.`
+              : `${offlinePage.total} saved on this phone.`}
+          </Text>
+          <Pager page={offlinePage.page} pageCount={offlinePage.pageCount} onPage={setPage} />
+        </>
       ) : null}
 
       {owners.loading ? (
@@ -162,17 +177,26 @@ export function PetForHouseholdScreen({
           {settled ? "Try a shorter search." : "Capture the household first, from Home."}
         </EmptyState>
       ) : (
-        <List>
-          {rows.map((owner, index) => (
-            <ListRow
-              key={owner.id}
-              first={index === 0}
-              title={owner.name}
-              meta={owner.address ?? "No address recorded"}
-              onPress={() => setChosen({ kind: "registered", id: owner.id, name: owner.name })}
-            />
-          ))}
-        </List>
+        <>
+          <List>
+            {rows.map((owner, index) => (
+              <ListRow
+                key={owner.id}
+                first={index === 0}
+                title={owner.name}
+                meta={owner.address ?? "No address recorded"}
+                onPress={() => setChosen({ kind: "registered", id: owner.id, name: owner.name })}
+              />
+            ))}
+          </List>
+
+          <Text style={styles.hint}>
+            {owners.data && owners.data.pageCount > 1
+              ? `${owners.data.total} match. Showing ${rows.length} on this page.`
+              : `${owners.data?.total ?? rows.length} in the register.`}
+          </Text>
+          <Pager page={page} pageCount={owners.data?.pageCount ?? 1} onPage={setPage} />
+        </>
       )}
     </View>
   );

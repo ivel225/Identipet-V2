@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { DEV_SESSION_ENABLED } from "@/lib/data/source";
+import {
+  DEVICE_COOKIE,
+  DEVICE_COOKIE_OPTIONS,
+  DEVICE_NOTICE_COOKIE,
+} from "@/lib/session/device-cookie";
 
 /**
  * Two things happen before a page renders: a Content Security Policy is
@@ -121,7 +126,21 @@ async function refreshSupabaseSession(request: NextRequest, response: NextRespon
     },
   });
 
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  const deviceId = request.cookies.get(DEVICE_COOKIE)?.value;
+  // Backfill the notice for browsers already signed in at rollout.
+  if (
+    user &&
+    deviceId &&
+    /^[0-9a-f-]{36}$/i.test(deviceId) &&
+    !request.cookies.has(DEVICE_NOTICE_COOKIE)
+  ) {
+    const { data } = await supabase.rpc("issue_browser_device_notice", { p_device: deviceId });
+    if (typeof data === "string")
+      response.cookies.set(DEVICE_NOTICE_COOKIE, data, DEVICE_COOKIE_OPTIONS);
+  }
 }
 
 export async function proxy(request: NextRequest) {

@@ -12,7 +12,6 @@ import { can, pilotToday, ROLE_LABELS, type UserRole } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { RecentActivityScope } from "@/components/auth/recent-activity";
 import { greetingName } from "@/lib/session/greeting-name";
-import { deviceState } from "@/lib/session/device";
 
 /** The role, short enough for the phone's account chip. */
 const ROLE_SHORT: Record<UserRole, string> = {
@@ -34,24 +33,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
 
   if (!viewer) {
-    /*
-      Nobody is signed in, and in Supabase mode that is the ordinary state of a
-      first visit rather than a fault. Redirect rather than render a shell full
-      of empty lists, which reads as "the register is empty" instead of "you
-      are not signed in".
-
-      A REVOKED device is told why, because being signed out with no
-      explanation reads as a bug. The flag also gives the sign-in page the one
-      chance it has to empty that phone's cached pages.
-
-      ASKED, rather than assumed from the presence of a device cookie. That
-      assumption said "an administrator revoked it" to every signed-out browser
-      carrying one — including a lapsed session and a local database reset out
-      from under somebody — which accuses a person of an act nobody performed
-      and sends the reader looking for them. Only a device the register says
-      was revoked gets the sentence.
-    */
-    redirect((await deviceState()) === "revoked" ? "/sign-in?revoked=1" : "/sign-in");
+    redirect("/sign-in");
   }
 
   // Visibility filter only — every route re-checks entitlement server-side and

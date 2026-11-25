@@ -4,6 +4,7 @@ import { applyBatch, parseBatch, simulatedReceipts } from "@/lib/sync/apply";
 import { getApiViewer } from "@/lib/session/viewer";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
+import { readBoundedJson } from "@/lib/http/bounded-json";
 import { syncRequestSchema } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
@@ -24,29 +25,33 @@ import type { NextRequest } from "next/server";
  * unauthenticated caller write records into the register.
  */
 
-/*
-  One limiter per server process, with the same single-instance caveat as the
-  scan endpoint: a restart forgets every window, and a horizontally scaled
-  deployment would give each instance its own allowance. The deployment
-  checklist carries the move to a shared store.
-*/
+const MAX_SYNC_BODY_BYTES = 512 * 1024;
+
 export async function POST(request: NextRequest) {
   // The server's share of this request, for performance timing (`Server-Timing`).
   const timing = new ServerTiming();
   const csrfRefusal = rejectCrossSiteMutation(request.headers);
   if (csrfRefusal) return csrfRefusal;
 
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
-    return Response.json(
-      { error: "invalid_json", message: "Request body must be JSON." },
-      { status: 400 },
-    );
+  const viewer: ScanViewer | null = toScanViewer(await timing.db(getApiViewer(request)));
+  if (!viewer?.active) {
+    return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });
   }
 
-  const parsed = syncRequestSchema.safeParse(raw);
+  const body = await readBoundedJson(request, MAX_SYNC_BODY_BYTES);
+  if (body.kind !== "ok") {
+    return body.kind === "too_large"
+      ? Response.json(
+          { error: "payload_too_large", message: "This sync batch is too large." },
+          { status: 413 },
+        )
+      : Response.json(
+          { error: "invalid_json", message: "Request body must be JSON." },
+          { status: 400 },
+        );
+  }
+
+  const parsed = syncRequestSchema.safeParse(body.data);
   if (!parsed.success) {
     return Response.json(
       {
@@ -55,12 +60,6 @@ export async function POST(request: NextRequest) {
       },
       { status: 400 },
     );
-  }
-
-  const viewer: ScanViewer | null = toScanViewer(await timing.db(getApiViewer(request)));
-
-  if (!viewer?.active) {
-    return Response.json({ error: "unauthorized", message: "No session." }, { status: 401 });
   }
 
   /*

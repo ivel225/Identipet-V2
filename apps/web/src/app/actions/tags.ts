@@ -639,6 +639,7 @@ const RESTORE_MESSAGES: Record<string, string> = {
   not_found: "That tag could not be found.",
   linked: "That tag was on a pet, so it is history rather than stock and cannot be restored.",
   not_removed: "That tag is already in storage.",
+  released: "That reservation was retired after its number was released.",
 };
 
 /**

@@ -1697,16 +1697,11 @@
   },
   {
     "id": "mobile-issuing-stage-is-actually-entered",
-    "guard": "Opening the write screen puts it into the issuing stage",
-    "why": "This is the defect exactly as it shipped. `Stage` declared `{ kind: \"issuing\" }` and nothing ever constructed it, so `busy={busy && stage.kind === \"issuing\"}` was permanently false -- and `Button` derives `disabled` from `busy`, so the row stayed pressable. The spinner meanwhile appeared on the SEARCH button, because `stage` was still `searching` while `busy` was true: no response on the control pressed, movement on one that was not, which is the combination that makes somebody press again. A second press mints a SECOND payload; each is shown once and stored only as a SHA-256, and the second setStage discards the first. The pet then holds a live tag that reached no collar and, since one live tag per pet is a partial unique index, can be issued no other until somebody diagnoses the orphan and deactivates it.",
+    "guard": "Pressing Write enters the issuing stage while reserving a Tag ID",
+    "why": "The issuing state must be reachable so the write control reports work in progress while a Tag ID is being reserved.",
     "file": "../../apps/mobile/src/components/tag-assign.tsx",
     "package": "mobile",
     "edits": [
-      {
-        "find": "  const [stage, setStage] = useState<Stage>({ kind: \"issuing\", petId: STOCK_ROW });\n",
-        "replace": "  const [stage, setStage] = useState<Stage>({ kind: \"searching\" }); /* MUTANT */\n",
-        "occurrences": 1
-      },
       {
         "find": "    setStage({ kind: \"issuing\", petId: STOCK_ROW });\n",
         "replace": "    /* MUTANT: the issuing stage is declared and never entered */\n",

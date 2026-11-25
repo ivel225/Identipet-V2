@@ -51,7 +51,9 @@ const domain = (file) => pathToFileURL(join(here, "..", "packages", "domain", "s
   other three belong to the device contract -- so both are loaded rather than
   one being retyped here, which would make this a third copy.
 */
-const { SCAN_RATE_LIMIT, SYNC_RATE_LIMIT } = await import(domain("rate-limit.ts"));
+const { SCAN_RATE_LIMIT, SYNC_RATE_LIMIT, SYNC_LOG_RATE_LIMIT } = await import(
+  domain("rate-limit.ts")
+);
 const { AUTH_RATE_LIMIT, TAG_ISSUE_RATE_LIMIT, PET_SEARCH_RATE_LIMIT } = await import(
   domain("device-contract.ts")
 );
@@ -68,6 +70,7 @@ const { AUTH_RATE_LIMIT, TAG_ISSUE_RATE_LIMIT, PET_SEARCH_RATE_LIMIT } = await i
 const BUCKETS = [
   ["scan", SCAN_RATE_LIMIT, "SCAN_RATE_LIMIT"],
   ["sync", SYNC_RATE_LIMIT, "SYNC_RATE_LIMIT"],
+  ["sync_logs", SYNC_LOG_RATE_LIMIT, "SYNC_LOG_RATE_LIMIT"],
   ["signin", AUTH_RATE_LIMIT, "AUTH_RATE_LIMIT"],
   ["tag_issue", TAG_ISSUE_RATE_LIMIT, "TAG_ISSUE_RATE_LIMIT"],
   ["pet_search", PET_SEARCH_RATE_LIMIT, "PET_SEARCH_RATE_LIMIT"],
@@ -99,7 +102,7 @@ function container() {
 function budgetsFromDatabase(name) {
   const sql = [
     "select b.bucket, g.max_hits, g.window_ms",
-    "  from (values ('scan'),('sync'),('signin'),('tag_issue'),('pet_search')) as b(bucket)",
+    "  from (values ('scan'),('sync'),('signin'),('tag_issue'),('pet_search'),('sync_logs')) as b(bucket)",
     "  cross join lateral public.rate_limit_budget(b.bucket) g",
     " order by b.bucket;",
   ].join("\n");

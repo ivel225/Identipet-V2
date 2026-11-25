@@ -34,7 +34,20 @@ const tag = vi.hoisted(() => ({
   registrations: [] as { isReaderModeEnabled?: boolean; readerModeFlags?: number }[],
   /** The listener for taps that arrive with no scan in progress. */
   listeners: {} as Record<string, (tag: unknown) => void>,
+  /** Thrown while waiting for a tag: what Cancel does before any tag is held. */
+  requestThrows: null as unknown,
+  /** Thrown by the read-back after the write went out. */
+  readBackThrows: null as unknown,
 }));
+
+/** The library's error classes. Android rejects a cancel with an empty-message UserCancel. */
+const nfcErrors = vi.hoisted(() => {
+  class NfcErrorBase extends Error {}
+  class UserCancel extends NfcErrorBase {}
+  class SessionInvalidated extends NfcErrorBase {}
+  class TagConnectionLost extends NfcErrorBase {}
+  return { NfcErrorBase, UserCancel, SessionInvalidated, TagConnectionLost };
+});
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
 
@@ -76,7 +89,9 @@ vi.mock("react-native-nfc-manager", () => {
       }) => {
         tag.registrations.push(options);
       },
-      requestTechnology: async () => undefined,
+      requestTechnology: async () => {
+        if (tag.requestThrows) throw tag.requestThrows;
+      },
       cancelTechnologyRequest: async () => undefined,
       getTag: async () => message(tag.holds),
       ndefHandler: {
@@ -84,7 +99,10 @@ vi.mock("react-native-nfc-manager", () => {
           tag.writes += 1;
           tag.holds = bytes[0]!.text;
         },
-        getNdefMessage: async () => message(tag.holds),
+        getNdefMessage: async () => {
+          if (tag.readBackThrows) throw tag.readBackThrows;
+          return message(tag.holds);
+        },
         makeReadOnly: async () => {
           tag.locks += 1;
           if (tag.lockThrows) throw new Error("lock bits refused");
@@ -93,6 +111,7 @@ vi.mock("react-native-nfc-manager", () => {
     },
     NfcTech: { Ndef: "Ndef" },
     NfcEvents: { DiscoverTag: "NfcManagerDiscoverTag" },
+    NfcError: nfcErrors,
     Ndef: {
       TNF_WELL_KNOWN,
       RTD_TEXT: "T",
@@ -117,6 +136,7 @@ vi.mock("react-native-nfc-manager", () => {
 const {
   textFromNdef,
   isCancellation,
+  readTagPayload,
   writeTagPayload,
   ignoreTagsUnlessScanning,
   IGNORE_TAGS_READER_FLAGS,
@@ -233,6 +253,23 @@ describe("telling a cancellation from a failure", () => {
     expect(isCancellation(new Error(message))).toBe(false);
   });
 
+  it("recognises the library's own cancel errors, which carry no message", () => {
+    // Found on the Galaxy A53: Cancel on a scan said "The tag could not be read".
+    expect(isCancellation(new nfcErrors.UserCancel())).toBe(true);
+    expect(isCancellation(new nfcErrors.SessionInvalidated())).toBe(true);
+    expect(isCancellation(new nfcErrors.TagConnectionLost())).toBe(false);
+    expect(isCancellation(new nfcErrors.NfcErrorBase())).toBe(false);
+  });
+
+  it("closes a scan quietly when Cancel is tapped", async () => {
+    tag.requestThrows = new nfcErrors.UserCancel();
+    try {
+      expect(await readTagPayload("Hold the tag")).toEqual({ kind: "cancelled" });
+    } finally {
+      tag.requestThrows = null;
+    }
+  });
+
   it("survives a rejection that is not an Error at all", () => {
     expect(isCancellation(undefined)).toBe(false);
     expect(isCancellation(null)).toBe(false);
@@ -246,6 +283,41 @@ describe("writing a tag", () => {
     tag.lockThrows = false;
     tag.locks = 0;
     tag.writes = 0;
+    tag.requestThrows = null;
+    tag.readBackThrows = null;
+  });
+
+  it("reports Cancel before any tag is held as a cancel, with nothing sent to a chip", async () => {
+    tag.requestThrows = new nfcErrors.UserCancel();
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toEqual({ kind: "cancelled" });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("does not call it a cancel once the write went out: the chip may hold the code", async () => {
+    tag.readBackThrows = new nfcErrors.UserCancel();
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toMatchObject({ kind: "error", writeStarted: true });
+    expect(tag.writes).toBe(1);
+  });
+
+  it("says whether the write went out when it fails", async () => {
+    tag.readBackThrows = new nfcErrors.TagConnectionLost();
+    expect(await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false })).toMatchObject({
+      kind: "error",
+      writeStarted: true,
+    });
+
+    tag.readBackThrows = null;
+    tag.requestThrows = new nfcErrors.TagConnectionLost();
+    expect(await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false })).toMatchObject({
+      kind: "error",
+      writeStarted: false,
+    });
   });
 
   it("writes a blank tag and reads it back", async () => {

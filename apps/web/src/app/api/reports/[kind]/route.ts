@@ -9,7 +9,7 @@ import {
 } from "@/lib/data/repository";
 import { listAllHouseholdPoints } from "@/lib/location/access";
 import { actorFrom, record } from "@/lib/audit/record";
-import { stampFor, toCsv } from "@/lib/reports/csv";
+import { stampFor, streamCsv } from "@/lib/reports/csv";
 import {
   compareReportRows,
   dateInPeriod,
@@ -52,6 +52,16 @@ type ReportKind = (typeof REPORTS)[number];
 
 function isReportKind(value: string): value is ReportKind {
   return (REPORTS as readonly string[]).includes(value);
+}
+
+function incompleteReport() {
+  return Response.json(
+    {
+      error: "incomplete_report",
+      message: "The office could not read the complete report. Try again.",
+    },
+    { status: 503, headers: { "Cache-Control": "no-store" } },
+  );
 }
 
 export async function GET(request: NextRequest, context: { params: Promise<{ kind: string }> }) {
@@ -110,22 +120,24 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     marked, so a month's registrations add up to the dashboard's figure; and a
     live pet whose household was archived still needs its barangay.
   */
+  const sources = await Promise.all([
+    listOwners({}, true),
+    listArchivedOwners(),
+    listPets({}, true),
+    listArchivedPets(),
+    kind === "pets" ? listActiveTags() : Promise.resolve([]),
+    kind === "owners" && includeCoordinates
+      ? listAllHouseholdPoints({
+          id: viewer.profile.id,
+          role: viewer.role,
+          active: viewer.active,
+        })
+      : Promise.resolve(new Map()),
+    listBarangays(),
+  ]).catch(() => null);
+  if (!sources) return incompleteReport();
   const [liveOwners, archivedOwners, livePets, archivedPets, activeTags, points, barangays] =
-    await Promise.all([
-      listOwners(),
-      listArchivedOwners(),
-      listPets(),
-      listArchivedPets(),
-      listActiveTags(),
-      includeCoordinates
-        ? listAllHouseholdPoints({
-            id: viewer.profile.id,
-            role: viewer.role,
-            active: viewer.active,
-          })
-        : Promise.resolve(new Map()),
-      listBarangays(),
-    ]);
+    sources;
 
   const barangayName = filters.barangayId
     ? (barangays.find((b) => b.id === filters.barangayId)?.name ?? null)
@@ -137,6 +149,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
   const owners = [...liveOwners, ...archivedOwners];
   const pets = [...livePets, ...archivedPets];
   const ownersById = new Map(owners.map((o) => [o.id, o]));
+  if (
+    ownersById.size !== owners.length ||
+    new Set(pets.map((pet) => pet.id)).size !== pets.length
+  ) {
+    return incompleteReport();
+  }
   const activeTagPetIds = new Set(activeTags.map((t) => t.petId));
   const inBarangay = (barangayId: string | null | undefined) =>
     filters.barangayId === null || barangayId === filters.barangayId;
@@ -345,7 +363,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
 
   const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.csv`;
 
-  return new Response(toCsv(headers, rows), {
+  return new Response(streamCsv(headers, rows), {
     status: 200,
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

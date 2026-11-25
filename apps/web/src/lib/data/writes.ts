@@ -163,6 +163,12 @@ export async function restoreRemovedTag(
   return backend().restoreRemovedTag(tagId, audit);
 }
 
+export async function releaseUnwrittenTagNumber(tagId: string, actor: AuditActor | null) {
+  return DATA_SOURCE === "supabase"
+    ? supabase.releaseUnwrittenTagNumber(tagId)
+    : fixtures.releaseUnwrittenTagNumber(tagId, actor);
+}
+
 /** Retire a pet's tag and link a verified storage tag in its place, in one step. */
 export async function replaceTagWithStock(
   oldTagId: string,

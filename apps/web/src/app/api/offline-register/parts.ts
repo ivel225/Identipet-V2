@@ -43,7 +43,11 @@ export function encodeRegisterParts(snapshot: OfflineRegisterSnapshot): EncodedR
     else finalTags.push(tag);
   }
 
-  const header = { generatedAt: snapshot.generatedAt, complete: snapshot.complete };
+  const header = {
+    generatedAt: snapshot.generatedAt,
+    complete: snapshot.complete,
+    snapshotId: snapshot.snapshotId,
+  };
   const envelopeBytes = Buffer.byteLength(
     JSON.stringify({ ...header, part: MAX_PARTS, parts: MAX_PARTS, ...emptyRows() }),
   );
@@ -66,7 +70,7 @@ export function encodeRegisterParts(snapshot: OfflineRegisterSnapshot): EncodedR
 
   // Locale-independent order keeps chunk boundaries stable on different instances.
   for (const id of [...byOwner.keys()].sort()) append(byOwner.get(id)!);
-  if (finalTags.length) append({ ...emptyRows(), tags: finalTags });
+  for (const tag of finalTags) append({ ...emptyRows(), tags: [tag] });
   pages.push(current);
 
   return pages.map((page, index) => {

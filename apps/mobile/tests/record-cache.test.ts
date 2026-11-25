@@ -317,3 +317,128 @@ describe("a shared queue that cannot be read or preserved", () => {
     }
   });
 });
+
+describe("merging recent copies with the saved register (audit item 1)", () => {
+  it("keeps sex, packBarangayId, ownerId and version when a newer list row lacks them", async () => {
+    const { writeRegister } = await import("../src/register-store");
+    const t0 = Date.now() - 60_000;
+    const t1 = Date.now();
+    await writeRegister(
+      ANA,
+      [
+        cache.projectPet(
+          {
+            ...ownerDetail.pets[0],
+            sex: "female",
+            version: 2,
+          } as never,
+          t0,
+          "pack",
+          { ownerId: "o1", packBarangayId: "b-carmen" },
+        ),
+        cache.projectOwner({ ...ownerDetail } as never, t0, "pack", "b-carmen"),
+      ],
+      t0,
+    );
+
+    // Simulate opening PetsScreen and OwnersScreen online: summary rows have no sex, pets or packBarangayId.
+    await cache.saveCopies(
+      ANA,
+      [
+        cache.projectPet(
+          {
+            ...ownerDetail.pets[0],
+            missing: [],
+            vaccination: "current",
+          },
+          t1,
+          "recent",
+        ),
+        cache.projectOwner(
+          {
+            id: "o1",
+            name: "Maria Peñaranda",
+            address: "Purok 3",
+            registrationStatus: "verified",
+            hasHouseholdLocation: true,
+            missing: [],
+            barangayId: "b-carmen",
+            barangayName: "Carmen",
+          },
+          t1,
+          "recent",
+        ),
+      ],
+      guard(),
+    );
+
+    const pet = await cache.recallRecord(ANA, "pet", "p1");
+    expect(pet).toMatchObject({
+      sex: "female",
+      packBarangayId: "b-carmen",
+      ownerId: "o1",
+      version: 2,
+      vaccination: "current",
+      origin: "pack",
+    });
+
+    const owner = await cache.recallRecord(ANA, "owner", "o1");
+    expect(owner).toMatchObject({
+      firstName: "Maria",
+      lastName: "Peñaranda",
+      petIds: ["p1"],
+      packBarangayId: "b-carmen",
+      version: 4,
+      origin: "pack",
+    });
+  });
+
+  it("clears an optional field when the server version genuinely advances, without dropping sex", async () => {
+    const { writeRegister } = await import("../src/register-store");
+    const t0 = Date.now() - 60_000;
+    const t1 = Date.now();
+    await writeRegister(
+      ANA,
+      [
+        cache.projectPet(
+          { ...ownerDetail.pets[0], sex: "male", markings: "white chest", version: 2 } as never,
+          t0,
+          "pack",
+          { ownerId: "o1", packBarangayId: "b-carmen" },
+        ),
+      ],
+      t0,
+    );
+    await cache.saveCopies(
+      ANA,
+      [
+        cache.projectPet(
+          { ...ownerDetail.pets[0], missing: [], markings: null, version: 3 },
+          t1,
+          "recent",
+        ),
+      ],
+      guard(),
+    );
+    const pet = await cache.recallRecord(ANA, "pet", "p1");
+    expect(pet).toMatchObject({
+      sex: "male",
+      markings: null,
+      version: 3,
+      packBarangayId: "b-carmen",
+    });
+  });
+});
+
+describe("concurrent vault writes (audit item 7)", () => {
+  it("serialises __names updates so parallel writes never drop a key from sign-out cleanup", async () => {
+    const { vaultWrite, vaultWipe, vaultRead } = await import("../src/vault");
+    const names = Array.from({ length: 20 }, (_, i) => `parallel-${i}`);
+    await Promise.all(names.map((name, i) => vaultWrite(ANA, name, { i })));
+    await vaultWipe(ANA);
+    for (const name of names) {
+      expect((await vaultRead(ANA, name)).kind).toBe("empty");
+    }
+    expect([...storage.keys()].filter((k) => k.includes("parallel-"))).toEqual([]);
+  });
+});
