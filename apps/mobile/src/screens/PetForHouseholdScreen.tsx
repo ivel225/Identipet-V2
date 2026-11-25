@@ -55,6 +55,21 @@ export function PetForHouseholdScreen({
     [identity, settled],
   );
 
+  const rows = owners.data?.rows ?? [];
+  const offline = owners.problem?.kind === "offline";
+
+  /*
+    With no signal: the households saved on this phone, and the ones captured
+    here that have not reached the office yet. A pending household is chosen by
+    its local id; the animal is linked to it and sent after it.
+
+    Every hook runs before the early return below. Calling these after it made
+    choosing a household offline render fewer hooks than the render before,
+    which React treats as a crash.
+  */
+  const saved = useSavedRecords("owner", offline);
+  const outbox = useOutboxSnapshot();
+
   if (chosen) {
     return (
       <PetCaptureScreen
@@ -74,16 +89,6 @@ export function PetForHouseholdScreen({
     );
   }
 
-  const rows = owners.data?.rows ?? [];
-  const offline = owners.problem?.kind === "offline";
-
-  /*
-    With no signal: the households saved on this phone, and the ones captured
-    here that have not reached the office yet. A pending household is chosen by
-    its local id; the animal is linked to it and sent after it.
-  */
-  const saved = useSavedRecords("owner", offline && rows.length === 0);
-  const outbox = useOutboxSnapshot();
   const drafts = ownerDrafts(outbox?.items ?? []).filter(
     (d) => !d.needsAttention && mentions(settled, d.name),
   );
