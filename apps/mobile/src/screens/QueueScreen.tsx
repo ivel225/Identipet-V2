@@ -259,7 +259,7 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
       </Card>
 
       <Card>
-        <CardTitle>Queue</CardTitle>
+        <CardTitle>Saved on this phone</CardTitle>
 
         {live.length === 0 && done.length === 0 ? (
           <Hint>Nothing captured yet. Anything you save offline appears here.</Hint>

@@ -138,6 +138,22 @@ const OVERLAY_TITLE: Record<Overlay, string> = {
   settings: "Settings",
 };
 
+/*
+  Pages that open with their own `PageHeader` (title plus a line saying what
+  the page is). The frame shows only the way back on these: printing
+  OVERLAY_TITLE as well put the same title on screen twice, one under the
+  other. The rest have no header of their own, so the frame's title is theirs.
+*/
+const OWN_HEADER: ReadonlySet<Overlay> = new Set<Overlay>([
+  "archive",
+  "due",
+  "audit",
+  "reports",
+  "users",
+  "search",
+  "tags",
+]);
+
 /**
  * Light / Dark / System.
  *
@@ -679,7 +695,9 @@ function FieldApp() {
                             : TABS.find((t) => t.id === tab)?.label}
                         </Text>
                       </Pressable>
-                      <Text style={styles.overlayTitle}>{OVERLAY_TITLE[overlay]}</Text>
+                      {OWN_HEADER.has(overlay) ? null : (
+                        <Text style={styles.overlayTitle}>{OVERLAY_TITLE[overlay]}</Text>
+                      )}
                     </View>
                   ) : null}
 
