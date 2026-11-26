@@ -85,7 +85,6 @@ end $$;
 do $$
 declare
   vet   uuid := '22222222-2222-4222-8222-222222222222';
-  field uuid := '33333333-3333-4333-8333-333333333333';
 begin
   -- 1. Vaccination records ---------------------------------------------------
   insert into results (persona, what, expected, actual) values
@@ -113,12 +112,12 @@ begin
 
   -- 2. Live pets only under live households -----------------------------------
   insert into results (persona, what, expected, actual) values
-    ('field_personnel', 'register a pet under an archived household', 'RAISED 23503',
-     pg_temp.as_user(field, $q$select public.create_pet_audited(
+    ('veterinary_staff', 'register a pet under an archived household', 'RAISED 23503',
+     pg_temp.as_user(vet, $q$select public.create_pet_audited(
        'bbbbbbbb-0000-4000-8000-000000000009', 'Orphan', 'dog', null, 'male', null, null, null,
        'verified', 'pet.created', null, null, null)::text$q$)),
-    ('field_personnel', 'register a pet under a live household', 'true',
-     pg_temp.as_user(field, $q$select (public.create_pet_audited(
+    ('veterinary_staff', 'register a pet under a live household', 'true',
+     pg_temp.as_user(vet, $q$select (public.create_pet_audited(
        'bbbbbbbb-0000-4000-8000-000000000002', 'Muning', 'cat', null, 'female', null, null, null,
        'verified', 'pet.created', null, null, null) is not null)::text$q$)),
     ('veterinary_staff', 'move a live pet into an archived household', 'RAISED 23503',
@@ -130,8 +129,8 @@ begin
 
   -- 3. One photo, one pet ------------------------------------------------------
   insert into results (persona, what, expected, actual) values
-    ('field_personnel', 'create a pet already pointing at another pet''s photo', 'RAISED 42501',
-     pg_temp.as_user(field, $q$insert into public.pets (owner_id, name, species, sex,
+    ('veterinary_staff', 'create a pet already pointing at another pet''s photo', 'RAISED 42501',
+     pg_temp.as_user(vet, $q$insert into public.pets (owner_id, name, species, sex,
        registration_status, photo_path)
        values ('bbbbbbbb-0000-4000-8000-000000000002', 'Decoy', 'cat', 'female', 'verified',
                'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.jpeg') returning 'created'$q$));

@@ -2,10 +2,10 @@ import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { signOutWithWarning } from "../unsent";
 import { Text } from "./text";
 import { useMemo } from "react";
-import { ROLE_LABELS, type Capability } from "@identipet/domain";
+import { ROLE_LABELS, type Capability, type UserRole } from "@identipet/domain";
 import { Icon, type Glyph } from "./icons";
 import { useSession } from "../use-session";
-import { sessionCan } from "../auth";
+import { viewerCan } from "../auth";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
 
@@ -81,7 +81,13 @@ const ENTRIES: Entry[] = [
     icon: "clock",
     capability: "edit_verified_records",
   },
-  { action: "capture", label: "Register owner", meta: "Works offline", icon: "owners" },
+  {
+    action: "capture",
+    label: "Register owner",
+    meta: "Works offline",
+    icon: "owners",
+    capability: "register_records",
+  },
   { action: "queue", label: "Queue", meta: "What this device has not sent", icon: "clock" },
   { action: "settings", label: "Settings", meta: "Server, appearance, sign-in", icon: "user" },
 
@@ -115,10 +121,12 @@ const ENTRIES: Entry[] = [
 
 export function AccountMenu({
   open,
+  role,
   onClose,
   onAction,
 }: {
   open: boolean;
+  role?: UserRole;
   onClose: () => void;
   onAction: (action: MenuAction) => void;
 }) {
@@ -126,13 +134,9 @@ export function AccountMenu({
   const styles = useMemo(() => makeMenuStyles(theme), [theme.scheme]);
   const { session, signOut } = useSession();
 
-  /*
-    Signed out, only the entries with no capability are shown. The development
-    role does not stand in for one here: it selects which seeded person a
-    request is attributed to, and pretending it grants Tag storage would put a
-    door on screen that the server then refuses.
-  */
-  const visible = ENTRIES.filter((e) => !e.capability || sessionCan(session, e.capability));
+  const visible = ENTRIES.filter(
+    (e) => !e.capability || viewerCan(session, role ?? "field_personnel", e.capability),
+  );
 
   return (
     <Modal visible={open} transparent animationType="fade" onRequestClose={onClose}>

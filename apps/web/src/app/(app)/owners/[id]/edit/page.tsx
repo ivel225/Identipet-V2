@@ -17,7 +17,7 @@ export default async function EditOwnerPage({ params }: PageProps<"/owners/[id]/
 
   // Same rule the Server Action enforces. Checked here too so the user gets a
   // clear refusal instead of filling in a form that will be rejected on submit.
-  if (owner.registrationStatus === "verified" && !can(viewer, "edit_verified_records")) {
+  if (!can(viewer, "edit_verified_records")) {
     return <PermissionDeniedState what="verified owner records" />;
   }
 

@@ -5,7 +5,7 @@ import { record, type AuditActor } from "@/lib/audit/record";
 import * as sql from "./access.supabase";
 import type { HouseholdPoints } from "./access.supabase";
 import { can } from "@identipet/domain";
-import type { HouseholdLocation, UserRole } from "@identipet/domain";
+import type { HouseholdLocation, Viewer } from "@identipet/domain";
 
 /**
  * Access control for exact household coordinates.
@@ -16,25 +16,15 @@ import type { HouseholdLocation, UserRole } from "@identipet/domain";
  * must be the same on both sides, so it is written once here in the same
  * shape.
  *
- * The rule:
- *   * Administrators and veterinary staff hold `view_exact_location` outright.
- *   * Field Personnel do NOT. They earn it per household, and only for a
- *     while, by successfully scanning one of that household's pets. An
- *     operational justification, time-boxed — not a standing privilege.
- *
- * Why time-boxed matters: a field officer needs the address of the household
- * whose dog is in front of them right now. They do not need a browsable
- * directory of where every registered household in the city lives, and the
- * difference between those two things is the entire privacy design.
+ * A viewer with the exact-location capability can read a household point.
+ * A recent valid scan also grants access to the scanned pet's household.
  */
 
 /** How long a scan keeps justifying access. Mirrors location_scan_window(). */
 export const LOCATION_SCAN_WINDOW_MS = 60 * 60 * 1000;
 
-export interface LocationViewer {
+export interface LocationViewer extends Viewer {
   id: string;
-  role: UserRole;
-  active: boolean;
 }
 
 export async function canViewExactLocation(
@@ -52,7 +42,7 @@ export async function canViewExactLocation(
   */
   if (DATA_SOURCE === "supabase") return sql.canViewExactLocation(ownerId);
 
-  if (can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return true;
+  if (can(viewer, "view_exact_location")) return true;
 
   const cutoff = Date.now() - LOCATION_SCAN_WINDOW_MS;
   const ownersPets = new Set(
@@ -221,15 +211,14 @@ export async function setHouseholdLocation(
 /**
  * Why the viewer is currently allowed to see it, for display.
  *
- * Field staff should know their access came from the scan they just did and
- * will lapse, rather than assuming they can always see this.
+ * Scan-based access is limited to the scanned household and a short time window.
  */
 export async function locationAccessBasis(
   ownerId: string,
   viewer: LocationViewer | null,
 ): Promise<"capability" | "recent_scan" | "none"> {
   if (!viewer || !viewer.active) return "none";
-  if (can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return "capability";
+  if (can(viewer, "view_exact_location")) return "capability";
   return (await canViewExactLocation(ownerId, viewer)) ? "recent_scan" : "none";
 }
 
@@ -244,10 +233,8 @@ export type { HouseholdPoints };
  * a single glance at a screen, which does not make the trail more informative,
  * it makes it unreadable.
  *
- * The entitlement is the CAPABILITY, not the scan window. Field personnel earn
- * one household by scanning its pet; letting that same window open a city-wide
- * map would convert a single scan into the browsable directory of addresses
- * this whole design exists to prevent.
+ * Bulk coordinates require both the city map and exact-location capabilities.
+ * A scan can only authorize the single household read.
  */
 export async function listHouseholdPointsInBounds(
   bounds: { west: number; south: number; east: number; north: number },
@@ -256,8 +243,8 @@ export async function listHouseholdPointsInBounds(
   if (!viewer || !viewer.active) return new Map();
   if (DATA_SOURCE === "supabase") return sql.listHouseholdPointsInBounds(bounds);
 
-  if (!can({ role: viewer.role, active: viewer.active }, "view_aggregate_map")) return new Map();
-  if (!can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return new Map();
+  if (!can(viewer, "view_aggregate_map")) return new Map();
+  if (!can(viewer, "view_exact_location")) return new Map();
 
   const points: HouseholdPoints = new Map();
   for (const [ownerId, point] of store().householdLocations) {
@@ -280,8 +267,8 @@ export async function listAllHouseholdPoints(
   if (!viewer || !viewer.active) return new Map();
   if (DATA_SOURCE === "supabase") return sql.listAllHouseholdPoints();
 
-  if (!can({ role: viewer.role, active: viewer.active }, "export_reports")) return new Map();
-  if (!can({ role: viewer.role, active: viewer.active }, "view_exact_location")) return new Map();
+  if (!can(viewer, "export_reports")) return new Map();
+  if (!can(viewer, "view_exact_location")) return new Map();
 
   const points: HouseholdPoints = new Map();
   for (const [ownerId, point] of store().householdLocations) {

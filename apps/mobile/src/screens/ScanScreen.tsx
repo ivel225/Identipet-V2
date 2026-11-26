@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View } from "react-native";
+import { Linking, View } from "react-native";
 import { Text } from "../components/text";
 import {
   STANDING_LABELS,
@@ -19,9 +19,17 @@ import {
   PageHeader,
   useStyles,
 } from "../components/ui";
-import { confirmWrittenTag, resolveTag, type ScanRequestOutcome } from "../api";
+import {
+  confirmWrittenTag,
+  fetchHouseholdLocation,
+  fetchOwner,
+  fetchPet,
+  resolveTag,
+  type ScanRequestOutcome,
+} from "../api";
 import { cancelRead, checkNfc, readTagPayload, type NfcAvailability } from "../nfc";
-import { sessionCan } from "../auth";
+import { viewerCan } from "../auth";
+import { formatCoordinate, openDirectionsUrl } from "../location-link";
 import { useSession } from "../use-session";
 import { TagAssign } from "../components/tag-assign";
 import { canRewriteResolution } from "../tag-assign-stage";
@@ -42,9 +50,11 @@ import {
   refreshOfflineRegister,
   type OfflineIdentification,
 } from "../offline-register";
-import { ago } from "../use-saved-records";
+import { describeOffline, UNKNOWN_TAG_FIELD_MESSAGE } from "../field-access-copy";
 import { randomUUID } from "expo-crypto";
 import { useTheme } from "../use-theme";
+
+export { describeOffline, UNKNOWN_TAG_FIELD_MESSAGE };
 
 /**
  * The sheet iOS shows over the scan, and the line Android shows in its prompt.
@@ -54,39 +64,36 @@ import { useTheme } from "../use-theme";
  */
 const NFC_PROMPT = "Hold the top of your phone against the collar tag.";
 
-/** One sentence for a tag identified from the phone's saved register. */
-export function describeOffline(found: OfflineIdentification): string {
-  const age = `This phone's copy of the register was updated ${ago(found.asOf)}.`;
-  switch (found.resolution.result) {
-    case "known":
-      return `${found.resolution.pet.name} — identified from this phone's saved register. ${age}`;
-    case "unassigned":
-      return `This tag${found.resolution.label ? ` (${found.resolution.label})` : ""} is in storage, not on an animal. ${age}`;
-    case "inactive":
-      return `${found.resolution.detail} ${age}`;
-    case "unauthorized":
-      return `This tag is on an animal this account cannot open offline. ${age}`;
-    default:
-      return `This tag is not in this phone's saved register. It may have been issued since the last update; the office checks it when the scan is sent. ${age}`;
-  }
-}
+type KnownHousehold = {
+  ownerId: string;
+  fullName: string;
+  contactNumber: string | null;
+  address: string | null;
+  barangayName: string | null;
+  coordinates: { latitude: number; longitude: number } | null;
+};
 
 export function ScanScreen({
   baseUrl,
   role,
   onOpenPet,
+  onOpenOwner,
   onScanLogged,
 }: {
   baseUrl: string;
   role: UserRole;
   /** Opens the pet's record over this tab — what the console does after a tap. */
   onOpenPet: (petId: string) => void;
+  /** Opens the household record for a looked-up pet. */
+  onOpenOwner?: (ownerId: string) => void;
   /** A scan log was saved on the phone: send it when there is signal. */
   onScanLogged?: () => void;
 }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ScanRequestOutcome | null>(null);
+  const [knownHousehold, setKnownHousehold] = useState<KnownHousehold | null>(null);
+  const [householdChecked, setHouseholdChecked] = useState(false);
   /** What this phone's saved register said about a tag tapped with no signal. */
   const [offlineFound, setOfflineFound] = useState<OfflineIdentification | null>(null);
 
@@ -136,7 +143,57 @@ export function ScanScreen({
     scanLog?.kind === "saved"
       ? outbox?.items.find((i) => i.operation.clientOperationId === scanLog.eventId)
       : undefined;
-  const canAssign = sessionCan(session, "manage_tags");
+  const canManageTags = viewerCan(session, role, "manage_tags");
+  const canRegister = viewerCan(session, role, "register_records");
+  const canAssign = canManageTags && canRegister;
+  const canSeeExactLocation = viewerCan(session, role, "view_exact_location");
+
+  useEffect(() => {
+    if (outcome?.kind !== "resolved" || outcome.resolution.result !== "known") {
+      setKnownHousehold(null);
+      setHouseholdChecked(false);
+      return;
+    }
+
+    const pet = outcome.resolution.pet;
+    let cancelled = false;
+    setKnownHousehold(null);
+    setHouseholdChecked(false);
+
+    void (async () => {
+      try {
+        const identity = { baseUrl, role, accessToken: await token(baseUrl) };
+        const petRes = await fetchPet(pet.petId, identity);
+        if (cancelled) return;
+        if (petRes.kind !== "ok") {
+          setHouseholdChecked(true);
+          return;
+        }
+        const ownerId = petRes.data.ownerId;
+        const [ownerRes, locRes] = await Promise.all([
+          fetchOwner(ownerId, identity),
+          canSeeExactLocation ? fetchHouseholdLocation(ownerId, identity) : Promise.resolve(null),
+        ]);
+        if (cancelled) return;
+        const ownerData = ownerRes.kind === "ok" ? ownerRes.data : null;
+        setKnownHousehold({
+          ownerId,
+          fullName: ownerData?.name ?? pet.owner?.fullName ?? petRes.data.ownerName,
+          contactNumber: ownerData?.contactNumber ?? pet.owner?.contactNumber ?? null,
+          address: ownerData?.address ?? null,
+          barangayName: ownerData?.barangayName ?? pet.owner?.barangayName ?? null,
+          coordinates: locRes && locRes.kind === "ok" ? locRes.data : null,
+        });
+        setHouseholdChecked(true);
+      } catch {
+        if (!cancelled) setHouseholdChecked(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [outcome, baseUrl, role, token, canSeeExactLocation]);
 
   useEffect(() => {
     let live = true;
@@ -186,6 +243,8 @@ export function ScanScreen({
       attempt?.setNfcWait(nfcWaitMs);
       setBusy(true);
       setOutcome(null);
+      setKnownHousehold(null);
+      setHouseholdChecked(false);
       setRewritePayload(null);
       setScanLog(null);
       setOfflineFound(null);
@@ -429,13 +488,19 @@ export function ScanScreen({
 
       if (result.kind === "empty") {
         /*
-          Blank, which is not a fault. Staff are offered the assignment flow
-          below; anybody else gets the plain statement, because the search it
-          opens returns owner names and this screen is open to everyone.
+          Blank, which is not a fault. Staff with registration + tag-management
+          permissions are offered the assignment flow below; anybody else gets
+          the plain statement.
         */
-        setBlank(true);
-        if (!canAssign) {
-          setNfcNote("This tag is blank. It has not been assigned to an animal yet.");
+        if (canAssign) {
+          setBlank(true);
+        } else {
+          setBlank(false);
+          setNfcNote(
+            !canRegister
+              ? "This tag is blank and not registered. Ask Veterinary Staff to register or assign it."
+              : "This tag is blank. It has not been assigned to an animal yet.",
+          );
         }
       } else if (result.kind === "error") {
         setNfcNote(result.message);
@@ -491,7 +556,9 @@ export function ScanScreen({
           tone={offlineFound.resolution.result === "known" ? "ok" : "info"}
           title="Checked on this phone (no signal)"
         >
-          <Text style={{ fontSize: 13, lineHeight: 19 }}>{describeOffline(offlineFound)}</Text>
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>
+            {describeOffline(offlineFound, canRegister)}
+          </Text>
           {offlineFound.resolution.result === "known" ? (
             <Button
               label={`Open ${offlineFound.resolution.pet.name}`}
@@ -511,7 +578,11 @@ export function ScanScreen({
                 <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
               ) : null}
               {logItem?.identification ? (
-                <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
+                <IdentifiedLater
+                  resolution={logItem.identification}
+                  onOpenPet={onOpenPet}
+                  canRegister={canRegister}
+                />
               ) : null}
             </>
           ) : null}
@@ -530,32 +601,47 @@ export function ScanScreen({
           tone="info"
           title={
             offlineFound
-              ? "Not in this phone's saved register"
+              ? !canRegister
+                ? "Not registered"
+                : "Not in this phone's saved register"
               : "Identification unavailable offline"
           }
         >
           <Text style={{ fontSize: 13, lineHeight: 19 }}>
             {offlineFound
-              ? `${describeOffline(offlineFound)} Scan saved locally.`
+              ? `${describeOffline(offlineFound, canRegister)} Scan saved locally.`
               : "Scan saved locally. The register could not be reached and no offline register is saved on this phone yet; the office will check the scan when there is signal."}
           </Text>
           {logItem ? (
             <SyncBadge state={logItem.state} needsAttention={Boolean(logItem.needsAttention)} />
           ) : null}
           {logItem?.identification ? (
-            <IdentifiedLater resolution={logItem.identification} onOpenPet={onOpenPet} />
+            <IdentifiedLater
+              resolution={logItem.identification}
+              onOpenPet={onOpenPet}
+              canRegister={canRegister}
+            />
           ) : null}
         </Banner>
       ) : !identifiedOffline && offlineFound ? (
-        <Banner tone="warn" title="Not in this phone's saved register">
-          <Text style={{ fontSize: 13, lineHeight: 19 }}>{describeOffline(offlineFound)}</Text>
+        <Banner
+          tone="warn"
+          title={!canRegister ? "Not registered" : "Not in this phone's saved register"}
+        >
+          <Text style={{ fontSize: 13, lineHeight: 19 }}>
+            {describeOffline(offlineFound, canRegister)}
+          </Text>
         </Banner>
       ) : null}
 
       <Outcome
         outcome={rewritePayload || suppressServerError ? null : outcome}
         typed={typed}
+        canRegister={canRegister}
+        knownHousehold={knownHousehold}
+        householdChecked={householdChecked}
         onOpenPet={onOpenPet}
+        onOpenOwner={onOpenOwner}
         onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
         onRewrite={
           canAssign &&
@@ -717,7 +803,11 @@ export function ScanScreen({
 function Outcome({
   outcome,
   typed,
+  canRegister,
+  knownHousehold,
+  householdChecked,
   onOpenPet,
+  onOpenOwner,
   onConfirm,
   onRewrite,
   confirming,
@@ -726,7 +816,11 @@ function Outcome({
 }: {
   outcome: ScanRequestOutcome | null;
   typed: boolean;
+  canRegister: boolean;
+  knownHousehold: KnownHousehold | null;
+  householdChecked: boolean;
   onOpenPet: (petId: string) => void;
+  onOpenOwner?: (ownerId: string) => void;
   /** Null unless a chip was READ and this person may manage tags. */
   onConfirm: (() => void) | null;
   /** Null unless an unrecognised chip was READ and this person may manage tags. */
@@ -783,7 +877,16 @@ function Outcome({
   const r = outcome.resolution;
 
   switch (r.result) {
-    case "known":
+    case "known": {
+      const ownerName = knownHousehold?.fullName ?? r.pet.owner?.fullName ?? null;
+      const contactLine = [
+        knownHousehold?.contactNumber ?? r.pet.owner?.contactNumber,
+        knownHousehold?.address,
+        knownHousehold?.barangayName ?? r.pet.owner?.barangayName,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const coordinates = knownHousehold?.coordinates ?? null;
       return (
         <Banner tone="ok" title={r.pet.name}>
           <Text style={styles.bodyText}>
@@ -796,36 +899,67 @@ function Outcome({
             <Text style={styles.bodyText}>Markings: {r.pet.distinguishingMarks}</Text>
           ) : null}
 
-          {r.pet.owner ? (
-            <View style={{ marginTop: 8 }}>
-              <Text style={{ fontWeight: "600", color: theme.color.text }}>
-                {r.pet.owner.fullName}
-              </Text>
-              <Text style={styles.bodyText}>
-                {[r.pet.owner.contactNumber, r.pet.owner.barangayName].filter(Boolean).join(" · ")}
-              </Text>
+          {ownerName ? (
+            <View style={{ marginTop: 8, gap: 2 }}>
+              <Text style={{ fontWeight: "600", color: theme.color.text }}>{ownerName}</Text>
+              {contactLine ? <Text style={styles.bodyText}>{contactLine}</Text> : null}
+              {coordinates ? (
+                <Text style={styles.bodyText}>
+                  Location: {formatCoordinate(coordinates.latitude)},{" "}
+                  {formatCoordinate(coordinates.longitude)}
+                </Text>
+              ) : null}
             </View>
           ) : (
             <Text style={{ fontSize: 12, color: theme.color.textSubtle, marginTop: 8 }}>
-              Owner contact details are not included for your role.
+              {householdChecked
+                ? "Household details could not be loaded here."
+                : "Loading household details…"}
             </Text>
           )}
 
-          <View style={{ marginTop: 12 }}>
+          <View style={{ marginTop: 12, gap: 8 }}>
             <Button label="Open pet profile" onPress={() => onOpenPet(r.pet.petId)} />
+            {coordinates ? (
+              <Button
+                label="Directions"
+                icon="map"
+                variant="secondary"
+                onPress={() =>
+                  void Linking.openURL(
+                    openDirectionsUrl(coordinates.latitude, coordinates.longitude),
+                  )
+                }
+              />
+            ) : null}
+            {knownHousehold && onOpenOwner ? (
+              <Button
+                label="Open household record"
+                variant="secondary"
+                onPress={() => onOpenOwner(knownHousehold.ownerId)}
+              />
+            ) : null}
           </View>
         </Banner>
       );
+    }
 
     case "unknown":
       return (
-        <Banner tone="warn" title={typed ? "No tag has this ID" : "Tag not recognised"}>
+        <Banner
+          tone="warn"
+          title={
+            !canRegister ? "Not registered" : typed ? "No tag has this ID" : "Tag not recognised"
+          }
+        >
           <Text style={styles.bodyText}>
-            {typed
-              ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
-              : onRewrite
-                ? "This tag is not registered in IdentiPet. You can rewrite it as a new IdentiPet tag."
-                : "This tag is readable but is not registered in IdentiPet."}
+            {!canRegister
+              ? UNKNOWN_TAG_FIELD_MESSAGE
+              : typed
+                ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
+                : onRewrite
+                  ? "This tag is not registered in IdentiPet. You can rewrite it as a new IdentiPet tag."
+                  : "This tag is readable but is not registered in IdentiPet."}
           </Text>
           {onRewrite ? (
             <View style={{ marginTop: 10 }}>

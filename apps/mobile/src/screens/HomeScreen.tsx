@@ -25,7 +25,7 @@ import { Sparkline } from "../components/sparkline";
 import { RegistrationsCard } from "../components/registrations-card";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
-import { sessionCan } from "../auth";
+import { viewerCan } from "../auth";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
 import { useMemo, useState } from "react";
@@ -59,6 +59,8 @@ export function HomeScreen({
   const own = useMemo(() => makeHomeStyles(theme), [theme.scheme]);
 
   const { session } = useSession();
+  const canViewMap = viewerCan(session, role, "view_aggregate_map");
+  const canRegister = viewerCan(session, role, "register_records");
   const identity = useIdentity(baseUrl, role);
 
   // The registrations card's year; undefined is "this year", decided by the server.
@@ -97,7 +99,9 @@ export function HomeScreen({
           <Text style={styles.bodyText}>
             {summary.problem.message}
             {summary.problem.kind === "offline"
-              ? " Captures you make now are queued and sent when the signal returns."
+              ? canRegister
+                ? " Captures you make now are queued and sent when the signal returns."
+                : " Scans you record now are queued and sent when the signal returns."
               : ""}
           </Text>
         </Banner>
@@ -195,7 +199,7 @@ export function HomeScreen({
           meta="The households in the pilot area"
           onPress={() => onGo("owners")}
         />
-        {sessionCan(session, "view_aggregate_map") ? (
+        {canViewMap ? (
           <ListRow
             icon="map"
             title="Household map"
@@ -215,12 +219,14 @@ export function HomeScreen({
           meta="Overdue first, then due within 30 days"
           onPress={() => onGo("due")}
         />
-        <ListRow
-          icon="owners"
-          title="Register owner"
-          meta="Works offline — queued until there is a signal"
-          onPress={() => onGo("capture")}
-        />
+        {canRegister ? (
+          <ListRow
+            icon="owners"
+            title="Register owner"
+            meta="Works offline — queued until there is a signal"
+            onPress={() => onGo("capture")}
+          />
+        ) : null}
         <ListRow
           icon="clock"
           title="Review the queue"
@@ -234,11 +240,11 @@ export function HomeScreen({
         one place the capability matrix is explained in words rather than
         discovered by being refused.
       */}
-      {session?.role === "field_personnel" ? (
+      {(session?.role ?? role) === "field_personnel" ? (
         <Hint>
-          As Field Personnel you can scan tags, view registration and vaccination status, and
-          capture new registration drafts. Exact household contact details become visible only after
-          a successful scan of that household&apos;s pet.
+          As Field Personnel you can scan tags, view registered owners and pets, inspect vaccination
+          status, and view exact household locations and directions. Ask Veterinary Staff to
+          register new owners or pets.
         </Hint>
       ) : null}
     </View>

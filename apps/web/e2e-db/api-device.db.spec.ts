@@ -152,7 +152,8 @@ test.describe("signing a device in", () => {
 
     expect(field.role).toBe("field_personnel");
     expect(field.displayName).toBe(ACCOUNTS.field_personnel.name);
-    expect(field.capabilities).not.toContain("view_exact_location");
+    expect(field.capabilities).toContain("view_exact_location");
+    expect(field.capabilities).not.toContain("register_records");
     expect(field.capabilities).not.toContain("manage_tags");
 
     expect(vet.capabilities).toContain("manage_tags");
@@ -459,14 +460,11 @@ test.describe("browsing the register from a device", () => {
     expect(bantay!.vaccination).toBeTruthy();
   });
 
-  test("the map refuses a device whose holder may not see exact locations", async ({ request }) => {
+  test("the map refuses a device without the map capability", async ({ request }) => {
     const field = await signIn(request, "field_personnel");
 
     /*
-      Field personnel hold neither `view_aggregate_map` nor
-      `view_exact_location` in the default matrix, so the Map tab is a
-      refusal for them — drawn as a message rather than as an empty map,
-      which is the honest rendering of "you may not see this".
+      Single-household location access does not grant the map capability.
     */
     const response = await request.get(
       "/api/map/households?west=124.4&south=8.1&east=124.9&north=8.6",

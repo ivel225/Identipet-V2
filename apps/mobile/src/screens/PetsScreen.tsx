@@ -32,6 +32,7 @@ import { ago, mentions, useSavedRecords } from "../use-saved-records";
 import { showSavedList, sliceOfflinePage } from "../list-source";
 import { petDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { projectPet, saveCopies } from "../record-cache";
+import { viewerCan } from "../auth";
 import { useSession } from "../use-session";
 
 const SPECIES: { id: PetSpecies | "all"; label: string }[] = [
@@ -56,11 +57,12 @@ export function PetsScreen({
 }: {
   baseUrl: string;
   role: UserRole;
-  onRegister: () => void;
+  onRegister?: () => void;
   onOpen: (id: string) => void;
 }) {
   const styles = useStyles();
-  const { scope } = useSession();
+  const { scope, session } = useSession();
+  const canRegister = viewerCan(session, role, "register_records");
 
   const [query, setQuery] = useState("");
   const [species, setSpecies] = useState<PetSpecies | "all">("all");
@@ -139,7 +141,9 @@ export function PetsScreen({
     <View style={{ gap: 12 }}>
       <PageHeader title="Pets">Registered animals in the pilot area.</PageHeader>
 
-      <Button label="Register pet" onPress={onRegister} inline />
+      {canRegister && onRegister ? (
+        <Button label="Register pet" onPress={onRegister} inline />
+      ) : null}
 
       <Field
         label="Search pets"
@@ -245,7 +249,7 @@ export function PetsScreen({
         <EmptyState title="No pets match">
           {settled || filtersActive(filters, species !== "all")
             ? "Try a shorter search, or clear the filters."
-            : "Registered animals appear here once staff or field personnel add them."}
+            : "Registered animals appear here once staff add them."}
         </EmptyState>
       ) : (
         <>

@@ -431,9 +431,9 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
 
           {isField ? (
             <p className="text-text-muted mt-4 text-xs leading-relaxed">
-              As Field Personnel you can scan tags, view registration and vaccination status, and
-              capture new registration drafts. Exact household contact details become visible only
-              after a successful scan of that household&rsquo;s pet.
+              As Field Personnel you can scan tags, view registered owners and pets, inspect
+              vaccination status, and view exact household locations. Ask Veterinary Staff to
+              register new owners or pets.
             </p>
           ) : null}
         </section>

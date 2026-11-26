@@ -961,4 +961,102 @@ describe("changes to one record, in order (review fix)", () => {
     );
     expect(ops).toEqual([4, 5]);
   });
+
+  it("marks forbidden offline registrations as needing attention without retrying while still syncing scan_event", async () => {
+    const ownerOpId = uuid(901);
+    const petOpId = uuid(902);
+    const locOpId = uuid(903);
+    const scanOpId = uuid(904);
+    const forbiddenMessage = "You do not have permission to register owners or pets.";
+
+    await ob.save(
+      { entity: "owner_draft", payload: { ...OWNER_PAYLOAD } },
+      { scope: ANA, clientOperationId: ownerOpId, capturedAt: 1000 },
+    );
+    await ob.save(
+      { entity: "pet_draft", ownerClientOperationId: ownerOpId, payload: petPayload("Bantay") },
+      { scope: ANA, clientOperationId: petOpId, capturedAt: 1001 },
+    );
+    await ob.save(
+      {
+        entity: "household_location",
+        ownerClientOperationId: ownerOpId,
+        payload: {
+          latitude: 8.4542,
+          longitude: 124.6319,
+          accuracyM: 8,
+          source: "device_gps",
+          consentGiven: true,
+        },
+      },
+      { scope: ANA, clientOperationId: locOpId, capturedAt: 1002 },
+    );
+    await ob.save(
+      {
+        entity: "scan_event",
+        payload: { method: "nfc", outcome: "unresolved_offline", tokenDigest: "a".repeat(64) },
+      },
+      { scope: ANA, clientOperationId: scanOpId, capturedAt: 1003 },
+    );
+
+    const server = serve((op) =>
+      op.entity === "scan_event"
+        ? applied(uuid(905))
+        : { status: "rejected", reasonCode: "forbidden", reason: forbiddenMessage },
+    );
+
+    const first = await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(first.rejected).toBe(3);
+    expect(first.applied).toBe(1);
+
+    const snapAfterFirst = await ob.snapshot(ANA);
+    for (const id of [ownerOpId, petOpId, locOpId]) {
+      const item = snapAfterFirst.items.find((i) => i.operation.clientOperationId === id);
+      expect(item).toMatchObject({
+        state: "failed",
+        needsAttention: true,
+        reason: "forbidden",
+        lastError: forbiddenMessage,
+      });
+    }
+    expect(
+      snapAfterFirst.items.find((i) => i.operation.clientOperationId === scanOpId)?.state,
+    ).toBe("synced");
+
+    const retryServer = serve(() => applied(uuid(906)));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(retryServer)).toEqual([]);
+    expect(sent(server).length).toBe(4);
+  });
+
+  it("explains parent_rejected children clearly when the parent owner_draft was forbidden", async () => {
+    const ownerOpId = uuid(911);
+    const childPetOpId = uuid(912);
+    const forbiddenMessage = "You do not have permission to register owners or pets.";
+
+    await ob.save(
+      { entity: "owner_draft", payload: { ...OWNER_PAYLOAD } },
+      { scope: ANA, clientOperationId: ownerOpId, capturedAt: 1000 },
+    );
+    serve(() => ({ status: "rejected", reasonCode: "forbidden", reason: forbiddenMessage }));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+
+    await ob.save(
+      { entity: "pet_draft", ownerClientOperationId: ownerOpId, payload: petPayload("Muning") },
+      { scope: ANA, clientOperationId: childPetOpId, capturedAt: 1001 },
+    );
+    const secondServer = serve(() => applied(uuid(913)));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+
+    expect(sent(secondServer)).toEqual([]);
+    const child = (await ob.snapshot(ANA)).items.find(
+      (i) => i.operation.clientOperationId === childPetOpId,
+    );
+    expect(child).toMatchObject({
+      state: "failed",
+      needsAttention: true,
+      reason: "parent_rejected",
+      lastError: `${forbiddenMessage} Discard the household in the Queue, or ask Veterinary Staff to register it.`,
+    });
+  });
 });

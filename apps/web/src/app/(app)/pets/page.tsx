@@ -26,7 +26,7 @@ import {
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
-import { formatAge, missingPetInfo, vaccinationStanding } from "@identipet/domain";
+import { can, formatAge, missingPetInfo, vaccinationStanding } from "@identipet/domain";
 import { MissingInfo } from "@/components/ui/missing-info";
 import { AnnounceResults, ResultStatus } from "@/components/ui/result-announcer";
 import { matchSentence } from "@/components/ui/result-sentence";
@@ -154,7 +154,8 @@ async function PetResults({
 
 export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
   // Nobody signed in: let the layout's redirect answer. See owners/page.tsx.
-  if (!(await getViewer())) return null;
+  const viewer = await getViewer();
+  if (!viewer) return null;
 
   const [params, barangays] = await Promise.all([searchParams, listBarangays()]);
   const filters = parseRegisterFilters(params, barangays, true);
@@ -168,7 +169,11 @@ export default async function PetsPage({ searchParams }: PageProps<"/pets">) {
       <PageHeader
         title="Pets"
         description="Registered animals in the pilot area."
-        actions={<ButtonLink href="/pets/new">Register pet</ButtonLink>}
+        actions={
+          can(viewer, "register_records") ? (
+            <ButtonLink href="/pets/new">Register pet</ButtonLink>
+          ) : null
+        }
       />
 
       <RegisterFilterForm kind="pets" filters={filters} barangays={barangays} pageSize={pageSize} />

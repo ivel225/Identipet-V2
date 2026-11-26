@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { can } from "@identipet/domain";
+import { REGISTRATION_FORBIDDEN_MESSAGE, can } from "@identipet/domain";
 import {
   fieldErrorsFrom,
   optionalPinSchema,
@@ -74,6 +74,10 @@ export async function createOwner(_prevState: FormState, formData: FormData): Pr
   const viewer = await getExplicitViewer();
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
+  }
+
+  if (!can(viewer, "register_records")) {
+    return { status: "error", message: REGISTRATION_FORBIDDEN_MESSAGE };
   }
 
   const parsed = ownerInputSchema.safeParse(readOwnerForm(formData));
@@ -235,7 +239,7 @@ export async function updateOwner(
 
   // A verified record is a clinical/administrative statement of fact. Amending
   // one needs the explicit capability, not just an edit button.
-  if (existing.registrationStatus === "verified" && !can(viewer, "edit_verified_records")) {
+  if (!can(viewer, "edit_verified_records")) {
     return {
       status: "error",
       message: "This record is verified. You do not have permission to amend it.",

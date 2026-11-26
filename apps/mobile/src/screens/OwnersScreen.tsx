@@ -30,6 +30,7 @@ import { ago, mentions, useSavedRecords } from "../use-saved-records";
 import { showSavedList, sliceOfflinePage } from "../list-source";
 import { ownerDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { projectOwner, saveCopies } from "../record-cache";
+import { viewerCan } from "../auth";
 import { useSession } from "../use-session";
 
 /**
@@ -64,11 +65,12 @@ export function OwnersScreen({
 }: {
   baseUrl: string;
   role: UserRole;
-  onRegister: () => void;
+  onRegister?: () => void;
   onOpen: (id: string) => void;
 }) {
   const styles = useStyles();
-  const { scope } = useSession();
+  const { scope, session } = useSession();
+  const canRegister = viewerCan(session, role, "register_records");
 
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<ListFilterState>(NO_FILTERS);
@@ -142,7 +144,9 @@ export function OwnersScreen({
     <View style={{ gap: 12 }}>
       <PageHeader title="Owners">Registered households in the pilot area.</PageHeader>
 
-      <Button label="Register owner" onPress={onRegister} inline />
+      {canRegister && onRegister ? (
+        <Button label="Register owner" onPress={onRegister} inline />
+      ) : null}
 
       <Field
         label="Search owners"
@@ -234,7 +238,7 @@ export function OwnersScreen({
         <EmptyState title="No households match">
           {settled || filtersActive(filters)
             ? "Try a shorter search, or clear the filters."
-            : "Registered households appear here once staff or field personnel add them."}
+            : "Registered households appear here once staff add them."}
         </EmptyState>
       ) : (
         <>
@@ -244,7 +248,12 @@ export function OwnersScreen({
                 key={owner.id}
                 first={index === 0}
                 title={owner.name}
-                meta={owner.address ?? "No address recorded"}
+                meta={[
+                  owner.address ?? "No address recorded",
+                  owner.hasHouseholdLocation ? "Location recorded" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
                 badges={
                   <>
                     <RegistrationBadge status={owner.registrationStatus} />

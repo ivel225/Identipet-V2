@@ -144,6 +144,7 @@ export async function GET(request: NextRequest) {
   const points = await listHouseholdPointsInBounds(bounds.data, {
     id: viewer.profile.id,
     role: viewer.role,
+    grants: viewer.grants,
     active: viewer.active,
   });
   if (points.size === 0) {

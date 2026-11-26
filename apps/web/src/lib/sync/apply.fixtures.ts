@@ -13,7 +13,12 @@ import {
   canViewExactLocation,
   recordFixtureLocationAudit,
 } from "@/lib/location/access";
-import { can, resolveScanOutcome } from "@identipet/domain";
+import {
+  LOCATION_WRITE_FORBIDDEN_MESSAGE,
+  REGISTRATION_FORBIDDEN_MESSAGE,
+  can,
+  resolveScanOutcome,
+} from "@identipet/domain";
 import type {
   Owner,
   Pet,
@@ -182,6 +187,31 @@ async function applyOnce(
     };
   }
 
+  const registration =
+    operation.entity === "owner_draft" ||
+    operation.entity === "pet_draft" ||
+    (operation.entity === "household_location" && Boolean(operation.ownerClientOperationId));
+  if (registration && !can(viewer, "register_records")) {
+    return {
+      clientOperationId,
+      status: "rejected",
+      reasonCode: "forbidden",
+      reason: REGISTRATION_FORBIDDEN_MESSAGE,
+    };
+  }
+  if (
+    operation.entity === "household_location" &&
+    !registration &&
+    !can(viewer, "edit_verified_records")
+  ) {
+    return {
+      clientOperationId,
+      status: "rejected",
+      reasonCode: "forbidden",
+      reason: LOCATION_WRITE_FORBIDDEN_MESSAGE,
+    };
+  }
+
   const now = new Date().toISOString();
 
   async function applied(
@@ -287,7 +317,7 @@ async function applyOnce(
       // A referenced household can receive its first location from its registrant.
       // Existing coordinates require the normal exact-location entitlement.
       const directlyEntitled =
-        can(viewer, "view_exact_location") || (await canViewExactLocation(ownerId, viewer));
+        can(viewer, "edit_verified_records") && (await canViewExactLocation(ownerId, viewer));
       const eligibleFirstLocation = operation.ownerClientOperationId && !owner.hasHouseholdLocation;
       const entitled = directlyEntitled || eligibleFirstLocation;
 
@@ -410,13 +440,7 @@ async function applyFixtureRecord(
       ? store().pets.find((row) => row.id === operation.petId.toLowerCase())
       : undefined;
   const record = owner ?? pet;
-  if (
-    (archive ||
-      (record &&
-        record.registrationStatus !== "draft" &&
-        record.registrationStatus !== "pending")) &&
-    !can(viewer, "edit_verified_records")
-  ) {
+  if (!can(viewer, "edit_verified_records")) {
     return reject("forbidden", "You do not have permission to change this record.");
   }
   if (!record || record.archivedAt)

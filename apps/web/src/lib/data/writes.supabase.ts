@@ -573,6 +573,9 @@ export async function registerOfflineTag(
     thrown so the route answers "try again" rather than a final refusal.
   */
   if (error?.code === "23505") return { ok: false, reason: "refused", message: error.message };
+  if (error?.code === "42501") {
+    return { ok: false, reason: "refused", code: "forbidden", message: error.message };
+  }
   if (error) throw new Error(`registerOfflineTag: ${error.message}`);
 
   const row = (Array.isArray(data) ? data[0] : data) as

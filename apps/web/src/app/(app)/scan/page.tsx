@@ -18,6 +18,8 @@ export default async function ScanPage() {
   */
   const viewer = await getViewer();
   const canManageTags = viewer ? can(viewer, "manage_tags") : false;
+  // Copy only: registration itself is refused by the server and the database.
+  const canRegister = viewer ? can(viewer, "register_records") : false;
 
   return (
     <>
@@ -26,7 +28,11 @@ export default async function ScanPage() {
         description="Identify a registered pet by tapping its NTAG215 collar tag, or by entering the ID printed on it."
       />
 
-      <ScanPanel canManageTags={canManageTags} profileId={viewer?.profile.id ?? ""} />
+      <ScanPanel
+        canManageTags={canManageTags}
+        canRegister={canRegister}
+        profileId={viewer?.profile.id ?? ""}
+      />
 
       {DATA_SOURCE === "fixtures" ? (
         <details className="border-border-base bg-surface-sunken mt-6 rounded-xl border p-4 text-sm">

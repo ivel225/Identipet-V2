@@ -679,8 +679,10 @@ insert into results (area, what, expected, actual) values
   to the database: both the ordinary path and the failure path must be true
   regardless of which server action happened to call them.
 */
+-- Run audited create calls with an active staff identity.
+select set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
 select public.create_owner_audited(
-  'Atomic', null, 'Household', null, null, null, null, 'draft',
+  'Atomic', null, 'Household', null, null, null, null, 'verified',
   'owner.created', 'owner atomic create probe', null,
   '{"firstName":"Atomic","lastName":"Household"}'::jsonb
 );
@@ -726,7 +728,7 @@ insert into results (area, what, expected, actual) values
 */
 select public.create_pet_audited(
   (select id from public.owners where first_name = 'Atomic' and last_name = 'Household'),
-  'Atomic Pet', 'dog', null, 'unknown', null, null, null, 'draft',
+  'Atomic Pet', 'dog', null, 'unknown', null, null, null, 'verified',
   'pet.created', 'pet atomic create probe', null,
   '{"name":"Atomic Pet","species":"dog"}'::jsonb
 );

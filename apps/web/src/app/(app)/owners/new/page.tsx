@@ -9,7 +9,8 @@ export const metadata = { title: "New owner" };
 
 export default async function NewOwnerPage() {
   const viewer = await getViewer();
-  if (!viewer || !viewer.active) return <PermissionDeniedState what="owner registration" />;
+  if (!viewer || !can(viewer, "register_records"))
+    return <PermissionDeniedState what="owner registration" />;
 
   const barangays = await listBarangays();
 

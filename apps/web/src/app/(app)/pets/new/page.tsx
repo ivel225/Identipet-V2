@@ -10,7 +10,8 @@ export const metadata = { title: "New pet" };
 
 export default async function NewPetPage({ searchParams }: PageProps<"/pets/new">) {
   const viewer = await getViewer();
-  if (!viewer || !viewer.active) return <PermissionDeniedState what="pet registration" />;
+  if (!viewer || !can(viewer, "register_records"))
+    return <PermissionDeniedState what="pet registration" />;
 
   const params = await searchParams;
   const ownerId = typeof params.ownerId === "string" ? params.ownerId : undefined;

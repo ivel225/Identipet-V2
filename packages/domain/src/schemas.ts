@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ALL_CAPABILITIES } from "./labels";
 import { isAfterPilotToday } from "./pilot-time";
 
 import { MIN_PASSWORD_LENGTH } from "./temporary-password";
@@ -198,16 +199,7 @@ export type VaccinationCorrection = z.infer<typeof vaccinationCorrectionSchema>;
  */
 export const capabilityGrantSchema = z.object({
   profileId: z.uuid("Select a staff member"),
-  capability: z.enum([
-    "manage_users",
-    "manage_tags",
-    "manage_vaccinations",
-    "edit_verified_records",
-    "view_exact_location",
-    "view_aggregate_map",
-    "export_reports",
-    "view_audit_log",
-  ]),
+  capability: z.enum(ALL_CAPABILITIES),
   /** true grants a capability the role lacks; false revokes one it has. */
   granted: z.boolean(),
   reason: requiredText("Reason", 500).refine((v) => v.trim().length >= 10, {

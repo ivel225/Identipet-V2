@@ -261,7 +261,7 @@ export function nextProposedLabel(known: readonly string[]): string {
 }
 
 /** Statuses the server will answer the same way however often it is asked. */
-const FINAL = new Set([400, 409, 422]);
+const FINAL = new Set([400, 403, 409, 422]);
 
 /** Numberings with a request in flight, so a discard cannot pull one out from under it. */
 const sending = new Set<string>();

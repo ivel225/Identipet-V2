@@ -17,6 +17,7 @@ const ROLE_DEFAULTS: Record<UserRole, readonly Capability[]> = {
     "manage_users",
     "manage_tags",
     "manage_vaccinations",
+    "register_records",
     "edit_verified_records",
     "view_exact_location",
     "view_aggregate_map",
@@ -26,14 +27,18 @@ const ROLE_DEFAULTS: Record<UserRole, readonly Capability[]> = {
   veterinary_staff: [
     "manage_tags",
     "manage_vaccinations",
+    "register_records",
     "edit_verified_records",
     "view_exact_location",
     "view_aggregate_map",
   ],
-  // Field personnel hold no capability by default. Exact household location is
-  // reachable only through a recent valid scan, evaluated server-side.
-  field_personnel: [],
+  field_personnel: ["view_exact_location"],
 };
+
+export const REGISTRATION_FORBIDDEN_MESSAGE =
+  "You do not have permission to register owners or pets.";
+export const LOCATION_WRITE_FORBIDDEN_MESSAGE =
+  "You do not have permission to change household locations.";
 
 export interface Viewer {
   readonly role: UserRole;

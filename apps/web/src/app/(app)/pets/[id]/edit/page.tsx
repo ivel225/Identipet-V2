@@ -15,7 +15,7 @@ export default async function EditPetPage({ params }: PageProps<"/pets/[id]/edit
   if (!pet) notFound();
   if (!viewer || !viewer.active) return <PermissionDeniedState what="this record" />;
 
-  if (pet.registrationStatus === "verified" && !can(viewer, "edit_verified_records")) {
+  if (!can(viewer, "edit_verified_records")) {
     return <PermissionDeniedState what="verified pet records" />;
   }
 

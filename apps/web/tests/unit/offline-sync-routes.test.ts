@@ -10,6 +10,7 @@ vi.mock("@/lib/session/viewer", () => ({ getApiViewer: viewer }));
 vi.mock("@/lib/rate-limit/limiter", () => ({ spendRateLimit: budget }));
 vi.mock("@/lib/data/source", () => ({ DATA_SOURCE: "fixtures" }));
 
+import { POST as registerTag } from "@/app/api/tags/stock/offline/route";
 import { POST as sync } from "@/app/api/sync/route";
 import { POST as receipts } from "@/app/api/sync/receipts/route";
 import { POST as resolve } from "@/app/api/scan/resolve/route";
@@ -35,6 +36,39 @@ function scan(clientOperationId = crypto.randomUUID()) {
     capturedAt: Date.UTC(2026, 10, 21, 12),
     payload: { method: "nfc", outcome: "unresolved_offline" },
   };
+}
+
+function registrationOperations() {
+  const parent = {
+    clientOperationId: crypto.randomUUID(),
+    entity: "owner_draft",
+    capturedAt: Date.now(),
+    payload: {
+      firstName: "Test",
+      lastName: "Household",
+      middleName: "",
+      contactNumber: "",
+      email: "",
+      addressLine: "",
+      barangayId: "",
+    },
+  };
+  const child = {
+    clientOperationId: crypto.randomUUID(),
+    entity: "pet_draft",
+    capturedAt: Date.now(),
+    ownerClientOperationId: parent.clientOperationId,
+    payload: {
+      name: "Test pet",
+      species: "dog",
+      breed: "",
+      sex: "unknown",
+      color: "",
+      birthDate: "",
+      distinguishingMarks: "",
+    },
+  };
+  return { parent, child };
 }
 
 beforeEach(() => {
@@ -146,38 +180,56 @@ describe("offline sync routes", () => {
     );
   });
 
+  it("rejects old queued registrations individually while syncing scans", async () => {
+    const { parent, child } = registrationOperations();
+    const capturedLocation = {
+      clientOperationId: crypto.randomUUID(),
+      entity: "household_location",
+      ownerClientOperationId: parent.clientOperationId,
+      capturedAt: parent.capturedAt,
+      payload: {
+        longitude: 124.65,
+        latitude: 8.48,
+        accuracyM: 4,
+        source: "manual_pin",
+        consentGiven: true,
+      },
+    };
+    const scanItem = scan();
+    const response = await sync(
+      request({ operations: [child, parent, capturedLocation, scanItem] }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      outcomes: [
+        ...[child, parent, capturedLocation].map(({ clientOperationId }, index) => ({
+          clientOperationId,
+          index,
+          status: "rejected",
+          reasonCode: "forbidden",
+          reason: "You do not have permission to register owners or pets.",
+        })),
+        { index: 3, clientOperationId: scanItem.clientOperationId, status: "applied" },
+      ],
+    });
+  });
+
+  it("refuses offline tag registration before reading the body", async () => {
+    const upload = request({}, "/api/tags/stock/offline");
+    const response = await registerTag(upload);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: "forbidden",
+      message: "You do not have permission to register owners or pets.",
+    });
+    expect(upload.bodyUsed).toBe(false);
+  });
+
   it.each(["forward", "transient"] as const)(
     "retries dependent operations after a %s parent",
     async (kind) => {
-      const parent = {
-        clientOperationId: crypto.randomUUID(),
-        entity: "owner_draft",
-        capturedAt: Date.now(),
-        payload: {
-          firstName: "Test",
-          lastName: "Household",
-          middleName: "",
-          contactNumber: "",
-          email: "",
-          addressLine: "",
-          barangayId: "",
-        },
-      };
-      const child = {
-        clientOperationId: crypto.randomUUID(),
-        entity: "pet_draft",
-        capturedAt: Date.now(),
-        ownerClientOperationId: parent.clientOperationId,
-        payload: {
-          name: "Test pet",
-          species: "dog",
-          breed: "",
-          sex: "unknown",
-          color: "",
-          birthDate: "",
-          distinguishingMarks: "",
-        },
-      };
+      viewer.mockResolvedValue({ ...FIELD, grants: { register_records: true } });
+      const { parent, child } = registrationOperations();
       if (kind === "forward") {
         const response = await sync(request({ operations: [child, parent] }));
         expect(await response.json()).toMatchObject({

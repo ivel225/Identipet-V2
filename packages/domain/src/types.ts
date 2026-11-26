@@ -12,6 +12,7 @@ export type Capability =
   | "manage_users"
   | "manage_tags"
   | "manage_vaccinations"
+  | "register_records"
   | "edit_verified_records"
   | "view_exact_location"
   | "view_aggregate_map"

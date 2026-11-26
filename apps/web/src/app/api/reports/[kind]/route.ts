@@ -130,6 +130,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       ? listAllHouseholdPoints({
           id: viewer.profile.id,
           role: viewer.role,
+          grants: viewer.grants,
           active: viewer.active,
         })
       : Promise.resolve(new Map()),

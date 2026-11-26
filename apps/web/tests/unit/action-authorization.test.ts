@@ -45,12 +45,15 @@ vi.mock("@/lib/session/viewer", () => ({
   getViewer: async () => viewer.current,
 }));
 
-const { updateOwner } = await import("@/app/actions/owners");
-const { updatePet } = await import("@/app/actions/pets");
+const { createOwner, updateOwner } = await import("@/app/actions/owners");
+const { createPet, updatePet } = await import("@/app/actions/pets");
+const { canViewExactLocation, getHouseholdLocation } = await import("@/lib/location/access");
+const { appendFixtureScan } = await import("@/lib/scan/fixture-events");
+const { captureHouseholdLocation } = await import("@/app/actions/location");
 const { createVaccination } = await import("@/app/actions/vaccinations");
 const { issueTag, replaceTag, deactivateTag, verifyTag } = await import("@/app/actions/tags");
 const { BARANGAYS, OWNERS, PETS } = await import("@/lib/data/fixtures");
-const { resetStore } = await import("@/lib/data/store");
+const { resetStore, store } = await import("@/lib/data/store");
 
 function asRole(role: "administrator" | "veterinary_staff" | "field_personnel") {
   viewer.current = {
@@ -90,6 +93,78 @@ const IDLE = { status: "idle" as const };
 
 beforeEach(() => {
   resetStore();
+});
+
+describe("registration and location permissions", () => {
+  it("refuses direct owner and pet registration without writing records", async () => {
+    asRole("field_personnel");
+    const ownerCount = store().owners.length;
+    const petCount = store().pets.length;
+    const refusal = {
+      status: "error",
+      message: "You do not have permission to register owners or pets.",
+    };
+
+    expect(await createOwner(IDLE, ownerForm({ firstName: "New", lastName: "Owner" }))).toEqual(
+      refusal,
+    );
+    expect(await createPet(IDLE, petForm("New Pet", OWNERS[0]!.id))).toEqual(refusal);
+    expect(store().owners).toHaveLength(ownerCount);
+    expect(store().pets).toHaveLength(petCount);
+  });
+
+  it("authorized registration creates a verified owner", async () => {
+    asRole("veterinary_staff");
+    const form = ownerForm({ firstName: "New", lastName: "RegistrarTest" });
+    await expect(createOwner(IDLE, form)).rejects.toThrow("REDIRECT:/owners/");
+    expect(
+      store().owners.find(({ lastName }) => lastName === "RegistrarTest")?.registrationStatus,
+    ).toBe("verified");
+  });
+
+  it("withholds exact coordinates from somebody with no scan fallback", async () => {
+    const [ownerId, point] = store().householdLocations.entries().next().value!;
+    const viewer = {
+      id: "p-field-unentitled",
+      role: "field_personnel" as const,
+      active: true,
+      grants: { view_exact_location: false },
+    };
+    expect(await getHouseholdLocation(ownerId, { ...viewer, grants: {} })).toEqual(point);
+    expect(await getHouseholdLocation(ownerId, viewer)).toBeNull();
+  });
+
+  it("limits scan-based reading to the scanned household when exact-location permission is withheld", async () => {
+    const pet = PETS[0]!;
+    const other = OWNERS.find(({ id }) => id !== pet.ownerId)!;
+    const viewer = {
+      id: "p-field-scan",
+      role: "field_personnel" as const,
+      active: true,
+      grants: { view_exact_location: false },
+    };
+    expect(await canViewExactLocation(pet.ownerId, viewer)).toBe(false);
+    appendFixtureScan({ actorId: viewer.id, petId: pet.id, source: "online", result: "known" });
+    expect(await canViewExactLocation(pet.ownerId, viewer)).toBe(true);
+    expect(await canViewExactLocation(other.id, viewer)).toBe(false);
+  });
+
+  it("refuses to write a location despite the default read permission", async () => {
+    asRole("field_personnel");
+    const ownerId = OWNERS[0]!.id;
+    const original = store().householdLocations.get(ownerId);
+    const form = new FormData();
+    form.set("longitude", "124.65");
+    form.set("latitude", "8.42");
+    form.set("source", "manual_pin");
+    form.set("consentGiven", "on");
+
+    expect(await captureHouseholdLocation(ownerId, IDLE, form)).toEqual({
+      status: "error",
+      message: "You do not have permission to change household locations.",
+    });
+    expect(store().householdLocations.get(ownerId)).toEqual(original);
+  });
 });
 
 describe("amending a VERIFIED owner", () => {

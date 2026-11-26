@@ -14,7 +14,9 @@ import {
 } from "../components/ui";
 import { Select } from "../components/select";
 import { fetchBarangayList, fetchDue } from "../api";
+import { viewerCan } from "../auth";
 import { useBrowse, useIdentity } from "../use-register";
+import { useSession } from "../use-session";
 
 /**
  * Vaccinations due: the round's work list, on the phone.
@@ -37,6 +39,8 @@ export function DueScreen({
   onOpenPet: (petId: string) => void;
 }) {
   const styles = useStyles();
+  const { session } = useSession();
+  const canVaccinate = viewerCan(session, role, "manage_vaccinations");
   const identity = useIdentity(baseUrl, role);
   const [barangay, setBarangay] = useState("");
 
@@ -112,7 +116,11 @@ export function DueScreen({
               />
             ))}
           </List>
-          <Hint>Open an animal to record its vaccination. It leaves this list once recorded.</Hint>
+          <Hint>
+            {canVaccinate
+              ? "Open an animal to record its vaccination. It leaves this list once recorded."
+              : "Open an animal to inspect its vaccination schedule and record details."}
+          </Hint>
         </>
       ) : null}
     </View>

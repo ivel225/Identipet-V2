@@ -68,6 +68,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
   const locationViewer = {
     id: viewer.profile.id,
     role: viewer.role,
+    grants: viewer.grants,
     active: viewer.active,
   };
   /*
@@ -87,25 +88,16 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
     location at all; the outline is public geography, but eighty of them is a
     round trip nobody else on this page needs.
   */
+  const canAmend = can(viewer, "edit_verified_records");
   const householdBarangay =
-    accessBasis === "none" || !owner.barangayId ? null : await barangayOutlineFor(owner.barangayId);
+    accessBasis === "none" || !canAmend || !owner.barangayId
+      ? null
+      : await barangayOutlineFor(owner.barangayId);
 
-  // Verified records need the amend capability; drafts and pending do not.
-  const canAmend = owner.registrationStatus !== "verified" || can(viewer, "edit_verified_records");
-
-  /*
-    Whether to offer "Show on the map".
-
-    Two conditions, and both are needed. There has to BE a point — offering a
-    map of a household nobody has located sends somebody to the whole city and
-    a sentence explaining why, which is worse than not offering it. And the
-    reader has to hold `view_exact_location`, because the map page itself
-    requires that: somebody working from a recent scan can see this
-    household's coordinates on this screen, and following the button would
-    hand them a refusal instead. Offering a control that is going to say no is
-    a worse answer than not offering it.
-  */
-  const canShowOnMap = owner.hasHouseholdLocation && can(viewer, "view_exact_location");
+  const canShowOnMap =
+    owner.hasHouseholdLocation &&
+    can(viewer, "view_aggregate_map") &&
+    can(viewer, "view_exact_location");
 
   return (
     <>
@@ -133,7 +125,9 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
                 Edit
               </ButtonLink>
             ) : null}
-            <ButtonLink href={`/pets/new?ownerId=${owner.id}`}>Add pet</ButtonLink>
+            {can(viewer, "register_records") ? (
+              <ButtonLink href={`/pets/new?ownerId=${owner.id}`}>Add pet</ButtonLink>
+            ) : null}
           </>
         }
       />
@@ -220,6 +214,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
               ownerId={owner.id}
               existing={householdLocation}
               accessBasis={accessBasis}
+              canCapture={canAmend}
               barangay={householdBarangay}
             />
           </Card>

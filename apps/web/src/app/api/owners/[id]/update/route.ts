@@ -56,7 +56,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     );
   }
 
-  if (existing.registrationStatus === "verified" && !can(viewer, "edit_verified_records")) {
+  if (!can(viewer, "edit_verified_records")) {
     return Response.json(
       {
         error: "forbidden",

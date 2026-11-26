@@ -242,6 +242,13 @@ export interface SyncReceiptResponse {
 export type SyncRetryableReasonCode =
   "parent_pending" | "parent_retryable" | "rate_limited" | "server_error";
 
+/**
+ * A queued registration refused after a role or permission change carries
+ * status "rejected", reasonCode "forbidden", and REGISTRATION_FORBIDDEN_MESSAGE.
+ * The device keeps it as a failed item that needs attention. The server does
+ * not create a record or receipt for that refusal. Already committed
+ * operations still return their original receipt on replay.
+ */
 export type SyncRejectedReasonCode =
   "invalid_payload" | "invalid_reference" | "forbidden" | "conflict";
 

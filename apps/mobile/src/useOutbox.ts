@@ -99,6 +99,7 @@ export function useOutbox(options: {
   const [snap, setSnap] = useState<OutboxSnapshot>(EMPTY);
   const [syncing, setSyncing] = useState(false);
   const [photosWaiting, setPhotosWaiting] = useState(0);
+  const [failedElsewhere, setFailedElsewhere] = useState(0);
   const [totals, setTotals] = useState<QueueTotals>(NO_TOTALS);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [lastSuccessAt, setLastSuccessAt] = useState<string | null>(null);
@@ -163,6 +164,11 @@ export function useOutbox(options: {
       });
     const myPhotos = photos.filter((photo) => mine(photo.owner)).length;
     setPhotosWaiting(myPhotos);
+    const failedLinks = links.filter((l) => l.status === "failed" && mine(l.owner)).length;
+    const failedTags = numbered.filter(
+      (t) => t.sync === "failed" && t.stage !== "prepared" && mine(t.owner),
+    ).length;
+    setFailedElsewhere(failedLinks + failedTags);
     setTotals({
       locations: current.items.filter(
         (i) => i.operation.entity === "household_location" && i.state !== "synced",
@@ -395,7 +401,7 @@ export function useOutbox(options: {
     ? "offline"
     : syncing || snap.syncing > 0
       ? "syncing"
-      : snap.needsAttention > 0
+      : snap.needsAttention > 0 || failedElsewhere > 0
         ? "conflict"
         : snap.failed > 0
           ? "failed"

@@ -62,12 +62,4 @@ export function mentions(query: string, ...fields: (string | null | undefined)[]
   return fields.some((field) => field?.toLowerCase().includes(needle));
 }
 
-/** "4 minutes ago", "3 hours ago", "2 days ago". */
-export function ago(at: number, now = Date.now()): string {
-  const minutes = Math.max(1, Math.round((now - at) / 60_000));
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
-}
+export { ago } from "./field-access-copy";

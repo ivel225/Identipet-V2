@@ -91,9 +91,13 @@ test.describe("access", () => {
     await page.goto("/users");
 
     await expect(card(page, ADMIN)).toContainText("manage_users");
-    // Field Personnel hold nothing by default, and the screen explains why
-    // rather than showing an unexplained blank.
-    await expect(card(page, FIELD)).toContainText("earn exact-location access");
+    await expect(card(page, FIELD)).toContainText("view_exact_location");
+    await expect(card(page, FIELD)).not.toContainText("register_records");
+    const field = card(page, FIELD);
+    await field.getByRole("button", { name: "Permission exception" }).click();
+    await expect(
+      field.getByLabel("Permission").locator('option[value="register_records"]'),
+    ).toHaveCount(1);
   });
 });
 
@@ -240,14 +244,23 @@ test.describe("permission exceptions take effect", () => {
  * global staff state — the same reason the rest of this file does.
  */
 test.describe("capability exceptions are enforced at the boundary they name", () => {
-  async function grant(page: Page, name: string, capability: string, reason: string) {
+  async function setException(
+    page: Page,
+    name: string,
+    capability: string,
+    reason: string,
+    granted: boolean,
+  ) {
     await page.goto("/users");
     const target = card(page, name);
     await target.getByRole("button", { name: "Permission exception" }).click();
     await target.getByLabel("Permission").selectOption(capability);
+    await target.getByLabel("Direction").selectOption(String(granted));
     await target.getByLabel("Reason").fill(reason);
     await target.getByRole("button", { name: "Save exception" }).click();
-    await expect(page.getByText(new RegExp(`now holds ${capability}`))).toBeVisible();
+    await expect(
+      target.getByTestId("capability-exception").filter({ hasText: capability }),
+    ).toContainText(granted ? "granted" : "withheld");
   }
 
   async function clearExceptions(page: Page, name: string) {
@@ -267,14 +280,22 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
 
   test("map access alone does not reveal exact points", async ({ page }) => {
     await viewAs(page, "administrator");
-    await grant(
+    await setException(
       page,
       SPARE_FIELD,
       "view_aggregate_map",
       "Reviewing coverage gaps during the pilot.",
+      true,
     );
 
     try {
+      await setException(
+        page,
+        SPARE_FIELD,
+        "view_exact_location",
+        "Test access without exact coordinates.",
+        false,
+      );
       await viewAsSpare(page);
       const response = await page.request.get(
         "/api/map/households?west=124.5&south=8.4&east=124.8&north=8.6",
@@ -292,14 +313,22 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
 
   test("export access alone does not reveal coordinates", async ({ page }) => {
     await viewAs(page, "administrator");
-    await grant(
+    await setException(
       page,
       SPARE_FIELD,
       "export_reports",
       "Compiling the weekly count for the city office.",
+      true,
     );
 
     try {
+      await setException(
+        page,
+        SPARE_FIELD,
+        "view_exact_location",
+        "Test access without exact coordinates.",
+        false,
+      );
       await viewAsSpare(page);
       const response = await page.request.get("/api/reports/owners");
       expect(response.status()).toBe(200);
@@ -312,7 +341,7 @@ test.describe("capability exceptions are enforced at the boundary they name", ()
       expect(csv).toContain("restricted");
       // A CSV leaves the system permanently. Assert on the raw bytes.
       expect(csv).not.toMatch(/124\.\d{3}/);
-      expect(csv).not.toMatch(/8\.\d{3}/);
+      expect(csv).not.toMatch(/\b8\.\d{3}/);
     } finally {
       await backToAdmin(page);
       await clearExceptions(page, SPARE_FIELD);

@@ -23,7 +23,7 @@ import type { Owner, Pet, Profile, RegistrationStatus, ScanResult } from "@ident
 export type WriteFailure =
   | { ok: false; reason: "not_found" }
   | { ok: false; reason: "conflict"; currentVersion: number }
-  | { ok: false; reason: "refused"; message: string };
+  | { ok: false; reason: "refused"; message: string; code?: "forbidden" };
 
 export type WriteOutcome<T> = { ok: true; value: T } | WriteFailure;
 

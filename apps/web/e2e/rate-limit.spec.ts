@@ -176,8 +176,10 @@ test.describe("the scan endpoint under a flood", () => {
  * for the trigram scan in `performance.spec` to walk on every owner search —
  * a spec that exists to notice exactly that becoming slow.
  *
- * Runs as Lorna for the same reason as the scan tests above: the budget is
- * keyed by staff id, and `api-sync.spec` drains queues as field_personnel.
+ * Runs as Lorna using `scan_event` (which field personnel may sync) for the
+ * same reason as the scan tests above: Lorna's per-staff budget stays isolated
+ * from `api-sync.spec` (which uses veterinary_staff), and no households are
+ * created.
  */
 test.describe("the sync endpoint under a flood", () => {
   test("charges per operation and refuses past the budget", async ({ page }) => {
@@ -188,16 +190,11 @@ test.describe("the sync endpoint under a flood", () => {
 
     const operation = (clientOperationId: string) => ({
       clientOperationId,
-      entity: "owner_draft" as const,
+      entity: "scan_event" as const,
       capturedAt: 1_756_000_000_000,
       payload: {
-        firstName: "Budget",
-        middleName: "",
-        lastName: "Probe-" + clientOperationId.slice(0, 8),
-        contactNumber: "+63 917 555 0188",
-        email: "",
-        addressLine: "1 Rate Limit Street",
-        barangayId: "",
+        method: "nfc" as const,
+        outcome: "unresolved_offline" as const,
       },
     });
 

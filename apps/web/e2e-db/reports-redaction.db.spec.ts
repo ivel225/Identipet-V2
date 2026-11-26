@@ -13,16 +13,8 @@ import { ACCOUNTS, statePath } from "./support/accounts";
  *
  * ## Why this test needs an intermediate capability state
  *
- * No seeded role holds `export_reports` without `view_exact_location`.
- * Administrators hold both, so an export by one proves nothing about the
- * redaction; field personnel hold neither, so their export is refused at the
- * door and never reaches the question. Every role fails or passes every gate at
- * once, and each gate masks the other.
- *
- * So the state has to be constructed: grant `export_reports` alone, to somebody
- * who does not hold `view_exact_location`, and ask what they get. That is the
- * only shape in which "the report is allowed but the coordinates are not" is
- * even a question.
+ * Grant report export to field personnel and withhold the default exact
+ * location permission. That reaches the coordinate redaction check.
  *
  * The fixtures suite asserts this against a TypeScript branch. Here it is the
  * column privilege and `has_capability()` reading a real grant row, which is
@@ -38,7 +30,6 @@ test.describe("a report exported by someone who may not see exact locations", ()
     page,
     browser,
   }) => {
-    // --- Grant export_reports, and nothing else, through the real screen. ---
     await page.goto("/users");
 
     const card = page.getByRole("listitem").filter({ hasText: FIELD.name }).first();
@@ -50,7 +41,14 @@ test.describe("a report exported by someone who may not see exact locations", ()
     await expect(page.getByText(/now holds export_reports/)).toBeVisible();
 
     try {
-      // --- Export as that person, in their own session. ---
+      await card.getByLabel("Permission").selectOption("view_exact_location");
+      await card.getByLabel("Direction").selectOption("false");
+      await card.getByLabel("Reason").fill("Test report exports without exact coordinates.");
+      await card.getByRole("button", { name: "Save exception" }).click();
+      await expect(
+        card.getByTestId("capability-exception").filter({ hasText: "view_exact_location" }),
+      ).toContainText("withheld");
+
       const asField = await browser.newContext({ storageState: statePath("field_personnel") });
 
       try {
@@ -88,7 +86,11 @@ test.describe("a report exported by someone who may not see exact locations", ()
       // --- Always put the register back. One shared database. ---
       await page.goto("/users");
       const cleanup = page.getByRole("listitem").filter({ hasText: FIELD.name }).first();
-      await cleanup.getByRole("button", { name: "Remove exception" }).click();
+      for (const capability of ["export_reports", "view_exact_location"]) {
+        const entry = cleanup.getByTestId("capability-exception").filter({ hasText: capability });
+        if (await entry.count())
+          await entry.getByRole("button", { name: "Remove exception" }).click();
+      }
       await expect(cleanup.getByTestId("capability-exception")).toHaveCount(0);
     }
   });

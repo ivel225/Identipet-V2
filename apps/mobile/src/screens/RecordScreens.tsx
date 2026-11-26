@@ -30,6 +30,7 @@ import {
   useStyles,
 } from "../components/ui";
 import {
+  fetchHouseholdLocation,
   fetchOwner,
   fetchPet,
   linkTagToPet,
@@ -38,6 +39,7 @@ import {
   type BrowseResult,
   type StockTagIssued,
 } from "../api";
+import { formatCoordinate, openDirectionsUrl } from "../location-link";
 import { useScrollTop } from "../scroll-top";
 import {
   forgetRecord,
@@ -54,7 +56,7 @@ import { capturePhoto, enqueuePhoto } from "../photos";
 import { afterPaint, complete, peekHandedOver, recordTiming, takeOver } from "../perf";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
-import { sessionCan } from "../auth";
+import { viewerCan } from "../auth";
 
 /**
  * The two record screens the register's rows open.
@@ -190,7 +192,7 @@ export function PetRecordScreen({
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const { scope: petScope } = useSession();
+  const { scope: petScope, session: petSession } = useSession();
   const pet = useBrowse(
     async () =>
       withSavedCopy(petScope, "pet", id, async () =>
@@ -199,6 +201,29 @@ export function PetRecordScreen({
       ),
     [identity, id, petScope],
   );
+
+  // An archived animal's history is read-only, as the server holds it.
+  const canVaccinate =
+    viewerCan(petSession, role, "manage_vaccinations") && !pet.data?.record.archivedAt;
+  const canManageTags = viewerCan(petSession, role, "manage_tags");
+  const canEditRecords = viewerCan(petSession, role, "edit_verified_records");
+  const canSeeExact = viewerCan(petSession, role, "view_exact_location");
+  const petOwnerId = pet.data?.record.ownerId ?? null;
+  const petHousehold = useBrowse(async () => {
+    if (!petOwnerId) return { kind: "ok" as const, data: null };
+    const who = await identity();
+    const [ownerRes, locRes] = await Promise.all([
+      fetchOwner(petOwnerId, who),
+      canSeeExact ? fetchHouseholdLocation(petOwnerId, who) : Promise.resolve(null),
+    ]);
+    return {
+      kind: "ok" as const,
+      data: {
+        owner: ownerRes.kind === "ok" ? ownerRes.data : null,
+        location: locRes && locRes.kind === "ok" ? locRes.data : null,
+      },
+    };
+  }, [identity, petOwnerId, canSeeExact]);
 
   /*
     Performance testing: the scan that opened this record ends once the record
@@ -218,12 +243,6 @@ export function PetRecordScreen({
         : "refused";
     afterPaint(() => complete(attempt, status));
   }, [pet.loading, pet.data, pet.problem, id]);
-  const { session: petSession } = useSession();
-  // An archived animal's history is read-only, as the server holds it.
-  const canVaccinate =
-    sessionCan(petSession, "manage_vaccinations") && !pet.data?.record.archivedAt;
-  const canManageTags = sessionCan(petSession, "manage_tags");
-  const canArchive = sessionCan(petSession, "edit_verified_records");
   const [adding, setAdding] = useState(false);
   const [recorded, setRecorded] = useState<string | null>(null);
   /* Which vaccination is being corrected, if any. */
@@ -368,7 +387,7 @@ export function PetRecordScreen({
             about amending what the office has already checked, not about
             editing at all: field personnel correct their own drafts.
           */}
-          {live ? (
+          {live && canEditRecords ? (
             <Button
               label="Edit this record"
               variant="secondary"
@@ -397,12 +416,7 @@ export function PetRecordScreen({
               : "Photographs are not kept in the saved copy. They show here once there is a signal."}
           </Hint>
         )}
-        {/*
-          The console's rule, which the upload route enforces: the FIRST
-          photograph is anybody's to add; replacing or removing one needs
-          edit_verified_records.
-        */}
-        {live && (!record.photoId || canArchive) ? (
+        {live && canEditRecords ? (
           <>
             <Hint>Location and other camera data are removed on this phone before it is sent.</Hint>
             <Button
@@ -419,7 +433,7 @@ export function PetRecordScreen({
             />
           </>
         ) : null}
-        {live && record.photoId && canArchive ? (
+        {live && record.photoId && canEditRecords ? (
           <Button
             label="Remove photograph"
             variant="secondary"
@@ -452,10 +466,45 @@ export function PetRecordScreen({
             first
             icon="owners"
             title={record.ownerName}
-            meta="Open the household record"
+            meta={
+              [
+                petHousehold.data?.owner?.contactNumber,
+                petHousehold.data?.owner?.address,
+                petHousehold.data?.owner?.barangayName,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Open the household record"
+            }
             onPress={() => onOpenOwner(record.ownerId)}
           />
         </List>
+        {petHousehold.data?.location ? (
+          <Card>
+            <CardTitle>Household location</CardTitle>
+            {petHousehold.data.owner?.address ? (
+              <Detail label="Address" value={petHousehold.data.owner.address} />
+            ) : null}
+            <Detail
+              label="Coordinates"
+              value={`${formatCoordinate(petHousehold.data.location.latitude)}, ${formatCoordinate(petHousehold.data.location.longitude)}`}
+            />
+            <View style={{ marginTop: 10 }}>
+              <Button
+                label="Directions"
+                icon="map"
+                variant="secondary"
+                onPress={() =>
+                  void Linking.openURL(
+                    openDirectionsUrl(
+                      petHousehold.data!.location!.latitude,
+                      petHousehold.data!.location!.longitude,
+                    ),
+                  )
+                }
+              />
+            </View>
+          </Card>
+        ) : null}
       </View>
 
       <View style={{ gap: 8 }}>
@@ -683,8 +732,8 @@ export function PetRecordScreen({
         thing on the screen and belongs after everything somebody came here to
         read.
       */}
-      {!live && canArchive ? <OfflineRecordChange kind="pet" record={record} /> : null}
-      {live && canArchive ? (
+      {!live && canEditRecords ? <OfflineRecordChange kind="pet" record={record} /> : null}
+      {live && canEditRecords ? (
         <ArchiveCard
           kind="pet"
           id={record.id}
@@ -718,15 +767,19 @@ export function OwnerRecordScreen({
   /** Opens another household — a possible duplicate of this one. */
   onOpenOwner: (ownerId: string) => void;
   /** Opens the Map tab centred on this household. */
-  onShowOnMap: (ownerId: string) => void;
+  onShowOnMap?: (ownerId: string) => void;
   /** Opens the location capture for this household. */
-  onRecordLocation: (ownerId: string, householdName: string) => void;
+  onRecordLocation?: (ownerId: string, householdName: string) => void;
   /** Registers an animal to this household — the console's "Add pet". */
-  onAddPet: (ownerId: string, householdName: string) => void;
+  onAddPet?: (ownerId: string, householdName: string) => void;
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const { scope: ownerScope } = useSession();
+  const { scope: ownerScope, session } = useSession();
+  const canSeeExact = viewerCan(session, role, "view_exact_location");
+  const canViewAggregateMap = viewerCan(session, role, "view_aggregate_map");
+  const canEditRecords = viewerCan(session, role, "edit_verified_records");
+  const canRegister = viewerCan(session, role, "register_records");
   const owner = useBrowse(
     async () =>
       withSavedCopy(ownerScope, "owner", id, async () => fetchOwner(id, await identity())),
@@ -740,14 +793,24 @@ export function OwnerRecordScreen({
   const last = owner.data?.record.lastName ?? "";
   const similar = useBrowse(
     async () =>
-      first && last
+      canRegister && first && last
         ? fetchSimilarOwners(first, last, await identity(), id)
         : { kind: "ok" as const, data: { rows: [] } },
-    [identity, id, first, last],
+    [identity, id, first, last, canRegister],
   );
-  const { session } = useSession();
-  const canSeeExact = sessionCan(session, "view_exact_location");
-  const canArchive = sessionCan(session, "edit_verified_records");
+  const canFetchLocation = Boolean(
+    canSeeExact &&
+    owner.data &&
+    owner.data.savedAt === null &&
+    owner.data.record.hasHouseholdLocation,
+  );
+  const exactLocation = useBrowse<{ longitude: number; latitude: number } | null>(
+    async () =>
+      canFetchLocation
+        ? fetchHouseholdLocation(id, await identity())
+        : { kind: "ok" as const, data: null },
+    [identity, id, canFetchLocation],
+  );
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const scrollTop = useScrollTop();
@@ -838,7 +901,7 @@ export function OwnerRecordScreen({
             />
           ) : null}
 
-          {live ? (
+          {live && canEditRecords ? (
             <Button
               label="Edit this household"
               variant="secondary"
@@ -855,7 +918,9 @@ export function OwnerRecordScreen({
         The console's "Add pet" on a household record: the animal is registered
         straight to this household, with no second search for it.
       */}
-      <Button label="Add pet" icon="pets" onPress={() => onAddPet(record.id, record.name)} />
+      {canRegister && onAddPet ? (
+        <Button label="Add pet" icon="pets" onPress={() => onAddPet(record.id, record.name)} />
+      ) : null}
 
       <View style={{ gap: 8 }}>
         <SectionLabel>Animals</SectionLabel>
@@ -908,13 +973,46 @@ export function OwnerRecordScreen({
           ) : record.hasHouseholdLocation ? (
             <>
               <Hint>A location has been recorded for this household.</Hint>
+              <Detail label="Address" value={record.address} />
               {canSeeExact ? (
-                <Button
-                  label="Show on the map"
-                  icon="map"
-                  variant="secondary"
-                  onPress={() => onShowOnMap(record.id)}
-                />
+                <>
+                  {exactLocation.loading ? (
+                    <Hint>Loading exact coordinates…</Hint>
+                  ) : exactLocation.data ? (
+                    <>
+                      <Detail
+                        label="Coordinates"
+                        value={`${formatCoordinate(exactLocation.data.latitude)}, ${formatCoordinate(exactLocation.data.longitude)}`}
+                      />
+                      <View style={{ marginTop: 10 }}>
+                        <Button
+                          label="Directions"
+                          icon="map"
+                          onPress={() =>
+                            void Linking.openURL(
+                              openDirectionsUrl(
+                                exactLocation.data!.latitude,
+                                exactLocation.data!.longitude,
+                              ),
+                            )
+                          }
+                        />
+                      </View>
+                    </>
+                  ) : exactLocation.problem ? (
+                    <Hint>{exactLocation.problem.message}</Hint>
+                  ) : null}
+                  {canViewAggregateMap && onShowOnMap ? (
+                    <View style={{ marginTop: 8 }}>
+                      <Button
+                        label="Show on the map"
+                        icon="map"
+                        variant="secondary"
+                        onPress={() => onShowOnMap(record.id)}
+                      />
+                    </View>
+                  ) : null}
+                </>
               ) : (
                 <Hint>Exact locations are shown only to staff entitled to them.</Hint>
               )}
@@ -922,12 +1020,12 @@ export function OwnerRecordScreen({
           ) : (
             <>
               <Hint>
-                No household location has been captured yet. Record it at the gate, with the
-                household&apos;s agreement — it is saved on this phone and sent when there is a
-                signal.
+                {canEditRecords
+                  ? "No household location has been captured yet. Record it at the gate, with the household's agreement — it is saved on this phone and sent when there is a signal."
+                  : "No household location has been recorded yet."}
               </Hint>
               {/* A saved copy does not know whether a location exists: online only. */}
-              {live ? (
+              {live && canEditRecords && onRecordLocation ? (
                 <Button
                   label="Record location"
                   icon="map"
@@ -939,8 +1037,8 @@ export function OwnerRecordScreen({
         </Card>
       </View>
 
-      {!live && canArchive ? <OfflineRecordChange kind="owner" record={record} /> : null}
-      {live && canArchive ? (
+      {!live && canEditRecords ? <OfflineRecordChange kind="owner" record={record} /> : null}
+      {live && canEditRecords ? (
         <ArchiveCard
           kind="owner"
           id={record.id}

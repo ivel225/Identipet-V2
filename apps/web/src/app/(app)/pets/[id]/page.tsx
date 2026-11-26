@@ -98,13 +98,18 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
               reasons: there has to be a point, and the reader has to hold the
               capability the map page requires.
             */}
-            {owner && owner.hasHouseholdLocation && can(viewer, "view_exact_location") ? (
+            {owner &&
+            owner.hasHouseholdLocation &&
+            can(viewer, "view_aggregate_map") &&
+            can(viewer, "view_exact_location") ? (
               <ButtonLink href={`/map?owner=${owner.id}`} variant="secondary">
                 Show on the map
               </ButtonLink>
             ) : null}
-            <PrintButton />
-            {pet.registrationStatus !== "verified" || can(viewer, "edit_verified_records") ? (
+            {can(viewer, "edit_verified_records") || can(viewer, "export_reports") ? (
+              <PrintButton />
+            ) : null}
+            {can(viewer, "edit_verified_records") ? (
               <ButtonLink href={`/pets/${pet.id}/edit`} variant="secondary">
                 Edit
               </ButtonLink>
@@ -164,9 +169,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
             photoId={pet.photoPath}
             petName={pet.name}
             canEdit={can(viewer, "edit_verified_records")}
-            // The first photograph is anybody's to add — the same rule the
-            // upload route applies, and the field app follows.
-            canAdd={!pet.photoPath}
+            canAdd={can(viewer, "edit_verified_records") && !pet.photoPath}
           />
         </section>
 

@@ -81,11 +81,13 @@ export function LocationCapture({
   ownerId,
   existing,
   accessBasis,
+  canCapture,
   barangay = null,
 }: {
   ownerId: string;
   existing: HouseholdLocation | null;
   accessBasis: "capability" | "recent_scan" | "none";
+  canCapture: boolean;
   /** The barangay on the household's record and its outline, to check points against. */
   barangay?: { name: string; geometry: AreaGeometry } | null;
 }) {
@@ -273,18 +275,18 @@ export function LocationCapture({
   if (accessBasis === "none") {
     return (
       <p className="text-text-muted text-sm">
-        Capturing a household location requires either the exact-location permission or a recent
-        valid scan of one of this household&rsquo;s pets.
+        Viewing this household location requires the exact-location permission or a recent valid
+        scan of one of this household&rsquo;s pets.
       </p>
     );
   }
 
-  return (
-    <div className="space-y-3">
+  const details = (
+    <>
       {accessBasis === "recent_scan" ? (
         <p className="border-info/40 bg-info-soft text-info rounded-lg border p-3 text-xs">
-          You can see and set this household&rsquo;s location because you recently scanned one of
-          their pets. That access lapses after an hour.
+          You can see this household&rsquo;s location because you recently scanned one of their
+          pets. That access lapses after an hour.
         </p>
       ) : null}
 
@@ -322,7 +324,14 @@ export function LocationCapture({
       ) : (
         <p className="text-text-muted text-sm">No household location has been captured yet.</p>
       )}
+    </>
+  );
 
+  if (!canCapture) return <div className="space-y-3">{details}</div>;
+
+  return (
+    <div className="space-y-3">
+      {details}
       <form ref={formRef} action={formAction} onSubmit={onSubmit} className="space-y-3">
         <FormMessage status={state.status} message={state.message} />
 
@@ -354,11 +363,11 @@ export function LocationCapture({
         </div>
 
         {/*
-          The map is mounted only while it is open, so closing it releases the
-          renderer rather than leaving a WebGL context running behind a
-          `hidden` attribute for the rest of the session. The pin survives in
-          state, so reopening returns to it.
-        */}
+        The map is mounted only while it is open, so closing it releases the
+        renderer rather than leaving a WebGL context running behind a
+        `hidden` attribute for the rest of the session. The pin survives in
+        state, so reopening returns to it.
+      */}
         {mapOpen ? (
           <LocationPicker
             value={shown}
@@ -369,10 +378,10 @@ export function LocationCapture({
         ) : null}
 
         {/*
-          Advice, never a refusal: the form still saves. The outlines are the
-          national dataset's, not a survey, and a household on a boundary
-          street must not be turned away by arithmetic. See `pinAdvice`.
-        */}
+        Advice, never a refusal: the form still saves. The outlines are the
+        national dataset's, not a survey, and a household on a boundary
+        street must not be turned away by arithmetic. See `pinAdvice`.
+      */}
         {advice ? (
           <p
             role="status"
@@ -430,10 +439,10 @@ export function LocationCapture({
             data-fix-quality={classifyAccuracy(captured.accuracyM) ?? undefined}
             className={
               /*
-                A poor fix is not a success. It used to be announced in green
-                with the warning in bold underneath, which reads as "done, with
-                a footnote" to somebody glancing at a phone in the sun.
-              */
+              A poor fix is not a success. It used to be announced in green
+              with the warning in bold underneath, which reads as "done, with
+              a footnote" to somebody glancing at a phone in the sun.
+            */
               classifyAccuracy(captured.accuracyM) === "poor"
                 ? "border-warning/40 bg-warning-soft text-warning rounded-lg border p-3 text-xs"
                 : "border-success/40 bg-success-soft text-success rounded-lg border p-3 text-xs"
@@ -504,10 +513,10 @@ export function LocationCapture({
             <input type="hidden" name="longitude" value={chosen.longitude} />
             <input type="hidden" name="latitude" value={chosen.latitude} />
             {/*
-              Accuracy only when a device measured it. A pin placed on the map
-              submits no accuracy at all rather than a blank that later reads
-              as zero.
-            */}
+            Accuracy only when a device measured it. A pin placed on the map
+            submits no accuracy at all rather than a blank that later reads
+            as zero.
+          */}
             {fromDevice && captured ? (
               <input type="hidden" name="accuracyM" value={captured.accuracyM} />
             ) : null}

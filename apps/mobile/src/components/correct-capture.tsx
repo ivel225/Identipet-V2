@@ -5,7 +5,10 @@ import { fieldErrorsFrom, ownerInputSchema, petInputSchema } from "@identipet/do
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "./ui";
 import { Select } from "./select";
 import { CaptureNotSaved, resubmitCorrected, type QueueItem } from "../outbox";
+import { canCorrect } from "../field-access-copy";
 import { retargetPhotosFor } from "../photos";
+
+export { canCorrect };
 import { retargetTagLinksFor } from "../tag-links";
 import type { StaffScope } from "../scope";
 
@@ -37,16 +40,6 @@ const SEXES = [
 ] as const;
 
 const petFieldsSchema = petInputSchema.omit({ ownerId: true });
-
-export function canCorrect(item: QueueItem): boolean {
-  return (
-    item.state === "failed" &&
-    item.needsAttention === true &&
-    !item.correctedBy &&
-    item.reason !== "parent_rejected" &&
-    (item.operation.entity === "owner_draft" || item.operation.entity === "pet_draft")
-  );
-}
 
 export function CorrectCapture({
   item,

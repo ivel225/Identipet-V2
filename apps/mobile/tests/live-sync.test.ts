@@ -12,11 +12,19 @@ import { randomUUID as nodeUUID } from "node:crypto";
  *   (apps/web) pnpm build && IDENTIPET_DATA_SOURCE=supabase pnpm start --port 3300
  *   (apps/mobile) IDENTIPET_LIVE_URL=http://localhost:3300 npx vitest run tests/live-sync.test.ts
  *
- * It signs in as the seeded field officer (password from the repo's e2e-db
+ * Suite 1 signs in as seeded veterinary staff (password from the repo's e2e-db
  * support file — a local seed, not a secret), captures a household, its animal
  * and an unresolved offline scan through `outbox.save`, drains them with
  * `outbox.drain`, replays the batch as if every acknowledgment had been lost,
  * and measures a reconnect run around it with `sync-runs`.
+ *
+ * Suite 2 verifies phase 2 offline edits, conflict detection, and deferred scan
+ * identification.
+ *
+ * Suite 3 signs in as seeded field personnel and verifies that queued
+ * registrations fail cleanly as forbidden without retrying forever, offline
+ * scans still sync, offline tag numbering returns 403, and single-household
+ * exact locations plus the offline register snapshot work without a scan.
  */
 
 const BASE = process.env.IDENTIPET_LIVE_URL;
@@ -32,7 +40,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 }));
 vi.mock("expo-crypto", () => ({ randomUUID: () => nodeUUID() }));
 
-const EMAIL = "jonas.uy@cdo.local";
+const EMAIL = "lito.santos@cdo.local";
 const PASSWORD = "identipet-local";
 
 let token = "";
@@ -100,7 +108,7 @@ live("phone outbox against the real database", () => {
     );
     const ids = [household, pet, scan].map((s) => s.clientOperationId);
 
-    // A confirmed offline → reachable transition opens the run with all three.
+    // A confirmed offline -> reachable transition opens the run with all three.
     let items = (await ob.snapshot(scope)).items;
     await runs.observe(scope, "offline", items);
     const opened = await runs.observe(scope, "reachable", items);
@@ -109,7 +117,7 @@ live("phone outbox against the real database", () => {
     const result = await ob.drain({
       scope,
       baseUrl: BASE!,
-      role: "field_personnel",
+      role: "veterinary_staff",
       accessToken: token,
       requireCredential: true,
     });
@@ -268,5 +276,168 @@ live("phase 2 against the real database", () => {
     };
     expect(fresh.markings).toBe(marks);
     expect(fresh.version).toBe(pet.version + 1);
+  }, 120_000);
+});
+
+live("field personnel read-only and exact location against the real database", () => {
+  const FIELD_EMAIL = "jonas.uy@cdo.local";
+  let fieldToken = "";
+  let fieldId = "";
+  let fieldBarangayId = "";
+
+  beforeAll(async () => {
+    (await import("../src/vault")).setCipher(testCipher());
+    const signIn = await fetch(`${BASE}/api/auth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ grant: "password", email: FIELD_EMAIL, password: PASSWORD }),
+    });
+    expect(signIn.status).toBe(200);
+    const session = (await signIn.json()) as {
+      accessToken: string;
+      profileId: string;
+      role: string;
+      capabilities?: string[];
+    };
+    expect(session.role).toBe("field_personnel");
+    if (Array.isArray(session.capabilities)) {
+      expect(session.capabilities).toContain("view_exact_location");
+      expect(session.capabilities).not.toContain("register_records");
+    }
+    fieldToken = session.accessToken;
+    fieldId = session.profileId;
+    const barangays = await fetch(`${BASE}/api/barangays`, {
+      headers: { Authorization: `Bearer ${fieldToken}` },
+    });
+    fieldBarangayId = ((await barangays.json()) as { rows: { id: string }[] }).rows[0]!.id;
+  }, 60_000);
+
+  it("refuses queued registrations cleanly, syncs scans, and reads exact locations without a scan", async () => {
+    const ob = await import("../src/outbox");
+    const scope = { profileId: fieldId, deployment: `${BASE}-field` };
+    const H = { Authorization: `Bearer ${fieldToken}` };
+    const suffix = Date.now().toString(36);
+
+    const household = await ob.save(
+      {
+        entity: "owner_draft",
+        payload: {
+          firstName: "Field",
+          middleName: "",
+          lastName: `Blocked${suffix}`,
+          contactNumber: "",
+          email: "",
+          addressLine: "",
+          barangayId: fieldBarangayId,
+        },
+      },
+      { scope },
+    );
+    const pet = await ob.save(
+      {
+        entity: "pet_draft",
+        ownerClientOperationId: household.clientOperationId,
+        payload: {
+          name: `BlockedPet${suffix}`,
+          species: "dog",
+          breed: "",
+          sex: "male",
+          color: "",
+          birthDate: "",
+          distinguishingMarks: "",
+        },
+      } as never,
+      { scope },
+    );
+    const scan = await ob.save(
+      { entity: "scan_event", payload: { method: "nfc", outcome: "unresolved_offline" } },
+      { scope },
+    );
+
+    await ob.drain({
+      scope,
+      baseUrl: BASE!,
+      role: "field_personnel",
+      accessToken: fieldToken,
+      requireCredential: true,
+    });
+
+    const afterFirst = (await ob.snapshot(scope)).items;
+    const ownerItem = afterFirst.find(
+      (i) => i.operation.clientOperationId === household.clientOperationId,
+    )!;
+    const petItem = afterFirst.find(
+      (i) => i.operation.clientOperationId === pet.clientOperationId,
+    )!;
+    const scanItem = afterFirst.find(
+      (i) => i.operation.clientOperationId === scan.clientOperationId,
+    )!;
+
+    expect(ownerItem).toMatchObject({
+      state: "failed",
+      needsAttention: true,
+      reason: "forbidden",
+      lastError: "You do not have permission to register owners or pets.",
+    });
+    expect(petItem.state).toBe("failed");
+    expect(petItem.needsAttention).toBe(true);
+    expect(petItem.lastError).toContain("You do not have permission to register owners or pets.");
+    expect(scanItem.state, scanItem.lastError).toBe("synced");
+    expect(scanItem.receipt?.profileId).toBe(fieldId);
+    expect(Date.parse(scanItem.receipt!.persistedAt!)).toBeGreaterThan(0);
+
+    // Refused items stay in the queue needing attention and are not retried automatically.
+    const second = await ob.drain({
+      scope,
+      baseUrl: BASE!,
+      role: "field_personnel",
+      accessToken: fieldToken,
+      requireCredential: true,
+    });
+    expect(second.attempted).toBe(0);
+    const afterSecond = (await ob.snapshot(scope)).items;
+    expect(
+      afterSecond.find((i) => i.operation.clientOperationId === household.clientOperationId)?.state,
+    ).toBe("failed");
+    expect(
+      afterSecond.find((i) => i.operation.clientOperationId === pet.clientOperationId)?.state,
+    ).toBe("failed");
+
+    // Offline tag numbering is also refused with 403 forbidden.
+    const offlineTagRes = await fetch(`${BASE}/api/tags/stock/offline`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...H },
+      body: JSON.stringify({}),
+    });
+    expect(offlineTagRes.status).toBe(403);
+    expect(await offlineTagRes.json()).toEqual({
+      error: "forbidden",
+      message: "You do not have permission to register owners or pets.",
+    });
+
+    // Field personnel can read exact coordinates without any prior scan.
+    const ownersRes = await fetch(`${BASE}/api/owners/search`, { headers: H });
+    expect(ownersRes.status).toBe(200);
+    const ownersJson = (await ownersRes.json()) as {
+      rows: { id: string; hasHouseholdLocation: boolean }[];
+    };
+    const located = ownersJson.rows.find((r) => r.hasHouseholdLocation);
+    expect(located).toBeDefined();
+
+    const locRes = await fetch(`${BASE}/api/owners/${located!.id}/location`, { headers: H });
+    expect(locRes.status).toBe(200);
+    const loc = (await locRes.json()) as { latitude: number; longitude: number };
+    expect(typeof loc.latitude).toBe("number");
+    expect(Number.isFinite(loc.latitude)).toBe(true);
+    expect(typeof loc.longitude).toBe("number");
+    expect(Number.isFinite(loc.longitude)).toBe(true);
+
+    // Offline register snapshot remains readable.
+    const regRes = await fetch(`${BASE}/api/offline-register?part=1`, { headers: H });
+    expect(regRes.status).toBe(200);
+    const reg = (await regRes.json()) as { owners: unknown[]; pets: unknown[] };
+    expect(Array.isArray(reg.owners)).toBe(true);
+    expect(Array.isArray(reg.pets)).toBe(true);
+    expect(reg.owners.length).toBeGreaterThan(0);
   }, 120_000);
 });

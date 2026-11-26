@@ -161,14 +161,9 @@ test.describe("who may change a photograph", () => {
     expect(response.status()).toBe(401);
   });
 
-  /*
-    The first photograph is anybody's to add: it is how a field capture gets
-    its picture, through the phone's queue to this same route. Replacing one is
-    what needs edit_verified_records — that changes how the animal is known.
-  */
-  test("field personnel may add the first photograph", async ({ request }, testInfo) => {
+  test("field personnel cannot add the first photograph", async ({ request }, testInfo) => {
     const petId = await makePet(request, label(testInfo));
-    expect((await upload(request, petId, jpegWithExif(), FIELD)).status()).toBe(201);
+    expect((await upload(request, petId, jpegWithExif(), FIELD)).status()).toBe(403);
   });
 
   test("field personnel may not replace one", async ({ request }, testInfo) => {
@@ -385,13 +380,16 @@ test.describe("on the pet record", () => {
     await expect(page.getByTestId("pet-photo")).not.toContainText("Add a photograph");
   });
 
-  test("field personnel are offered the first photograph", async ({ page, request }, testInfo) => {
+  test("field personnel get no upload control for a missing photograph", async ({
+    page,
+    request,
+  }, testInfo) => {
     const petId = await makePet(request, label(testInfo));
 
     await viewAs(page, "field_personnel");
     await page.goto(`/pets/${petId}`);
 
-    await expect(page.getByTestId("pet-photo")).toContainText("Add a photograph");
+    await expect(page.getByTestId("pet-photo")).not.toContainText("Add a photograph");
     await expect(page.getByTestId("pet-photo").getByRole("button", { name: "Remove" })).toHaveCount(
       0,
     );

@@ -292,7 +292,7 @@ function StaffCard({
       {effective.size === 0 ? (
         <Hint>
           {profile.role === "field_personnel"
-            ? "None. Field Personnel earn exact-location access per household through a valid scan."
+            ? "None. Field Personnel can still scan tags and view registered owners and pets; ask an administrator if exact household locations are needed."
             : "None. This account is deactivated."}
         </Hint>
       ) : (

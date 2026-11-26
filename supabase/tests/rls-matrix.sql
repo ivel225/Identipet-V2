@@ -194,30 +194,21 @@ insert into results (persona, what, expected, actual) values
   ('field_personnel', 'select location_accuracy_m column directly', 'RAISED 42501',
      pg_temp.rows_visible(:field, 'select location_accuracy_m from public.owners'));
 
--- The sanctioned path. Field personnel hold no capability and have not
--- scanned, so they get an EMPTY SET — indistinguishable from "no location on
--- file", which is deliberate: a refusal must not be identifiable as a refusal.
+-- Single-household exact location is a default read permission for active staff.
 
 insert into results (persona, what, expected, actual) values
   ('administrator', 'get_household_location', '1',
      pg_temp.rows_visible(:admin, 'select * from public.get_household_location(' || quote_literal(:owner) || ')')),
   ('veterinary_staff', 'get_household_location', '1',
      pg_temp.rows_visible(:vet, 'select * from public.get_household_location(' || quote_literal(:owner) || ')')),
-  ('field_personnel', 'get_household_location without a scan', '0',
+  ('field_personnel', 'get_household_location without a scan', '1',
      pg_temp.rows_visible(:field, 'select * from public.get_household_location(' || quote_literal(:owner) || ')')),
   ('deactivated', 'get_household_location', '0',
      pg_temp.rows_visible(:gone, 'select * from public.get_household_location(' || quote_literal(:owner) || ')'));
 
--- === Field personnel EARN a household, one at a time =======================
---
--- The subtlest rule in the schema, and the one the whole exact-location design
--- rests on. Field personnel hold no capability; a successful scan of an
--- animal grants its household's coordinates, for sixty minutes, and nothing
--- else. Testing only the refusal would leave the grant itself unproven — a
--- policy that refused everyone would have passed the probes above.
---
--- Three cases, because there are three ways this can be wrong: it can fail to
--- grant, it can grant for too long, and it can grant the wrong household.
+-- Scan fallback for a member of staff whose exact-location default was revoked.
+insert into public.profile_capability_grants (profile_id, capability, granted, reason)
+values (:field, 'view_exact_location', false, 'Test per-household scan fallback.');
 
 -- A scan of THIS owner's pet, just now.
 insert into public.scan_events (occurred_at, pet_id, actor_id, result, source)
@@ -520,7 +511,7 @@ from public.owners where id = 'c0000000-0000-4000-8000-000000000003';
 -- accepted, so a record cannot arrive in a status nothing can ever clear.
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'insert a verified owner', 'ALLOWED', pg_temp.write_allowed(:field,
+  ('field_personnel', 'insert a verified owner', 'DENIED', pg_temp.write_allowed(:field,
      $q$insert into public.owners (first_name, last_name, registration_status)
         values ('Field', 'Capture', 'verified')$q$)),
   ('field_personnel', 'insert a DRAFT owner', 'DENIED', pg_temp.write_allowed(:field,

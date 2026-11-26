@@ -135,19 +135,17 @@ test.describe("owner registration", () => {
     await expect(page.getByText("Enter a valid email address")).toBeVisible();
   });
 
-  test("field personnel create verified records", async ({ page }, testInfo) => {
+  test("field personnel cannot open either registration page", async ({ page }) => {
     await viewAs(page, "field_personnel");
-    const last = unique("Fielddraft", testInfo);
 
-    await page.goto("/owners/new");
-    await expect(page.getByText(/verified record/)).toBeVisible();
-
-    await page.getByLabel("First name").fill("Benigno");
-    await page.getByLabel("Last name").fill(last);
-    await page.getByRole("button", { name: "Register owner" }).click();
-
-    await expect(page.getByRole("heading", { level: 1 })).toContainText(last);
-    await expect(page.getByText("Verified", { exact: true })).toBeVisible();
+    for (const resource of ["owners", "pets"]) {
+      const label = resource === "owners" ? "Register owner" : "Register pet";
+      await page.goto("/" + resource);
+      await expect(page.getByRole("link", { name: label })).toHaveCount(0);
+      await page.goto("/" + resource + "/new");
+      await expect(page.getByRole("heading", { name: "You do not have access" })).toBeVisible();
+      await expect(page.getByRole("button", { name: label })).toHaveCount(0);
+    }
   });
 });
 

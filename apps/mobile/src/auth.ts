@@ -1,5 +1,11 @@
 import * as SecureStore from "expo-secure-store";
-import { AUTH_TOKEN_PATH, type Capability, type DeviceSession } from "@identipet/domain";
+import {
+  AUTH_TOKEN_PATH,
+  can,
+  type Capability,
+  type DeviceSession,
+  type UserRole,
+} from "@identipet/domain";
 
 /**
  * The signed-in staff member, on the device.
@@ -313,4 +319,20 @@ export function isStale(session: DeviceSession, now = Date.now()): boolean {
  */
 export function sessionCan(session: DeviceSession | null, capability: Capability): boolean {
   return session?.capabilities.includes(capability) ?? false;
+}
+
+/**
+ * UI capability check for the active viewer.
+ *
+ * Uses the server-supplied `session.capabilities` when signed in so per-person
+ * overrides are respected, and falls back to domain role defaults when no
+ * session object is loaded (such as development role switching).
+ */
+export function viewerCan(
+  session: DeviceSession | null,
+  role: UserRole,
+  capability: Capability,
+): boolean {
+  if (session) return sessionCan(session, capability);
+  return can({ role, active: true }, capability);
 }

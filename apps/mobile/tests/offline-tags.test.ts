@@ -325,4 +325,35 @@ describe("faults found in review", () => {
 
     expect((await tags.offlineTags())[0]?.sync).toBe("pending");
   });
+
+  it("marks an offline-numbered tag as failed on HTTP 403 and does not retry it", async () => {
+    registerOfflineTag.mockResolvedValue({
+      kind: "refused",
+      message: "You do not have permission to register owners or pets.",
+      status: 403,
+    });
+    await writtenTag("CDO-000046");
+    await tags.drainOfflineTags(IDENTITY);
+
+    const stored = await tags.offlineTags();
+    expect(stored[0]).toMatchObject({
+      sync: "failed",
+      lastError: "You do not have permission to register owners or pets.",
+    });
+
+    await tags.drainOfflineTags(IDENTITY);
+    expect(registerOfflineTag).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps retrying an offline-numbered tag on HTTP 401 so re-authentication can flush it", async () => {
+    registerOfflineTag.mockResolvedValue({
+      kind: "refused",
+      message: "Sign in again to send this.",
+      status: 401,
+    });
+    await writtenTag("CDO-000047");
+    await tags.drainOfflineTags(IDENTITY);
+
+    expect((await tags.offlineTags())[0]?.sync).toBe("pending");
+  });
 });

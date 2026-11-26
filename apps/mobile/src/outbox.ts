@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import {
+  REGISTRATION_FORBIDDEN_MESSAGE,
   SYNC_PATH,
   SYNC_RECEIPTS_PATH,
   retryDelayMs,
@@ -1027,10 +1028,16 @@ async function drainOnce(scope: StaffScope, options: DrainOptions): Promise<Drai
       const wait = selection.waiting.get(id);
       if (wait) {
         if (wait === "parent_rejected") {
+          const parentId = ownerRefOf(item.operation);
+          const parent = parentId
+            ? items.find((candidate) => candidate.operation.clientOperationId === parentId)
+            : undefined;
           item.state = "failed";
           item.needsAttention = true;
           item.lastError =
-            "Its household could not be registered. Correct or discard the household first.";
+            parent?.reason === "forbidden"
+              ? `${parent.lastError ?? REGISTRATION_FORBIDDEN_MESSAGE} Discard the household in the Queue, or ask Veterinary Staff to register it.`
+              : "Its household could not be registered. Correct or discard the household first.";
         } else if (wait === "earlier_change_rejected") {
           item.state = "failed";
           item.needsAttention = true;

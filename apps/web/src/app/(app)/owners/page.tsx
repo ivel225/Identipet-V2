@@ -12,7 +12,7 @@ import { EmptyState, ListSkeleton, NoResultsState } from "@/components/ui/states
 import { ChevronRightMark } from "@/components/ui/icons";
 import { listBarangays, listOwnersPage } from "@/lib/data/repository";
 import { MissingInfo } from "@/components/ui/missing-info";
-import { missingOwnerInfo } from "@identipet/domain";
+import { can, missingOwnerInfo } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 import { pageParam, pageSizeParam } from "@/lib/data/page-request";
 import { Pagination } from "@/components/ui/pagination";
@@ -139,7 +139,8 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
     list below still queried the register for a signed-out request — refused by
     RLS, and logged as a server error on every such visit.
   */
-  if (!(await getViewer())) return null;
+  const viewer = await getViewer();
+  if (!viewer) return null;
 
   const [params, barangays] = await Promise.all([searchParams, listBarangays()]);
   const filters = parseRegisterFilters(params, barangays);
@@ -151,7 +152,11 @@ export default async function OwnersPage({ searchParams }: PageProps<"/owners">)
       <PageHeader
         title="Owners"
         description="Registered households in the pilot area."
-        actions={<ButtonLink href="/owners/new">Register owner</ButtonLink>}
+        actions={
+          can(viewer, "register_records") ? (
+            <ButtonLink href="/owners/new">Register owner</ButtonLink>
+          ) : null
+        }
       />
 
       <RegisterFilterForm

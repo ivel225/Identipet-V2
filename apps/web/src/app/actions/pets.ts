@@ -8,7 +8,7 @@ import {
   createPet as createPetRecord,
   updatePet as updatePetRecord,
 } from "@/lib/data/writes";
-import { can, parseTagLabel } from "@identipet/domain";
+import { REGISTRATION_FORBIDDEN_MESSAGE, can, parseTagLabel } from "@identipet/domain";
 import { fieldErrorsFrom, petInputSchema, type FormState } from "@identipet/domain";
 import { actorFrom, diffFields } from "@/lib/audit/record";
 import { getExplicitViewer } from "@/lib/session/viewer";
@@ -55,6 +55,10 @@ export async function createPet(_prevState: FormState, formData: FormData): Prom
   const viewer = await getExplicitViewer();
   if (!viewer || !viewer.active) {
     return { status: "error", message: "Your session is not active. Sign in again." };
+  }
+
+  if (!can(viewer, "register_records")) {
+    return { status: "error", message: REGISTRATION_FORBIDDEN_MESSAGE };
   }
 
   const parsed = petInputSchema.safeParse(readPetForm(formData));
@@ -172,7 +176,7 @@ export async function updatePet(
     return { status: "error", message: "That pet record no longer exists." };
   }
 
-  if (existing.registrationStatus === "verified" && !can(viewer, "edit_verified_records")) {
+  if (!can(viewer, "edit_verified_records")) {
     return {
       status: "error",
       message: "This record is verified. You do not have permission to amend it.",

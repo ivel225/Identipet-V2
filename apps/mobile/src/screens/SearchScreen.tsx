@@ -128,7 +128,12 @@ export function SearchScreen({
                     first={index === 0}
                     icon="owners"
                     title={owner.name}
-                    meta={owner.address ?? "No address recorded"}
+                    meta={[
+                      owner.address ?? "No address recorded",
+                      owner.hasHouseholdLocation ? "Location recorded" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                     badges={<RegistrationBadge status={owner.registrationStatus} />}
                     onPress={() => opened(onOpenOwner)(owner.id)}
                   />

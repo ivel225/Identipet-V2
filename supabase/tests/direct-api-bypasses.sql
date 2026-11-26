@@ -134,6 +134,9 @@ begin
      (select count(*)::text from public.profiles
        where (id = field and role <> 'field_personnel') or (id = gone and active)));
 
+  insert into public.profile_capability_grants (profile_id, capability, granted, reason)
+  values (field, 'view_exact_location', false, 'Exercise the exact-location scan fallback.');
+
   -- 2. A stored digest is not a scan -----------------------------------------
   stored_digest := pg_temp.as_user(field, $q$select token_hash from public.nfc_tags limit 1$q$);
 
@@ -146,18 +149,25 @@ begin
      pg_temp.as_user(field, format($q$select result::text from public.resolve_scan_token(%L)$q$, stored_digest))),
     ('field_personnel', 'has earned no location access from it', 'false',
      pg_temp.as_user(field, $q$select public.can_view_exact_location('bbbbbbbb-0000-4000-8000-000000000001')::text$q$)),
-    ('field_personnel', 'cannot overwrite that household by claiming entitlement', 'RAISED P0002',
+    ('field_personnel', 'cannot overwrite that household by claiming entitlement', 'RAISED 42501',
      pg_temp.write_point(field, 'bbbbbbbb-0000-4000-8000-000000000001'));
 
   -- 3. Household location: entitlement decided by the database ---------------
   insert into results (persona, what, expected, actual) values
-    ('deactivated', 'cannot overwrite a household by claiming entitlement', 'RAISED P0002',
+    ('deactivated', 'cannot overwrite a household by claiming entitlement', 'RAISED 42501',
      pg_temp.write_point(gone, 'bbbbbbbb-0000-4000-8000-000000000001')),
-    ('field_personnel', 'can give a household it registered just now its first point', 'written',
+    ('field_personnel', 'cannot add the first point to a household it registered before revocation',
+     'RAISED 42501', pg_temp.write_point(field, 'bbbbbbbb-0000-4000-8000-000000000002'));
+
+  insert into public.profile_capability_grants (profile_id, capability, granted, reason)
+  values (field, 'register_records', true, 'Allow this registrant to record first points.');
+
+  insert into results (persona, what, expected, actual) values
+    ('field_personnel with register_records', 'can give a household it registered its first point', 'written',
      pg_temp.write_point(field, 'bbbbbbbb-0000-4000-8000-000000000002')),
-    ('field_personnel', 'cannot use that route to overwrite the point on file', 'RAISED P0002',
+    ('field_personnel with register_records', 'cannot use that route to overwrite the point on file', 'RAISED P0002',
      pg_temp.write_point(field, 'bbbbbbbb-0000-4000-8000-000000000002')),
-    ('field_personnel', 'a first point synced two days late still lands', 'written',
+    ('field_personnel with register_records', 'a first point synced two days late still lands', 'written',
      pg_temp.write_point(field, 'bbbbbbbb-0000-4000-8000-000000000003')),
     ('veterinary_staff', 'claim to be a household''s registrant by editing created_by', '1:null',
      pg_temp.as_user(vet, $q$with u as (update public.owners set created_by = auth.uid()

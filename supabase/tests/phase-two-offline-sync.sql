@@ -36,6 +36,10 @@ select pg_temp.assert(
   and not has_function_privilege('authenticated', 'public.scan_digest_outcome(text)', 'EXECUTE'),
   'only authenticated users reach the new RPCs and no client can write deferred results');
 
+select set_config('request.jwt.claims', '{"sub":"fc000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+insert into public.profile_capability_grants (profile_id, capability, granted, reason)
+values ('fc000000-0000-4000-8000-000000000001', 'view_exact_location', false, 'Test scan-derived access.');
+
 select set_config('request.jwt.claims', '{"sub":"fc000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 

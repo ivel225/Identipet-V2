@@ -49,6 +49,13 @@ insert into public.sync_operations (client_operation_id, profile_id, entity, ope
   ('fb000000-0000-4000-8000-000000000021', 'fb000000-0000-4000-8000-000000000001', 'owner_draft', 'insert', '{}', 'pending'),
   ('fb000000-0000-4000-8000-000000000022', 'fb000000-0000-4000-8000-000000000001', 'owner_draft', 'insert', '{}', 'failed');
 
+-- This account's override lets the tests exercise scan-based reading and
+-- retryable registration dependencies independently of the role defaults.
+select set_config('request.jwt.claims', '{"sub":"fb000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+insert into public.profile_capability_grants (profile_id, capability, granted, reason) values
+  ('fb000000-0000-4000-8000-000000000001', 'view_exact_location', false, 'Test scan entitlements.'),
+  ('fb000000-0000-4000-8000-000000000001', 'register_records', true, 'Test sync dependencies.');
+
 select set_config('request.jwt.claims', '{"sub":"fb000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
 
@@ -196,6 +203,14 @@ select pg_temp.assert(not exists (
     and name = 'fb000000000000000000000000000004.png'
 ), 'a staff-owned legacy object stays unreadable even if its metadata contains the marker');
 select pg_temp.assert((
+  select status from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000001.png')
+) = 'forbidden', 'field staff without edit permission cannot link a first photo');
+reset role;
+insert into public.profile_capability_grants (profile_id, capability, granted, reason)
+values ('fb000000-0000-4000-8000-000000000001', 'edit_verified_records', true, 'Test authorized photo linking.');
+set local role authenticated;
+
+select pg_temp.assert((
   select status from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000004.png')
 ) = 'not_found', 'a staff-owned legacy object cannot be linked');
 select pg_temp.assert((
@@ -205,9 +220,13 @@ select pg_temp.assert(exists (
   select 1 from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000001.png')
   where status = 'linked' and updated_at is not null and previous_photo_path is null
 ), 'field staff atomically link the first object and receive the committed row details');
+reset role;
+delete from public.profile_capability_grants
+where profile_id = 'fb000000-0000-4000-8000-000000000001' and capability = 'edit_verified_records';
+set local role authenticated;
 select pg_temp.assert((
   select status from public.link_pet_photo('fb000000-0000-4000-8000-000000000011', 'fb000000000000000000000000000002.png')
-) = 'forbidden', 'losing first-photo attempt cannot replace the linked image');
+) = 'forbidden', 'a revoked editor cannot replace the linked image');
 reset role;
 
 -- Evaluate the actual DELETE policy as authenticated without bypassing the

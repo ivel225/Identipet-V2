@@ -12,7 +12,7 @@ import { APP_ORIGIN } from "./support/origins";
 
 const PATH = "/api/sync";
 const ROLE_HEADER = "x-identipet-dev-role";
-const FIELD = { [ROLE_HEADER]: "field_personnel" };
+const VET = { [ROLE_HEADER]: "veterinary_staff" };
 
 /**
  * A label unique to this test AND this run.
@@ -80,7 +80,7 @@ test.describe("POST /api/sync", () => {
     const opId = crypto.randomUUID();
 
     const response = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: { operations: [ownerOperation(opId, lastName)] },
     });
 
@@ -92,12 +92,12 @@ test.describe("POST /api/sync", () => {
     expect(outcomes[0].entityId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  test("a queued capture arrives as a DRAFT, never verified", async ({ request }, testInfo) => {
+  test("a queued capture arrives as verified", async ({ request }, testInfo) => {
     const lastName = unique(testInfo);
     const opId = crypto.randomUUID();
 
     const created = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: { operations: [ownerOperation(opId, lastName)] },
     });
     const { outcomes } = await created.json();
@@ -123,12 +123,12 @@ test.describe("POST /api/sync", () => {
     const opId = crypto.randomUUID();
     const body = { operations: [ownerOperation(opId, lastName)] };
 
-    const first = await request.post(PATH, { headers: FIELD, data: body });
+    const first = await request.post(PATH, { headers: VET, data: body });
     const firstOutcome = (await first.json()).outcomes[0];
     expect(firstOutcome.status).toBe("applied");
 
     // The device never got the reply and resends the identical operation.
-    const second = await request.post(PATH, { headers: FIELD, data: body });
+    const second = await request.post(PATH, { headers: VET, data: body });
     const secondOutcome = (await second.json()).outcomes[0];
 
     expect(secondOutcome.status).toBe("duplicate");
@@ -146,7 +146,7 @@ test.describe("POST /api/sync", () => {
 
     // Reconnect storm: the same operation fired ten times at once.
     const responses = await Promise.all(
-      Array.from({ length: 10 }, () => request.post(PATH, { headers: FIELD, data: body })),
+      Array.from({ length: 10 }, () => request.post(PATH, { headers: VET, data: body })),
     );
 
     const statuses = await Promise.all(
@@ -166,7 +166,7 @@ test.describe("POST /api/sync", () => {
     const lastName = unique(testInfo);
 
     await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           ownerOperation(crypto.randomUUID(), lastName),
@@ -184,13 +184,13 @@ test.describe("POST /api/sync", () => {
     const ownerOpId = crypto.randomUUID();
 
     const ownerResponse = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: { operations: [ownerOperation(ownerOpId, lastName)] },
     });
     const ownerId = (await ownerResponse.json()).outcomes[0].entityId;
 
     const petResponse = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           {
@@ -220,7 +220,7 @@ test.describe("POST /api/sync", () => {
     request,
   }) => {
     const response = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           {
@@ -251,7 +251,7 @@ test.describe("POST /api/sync", () => {
 
   test("re-validates the payload server-side", async ({ request }) => {
     const response = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           {
@@ -282,11 +282,11 @@ test.describe("POST /api/sync", () => {
   });
 
   test("rejects an empty or oversized batch", async ({ request }, testInfo) => {
-    const empty = await request.post(PATH, { headers: FIELD, data: { operations: [] } });
+    const empty = await request.post(PATH, { headers: VET, data: { operations: [] } });
     expect(empty.status()).toBe(400);
 
     const huge = await request.post(PATH, {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: Array.from({ length: 51 }, () =>
           ownerOperation(crypto.randomUUID(), unique(testInfo)),
@@ -574,7 +574,7 @@ test.describe("household location, captured offline", () => {
     const ownerRef = crypto.randomUUID();
 
     const response = await request.post("/api/sync", {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           ownerOp(ownerRef, label(testInfo)),
@@ -595,8 +595,6 @@ test.describe("household location, captured offline", () => {
   test("field personnel cannot attach a location to someone else's household", async ({
     request,
   }, testInfo) => {
-    // A household this device did NOT register, with no animals — so no scan
-    // can have earned entitlement to it.
     const ownerId = await makeOwner(request, label(testInfo));
 
     const response = await request.post("/api/sync", {
@@ -605,9 +603,9 @@ test.describe("household location, captured offline", () => {
     });
 
     const outcome = (await response.json()).outcomes[0];
-    // Registering a household is not a licence to pin every other one.
     expect(outcome.status).toBe("rejected");
-    expect(outcome.reason).toContain("valid scan");
+    expect(outcome.reasonCode).toBe("forbidden");
+    expect(outcome.reason).toBe("You do not have permission to change household locations.");
   });
 
   test("someone holding the capability may, for an existing household", async ({
@@ -627,7 +625,7 @@ test.describe("household location, captured offline", () => {
     const ownerRef = crypto.randomUUID();
 
     const response = await request.post("/api/sync", {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           ownerOp(ownerRef, label(testInfo)),
@@ -654,7 +652,7 @@ test.describe("household location, captured offline", () => {
     const ownerRef = crypto.randomUUID();
 
     const response = await request.post("/api/sync", {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           ownerOp(ownerRef, label(testInfo)),
@@ -689,8 +687,8 @@ test.describe("household location, captured offline", () => {
       ],
     };
 
-    const first = await request.post("/api/sync", { headers: FIELD, data: body });
-    const replay = await request.post("/api/sync", { headers: FIELD, data: body });
+    const first = await request.post("/api/sync", { headers: VET, data: body });
+    const replay = await request.post("/api/sync", { headers: VET, data: body });
 
     const a = (await first.json()).outcomes;
     const b = (await replay.json()).outcomes;
@@ -702,7 +700,7 @@ test.describe("household location, captured offline", () => {
   test("the coordinates never reach the audit trail", async ({ page, request }, testInfo) => {
     const ownerRef = crypto.randomUUID();
     await request.post("/api/sync", {
-      headers: FIELD,
+      headers: VET,
       data: {
         operations: [
           ownerOp(ownerRef, label(testInfo)),

@@ -1,28 +1,11 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { APP_ORIGIN } from "./support/origins";
 
-/**
- * Household location and the exact-location privacy rule.
- *
- * The acceptance target is "no exact household point in anonymous or
- * unauthorised results". The strongest way to assert that is on the raw HTML:
- * the coordinates must not be in the response at all, not merely hidden by CSS
- * or omitted from the rendered text.
- *
- * ISOLATION NOTE. Every Field Personnel session in the suite is the same
- * seeded profile, and a successful scan grants that profile access to the
- * scanned household for an hour. So a "cannot see it" test must not use a
- * household any other test might scan. These tests therefore create an owner
- * with NO pets: with no pets there is nothing to scan, so access can never be
- * granted by a neighbouring test.
- */
-
 const ROLE_HEADER = "x-identipet-dev-role";
 const ADMIN = { [ROLE_HEADER]: "administrator" };
 
 // Carmela Aquino, seeded with a household location, and her dog Bantay.
 const OWNER_WITH_LOCATION = "c0000000-0000-4000-8000-000000000001";
-const BANTAY_TOKEN = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
 
 const SEEDED_LON_DISPLAY = "124.630000";
 const SEEDED_LAT_DISPLAY = "8.470000";
@@ -92,61 +75,26 @@ test.describe("exact location is gated", () => {
     await expect(page.getByText(SEEDED_LAT_DISPLAY)).toBeVisible();
   });
 
-  test("field personnel get NO coordinates in the HTML at all", async ({
+  test("field personnel can read a household without a scan or write controls", async ({
     page,
     request,
   }, testInfo) => {
-    // A petless household: unreachable by any scan, so this cannot be
-    // unlocked by another test running in parallel.
     const ownerId = await createOwner(request, uniqueLabel(testInfo, "NoPets"));
     await recordLocation(page, ownerId, "124.631234", "8.512345");
 
     await viewAs(page, "field_personnel");
-    const response = await page.goto(`/owners/${ownerId}`);
-    const html = (await response?.text()) ?? "";
-
-    // Not hidden — absent. A client-side bug cannot reveal what was never sent.
-    expect(html).not.toContain("124.631234");
-    expect(html).not.toContain("8.512345");
-
-    await expect(
-      page.getByText(/requires either the exact-location permission or a recent valid scan/),
-    ).toBeVisible();
+    await page.goto("/owners/" + ownerId);
+    await expect(page.getByText("124.631234")).toBeVisible();
+    await expect(page.getByText("8.512345")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Record location" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Add pet" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Show on the map" })).toHaveCount(0);
   });
 
-  test("a recent valid scan grants access to that household", async ({ page, request }) => {
-    await viewAs(page, "field_personnel");
-
-    const scan = await request.post("/api/scan/resolve", {
-      headers: { [ROLE_HEADER]: "field_personnel" },
-      data: { payload: BANTAY_TOKEN },
-    });
-    expect((await scan.json()).result).toBe("known");
-
-    await page.goto(`/owners/${OWNER_WITH_LOCATION}`);
-    await expect(page.getByText(/because you recently scanned one of their pets/)).toBeVisible();
-    await expect(page.getByText(SEEDED_LAT_DISPLAY)).toBeVisible();
-  });
-
-  test("scanning one household does not unlock a different one", async ({
-    page,
-    request,
-  }, testInfo) => {
-    const ownerId = await createOwner(request, uniqueLabel(testInfo, "Other"));
-    await recordLocation(page, ownerId, "124.649876", "8.489012");
-
-    await viewAs(page, "field_personnel");
-    await request.post("/api/scan/resolve", {
-      headers: { [ROLE_HEADER]: "field_personnel" },
-      data: { payload: BANTAY_TOKEN },
-    });
-
-    // Scanning Carmela's dog must not reveal an unrelated household.
-    const response = await page.goto(`/owners/${ownerId}`);
-    const html = (await response?.text()) ?? "";
-
-    expect(html).toContain("recent valid scan");
-    expect(html).not.toContain("124.649876");
+  test("unauthenticated requests cannot read coordinates", async ({ request }) => {
+    const response = await request.get("/api/owners/" + OWNER_WITH_LOCATION + "/location");
+    expect(response.status()).toBe(401);
+    expect(await response.text()).not.toContain("longitude");
   });
 });
 
@@ -236,16 +184,10 @@ test.describe("registering a household with a pin", () => {
     await page.goto("/owners/new");
     await expect(page.getByRole("button", { name: "Place a pin on the map" })).toBeVisible();
 
-    /*
-      Field personnel earn exact-location access per household through a scan.
-      A household being registered has no pets to scan, so there is nothing to
-      earn it on and the database would refuse the write — offering the section
-      would be a promise the next screen breaks.
-    */
     await viewAs(page, "field_personnel");
     await page.goto("/owners/new");
     await expect(page.getByRole("button", { name: "Place a pin on the map" })).toHaveCount(0);
-    await expect(page.getByText("Household location is captured separately")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "You do not have access" })).toBeVisible();
   });
 
   test("registers the household without one, which is the normal case", async ({

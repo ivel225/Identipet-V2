@@ -5,7 +5,13 @@ import { actorFrom } from "@/lib/audit/record";
 import { getOwner } from "@/lib/data/repository";
 import { canViewExactLocation, setHouseholdLocation } from "@/lib/location/access";
 import { getExplicitViewer } from "@/lib/session/viewer";
-import { can, fieldErrorsFrom, householdLocationSchema, type FormState } from "@identipet/domain";
+import {
+  LOCATION_WRITE_FORBIDDEN_MESSAGE,
+  can,
+  fieldErrorsFrom,
+  householdLocationSchema,
+  type FormState,
+} from "@identipet/domain";
 
 /**
  * Capturing a household's registered location.
@@ -61,21 +67,16 @@ export async function captureHouseholdLocation(
     return { status: "error", message: "Your session is not active. Sign in again." };
   }
 
+  if (!can(viewer, "edit_verified_records")) {
+    return { status: "error", message: LOCATION_WRITE_FORBIDDEN_MESSAGE };
+  }
+
   const owner = await getOwner(ownerId);
   if (!owner || owner.archivedAt) {
     return { status: "error", message: "That owner record could not be found." };
   }
 
-  // Capturing is a field task, so Field Personnel may do it — but only for a
-  // household they are currently working with, which is the same entitlement
-  // that governs reading the coordinates back.
-  const mayCapture =
-    can(viewer, "view_exact_location") ||
-    (await canViewExactLocation(ownerId, {
-      id: viewer.profile.id,
-      role: viewer.role,
-      active: viewer.active,
-    }));
+  const mayCapture = await canViewExactLocation(ownerId, { ...viewer, id: viewer.profile.id });
 
   if (!mayCapture) {
     return {

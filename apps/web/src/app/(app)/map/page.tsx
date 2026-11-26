@@ -76,6 +76,7 @@ export default async function MapPage({ searchParams }: PageProps<"/map">) {
       const point = await getHouseholdLocation(owner.id, {
         id: viewer.profile.id,
         role: viewer.role,
+        grants: viewer.grants,
         active: viewer.active,
       });
       if (point) {

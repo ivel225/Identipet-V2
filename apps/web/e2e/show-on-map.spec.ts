@@ -88,14 +88,7 @@ test.describe("the button on a household", () => {
   });
 
   test("is not offered to somebody the map would refuse", async ({ page }) => {
-    /*
-      Field personnel hold no `view_exact_location` by default, and the map page
-      requires it. Offering a control that is going to say no is worse than not
-      offering it — and this is the case that needs stating, because such a
-      person CAN see this household's coordinates on this screen after a valid
-      scan. Seeing a point and being allowed to open the map are separate
-      entitlements.
-    */
+    // Field staff may read a household's point without access to the map.
     await viewAs(page, "field_personnel");
     await page.goto(`/owners/${OWNER_WITH_LOCATION}`);
 

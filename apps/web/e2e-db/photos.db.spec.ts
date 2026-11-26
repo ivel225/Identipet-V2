@@ -71,10 +71,10 @@ test.describe("storing a photograph", () => {
   });
 });
 
-test.describe("a field officer at a doorstep", () => {
-  test.use({ storageState: statePath("field_personnel") });
+test.describe("concurrent veterinary uploads", () => {
+  test.use({ storageState: statePath("veterinary_staff") });
 
-  test("can add a first photo concurrently without overwriting the winner", async ({ request }) => {
+  test("serializes concurrent authorized photo links", async ({ request }) => {
     const capture = Math.floor(Date.now() / 1000);
     const ownerOperationId = randomUUID();
     const batch = await request.post("/api/sync", {
@@ -125,10 +125,24 @@ test.describe("a field officer at a doorstep", () => {
         headers: { "content-type": "image/png" },
       });
     const results = await Promise.all([upload(), upload()]);
-    expect(results.map((response) => response.status()).sort()).toEqual([201, 403]);
-    const winner = results.find((response) => response.status() === 201)!;
-    const { photoId } = await winner.json();
-    expect((await request.get("/api/photos/" + photoId)).status()).toBe(200);
+    expect(results.map((response) => response.status()).sort()).toEqual([201, 201]);
+    const photos = await Promise.all(results.map((response) => response.json()));
+    const saved = await Promise.all(
+      photos.map(({ photoId }) => request.get("/api/photos/" + photoId)),
+    );
+    expect(saved.map((response) => response.status()).sort()).toEqual([200, 404]);
+  });
+});
+
+test.describe("reading photographs as field personnel", () => {
+  test.use({ storageState: statePath("field_personnel") });
+
+  test("cannot attach a first photo", async ({ request }) => {
+    const response = await request.post("/api/pets/d0000000-0000-4000-8000-000000000001/photo", {
+      data: ONE_PIXEL_PNG,
+      headers: { "content-type": "image/png" },
+    });
+    expect(response.status()).toBe(403);
   });
 
   test("may not replace a linked photograph", async ({ request }) => {

@@ -113,7 +113,14 @@ test.describe("a device draining its outbox", () => {
         barangayId: "",
       },
     };
-    const [created] = await postBatch(request, field, [ownerDraft]);
+    expect(await postBatch(request, field, [ownerDraft])).toMatchObject([
+      {
+        status: "rejected",
+        reasonCode: "forbidden",
+        reason: "You do not have permission to register owners or pets.",
+      },
+    ]);
+    const [created] = await postBatch(request, vet, [ownerDraft]);
     expect(created.status).toBe("applied");
     const ownerId = created.entityId;
     const update = {
@@ -183,7 +190,7 @@ test.describe("a device draining its outbox", () => {
    * manual check to exactly that.
    */
   test("drains a whole round of five households, and a replay adds none", async ({ request }) => {
-    const token = await signIn(request, "field_personnel");
+    const token = await signIn(request, "veterinary_staff");
 
     const round = `Round${Date.now()}`;
     const captures = Array.from({ length: 5 }, (_, index) => ({
@@ -228,7 +235,7 @@ test.describe("a device draining its outbox", () => {
   });
 
   test("registers a household, its animal and its location in one batch", async ({ request }) => {
-    const token = await signIn(request, "field_personnel");
+    const token = await signIn(request, "veterinary_staff");
 
     // Unique per run: this suite does not reset the database between runs, so
     // a fixed surname would collide with yesterday's household.
@@ -320,7 +327,7 @@ test.describe("a device draining its outbox", () => {
   });
 
   test("a replayed batch creates nothing and returns the same ids", async ({ request }) => {
-    const token = await signIn(request, "field_personnel");
+    const token = await signIn(request, "veterinary_staff");
 
     const last = `Replay${Date.now()}`;
     const ownerOp = randomUUID();
@@ -364,27 +371,10 @@ test.describe("a device draining its outbox", () => {
     expect(third[0]!.entityId).toBe(first[0]!.entityId);
   });
 
-  /**
-   * The refusal, and that it is a refusal rather than a crash.
-   *
-   * A location for an EXISTING household goes through
-   * `can_view_exact_location` — the same gate the web action uses. Field
-   * personnel earn that per household by scanning one of its animals, so
-   * without a scan this must come back `rejected`: terminal, so the outbox
-   * stops retrying, and with a reason a person holding a phone can act on.
-   *
-   * Getting this wrong in the safe direction would be a device retrying a
-   * refusal forever. Getting it wrong in the other direction would let any
-   * field worker's phone write coordinates onto any household in the register.
-   */
-  test("refuses a location for a household nobody scanned, and says so terminally", async ({
-    request,
-  }) => {
-    const token = await signIn(request, "field_personnel");
+  test("refuses field personnel a terminal location write", async ({ request }) => {
+    const field = await signIn(request, "field_personnel");
+    const token = await signIn(request, "veterinary_staff");
 
-    // A household created by this same device, then referenced by ID rather
-    // than by operation — which is exactly the path an existing household
-    // takes, and is the one the entitlement guards.
     const seedOp = randomUUID();
     const [created] = await postBatch(request, token, [
       {
@@ -404,7 +394,7 @@ test.describe("a device draining its outbox", () => {
     ]);
     expect(created!.status).toBe("applied");
 
-    const [refused] = await postBatch(request, token, [
+    const [refused] = await postBatch(request, field, [
       {
         clientOperationId: randomUUID(),
         entity: "household_location",
@@ -421,14 +411,14 @@ test.describe("a device draining its outbox", () => {
     ]);
 
     expect(refused!.status).toBe("rejected");
-    expect(refused!.reason).toMatch(/valid scan/i);
+    expect(refused!.reason).toBe("You do not have permission to change household locations.");
 
     /*
       And the ledger holds nothing for it — a rejection must leave no row, or
       the retry the device is entitled to make would come back `duplicate`
       forever against work that never happened.
     */
-    const replay = await postBatch(request, token, [
+    const replay = await postBatch(request, field, [
       {
         clientOperationId: randomUUID(),
         entity: "household_location",
@@ -548,11 +538,11 @@ test.describe("what the office sees the next morning", () => {
 test.describe("what the trail says about a synced capture", () => {
   test.use({ storageState: statePath("administrator") });
 
-  test("records the capture, attributed to the field worker who sent it", async ({
+  test("records the capture, attributed to the staff member who sent it", async ({
     request,
     page,
   }) => {
-    const token = await signIn(request, "field_personnel");
+    const token = await signIn(request, "veterinary_staff");
 
     const ownerOp = randomUUID();
     const last = `Audited${Date.now()}`;
@@ -615,7 +605,7 @@ test.describe("what the trail says about a synced capture", () => {
     */
     await expect(entry).toContainText("Location captured");
     await expect(entry).toContainText("synced from a device");
-    await expect(entry).toContainText(ACCOUNTS.field_personnel.name);
+    await expect(entry).toContainText(ACCOUNTS.veterinary_staff.name);
 
     /*
       And the coordinates are NOT in it. `view_audit_log` is a weaker bar than

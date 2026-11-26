@@ -46,7 +46,7 @@ test.describe("the household map", () => {
     expect(body).toMatch(/124\.\d{3}/);
   });
 
-  test("is refused entirely to somebody with neither capability", async ({ browser }) => {
+  test("is refused to somebody without the map capability", async ({ browser }) => {
     const asField = await browser.newContext({ storageState: statePath("field_personnel") });
     try {
       const response = await asField.request.get(`/api/map/households?${BOUNDS}`);
@@ -78,6 +78,14 @@ test.describe("the household map", () => {
     await expect(page.getByText(/now holds view_aggregate_map/)).toBeVisible();
 
     try {
+      await card.getByLabel("Permission").selectOption("view_exact_location");
+      await card.getByLabel("Direction").selectOption("false");
+      await card.getByLabel("Reason").fill("Test the map without exact-location access.");
+      await card.getByRole("button", { name: "Save exception" }).click();
+      await expect(
+        card.getByTestId("capability-exception").filter({ hasText: "view_exact_location" }),
+      ).toContainText("withheld");
+
       const asField = await browser.newContext({ storageState: statePath("field_personnel") });
       try {
         const response = await asField.request.get(`/api/map/households?${BOUNDS}`);
@@ -102,7 +110,11 @@ test.describe("the household map", () => {
     } finally {
       await page.goto("/users");
       const cleanup = page.getByRole("listitem").filter({ hasText: FIELD.name }).first();
-      await cleanup.getByRole("button", { name: "Remove exception" }).click();
+      for (const capability of ["view_aggregate_map", "view_exact_location"]) {
+        const entry = cleanup.getByTestId("capability-exception").filter({ hasText: capability });
+        if (await entry.count())
+          await entry.getByRole("button", { name: "Remove exception" }).click();
+      }
       await expect(cleanup.getByTestId("capability-exception")).toHaveCount(0);
     }
   });

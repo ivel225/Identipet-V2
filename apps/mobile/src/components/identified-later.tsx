@@ -2,6 +2,9 @@ import { View } from "react-native";
 import { Text } from "./text";
 import type { ScanResolution } from "@identipet/domain";
 import { Button, useStyles } from "./ui";
+import { describeIdentification } from "../field-access-copy";
+
+export { describeIdentification };
 
 /**
  * What the server made of an offline scan once it arrived.
@@ -12,36 +15,20 @@ import { Button, useStyles } from "./ui";
  * never as a fresh scan: it grants nothing, and says nothing about where the
  * animal is now.
  */
-export function describeIdentification(resolution: ScanResolution): string {
-  switch (resolution.result) {
-    case "known":
-      return `Identified when it reached the office: ${resolution.pet.name}${
-        resolution.pet.breed ? ` (${resolution.pet.breed})` : ""
-      }.`;
-    case "unknown":
-      return "Checked when it reached the office: this tag is not registered in IdentiPet.";
-    case "inactive":
-      return "Checked when it reached the office: this tag is no longer active.";
-    case "unassigned":
-      return "Checked when it reached the office: this tag is in storage, not on an animal.";
-    case "unauthorized":
-      return "Checked when it reached the office: this account may not identify tags.";
-    default:
-      return "Checked when it reached the office: the tag could not be identified.";
-  }
-}
 
 export function IdentifiedLater({
   resolution,
   onOpenPet,
+  canRegister = true,
 }: {
   resolution: ScanResolution;
   onOpenPet?: (petId: string) => void;
+  canRegister?: boolean;
 }) {
   const styles = useStyles();
   return (
     <View style={{ gap: 6 }}>
-      <Text style={styles.bodyText}>{describeIdentification(resolution)}</Text>
+      <Text style={styles.bodyText}>{describeIdentification(resolution, canRegister)}</Text>
       {resolution.result === "known" && onOpenPet ? (
         <Button
           label={`Open ${resolution.pet.name}`}

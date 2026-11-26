@@ -88,16 +88,17 @@
   {
     "id": "location-entitlement",
     "guard": "Exact coordinates need the capability, or a recent scan of that household's pet",
-    "why": "This is the whole earned-access model. If it collapses to 'anyone signed in', field personnel silently gain permanent access to every address.",
+    "why": "A per-person revocation preserves only temporary, per-household scan access.",
     "file": "src/lib/location/access.ts",
-    "spec": "e2e/location.spec.ts",
+    "spec": "tests/unit/action-authorization.test.ts",
     "edits": [
       {
-        "find": "if (can({ role: viewer.role, active: viewer.active }, \"view_exact_location\")) return true;",
+        "find": "if (can(viewer, \"view_exact_location\")) return true;",
         "replace": "if (viewer.active) return true; /* MUTANT: capability collapses to 'signed in' */",
         "occurrences": 1
       }
-    ]
+    ],
+    "grep": "limits scan-based reading"
   },
   {
     "id": "self-lockout",
@@ -161,13 +162,18 @@
   },
   {
     "id": "sync-location-entitlement",
-    "guard": "Registering a household does not license pinning every other one",
-    "why": "Field Personnel earn exact-location access per household by scanning its animals. If the sync path skips that, a device can attach coordinates to any household in the register — and coordinates are the most sensitive field in the system.",
+    "guard": "Existing household locations require edit permission",
+    "why": "Field staff may read exact coordinates, but that access cannot authorize edits.",
     "file": "src/lib/sync/apply.fixtures.ts",
     "edits": [
       {
-        "find": "const eligibleFirstLocation = operation.ownerClientOperationId && !owner.hasHouseholdLocation;",
-        "replace": "const eligibleFirstLocation = true;",
+        "find": "!registration &&\n    !can(viewer, \"edit_verified_records\")",
+        "replace": "!registration && false",
+        "occurrences": 1
+      },
+      {
+        "find": "can(viewer, \"edit_verified_records\") && (await canViewExactLocation(ownerId, viewer))",
+        "replace": "await canViewExactLocation(ownerId, viewer)",
         "occurrences": 1
       }
     ],
@@ -206,13 +212,13 @@
   },
   {
     "id": "photo-upload-capability",
-    "guard": "Replacing a pet photograph needs edit_verified_records",
+    "guard": "Adding or replacing a pet photograph needs edit_verified_records",
     "why": "A photograph is how an animal is identified once its collar is gone, so replacing one is as consequential as amending any other verified field.",
     "file": "src/app/api/pets/[id]/photo/route.ts",
     "edits": [
       {
-        "find": "  if (pet.photoPath && !canReplace) {",
-        "replace": "  if (!pet.photoPath && !canReplace) {",
+        "find": "  if (!mayEditPhoto) {",
+        "replace": "  if (mayEditPhoto) {",
         "occurrences": 1
       }
     ],
@@ -545,7 +551,7 @@
     "suite": "db",
     "guard": "A location synced from a device is written to the audit trail in PostgreSQL",
     "why": "The database function writes the location and its audit event in one transaction. A field worker whose capture is allowed must leave a trace readable by someone holding view_audit_log, or the register could contain a point the trail never records.",
-    "file": "../../supabase/migrations/20260910000033_audited_household_location_write.sql",
+    "file": "../../supabase/migrations/20261126000063_field_personnel_read_only.sql",
     "edits": [
       {
         "find": "    case when v_had_location then 'location.updated' else 'location.captured' end,",
@@ -554,14 +560,14 @@
       }
     ],
     "spec": "e2e-db/sync.db.spec.ts",
-    "grep": "attributed to the field worker who sent it"
+    "grep": "attributed to the staff member who sent it"
   },
   {
     "id": "sync-db-audit-redaction",
     "suite": "db",
     "guard": "Synced coordinates never reach the audit trail, through the real record_audit round trip",
     "why": "The fixtures entry of the same name proves the redaction rule. This one proves the database function supplies only redacted JSONB to record_audit, which a view_audit_log holder may read without also holding view_exact_location.",
-    "file": "../../supabase/migrations/20260910000033_audited_household_location_write.sql",
+    "file": "../../supabase/migrations/20261126000063_field_personnel_read_only.sql",
     "edits": [
       {
         "find": "      'householdLocation', 'recorded',",
@@ -570,7 +576,7 @@
       }
     ],
     "spec": "e2e-db/sync.db.spec.ts",
-    "grep": "attributed to the field worker who sent it"
+    "grep": "attributed to the staff member who sent it"
   },
   {
     "id": "audit-db-written",
@@ -1228,8 +1234,8 @@
     "file": "src/app/actions/owners.ts",
     "edits": [
       {
-        "find": "  if (existing.registrationStatus === \"verified\" && !can(viewer, \"edit_verified_records\")) {",
-        "replace": "  if (existing.registrationStatus === \"verified\" && can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted, so anybody without it may amend a verified owner */",
+        "find": "  if (!can(viewer, \"edit_verified_records\")) {",
+        "replace": "  if (can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted, so anybody without it may amend a verified owner */",
         "occurrences": 1
       }
     ],
@@ -1243,8 +1249,8 @@
     "file": "src/app/actions/pets.ts",
     "edits": [
       {
-        "find": "  if (existing.registrationStatus === \"verified\" && !can(viewer, \"edit_verified_records\")) {",
-        "replace": "  if (existing.registrationStatus === \"verified\" && can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted, so anybody without it may amend a verified pet */",
+        "find": "  if (!can(viewer, \"edit_verified_records\")) {",
+        "replace": "  if (can(viewer, \"edit_verified_records\")) { /* MUTANT: the capability is inverted, so anybody without it may amend a verified pet */",
         "occurrences": 1
       }
     ],
@@ -1263,8 +1269,8 @@
         "occurrences": 1
       }
     ],
-    "spec": "e2e/forms.spec.ts",
-    "grep": "field personnel create verified records"
+    "spec": "tests/unit/action-authorization.test.ts",
+    "grep": "authorized registration creates a verified owner"
   },
   {
     "id": "vaccination-writes-need-the-capability",
@@ -1383,8 +1389,8 @@
         "occurrences": 1
       }
     ],
-    "spec": "e2e/location.spec.ts",
-    "grep": "NO coordinates in the HTML"
+    "spec": "tests/unit/action-authorization.test.ts",
+    "grep": "withholds exact coordinates from somebody with no scan fallback"
   },
   {
     "id": "an-archived-household-leaves-the-register",
@@ -1449,11 +1455,11 @@
   {
     "id": "show-on-map-needs-the-capability",
     "guard": "The map button is offered only to somebody the map will admit",
-    "why": "The map page requires view_exact_location, and a person working from a recent scan can see this household's coordinates on the owner record without holding it. Offering them a button that opens a refusal is worse than not offering it -- and worse than that, dropping the check offers the button to anybody who can open a record at all, which advertises that this household HAS a recorded position. That existence is itself gated: the register deliberately makes 'no location on file' and 'not yours to see' indistinguishable. This mutation offers it to everybody.",
+    "why": "The map page requires both map and exact-location permission, even if the viewer can already see the single household's coordinates. Offering them a button that opens a refusal is worse than not offering it -- and worse than that, dropping the check offers the button to anybody who can open a record at all, which advertises that this household HAS a recorded position. That existence is itself gated: the register deliberately makes 'no location on file' and 'not yours to see' indistinguishable. This mutation offers it to everybody.",
     "file": "src/app/(app)/owners/[id]/page.tsx",
     "edits": [
       {
-        "find": "  const canShowOnMap = owner.hasHouseholdLocation && can(viewer, \"view_exact_location\");",
+        "find": "  const canShowOnMap =\n    owner.hasHouseholdLocation &&\n    can(viewer, \"view_aggregate_map\") &&\n    can(viewer, \"view_exact_location\");",
         "replace": "  const canShowOnMap = owner.hasHouseholdLocation; /* MUTANT: offered to anybody who can open the record */",
         "occurrences": 1
       }

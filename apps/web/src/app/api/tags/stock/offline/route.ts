@@ -4,7 +4,13 @@ import { actorFrom } from "@/lib/audit/record";
 import { hashTagToken } from "@/lib/tags/token";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { getApiViewer } from "@/lib/session/viewer";
-import { can, parseTagLabel, parseTagPayload, toTagPayload } from "@identipet/domain";
+import {
+  REGISTRATION_FORBIDDEN_MESSAGE,
+  can,
+  parseTagLabel,
+  parseTagPayload,
+  toTagPayload,
+} from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -25,9 +31,8 @@ import type { NextRequest } from "next/server";
  * `replayed`) instead of a second one. The same id with a different chip is a
  * client fault and refused (409).
  *
- * The payload is hashed here and never stored, logged or returned. Gated on
- * `manage_tags`, as numbering online is; the database's row policy says the
- * same independently.
+ * The payload is hashed here and never stored, logged or returned. Offline
+ * numbering requires both `register_records` and `manage_tags`.
  */
 
 export const dynamic = "force-dynamic";
@@ -41,6 +46,13 @@ export async function POST(request: NextRequest) {
   const viewer = await getApiViewer(request);
   if (!viewer || !viewer.active) {
     return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  if (!can(viewer, "register_records")) {
+    return Response.json(
+      { error: "forbidden", message: REGISTRATION_FORBIDDEN_MESSAGE },
+      { status: 403 },
+    );
   }
 
   if (!can(viewer, "manage_tags")) {
@@ -115,6 +127,9 @@ export async function POST(request: NextRequest) {
   }
 
   if (!outcome.ok) {
+    if (outcome.reason === "refused" && outcome.code === "forbidden") {
+      return Response.json({ error: "forbidden", message: outcome.message }, { status: 403 });
+    }
     const message =
       outcome.reason === "refused" ? outcome.message : "That tag could not be registered.";
     return Response.json({ error: "conflict", message }, { status: 409 });

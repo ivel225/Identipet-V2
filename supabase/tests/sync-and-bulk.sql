@@ -201,11 +201,11 @@ end $$;
 create temporary table sync_first (outcome text) on commit drop;
 
 insert into sync_first
-select pg_temp.sync_apply(:field, :op_owner, 'owner_draft',
+select pg_temp.sync_apply(:vet, :op_owner, 'owner_draft',
   '{"firstName":"Bea","lastName":"Lim","barangayId":"b1000000-0000-4000-8000-000000000001","registrationStatus":"draft"}'::jsonb);
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'queue a household registration', 'applied',
+  ('veterinary_staff', 'queue a household registration', 'applied',
      split_part((select outcome from sync_first), ' ', 1));
 
 /*
@@ -219,21 +219,21 @@ insert into results (persona, what, expected, actual) values
 */
 insert into results (persona, what, expected, actual)
 select
-  'field_personnel',
+  'veterinary_staff',
   'replaying it returns the SAME record',
   (select outcome from sync_first),
   replace(
-    pg_temp.sync_apply(:field, :op_owner, 'owner_draft',
+    pg_temp.sync_apply(:vet, :op_owner, 'owner_draft',
       '{"firstName":"Bea","lastName":"Lim","barangayId":"b1000000-0000-4000-8000-000000000001"}'::jsonb),
     'duplicate', 'applied');
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'the replay says duplicate, not applied', 'duplicate', split_part(
-     pg_temp.sync_apply(:field, :op_owner, 'owner_draft', '{"firstName":"Bea","lastName":"Lim"}'::jsonb),
+  ('veterinary_staff', 'the replay says duplicate, not applied', 'duplicate', split_part(
+     pg_temp.sync_apply(:vet, :op_owner, 'owner_draft', '{"firstName":"Bea","lastName":"Lim"}'::jsonb),
      ' ', 1));
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'and only ONE household exists', '1',
+  ('veterinary_staff', 'and only ONE household exists', '1',
      (select count(*)::text from public.owners where last_name = 'Lim')),
   /*
     A queued capture is VERIFIED whatever the payload says (migration 044:
@@ -241,24 +241,24 @@ insert into results (persona, what, expected, actual) values
     precisely so that this probe proves a phone still cannot choose its own
     status — the server decides, in either direction.
   */
-  ('field_personnel', 'a queued capture cannot choose its own status', 'verified',
+  ('veterinary_staff', 'a queued capture cannot choose its own status', 'verified',
      (select registration_status::text from public.owners where last_name = 'Lim'));
 
 -- === An animal captured before its household had a server id ===============
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'queue an animal against the queued household', 'applied', split_part(
-     pg_temp.sync_apply(:field, :op_pet, 'pet_draft',
+  ('veterinary_staff', 'queue an animal against the queued household', 'applied', split_part(
+     pg_temp.sync_apply(:vet, :op_pet, 'pet_draft',
        '{"name":"Bantay","species":"dog","sex":"male"}'::jsonb, null, :op_owner),
      ' ', 1)),
-  ('field_personnel', 'an animal naming an operation that never arrived', 'rejected', split_part(
-     pg_temp.sync_apply(:field, '0a000000-0000-4000-8000-0000000000ff', 'pet_draft',
+  ('veterinary_staff', 'an animal naming an operation that never arrived', 'rejected', split_part(
+     pg_temp.sync_apply(:vet, '0a000000-0000-4000-8000-0000000000ff', 'pet_draft',
        '{"name":"Ghost","species":"cat","sex":"unknown"}'::jsonb,
        null, '0a000000-0000-4000-8000-0000000000fe'),
      ' ', 1));
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'the animal is linked to that household', '1',
+  ('veterinary_staff', 'the animal is linked to that household', '1',
      (select count(*)::text
         from public.pets p join public.owners o on o.id = p.owner_id
        where p.name = 'Bantay' and o.last_name = 'Lim'));
@@ -270,15 +270,13 @@ insert into results (persona, what, expected, actual) values
 -- recording the point is standing at the door having just created the record.
 
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'a point on a household they just registered', 'applied', split_part(
-     pg_temp.sync_apply(:field, :op_loc, 'household_location',
+  ('veterinary_staff', 'a point on a household they just registered', 'applied', split_part(
+     pg_temp.sync_apply(:vet, :op_loc, 'household_location',
        '{"longitude":124.6412,"latitude":8.4761,"accuracyM":9,"source":"device_gps"}'::jsonb,
        null, :op_owner),
      ' ', 1)),
   /*
-    The same person, the same capability, a household they did NOT register and
-    have not scanned. Refused — otherwise one field capture would become a
-    licence to pin any address in the register.
+    Exact-location access does not allow field personnel to write a point.
   */
   ('field_personnel', 'a point on someone ELSE''S household', 'rejected', split_part(
      pg_temp.sync_apply(:field, :op_loc2, 'household_location',
@@ -494,27 +492,10 @@ insert into results (persona, what, expected, actual) values
   ('deactivated', 'resolve an active tag', 'unauthorized anonymous',
      pg_temp.scan(:gone, 'tok-a'));
 
-/*
-  The case the earlier location probes could not cover, because they run
-  before ANY scan exists: field personnel, having just earned exact-location
-  access for THIS household by scanning Bantay above, attaching a point to
-  it — an EXISTING, VERIFIED household, which `field_personnel` holds no
-  capability over at all.
-
-  This is the exact combination that was broken. `apply_sync_operation`'s own
-  entitlement check (`can_view_exact_location`) passed, and then the UPDATE it
-  ran was refused anyway by `owners_update` — a policy written for AMENDING a
-  record wholesale, gated on `edit_verified_records` or the row still being
-  draft or pending, with no branch at all for a scan-earned entitlement. The
-  earlier "administrator... applied" probe could not catch it: an
-  administrator satisfies `owners_update` through `edit_verified_records`
-  regardless, so the same defect passed that probe silently. Only a
-  FIELD-PERSONNEL, EXISTING-household, EARNED-BY-SCAN case exercises the path
-  that was actually missing.
-*/
+-- A successful scan never grants permission to write the point.
 insert into results (persona, what, expected, actual) values
-  ('field_personnel', 'a point on an existing VERIFIED household, earned by scanning it',
-     'applied', split_part(
+  ('field_personnel', 'cannot change a point even after a known scan',
+     'rejected', split_part(
      pg_temp.sync_apply(:field, '0a000000-0000-4000-8000-0000000000fd', 'household_location',
        '{"longitude":124.6472,"latitude":8.4822,"accuracyM":12,"source":"device_gps"}'::jsonb,
        'bbbbbbbb-0000-4000-8000-000000000001', null),

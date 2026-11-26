@@ -68,9 +68,12 @@ function readTextRecord(message: NDEFMessage): string | null {
 
 export function ScanPanel({
   canManageTags = false,
+  canRegister = false,
   profileId,
 }: {
   canManageTags?: boolean;
+  /** Whether to suggest starting a registration for an unknown tag. */
+  canRegister?: boolean;
   profileId: string;
 }) {
   const support = useNfcSupport();
@@ -484,6 +487,7 @@ export function ScanPanel({
         phase={phase}
         onReset={reset}
         canManageTags={canManageTags}
+        canRegister={canRegister}
         intended={intended}
         onChoosePet={setIntended}
       />
@@ -549,12 +553,14 @@ function ScanOutcome({
   phase,
   onReset,
   canManageTags,
+  canRegister,
   intended,
   onChoosePet,
 }: {
   phase: ScanPhase;
   onReset: () => void;
   canManageTags: boolean;
+  canRegister: boolean;
   intended: PetChoice | null;
   onChoosePet: (choice: PetChoice | null) => void;
 }) {
@@ -687,6 +693,7 @@ function ScanOutcome({
       return (
         <UnknownTagOutcome
           canReuse={canManageTags && phase.source === "nfc"}
+          canRegister={canRegister}
           typed={phase.source === "typed"}
           onReset={onReset}
           onChoosePet={onChoosePet}
@@ -758,11 +765,14 @@ function ScanOutcome({
  */
 function UnknownTagOutcome({
   canReuse,
+  canRegister,
   typed,
   onReset,
   onChoosePet,
 }: {
   canReuse: boolean;
+  /** Field Personnel cannot register, so they are sent to Veterinary Staff. */
+  canRegister: boolean;
   /** Nothing was read, so "this tag is readable" would be untrue. */
   typed: boolean;
   onReset: () => void;
@@ -777,7 +787,9 @@ function UnknownTagOutcome({
           {typed
             ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
             : "This tag is readable but is not registered in IdentiPet."}{" "}
-          If the animal is not yet registered, you can start a new registration draft.
+          {canRegister
+            ? "If the animal is not yet registered, you can start a new registration draft."
+            : "Not registered. Ask Veterinary Staff to register this pet."}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           {canReuse && !reusing ? (

@@ -24,7 +24,12 @@ import { Text } from "./src/components/text";
   the tab bar was ignoring.
 */
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { ROLE_LABELS, type UserRole, UNSAVED_CHANGES_TITLE } from "@identipet/domain";
+import {
+  ROLE_LABELS,
+  type Capability,
+  type UserRole,
+  UNSAVED_CHANGES_TITLE,
+} from "@identipet/domain";
 
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
 import { BrandMark, Icon, type Glyph } from "./src/components/icons";
@@ -58,6 +63,7 @@ import { DEFAULT_API_URL } from "./src/api";
 import { STATUS_TEXT, useOutbox } from "./src/useOutbox";
 import { ThemeProvider, useTheme, useThemeChoice } from "./src/use-theme";
 import { greetingName, ROLE_SHORT } from "./src/greeting-name";
+import { viewerCan } from "./src/auth";
 import { SessionProvider, useSession } from "./src/use-session";
 import { SignInCard } from "./src/components/sign-in";
 import { setQueueOwner } from "./src/queue-owner";
@@ -114,12 +120,12 @@ type Overlay =
  */
 type OpenRecord = { kind: "pet" | "owner"; id: string };
 
-const TABS: { id: Tab; label: string; icon: Glyph }[] = [
+const TABS: { id: Tab; label: string; icon: Glyph; capability?: Capability }[] = [
   { id: "home", label: "Home", icon: "dashboard" },
   { id: "scan", label: "Scan", icon: "scan" },
   { id: "pets", label: "Pets", icon: "pets" },
   { id: "owners", label: "Owners", icon: "owners" },
-  { id: "map", label: "Map", icon: "map" },
+  { id: "map", label: "Map", icon: "map", capability: "view_aggregate_map" },
 ];
 
 const OVERLAY_TITLE: Record<Overlay, string> = {
@@ -276,6 +282,25 @@ function FieldApp() {
   const [role, setRole] = useState<UserRole>("field_personnel");
 
   const { session, scope: staffScope, loading: sessionLoading, token } = useSession();
+  const canRegister = viewerCan(session, role, "register_records");
+  const canEditRecords = viewerCan(session, role, "edit_verified_records");
+  const canViewAggregateMap = viewerCan(session, role, "view_aggregate_map");
+  const visibleTabs = useMemo(
+    () => TABS.filter((t) => !t.capability || viewerCan(session, role, t.capability)),
+    [session, role],
+  );
+
+  useEffect(() => {
+    if (tab === "map" && !canViewAggregateMap) {
+      setTab("home");
+    }
+    if (
+      (!canRegister && (overlay === "capture" || overlay === "pet" || overlay === "addPet")) ||
+      (!canEditRecords && overlay === "location")
+    ) {
+      setOverlay(null);
+    }
+  }, [tab, overlay, canViewAggregateMap, canRegister, canEditRecords]);
   /*
     Whoever is signed in, and where, is stamped on everything queued from now
     on, and only their items are sent. Set before the outbox below, and in an
@@ -355,6 +380,10 @@ function FieldApp() {
     const optimistic = `${summary} Sending to the office now.`;
     setNotice(optimistic);
     void sending.then((after) => {
+      if (after.needsAttention > 0) {
+        setNotice((current) => (current === optimistic ? null : current));
+        return;
+      }
       if (after.pending + after.syncing + after.failed > 0) {
         setNotice((current) => (current === optimistic ? kept : current));
       }
@@ -662,22 +691,34 @@ function FieldApp() {
                       role={role}
                       onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
                       onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
-                      onShowOnMap={(ownerId) => {
-                        setRecords([]);
-                        setOverlay(null);
-                        setMapFocus(ownerId);
-                        setTab("map");
-                      }}
-                      onRecordLocation={(ownerId, name) => {
-                        setLocationFor({ id: ownerId, name });
-                        setRecords([]);
-                        setOverlay("location");
-                      }}
-                      onAddPet={(ownerId, name) => {
-                        setLocationFor({ id: ownerId, name });
-                        setRecords([]);
-                        setOverlay("addPet");
-                      }}
+                      onShowOnMap={
+                        canViewAggregateMap
+                          ? (ownerId) => {
+                              setRecords([]);
+                              setOverlay(null);
+                              setMapFocus(ownerId);
+                              setTab("map");
+                            }
+                          : undefined
+                      }
+                      onRecordLocation={
+                        canEditRecords
+                          ? (ownerId, name) => {
+                              setLocationFor({ id: ownerId, name });
+                              setRecords([]);
+                              setOverlay("location");
+                            }
+                          : undefined
+                      }
+                      onAddPet={
+                        canRegister
+                          ? (ownerId, name) => {
+                              setLocationFor({ id: ownerId, name });
+                              setRecords([]);
+                              setOverlay("addPet");
+                            }
+                          : undefined
+                      }
                     />
                   ) : null}
 
@@ -712,9 +753,14 @@ function FieldApp() {
                 screen showed Pets.
               */
                       onGo={(destination) => {
-                        if (TABS.some((t) => t.id === destination)) {
+                        if (visibleTabs.some((t) => t.id === destination)) {
                           setOverlay(null);
                           setTab(destination as Tab);
+                        } else if (
+                          (destination === "capture" && !canRegister) ||
+                          (destination === "map" && !canViewAggregateMap)
+                        ) {
+                          return;
                         } else {
                           setOverlay(destination as Overlay);
                         }
@@ -726,6 +772,7 @@ function FieldApp() {
                       baseUrl={baseUrl}
                       role={role}
                       onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
+                      onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
                       onScanLogged={() => void outbox.refresh().then(() => outbox.syncNow())}
                     />
                   ) : null}
@@ -734,7 +781,7 @@ function FieldApp() {
             the console's phone layout does. The map itself keeps its own pan:
             the WebView takes a drag that starts on it.
           */}
-                  {overlay === null && record === null && tab === "map" ? (
+                  {overlay === null && record === null && tab === "map" && canViewAggregateMap ? (
                     <MapScreen
                       baseUrl={baseUrl}
                       role={role}
@@ -746,7 +793,7 @@ function FieldApp() {
                     <PetsScreen
                       baseUrl={baseUrl}
                       role={role}
-                      onRegister={() => setOverlay("pet")}
+                      onRegister={canRegister ? () => setOverlay("pet") : undefined}
                       onOpen={(petId) => openRecord({ kind: "pet", id: petId })}
                     />
                   ) : null}
@@ -754,12 +801,12 @@ function FieldApp() {
                     <OwnersScreen
                       baseUrl={baseUrl}
                       role={role}
-                      onRegister={() => setOverlay("capture")}
+                      onRegister={canRegister ? () => setOverlay("capture") : undefined}
                       onOpen={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
                     />
                   ) : null}
 
-                  {overlay === "capture" && record === null ? (
+                  {overlay === "capture" && record === null && canRegister ? (
                     <CaptureScreen
                       baseUrl={baseUrl}
                       role={role}
@@ -774,7 +821,7 @@ function FieldApp() {
                       }}
                     />
                   ) : null}
-                  {overlay === "addPet" && record === null && locationFor ? (
+                  {overlay === "addPet" && record === null && locationFor && canRegister ? (
                     <PetCaptureScreen
                       baseUrl={baseUrl}
                       role={role}
@@ -788,7 +835,7 @@ function FieldApp() {
                       }}
                     />
                   ) : null}
-                  {overlay === "location" && record === null && locationFor ? (
+                  {overlay === "location" && record === null && locationFor && canEditRecords ? (
                     <LocationCaptureScreen
                       owner={{ kind: "registered", id: locationFor.id }}
                       householdName={locationFor.name}
@@ -801,7 +848,7 @@ function FieldApp() {
                       }}
                     />
                   ) : null}
-                  {overlay === "pet" && record === null ? (
+                  {overlay === "pet" && record === null && canRegister ? (
                     <PetForHouseholdScreen
                       baseUrl={baseUrl}
                       role={role}
@@ -811,7 +858,9 @@ function FieldApp() {
                       }}
                     />
                   ) : null}
-                  {overlay === "queue" && record === null ? <QueueScreen outbox={outbox} /> : null}
+                  {overlay === "queue" && record === null ? (
+                    <QueueScreen outbox={outbox} role={role} />
+                  ) : null}
                   {overlay === "search" && record === null ? (
                     <SearchScreen
                       baseUrl={baseUrl}
@@ -941,6 +990,7 @@ function FieldApp() {
       */}
       <AccountMenu
         open={menu}
+        role={role}
         onClose={() => setMenu(false)}
         onAction={(action) => {
           if (action === "signin") {
@@ -965,7 +1015,7 @@ function FieldApp() {
       />
 
       <View style={styles.tabBar}>
-        {TABS.map((t) => {
+        {visibleTabs.map((t) => {
           const active = t.id === tab;
           return (
             <Pressable

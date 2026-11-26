@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
+import type { UserRole } from "@identipet/domain";
 import { Text } from "../components/text";
 import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
-import { clearCompleted, discard, type ItemReason, type QueueItem } from "../outbox";
+import { clearCompleted, discard, type QueueItem } from "../outbox";
+import { reasonText } from "../field-access-copy";
+import { viewerCan } from "../auth";
 import { describeDelay, idsInOpenRuns } from "../sync-runs";
 import { SyncBadge } from "../components/sync-badge";
 import { CorrectCapture, canCorrect } from "../components/correct-capture";
@@ -36,8 +39,10 @@ import type { Theme } from "../theme";
  * device. A silent queue is how a day's work disappears without anyone
  * noticing until an audit.
  */
-export function QueueScreen({ outbox }: { outbox: OutboxState }) {
+export function QueueScreen({ outbox, role }: { outbox: OutboxState; role?: UserRole }) {
   const { session } = useSession();
+  const canRegister =
+    session || role ? viewerCan(session, role ?? "field_personnel", "register_records") : true;
   const styles = useStyles();
   const theme = useTheme();
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
@@ -45,6 +50,14 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 
   const live = snap.items.filter((i) => i.state !== "synced");
   const done = snap.items.filter((i) => i.state === "synced");
+  const failedPetOps = new Set(
+    snap.items
+      .filter(
+        (i) =>
+          i.operation.entity === "pet_draft" && i.state === "failed" && i.needsAttention === true,
+      )
+      .map((i) => i.operation.clientOperationId),
+  );
   const [note, setNote] = useState<{ ok: boolean; text: string; title?: string } | null>(null);
   /** The refused capture whose fix-and-resend form is open, if any. */
   const [fixing, setFixing] = useState<string | null>(null);
@@ -327,9 +340,12 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
             <QueueRow
               key={item.operation.clientOperationId}
               item={item}
+              canRegister={canRegister}
               onDiscard={(label) => confirmDiscard(item, label)}
               onFix={
-                canCorrect(item) ? () => setFixing(item.operation.clientOperationId) : undefined
+                canCorrect(item, canRegister)
+                  ? () => setFixing(item.operation.clientOperationId)
+                  : undefined
               }
             />
           ),
@@ -338,39 +354,48 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
         {myLinks.length > 0 ? (
           <>
             <Text style={rowStyles.sectionLabel}>Collar tags to link</Text>
-            {myLinks.map((link) => (
-              <View key={link.id} style={rowStyles.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={rowStyles.name}>{link.label}</Text>
-                  <Text
-                    style={[
-                      rowStyles.status,
-                      {
-                        color:
-                          link.status === "failed" ? theme.color.danger : theme.color.textMuted,
-                      },
-                    ]}
-                  >
-                    {link.status === "failed"
-                      ? "Not linked"
-                      : link.petId
-                        ? `Links to ${link.petName ?? "the animal"} when there is a signal`
-                        : "Links once its animal is sent"}
-                  </Text>
-                  {link.lastError ? <Text style={rowStyles.error}>{link.lastError}</Text> : null}
+            {myLinks.map((link) => {
+              const blocked =
+                link.status === "pending" &&
+                Boolean(link.petClientOperationId && failedPetOps.has(link.petClientOperationId));
+              return (
+                <View key={link.id} style={rowStyles.row}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={rowStyles.name}>{link.label}</Text>
+                    <Text
+                      style={[
+                        rowStyles.status,
+                        {
+                          color:
+                            link.status === "failed" || blocked
+                              ? theme.color.danger
+                              : theme.color.textMuted,
+                        },
+                      ]}
+                    >
+                      {link.status === "failed"
+                        ? "Not linked"
+                        : blocked
+                          ? "Blocked — its animal could not be registered"
+                          : link.petId
+                            ? `Links to ${link.petName ?? "the animal"} when there is a signal`
+                            : "Links once its animal is sent"}
+                    </Text>
+                    {link.lastError ? <Text style={rowStyles.error}>{link.lastError}</Text> : null}
+                  </View>
+                  <Button
+                    label="Discard"
+                    accessibilityLabel={`Discard tag link for ${link.label}`}
+                    variant="secondary"
+                    inline
+                    compact
+                    onPress={() => {
+                      void discardTagLink(link.id).then(() => tagLinks().then(setLinks));
+                    }}
+                  />
                 </View>
-                <Button
-                  label="Discard"
-                  accessibilityLabel={`Discard tag link for ${link.label}`}
-                  variant="secondary"
-                  inline
-                  compact
-                  onPress={() => {
-                    void discardTagLink(link.id).then(() => tagLinks().then(setLinks));
-                  }}
-                />
-              </View>
-            ))}
+              );
+            })}
           </>
         ) : null}
 
@@ -431,10 +456,12 @@ export function QueueScreen({ outbox }: { outbox: OutboxState }) {
 
 function QueueRow({
   item,
+  canRegister = true,
   onDiscard,
   onFix,
 }: {
   item: QueueItem;
+  canRegister?: boolean;
   /** Offered on anything not yet sent. */
   onDiscard?: (label: string) => void;
   /** Offered on a refused household or animal: fix it and send it again. */
@@ -478,9 +505,15 @@ function QueueRow({
         <Text style={rowStyles.name}>{label || "Untitled capture"}</Text>
         <SyncBadge state={item.state} needsAttention={Boolean(item.needsAttention)} />
         <Text style={rowStyles.status}>{detail}</Text>
-        {item.lastError ? <Text style={rowStyles.error}>{item.lastError}</Text> : null}
+        {item.lastError ? (
+          <Text style={[rowStyles.error, item.state === "failed" && { color: theme.color.danger }]}>
+            {item.lastError}
+          </Text>
+        ) : null}
         {item.identification ? (
-          <Text style={rowStyles.status}>{describeIdentification(item.identification)}</Text>
+          <Text style={rowStyles.status}>
+            {describeIdentification(item.identification, canRegister)}
+          </Text>
         ) : null}
         {item.correctedBy ? (
           <Text style={rowStyles.error}>Corrected by a later capture.</Text>
@@ -510,50 +543,7 @@ function QueueRow({
   );
 }
 
-/** What a reason means for the person holding the phone, and what to do. */
-export function reasonText(reason: ItemReason | undefined): string | null {
-  switch (reason) {
-    case undefined:
-      return null;
-    case "waiting_network":
-      return "waiting for signal";
-    case "waiting_credentials":
-      return "sign in again to send";
-    case "waiting_parent":
-    case "parent_pending":
-    case "parent_retryable":
-      return "waiting for its household to be confirmed";
-    case "backoff":
-    case "server_error":
-      return "the server had a problem; retrying by itself";
-    case "rate_limited":
-      return "the server asked to slow down; retrying by itself";
-    case "uncertain":
-      return "sent without an answer; will be checked and resent safely";
-    case "awaiting_receipt":
-      return "the office has it; confirming when it was stored";
-    case "batch_refused":
-      return "being sent on its own to find a problem";
-    case "invalid_payload":
-      return "incomplete or invalid; correct or discard it";
-    case "invalid_reference":
-      return "its household is not in the register; discard and capture again";
-    case "forbidden":
-      return "this account may not send it; ask the office";
-    case "conflict":
-      return "the record changed in the register meanwhile; open it with a signal, check it, and change it again";
-    case "waiting_earlier_change":
-      return "waiting for an earlier change to this record to be confirmed";
-    case "earlier_change_rejected":
-      return "an earlier change to this record was refused; discard this and change it again with a signal";
-    case "parent_rejected":
-      return "its household needs attention first";
-    case "receipt_scope_mismatch":
-      return "receipt named another account; report to the office";
-    case "legacy_rejected":
-      return "refused before the app was updated; correct or discard it";
-  }
-}
+export { reasonText };
 
 /**
  * The queue's own rows, built from the theme like every other sheet here.

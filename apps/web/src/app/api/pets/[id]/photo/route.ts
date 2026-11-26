@@ -18,11 +18,8 @@ import type { NextRequest } from "next/server";
  *    on an API route serves an anonymous caller as an admin. That is not
  *    hypothetical; it shipped once on the scan endpoint.
  *
- * 2. **Require `edit_verified_records` to REPLACE.** A photograph is how an
- *    animal is identified when its collar is gone, so replacing one is as
- *    consequential as amending any other verified field. Adding the first
- *    photograph to an animal that has none is open to any active staff member
- *    — that is how Field Personnel's queued captures reach the record.
+ * 2. **Require `edit_verified_records`.** Attaching a photo changes how
+ *    staff identify a registered animal.
  *
  * 3. **Read the bytes, then decide what they are from the bytes.** Neither the
  *    filename nor the Content-Type is trusted: both come from the caller.
@@ -46,22 +43,19 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
+  const mayEditPhoto = can(viewer, "edit_verified_records");
+  if (!mayEditPhoto) {
+    return Response.json(
+      { error: "forbidden", message: "You do not have permission to change pet photographs." },
+      { status: 403 },
+    );
+  }
+
   const pet = await getPet(petId);
   if (!pet || pet.archivedAt) {
     return Response.json(
       { error: "not_found", message: "That animal was not found." },
       { status: 404 },
-    );
-  }
-
-  const canReplace = can(viewer, "edit_verified_records");
-  if (pet.photoPath && !canReplace) {
-    return Response.json(
-      {
-        error: "forbidden",
-        message: "Replacing a photograph needs permission to amend records.",
-      },
-      { status: 403 },
     );
   }
 
@@ -108,7 +102,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   }).catch(() => null);
   if (!stored) return photoLinkFailure("unconfirmed");
 
-  const linked = await setPetPhotoPath(petId, stored.id, actorFrom(viewer), canReplace);
+  const linked = await setPetPhotoPath(petId, stored.id, actorFrom(viewer), mayEditPhoto);
   if (linked.status !== "linked") {
     // A missing acknowledgement may still have committed. Delete only after
     // a definitive refusal. Storage also refuses to delete linked objects.

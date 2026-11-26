@@ -126,10 +126,7 @@ function UserCard({
         </p>
         {effective.size === 0 ? (
           <p className="text-text-muted mt-1 text-sm">
-            None.{" "}
-            {profile.role === "field_personnel"
-              ? "Field Personnel earn exact-location access per household through a valid scan."
-              : "This account is deactivated."}
+            {profile.active ? "No effective permissions." : "This account is deactivated."}
           </p>
         ) : (
           <ul className="mt-1.5 flex flex-wrap gap-1.5">

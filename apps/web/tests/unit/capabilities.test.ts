@@ -1,23 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { can, capabilitiesFor, type Viewer } from "@identipet/domain";
-import type { Capability, UserRole } from "@identipet/domain";
+import {
+  ALL_CAPABILITIES,
+  can,
+  capabilitiesFor,
+  capabilityGrantSchema,
+  type Viewer,
+} from "@identipet/domain";
+import type { UserRole } from "@identipet/domain";
 
 const viewer = (role: UserRole, overrides: Partial<Viewer> = {}): Viewer => ({
   role,
   active: true,
   ...overrides,
 });
-
-const ALL_CAPABILITIES: Capability[] = [
-  "manage_users",
-  "manage_tags",
-  "manage_vaccinations",
-  "edit_verified_records",
-  "view_exact_location",
-  "view_aggregate_map",
-  "export_reports",
-  "view_audit_log",
-];
 
 /**
  * The permission matrix from the pilot's agreed roles.
@@ -37,6 +32,7 @@ describe("role permission matrix", () => {
     const v = viewer("veterinary_staff");
     expect(can(v, "manage_tags")).toBe(true);
     expect(can(v, "manage_vaccinations")).toBe(true);
+    expect(can(v, "register_records")).toBe(true);
     expect(can(v, "edit_verified_records")).toBe(true);
     expect(can(v, "view_exact_location")).toBe(true);
     expect(can(v, "view_aggregate_map")).toBe(true);
@@ -46,30 +42,37 @@ describe("role permission matrix", () => {
     expect(can(v, "view_audit_log")).toBe(false);
   });
 
-  it("field personnel hold no capability by default", () => {
+  it("field personnel hold only the exact-location read capability by default", () => {
     const v = viewer("field_personnel");
+    expect(capabilitiesFor(v)).toEqual(["view_exact_location"]);
     for (const capability of ALL_CAPABILITIES) {
-      expect(can(v, capability), capability).toBe(false);
+      expect(can(v, capability), capability).toBe(capability === "view_exact_location");
     }
   });
 
-  it("field personnel never get exact location from their role alone", () => {
-    // Access is earned per-owner through a recent valid scan, evaluated
-    // server-side. It must never come from the role.
-    expect(can(viewer("field_personnel"), "view_exact_location")).toBe(false);
+  it("validates registration permission overrides for user management", () => {
+    expect(
+      capabilityGrantSchema.safeParse({
+        profileId: "f6300000-0000-4000-8000-000000000001",
+        capability: "register_records",
+        granted: true,
+        reason: "Approved registration exception",
+        expiresAt: null,
+      }).success,
+    ).toBe(true);
   });
 });
 
 describe("explicit capability exceptions", () => {
   it("a grant adds a capability the role lacks", () => {
-    const v = viewer("field_personnel", { grants: { export_reports: true } });
-    expect(can(v, "export_reports")).toBe(true);
+    const v = viewer("field_personnel", { grants: { register_records: true } });
+    expect(can(v, "register_records")).toBe(true);
     expect(can(v, "manage_users")).toBe(false);
   });
 
   it("a revocation removes a capability the role has", () => {
-    const v = viewer("administrator", { grants: { manage_users: false } });
-    expect(can(v, "manage_users")).toBe(false);
+    const v = viewer("administrator", { grants: { register_records: false } });
+    expect(can(v, "register_records")).toBe(false);
     expect(can(v, "view_audit_log")).toBe(true);
   });
 

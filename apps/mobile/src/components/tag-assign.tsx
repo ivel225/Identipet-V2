@@ -34,6 +34,7 @@ import {
   searchPets,
 } from "../api";
 import { writeTagPayload } from "../nfc";
+import { viewerCan } from "../auth";
 import { useSession } from "../use-session";
 import { useTheme } from "../use-theme";
 import { useUnsavedChanges } from "../unsaved";
@@ -69,6 +70,7 @@ export function TagAssign({
 }) {
   const theme = useTheme();
   const { token, session } = useSession();
+  const canRegister = viewerCan(session, role, "register_records");
 
   const [stage, setStage] = useState<Stage>({ kind: "searching" });
   const [chosenPet, setChosenPet] = useState<{ id: string; name: string } | null>(null);
@@ -604,7 +606,11 @@ export function TagAssign({
               />
               {searchNote ? <Hint>{searchNote}</Hint> : null}
               {matches?.length === 0 ? (
-                <Hint>No pets match that. Register the animal first, or leave it empty.</Hint>
+                <Hint>
+                  {canRegister
+                    ? "No pets match that. Register the animal first, or leave it empty."
+                    : "No pets match that. Ask Veterinary Staff to register the animal first, or leave it empty."}
+                </Hint>
               ) : null}
               {matches?.map((pet) => (
                 <View
