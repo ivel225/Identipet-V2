@@ -42,7 +42,20 @@ import { useMemo } from "react";
  * than standing on the screen in front of everybody. Nobody can reach it on a
  * server that has accounts, because such a server never sends it.
  */
-export function SignInScreen({ baseUrl, onSkip }: { baseUrl: string; onSkip: () => void }) {
+export function SignInScreen({
+  baseUrl,
+  onSkip,
+  onUseBuiltIn,
+}: {
+  baseUrl: string;
+  onSkip: () => void;
+  /**
+   * Given only when the address is not the built-in one: the way back from a
+   * mistyped or dead address chosen in Settings, which this screen otherwise
+   * has no route to while signed out.
+   */
+  onUseBuiltIn?: () => void;
+}) {
   const theme = useTheme();
   const styles = useStyles();
   const own = useMemo(() => makeSignInStyles(theme), [theme.scheme]);
@@ -156,6 +169,23 @@ export function SignInScreen({ baseUrl, onSkip }: { baseUrl: string; onSkip: () 
             see which server it tried.
           */}
           <Text style={own.serverNote}>Signing in to {baseUrl}</Text>
+          {onUseBuiltIn ? (
+            <View style={{ gap: 4 }}>
+              <Text style={own.footnote}>
+                This is not the address built into the app. If it was changed by mistake, go back to
+                the built-in one.
+              </Text>
+              <Button
+                label="Use the built-in address"
+                variant="secondary"
+                onPress={() => {
+                  setProblem(null);
+                  setFixtures(false);
+                  onUseBuiltIn();
+                }}
+              />
+            </View>
+          ) : null}
         </View>
 
         {fixtures ? (

@@ -47,6 +47,12 @@ async function OwnerResults({
   const { query, barangayId, status } = filters;
   const result = await listOwnersPage({ search: query, barangayId, status }, { page, pageSize });
   const owners = result.rows;
+  const returnParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(registerFilterParams(filters, pageSize))) {
+    if (value) returnParams.set(key, value);
+  }
+  if (result.page > 1) returnParams.set("page", String(result.page));
+  const returnTo = `/owners?${returnParams.toString()}`;
   // Said only for a search: the bare register on arrival needs no announcing.
   const announce = query ? (
     <AnnounceResults
@@ -86,7 +92,7 @@ async function OwnerResults({
           {owners.map((owner) => (
             <li key={owner.id}>
               <Link
-                href={`/owners/${owner.id}`}
+                href={`/owners/${owner.id}?returnTo=${encodeURIComponent(returnTo)}`}
                 className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
               >
                 <div className="min-w-0 flex-1">

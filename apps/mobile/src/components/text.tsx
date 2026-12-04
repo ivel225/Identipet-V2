@@ -1,4 +1,4 @@
-import { forwardRef } from "react";
+import { createContext, forwardRef, useContext } from "react";
 import {
   StyleSheet,
   Text as NativeText,
@@ -65,8 +65,43 @@ export function withGeist(style: TextProps["style"]): TextStyle {
   return { ...rest, fontFamily: FAMILY[weight] ?? "Geist_400Regular" };
 }
 
-export const Text = forwardRef<NativeText, TextProps>(function Text({ style, ...props }, ref) {
-  return <NativeText ref={ref} {...props} style={withGeist(style)} />;
+/*
+  The colour for text that names none, inside a container that sets one.
+
+  React Native has no inherited text colour between views: an unstyled Text is
+  drawn in the platform default, black on Android. Inside a Banner in dark mode
+  that was black on a dark green, blue or amber box ("Tag verified", "Writing
+  tag", "Tag write interrupted"), found on the A53, and so was the big Tag ID
+  shown after writing. ThemeProvider (use-theme.tsx) provides the theme's text
+  colour for the whole app; Banner provides its body colour inside that. A
+  Text that names a colour keeps it, and text nested in a Text inherits from
+  its parent as usual, so the provider is cleared inside each one.
+*/
+const ContainerColor = createContext<string | undefined>(undefined);
+export const TextColorProvider = ContainerColor.Provider;
+
+export const Text = forwardRef<NativeText, TextProps>(function Text(
+  { style, children, ...props },
+  ref,
+) {
+  const containerColor = useContext(ContainerColor);
+  const flat = withGeist(style);
+  if (containerColor === undefined) {
+    return (
+      <NativeText ref={ref} {...props} style={flat}>
+        {children}
+      </NativeText>
+    );
+  }
+  return (
+    <NativeText
+      ref={ref}
+      {...props}
+      style={flat.color === undefined ? { ...flat, color: containerColor } : flat}
+    >
+      <ContainerColor.Provider value={undefined}>{children}</ContainerColor.Provider>
+    </NativeText>
+  );
 });
 
 export const TextInput = forwardRef<NativeTextInput, TextInputProps>(function TextInput(

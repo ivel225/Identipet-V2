@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   assignControl,
-  canRewriteResolution,
   idNeedsSave,
   idRefusedNote,
   occupiedTagReason,
@@ -85,28 +84,20 @@ describe("the Stage union", () => {
   });
 
   it.each(declared)("%s is a stage something puts the screen into", (kind) => {
-    const constructed =
-      SCREEN.includes(`setStage({ kind: "${kind}"`) ||
-      SCREEN.includes(`useState<Stage>({ kind: "${kind}"`);
+    const constructed = new RegExp(`(?:setStage|useState<Stage>)\\(\\{\\s*kind: "${kind}"`).test(
+      SCREEN,
+    );
 
     expect(constructed, `nothing ever sets Stage to "${kind}"`).toBe(true);
   });
 });
 
-describe("rewriting unrecognised tags", () => {
-  it("allows rewriting only unknown and malformed resolutions", () => {
-    expect(canRewriteResolution("unknown")).toBe(true);
-    expect(canRewriteResolution("malformed")).toBe(true);
-    expect(canRewriteResolution("known")).toBe(false);
-    expect(canRewriteResolution("unassigned")).toBe(false);
-    expect(canRewriteResolution("inactive")).toBe(false);
-    expect(canRewriteResolution("unauthorized")).toBe(false);
-    expect(canRewriteResolution("rate_limited")).toBe(false);
-  });
-
-  it("explains why IdentiPet tags are refused and returns null for unrecognised tags", () => {
-    expect(occupiedTagReason({ result: "unknown" })).toBeNull();
-    expect(occupiedTagReason({ result: "malformed", detail: "Not a valid tag" })).toBeNull();
+describe("refusing tags that already contain data", () => {
+  it("explains why recognised and unrecognised tags are refused", () => {
+    expect(occupiedTagReason({ result: "unknown" })).toContain("Use a blank tag");
+    expect(occupiedTagReason({ result: "malformed", detail: "Not a valid tag" })).toContain(
+      "Use a blank tag",
+    );
     expect(
       occupiedTagReason({
         result: "unassigned",
@@ -156,7 +147,9 @@ describe("the write screen (audit item 8)", () => {
   it("starts without reserving a Tag ID on mount, and reserves only when Write to tag is pressed", () => {
     expect(SCREEN).toContain('useState<Stage>({ kind: "searching" })');
     expect(SCREEN).not.toMatch(/useEffect\(\(\) => \{\s*void (?:prepare|reserveTag)\(\);/);
-    expect(SCREEN).toContain("const issued = existingIssued ?? (await reserveTag());");
+    expect(SCREEN).toContain(
+      "const issued = existingIssued ?? (await reserveTag(controller.signal));",
+    );
     expect(SCREEN).not.toContain("Number as stock");
   });
 
@@ -166,27 +159,11 @@ describe("the write screen (audit item 8)", () => {
     expect(SCREEN).toMatch(/if \(result\.kind === "written"\) \{\s*unwrittenRef\.current = null;/);
   });
 
-  it("gives the number back with release_unwritten, falling back to remove on an older server", () => {
-    expect(SCREEN).toMatch(/actOnTag\(tag\.tagId, "release_unwritten", reason, who\)/);
-    expect(SCREEN).toMatch(
-      /released\.kind === "refused" && released\.status === 400\) \{\s*await actOnTag\(tag\.tagId, "remove", reason, who\);/,
-    );
-  });
-
   it("never releases while the chip write is awaiting its result", () => {
     expect(SCREEN).toContain("chipWriteInFlight.current) return;");
     expect(SCREEN).toMatch(
       /chipWriteInFlight\.current = true;[\s\S]*?await writeTagPayload[\s\S]*?finally \{\s*chipWriteInFlight\.current = false;/,
     );
-  });
-
-  it("never releases an ID whose write ended in an error, since the chip may hold it", () => {
-    expect(SCREEN).toMatch(
-      /result\.kind === "error"\) \{[\s\S]*?if \(result\.writeStarted\) mayBeOnChip\.current\.add\(current\.tagId\);/,
-    );
-    // An error before anything reached the chip leaves an offline tag unwritten.
-    expect(SCREEN).toContain('(result.kind === "error" && !result.writeStarted)');
-    expect(SCREEN).toContain("if (!tag || mayBeOnChip.current.has(tag.tagId) ||");
   });
 
   it("puts the reserved ID back in the field when a typed ID is refused", () => {

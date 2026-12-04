@@ -32,7 +32,6 @@ import { viewerCan } from "../auth";
 import { formatCoordinate, openDirectionsUrl } from "../location-link";
 import { useSession } from "../use-session";
 import { TagAssign } from "../components/tag-assign";
-import { canRewriteResolution } from "../tag-assign-stage";
 import { SyncBadge } from "../components/sync-badge";
 import { useOutboxSnapshot } from "../local-records";
 import { useReachable } from "../connectivity";
@@ -111,6 +110,7 @@ export function ScanScreen({
   */
   const [nfc, setNfc] = useState<NfcAvailability | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [writingTag, setWritingTag] = useState(false);
   const [nfcNote, setNfcNote] = useState<string | null>(null);
   /** The ID of a tag numbered on this phone that a tap just confirmed. */
   const [confirmedTag, setConfirmedTag] = useState<string | null>(null);
@@ -122,8 +122,6 @@ export function ScanScreen({
     offer to assign it rather than to report that nothing could be read.
   */
   const [blank, setBlank] = useState(false);
-  /** Exact unrecognised chip payload the staff member chose to rewrite. */
-  const [rewritePayload, setRewritePayload] = useState<string | null>(null);
   /** The payload of the last tag actually READ, for confirming a stock tag. */
   const [scanned, setScanned] = useState<string | null>(null);
   /** Whether the shown result came from a typed code, which reads nothing. */
@@ -245,7 +243,6 @@ export function ScanScreen({
       setOutcome(null);
       setKnownHousehold(null);
       setHouseholdChecked(false);
-      setRewritePayload(null);
       setScanLog(null);
       setOfflineFound(null);
       /*
@@ -439,7 +436,7 @@ export function ScanScreen({
 
   async function lookUp(typedOverride?: string) {
     const typedCode = (typedOverride ?? code).trim();
-    if (!typedCode || busy) return;
+    if (!typedCode || busy || writingTag) return;
     // The printed tag ID (CDO-000001), and "123" read as CDO-000123; the
     // server also still accepts a tag code.
     const id = normaliseTagId(typedCode);
@@ -448,14 +445,13 @@ export function ScanScreen({
   }
 
   async function scan() {
-    if (scanning || busy) return;
+    if (scanning || busy || writingTag) return;
 
     setScanning(true);
     setNfcNote(null);
     setConfirmedTag(null);
     setOutcome(null);
     setBlank(false);
-    setRewritePayload(null);
     setOfflineFound(null);
 
     // Pressing Scan to the tag being read: the NFC wait, for performance timing.
@@ -635,7 +631,7 @@ export function ScanScreen({
       ) : null}
 
       <Outcome
-        outcome={rewritePayload || suppressServerError ? null : outcome}
+        outcome={suppressServerError ? null : outcome}
         typed={typed}
         canRegister={canRegister}
         knownHousehold={knownHousehold}
@@ -643,15 +639,6 @@ export function ScanScreen({
         onOpenPet={onOpenPet}
         onOpenOwner={onOpenOwner}
         onConfirm={canAssign && scanned ? () => void confirmStockTag() : null}
-        onRewrite={
-          canAssign &&
-          !typed &&
-          scanned &&
-          outcome?.kind === "resolved" &&
-          canRewriteResolution(outcome.resolution.result)
-            ? () => setRewritePayload(scanned)
-            : null
-        }
         confirming={confirming}
         confirmed={confirmed}
         link={
@@ -721,7 +708,12 @@ export function ScanScreen({
                 <Button label="Cancel" variant="secondary" onPress={() => void cancelRead()} />
               </>
             ) : (
-              <Button label="Scan a tag" icon="nfc" onPress={() => void scan()} disabled={busy} />
+              <Button
+                label="Scan a tag"
+                icon="nfc"
+                onPress={() => void scan()}
+                disabled={busy || writingTag}
+              />
             )}
           </>
         )}
@@ -747,16 +739,17 @@ export function ScanScreen({
         The assignment flow, only where it can be honoured. The server checks
         `manage_tags` on both endpoints it uses — this decides what to offer.
       */}
-      {(blank || rewritePayload) && canAssign ? (
+      {canAssign && nfc === "ready" ? (
         <TagAssign
-          key={rewritePayload ?? "blank"}
+          key={blank ? "blank" : "writer"}
           baseUrl={baseUrl}
           role={role}
-          overwritePayload={rewritePayload}
+          writeLabel={blank ? "Write ID to this tag" : "Write new tag"}
+          disabled={scanning || busy}
+          onBusyChange={setWritingTag}
           onOfflineConfirmed={() => onScanLogged?.()}
           onDone={() => {
             setBlank(false);
-            setRewritePayload(null);
             setOutcome(null);
             setScanned(null);
           }}
@@ -791,7 +784,7 @@ export function ScanScreen({
           label="Look up"
           onPress={() => void lookUp()}
           busy={busy}
-          disabled={!code.trim() || scanning}
+          disabled={!code.trim() || scanning || writingTag}
         />
 
         {typed ? results : null}
@@ -809,7 +802,6 @@ function Outcome({
   onOpenPet,
   onOpenOwner,
   onConfirm,
-  onRewrite,
   confirming,
   confirmed,
   link,
@@ -823,8 +815,6 @@ function Outcome({
   onOpenOwner?: (ownerId: string) => void;
   /** Null unless a chip was READ and this person may manage tags. */
   onConfirm: (() => void) | null;
-  /** Null unless an unrecognised chip was READ and this person may manage tags. */
-  onRewrite: (() => void) | null;
   confirming: boolean;
   confirmed: string | null;
   /** Null unless this person may manage tags on an unassigned stock result. */
@@ -957,15 +947,8 @@ function Outcome({
               ? UNKNOWN_TAG_FIELD_MESSAGE
               : typed
                 ? "No tag in IdentiPet has the ID you typed. Check it against the tag."
-                : onRewrite
-                  ? "This tag is not registered in IdentiPet. You can rewrite it as a new IdentiPet tag."
-                  : "This tag is readable but is not registered in IdentiPet."}
+                : "This tag is readable but is not registered in IdentiPet. Use a blank tag for a new ID."}
           </Text>
-          {onRewrite ? (
-            <View style={{ marginTop: 10 }}>
-              <Button label="Rewrite this tag" icon="nfc" onPress={onRewrite} />
-            </View>
-          ) : null}
         </Banner>
       );
 
@@ -983,15 +966,8 @@ function Outcome({
           <Text style={styles.bodyText}>
             {typed
               ? "That is not a tag ID. The ID is printed on the tag and looks like CDO-000123."
-              : onRewrite
-                ? `${r.detail} You can rewrite it as a new IdentiPet tag.`
-                : r.detail}
+              : r.detail}
           </Text>
-          {onRewrite ? (
-            <View style={{ marginTop: 10 }}>
-              <Button label="Rewrite this tag" icon="nfc" onPress={onRewrite} />
-            </View>
-          ) : null}
         </Banner>
       );
 

@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
 import type { RegistrationStatus } from "@identipet/domain";
 import { Button, useStyles } from "./ui";
 import { Select } from "./select";
-import { fetchBarangayList, type RequestIdentity } from "../api";
+import type { RequestIdentity } from "../api";
+import { useBarangayList } from "../barangay-list";
+import { compareBarangayNames, getPageItems } from "@identipet/domain";
 
 /**
  * The filters the Pets and Owners lists share, in the same order and words.
@@ -36,27 +37,16 @@ export function filtersActive(state: ListFilterState, extra = false): boolean {
   return extra || state.barangay !== "" || state.status !== "all";
 }
 
-/** The barangay list, from the server; with no signal, from what the caller knows. */
+/** Use the reference list and keep barangays that still appear in saved records. */
 export function useBarangayOptions(
   identity: () => Promise<RequestIdentity>,
   fallback: { id: string; name: string }[] = [],
 ): { id: string; label: string }[] {
-  const [rows, setRows] = useState<{ id: string; name: string }[]>([]);
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      const result = await fetchBarangayList(await identity());
-      if (live && result.kind === "ok") setRows(result.data.rows);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [identity]);
-  const source = rows.length > 0 ? rows : fallback;
-  const unique = new Map(source.map((row) => [row.id, row.name]));
+  const { data } = useBarangayList(identity);
+  const unique = new Map([...fallback, ...(data?.rows ?? [])].map(({ id, name }) => [id, name]));
   return [...unique.entries()]
     .map(([id, label]) => ({ id, label }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => compareBarangayNames(a.label, b.label));
 }
 
 export function ListFilters({
@@ -113,7 +103,7 @@ export function ListFilters({
   );
 }
 
-/** Previous / Next for a paged list, with where it is. Hidden for one page. */
+/** Numbered pages for a paged list. The legacy props remain unchanged. */
 export function Pager({
   page,
   pageCount,
@@ -126,18 +116,46 @@ export function Pager({
   const styles = useStyles();
   if (pageCount <= 1) return null;
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+    <View
+      accessibilityRole="toolbar"
+      accessibilityLabel="Pagination"
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}
+    >
       <Button
-        label="Previous"
+        label="‹"
+        accessibilityLabel="Previous page"
         variant="secondary"
         inline
         compact
         disabled={page <= 1}
         onPress={() => onPage(page - 1)}
       />
-      <Text style={styles.hint}>{`Page ${page} of ${pageCount}`}</Text>
+      {getPageItems(page, pageCount).map((item, index) =>
+        item === "ellipsis" ? (
+          <Text
+            key={`ellipsis-${index}`}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={styles.hint}
+          >
+            …
+          </Text>
+        ) : (
+          <Button
+            key={item}
+            label={String(item)}
+            accessibilityLabel={item === page ? `Page ${item}, current page` : `Page ${item}`}
+            variant="secondary"
+            inline
+            compact
+            selected={item === page}
+            onPress={() => onPage(item)}
+          />
+        ),
+      )}
       <Button
-        label="Next"
+        label="›"
+        accessibilityLabel="Next page"
         variant="secondary"
         inline
         compact

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { bundledBarangayRows, compareBarangayNames } from "@identipet/domain";
 import { BARANGAYS } from "@/lib/data/fixtures";
 
 /**
@@ -96,6 +97,15 @@ describe("SQL and fixtures agree", () => {
     expect(byId(seeded).map((r) => r.id)).toEqual(byId(BARANGAYS).map((b) => b.id));
   });
 
+  it("ships the same 80 seeded IDs and names in the mobile picker", () => {
+    const mobile = bundledBarangayRows();
+    expect(mobile).toHaveLength(80);
+    expect(mobile).toEqual(
+      byId(seeded)
+        .map(({ id, name }) => ({ id, name }))
+        .sort((a, b) => compareBarangayNames(a.name, b.name)),
+    );
+  });
   it("on code and name for each", () => {
     const fixtures = new Map(BARANGAYS.map((b) => [b.id, b]));
 

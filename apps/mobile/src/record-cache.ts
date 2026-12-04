@@ -87,6 +87,7 @@ export interface CachedOwner {
   barangayName: string | null;
   registrationStatus: RegistrationStatus;
   petIds: string[];
+  createdAt?: string | null;
   cachedAt: number;
   origin: CacheOrigin;
   /** The barangay a field-visit pack saved it for, if any. */
@@ -111,6 +112,7 @@ export interface CachedPet {
   vaccination: VaccinationStanding;
   /** When the vaccination standing above was read from the server. */
   vaccinationAsOf: number;
+  createdAt?: string | null;
   cachedAt: number;
   origin: CacheOrigin;
   packBarangayId: string | null;
@@ -139,6 +141,7 @@ type OwnerSource = (DeviceOwnerSummary | DeviceOwnerDetail) & {
   middleName?: string | null;
   lastName?: string | null;
   version?: number;
+  createdAt?: string | null;
   pets?: DevicePetSummary[];
 };
 
@@ -146,6 +149,7 @@ type PetSource = (DevicePetSummary | DevicePetDetail) & {
   ownerId?: string | null;
   sex?: string | null;
   version?: number;
+  createdAt?: string | null;
 };
 
 const str = (value: unknown): string | null =>
@@ -159,6 +163,7 @@ export function projectOwner(
   origin: CacheOrigin,
   packBarangayId: string | null = null,
 ): CachedOwner {
+  const createdAt = str(source.createdAt);
   return {
     kind: "owner",
     id: String(source.id),
@@ -171,6 +176,7 @@ export function projectOwner(
     barangayName: str(source.barangayName),
     registrationStatus: source.registrationStatus,
     petIds: Array.isArray(source.pets) ? source.pets.map((p) => String(p.id)) : [],
+    ...(createdAt ? { createdAt } : {}),
     cachedAt: at,
     origin,
     packBarangayId,
@@ -183,6 +189,7 @@ export function projectPet(
   origin: CacheOrigin,
   extra: { ownerId?: string | null; packBarangayId?: string | null } = {},
 ): CachedPet {
+  const createdAt = str(source.createdAt);
   return {
     kind: "pet",
     id: String(source.id),
@@ -199,6 +206,7 @@ export function projectPet(
     ownerDisplayName: String(source.ownerName ?? ""),
     vaccination: source.vaccination,
     vaccinationAsOf: at,
+    ...(createdAt ? { createdAt } : {}),
     cachedAt: at,
     origin,
     packBarangayId: extra.packBarangayId ?? null,
@@ -315,6 +323,7 @@ export function mergeCachedRecord<T extends CachedRecord>(
       newer.barangayId && older.barangayId && newer.barangayId !== older.barangayId,
     );
     const hasNameParts = newer.firstName !== null || newer.lastName !== null;
+    const createdAt = str(newer.createdAt ?? older.createdAt);
     const merged: CachedOwner = {
       kind: "owner",
       id: newer.id,
@@ -330,6 +339,7 @@ export function mergeCachedRecord<T extends CachedRecord>(
         : (newer.barangayName ?? older.barangayName),
       registrationStatus: newer.registrationStatus ?? older.registrationStatus,
       petIds: newer.petIds.length > 0 ? newer.petIds : older.petIds,
+      ...(createdAt ? { createdAt } : {}),
       cachedAt: Math.max(older.cachedAt, newer.cachedAt),
       origin,
       packBarangayId: barangayChanged
@@ -341,6 +351,7 @@ export function mergeCachedRecord<T extends CachedRecord>(
 
   if (older.kind === "pet" && newer.kind === "pet") {
     const ownerChanged = Boolean(newer.ownerId && older.ownerId && newer.ownerId !== older.ownerId);
+    const createdAt = str(newer.createdAt ?? older.createdAt);
     const merged: CachedPet = {
       kind: "pet",
       id: newer.id,
@@ -360,6 +371,7 @@ export function mergeCachedRecord<T extends CachedRecord>(
         newer.vaccinationAsOf >= older.vaccinationAsOf
           ? newer.vaccinationAsOf
           : older.vaccinationAsOf,
+      ...(createdAt ? { createdAt } : {}),
       cachedAt: Math.max(older.cachedAt, newer.cachedAt),
       origin,
       packBarangayId: ownerChanged
@@ -470,6 +482,39 @@ export type SavedRead<T> =
   | { access: Extract<OfflineAccess, { allowed: true }>; records: T[] }
   | { access: Extract<OfflineAccess, { allowed: false }>; records: [] };
 
+export interface RecentOrderable {
+  id: string;
+  cachedAt: number;
+  createdAt?: string | null;
+}
+
+/**
+ * Order saved copies newest first: registration date (`createdAt`) when
+ * present, falling back to save time (`cachedAt`), then ascending `id`.
+ */
+export function compareRecentSaved(a: RecentOrderable, b: RecentOrderable): number {
+  const aCreated = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+  const bCreated = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+  const aHasCreated = Number.isFinite(aCreated);
+  const bHasCreated = Number.isFinite(bCreated);
+
+  if (aHasCreated && bHasCreated) {
+    if (bCreated !== aCreated) return bCreated - aCreated;
+    const textDiff = b.createdAt!.localeCompare(a.createdAt!);
+    if (textDiff !== 0) return textDiff;
+    return a.id.localeCompare(b.id);
+  }
+
+  const aTime = aHasCreated ? aCreated : a.cachedAt;
+  const bTime = bHasCreated ? bCreated : b.cachedAt;
+  if (bTime !== aTime) return bTime - aTime;
+  return a.id.localeCompare(b.id);
+}
+
+export function sortRecentSaved<T extends RecentOrderable>(records: readonly T[]): T[] {
+  return [...records].sort(compareRecentSaved);
+}
+
 /** Every fresh saved copy of one kind, newest first, if offline access allows. */
 export async function savedRecords<K extends RecordKind>(
   scope: StaffScope,
@@ -489,7 +534,7 @@ export async function savedRecords<K extends RecordKind>(
       const held = byId.get(record.id);
       byId.set(record.id, held ? mergeCachedRecord(held, record, true) : record);
     }
-    const records = [...byId.values()].sort((a, b) => b.cachedAt - a.cachedAt) as (K extends "owner"
+    const records = sortRecentSaved([...byId.values()]) as (K extends "owner"
       ? CachedOwner
       : CachedPet)[];
     return { access, records };

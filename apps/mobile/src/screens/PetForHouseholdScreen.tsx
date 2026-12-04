@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import type { UserRole } from "@identipet/domain";
+import { SUGGESTION_DELAY_MS, SUGGESTION_LIMIT, type UserRole } from "@identipet/domain";
 import { Banner, EmptyState, Field, Hint, List, ListRow, useStyles } from "../components/ui";
-import { Pager } from "../components/list-filters";
+import { PageFooter } from "../components/page-footer";
 import { fetchOwners } from "../api";
 import { useBrowse, useDebounced, useIdentity } from "../use-register";
 import { mentions, useSavedRecords } from "../use-saved-records";
-import { sliceOfflinePage } from "../list-source";
-import { ownerDrafts, useOutboxSnapshot } from "../local-records";
+import { pageWithPhoneRecords } from "../list-source";
+import { sortRecentSaved } from "../record-cache";
+import { useListView } from "../use-list-view";
+import { draftOpenTarget, ownerDrafts, unshown, useOutboxSnapshot } from "../local-records";
 import { PetCaptureScreen } from "./PetCaptureScreen";
 
 /**
@@ -42,10 +44,11 @@ export function PetForHouseholdScreen({
 }) {
   const styles = useStyles();
 
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(1);
-  const settled = useDebounced(query);
-  useEffect(() => setPage(1), [settled]);
+  // A new search starts again at page 1.
+  const { query, setQuery, page, setPage } = useListView("household-picker", null);
+  const settled = useDebounced(query, SUGGESTION_DELAY_MS);
+  const trimmed = settled.trim();
+  const suggesting = trimmed === "";
 
   const [chosen, setChosen] = useState<
     | { kind: "registered"; id: string; name: string }
@@ -56,11 +59,12 @@ export function PetForHouseholdScreen({
   const identity = useIdentity(baseUrl, role);
 
   const owners = useBrowse(
-    async () => fetchOwners({ q: settled.trim() || undefined, page }, await identity()),
-    [identity, settled, page],
+    async () => fetchOwners(suggesting ? { suggest: "1" } : { q: trimmed, page }, await identity()),
+    [identity, trimmed, suggesting ? 1 : page],
   );
 
-  const rows = owners.data?.rows ?? [];
+  const loadedRows = owners.data?.rows ?? [];
+  const rows = suggesting ? loadedRows.slice(0, SUGGESTION_LIMIT) : loadedRows;
   const offline = owners.problem?.kind === "offline";
 
   /*
@@ -94,11 +98,41 @@ export function PetForHouseholdScreen({
     );
   }
 
-  const drafts = ownerDrafts(outbox?.items ?? []).filter(
-    (d) => !d.needsAttention && mentions(settled, d.name),
+  const seenIds = new Set([
+    ...rows.map((o) => o.id),
+    ...(offline ? saved.records.map((o) => o.id) : []),
+  ]);
+  const drafts = unshown(ownerDrafts(outbox?.items ?? []), seenIds).filter(
+    (d) => !d.needsAttention && mentions(settled, d.name, d.addressLine, d.barangayName),
   );
-  const savedRows = saved.records.filter((o) => mentions(settled, o.displayName, o.barangayName));
-  const offlinePage = sliceOfflinePage(savedRows, page);
+  const savedRows = sortRecentSaved(saved.records).filter((o) =>
+    mentions(settled, o.displayName, o.barangayName),
+  );
+  // Offline: 10 most recent saved households when the box is empty; paged matches when typing.
+  const offlinePage = pageWithPhoneRecords(
+    drafts,
+    suggesting ? savedRows.slice(0, SUGGESTION_LIMIT) : savedRows,
+    suggesting ? 1 : page,
+    suggesting ? Math.max(1, drafts.length + SUGGESTION_LIMIT) : undefined,
+  );
+  const draftRow = (draft: (typeof drafts)[number], first: boolean) => {
+    const target = draftOpenTarget(draft);
+    return (
+      <ListRow
+        key={draft.localId}
+        first={first}
+        title={draft.name}
+        meta={draft.entityId ? "In the register" : "Saved on this phone, waiting to sync"}
+        onPress={() =>
+          setChosen(
+            target.kind === "registered"
+              ? { kind: "registered", id: target.id, name: draft.name }
+              : { kind: "draft", ref: target.localId, name: draft.name },
+          )
+        }
+      />
+    );
+  };
 
   return (
     <View style={{ gap: 12 }}>
@@ -125,54 +159,64 @@ export function PetForHouseholdScreen({
         </Banner>
       ) : null}
 
-      {drafts.length > 0 ? (
+      {!offline && drafts.length > 0 ? (
         <List title="Captured on this phone">
-          {drafts.map((draft, index) => (
-            <ListRow
-              key={draft.localId}
-              first={index === 0}
-              title={draft.name}
-              meta={draft.entityId ? "In the register" : "Not in the register yet"}
-              onPress={() =>
-                setChosen(
-                  draft.entityId
-                    ? { kind: "registered", id: draft.entityId, name: draft.name }
-                    : { kind: "draft", ref: draft.localId, name: draft.name },
-                )
-              }
-            />
-          ))}
+          {drafts.map((draft, index) => draftRow(draft, index === 0))}
         </List>
       ) : null}
 
-      {offline && savedRows.length > 0 ? (
+      {offline && offlinePage.total > 0 ? (
         <>
-          <List title="Saved on this phone">
-            {offlinePage.rows.map((owner, index) => (
-              <ListRow
-                key={owner.id}
-                first={index === 0}
-                title={owner.displayName}
-                meta={owner.barangayName ?? "Saved copy"}
-                onPress={() =>
-                  setChosen({ kind: "registered", id: owner.id, name: owner.displayName })
-                }
-              />
-            ))}
+          <List title="On this phone">
+            {offlinePage.rows.map((entry, index) =>
+              entry.source === "phone" ? (
+                draftRow(entry.row, index === 0)
+              ) : (
+                <ListRow
+                  key={entry.row.id}
+                  first={index === 0}
+                  title={entry.row.displayName}
+                  meta={entry.row.barangayName ?? "Saved copy"}
+                  onPress={() =>
+                    setChosen({
+                      kind: "registered",
+                      id: entry.row.id,
+                      name: entry.row.displayName,
+                    })
+                  }
+                />
+              ),
+            )}
           </List>
 
-          <Text style={styles.hint}>
-            {offlinePage.pageCount > 1
-              ? `${offlinePage.total} match. Showing ${offlinePage.rows.length} on this page.`
-              : `${offlinePage.total} saved on this phone.`}
-          </Text>
-          <Pager page={offlinePage.page} pageCount={offlinePage.pageCount} onPage={setPage} />
+          {!suggesting ? (
+            <PageFooter
+              page={offlinePage.page}
+              pageCount={offlinePage.pageCount}
+              total={offlinePage.total}
+              shown={offlinePage.rows.length}
+              onPage={setPage}
+              always
+            />
+          ) : (
+            <Hint>
+              Showing the 10 most recent saved households. Type to search all saved households.
+            </Hint>
+          )}
         </>
       ) : null}
 
       {owners.loading ? (
         <EmptyState title="Loading households…" />
-      ) : offline ? null : rows.length === 0 ? (
+      ) : offline ? (
+        offlinePage.total === 0 ? (
+          <EmptyState title="No saved household matches">
+            {settled
+              ? "Try a shorter search, or capture a new household from Home."
+              : "Capture a household from Home, or connect to load registered households."}
+          </EmptyState>
+        ) : null
+      ) : rows.length === 0 ? (
         <EmptyState title="No households match">
           {settled ? "Try a shorter search." : "Capture the household first, from Home."}
         </EmptyState>
@@ -190,12 +234,18 @@ export function PetForHouseholdScreen({
             ))}
           </List>
 
-          <Text style={styles.hint}>
-            {owners.data && owners.data.pageCount > 1
-              ? `${owners.data.total} match. Showing ${rows.length} on this page.`
-              : `${owners.data?.total ?? rows.length} in the register.`}
-          </Text>
-          <Pager page={page} pageCount={owners.data?.pageCount ?? 1} onPage={setPage} />
+          {!suggesting ? (
+            <PageFooter
+              page={owners.data?.page ?? page}
+              pageCount={owners.data?.pageCount ?? 1}
+              total={owners.data?.total ?? rows.length}
+              shown={rows.length}
+              onPage={setPage}
+              always
+            />
+          ) : (
+            <Hint>Showing the 10 most recent households. Type to search all households.</Hint>
+          )}
         </>
       )}
     </View>

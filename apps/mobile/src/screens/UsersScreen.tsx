@@ -30,6 +30,9 @@ import {
 import { Select } from "../components/select";
 import { fetchUserAdmin, userAction, type RequestIdentity, type UserActionResult } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
+import { PageFooter } from "../components/page-footer";
+import { useListView, useLocalPage } from "../use-list-view";
+import { pageMetaIn, serverPageOf } from "../server-page";
 import { useSession } from "../use-session";
 import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 
@@ -55,7 +58,12 @@ export function UsersScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const { session } = useSession();
-  const admin = useBrowse(async () => fetchUserAdmin(await identity()), [identity]);
+  // One page of staff, 20 to a page, asked of the server. Hooks before the early returns.
+  const staffView = useListView("users:staff", "");
+  const admin = useBrowse(
+    async () => fetchUserAdmin(await identity(), staffView.page),
+    [identity, staffView.page],
+  );
   const [note, setNote] = useState<Note | null>(null);
 
   const report = (result: UserActionResult) => {
@@ -66,6 +74,11 @@ export function UsersScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
     }
     setNote({ ok: false, text: result.message });
     return false;
+  };
+
+  const staffPage = {
+    ...serverPageOf(admin.data?.profiles ?? [], pageMetaIn(admin.data), staffView.page),
+    setPage: staffView.setPage,
   };
 
   if (admin.problem && !admin.data) {
@@ -80,7 +93,7 @@ export function UsersScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
   }
   if (!admin.data) return <EmptyState title="Loading staff…" />;
 
-  const { profiles, grants, devices } = admin.data;
+  const { grants, devices } = admin.data;
 
   return (
     <View style={{ gap: 16 }}>
@@ -92,8 +105,8 @@ export function UsersScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
 
       <CreateAccount identity={identity} onDone={report} />
 
-      <SectionLabel>Staff · {profiles.length}</SectionLabel>
-      {profiles.map((profile) => (
+      <SectionLabel>Staff · {staffPage.total}</SectionLabel>
+      {staffPage.rows.map((profile) => (
         <StaffCard
           key={profile.id}
           profile={profile}
@@ -106,6 +119,13 @@ export function UsersScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
           onDone={report}
         />
       ))}
+      <PageFooter
+        page={staffPage.page}
+        pageCount={staffPage.pageCount}
+        total={staffPage.total}
+        shown={staffPage.rows.length}
+        onPage={staffPage.setPage}
+      />
     </View>
   );
 }
@@ -243,7 +263,6 @@ function StaffCard({
 }) {
   const styles = useStyles();
   const [panel, setPanel] = useState<Panel>("none");
-  const [showOlder, setShowOlder] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const effective = new Set(
@@ -272,8 +291,11 @@ function StaffCard({
     }
   }
 
-  const shownDevices = showOlder ? devices : devices.slice(0, 1);
-  const revokedOlder = devices.slice(1).filter((d) => d.revokedAt).length;
+  /*
+    Newest device first, numbered like every other list. This replaces the
+    "Show N older devices" toggle, which was a "show more" by another name.
+  */
+  const devicePage = useLocalPage(devices);
 
   return (
     <Card>
@@ -336,7 +358,7 @@ function StaffCard({
       {devices.length > 0 ? (
         <>
           <Text style={[styles.sectionLabel, { marginTop: 10 }]}>Devices</Text>
-          {shownDevices.map((device) => (
+          {devicePage.rows.map((device) => (
             <DeviceRow
               key={device.id}
               device={device}
@@ -344,18 +366,13 @@ function StaffCard({
               onRevoke={(reason) => act("revoke_device", { deviceId: device.id, reason })}
             />
           ))}
-          {devices.length > 1 ? (
-            <Button
-              label={
-                showOlder
-                  ? "Hide older devices"
-                  : `Show ${devices.length - 1} older device${devices.length === 2 ? "" : "s"}` +
-                    (revokedOlder > 0 ? ` · ${revokedOlder} revoked` : "")
-              }
-              variant="secondary"
-              onPress={() => setShowOlder((open) => !open)}
-            />
-          ) : null}
+          <PageFooter
+            page={devicePage.page}
+            pageCount={devicePage.pageCount}
+            total={devicePage.total}
+            shown={devicePage.rows.length}
+            onPage={devicePage.setPage}
+          />
         </>
       ) : null}
 

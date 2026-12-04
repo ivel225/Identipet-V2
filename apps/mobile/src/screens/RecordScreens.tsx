@@ -1,16 +1,35 @@
 import { useEffect, useState } from "react";
-import { Linking, View } from "react-native";
+import { Alert, Image, Linking, View } from "react-native";
 import { ArchiveCard } from "../components/archive-card";
 import { EditOwnerForm } from "../components/edit-owner";
 import { EditPetForm } from "../components/edit-pet";
 import { ReplacementWriter, TagActions } from "../components/tag-actions";
+import { TagAssign, type TagReplacement } from "../components/tag-assign";
+import {
+  describeRemovalWarning,
+  describeEditResult,
+  draftOpenId,
+  findOwnerDraft,
+  findPetDraft,
+  petDrafts,
+  petsOfOwnerDraft,
+  removalCountsFor,
+  unshown,
+  useOutboxSnapshot,
+} from "../local-records";
 import { PetPhoto } from "../components/pet-photo";
 import { OfflineTagLink } from "../components/offline-tag-link";
 import { OfflineRecordChange } from "../components/offline-record-change";
+import { DraftOwnerEditForm, DraftPetEditForm } from "../components/correct-capture";
 import { VaccinationForm } from "../components/vaccination-form";
 import { VaccinationDetail } from "../components/vaccination-detail";
 import { Text } from "../components/text";
-import type { DeviceOwnerDetail, DevicePetDetail, UserRole } from "@identipet/domain";
+import {
+  CDO_BARANGAYS,
+  type DeviceOwnerDetail,
+  type DevicePetDetail,
+  type UserRole,
+} from "@identipet/domain";
 import {
   Banner,
   Button,
@@ -29,6 +48,7 @@ import {
   VaccinationBadge,
   useStyles,
 } from "../components/ui";
+import { Paged } from "../components/page-footer";
 import {
   fetchHouseholdLocation,
   fetchOwner,
@@ -37,7 +57,6 @@ import {
   removePetPhoto,
   fetchSimilarOwners,
   type BrowseResult,
-  type StockTagIssued,
 } from "../api";
 import { formatCoordinate, openDirectionsUrl } from "../location-link";
 import { useScrollTop } from "../scroll-top";
@@ -49,14 +68,30 @@ import {
   recallRecord,
   rememberRecord,
   savedRecords,
+  type CachedOwner,
   type RecordKind,
 } from "../record-cache";
 import { currentGeneration, type StaffScope } from "../scope";
-import { capturePhoto, enqueuePhoto } from "../photos";
+import {
+  capturePhoto,
+  discardPhotosFor,
+  enqueuePhoto,
+  pendingPhotos,
+  type QueuedPhoto,
+} from "../photos";
 import { afterPaint, complete, peekHandedOver, recordTiming, takeOver } from "../perf";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
 import { viewerCan } from "../auth";
+import { useBarangayList } from "../barangay-list";
+import { discard, type EditCaptureResult } from "../outbox";
+import { reasonText } from "../field-access-copy";
+import {
+  applyPendingChangesToOwnerDetail,
+  applyPendingChangesToPetDetail,
+} from "../use-saved-records";
+import { discardTagLinksFor, tagLinks, type QueuedTagLink } from "../tag-links";
+import { currentLabel, offlineTags, type OfflineTag } from "../offline-tags";
 
 /**
  * The two record screens the register's rows open.
@@ -180,26 +215,38 @@ function Problem({ problem }: { problem: { kind: "refused" | "offline"; message:
 }
 
 export function PetRecordScreen({
-  id,
+  id: requestedId,
   baseUrl,
   role,
   onOpenOwner,
+  onSyncNow,
+  onRemoved,
 }: {
   id: string;
   baseUrl: string;
   role: UserRole;
   onOpenOwner: (ownerId: string) => void;
+  onSyncNow?: () => void;
+  onRemoved?: (summary: string) => void;
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const { scope: petScope, session: petSession } = useSession();
+  const outbox = useOutboxSnapshot();
+  const outboxItems = outbox?.items ?? [];
+  const draft = findPetDraft(outboxItems, requestedId);
+  const id = draft?.entityId ?? requestedId;
+  const canWriteTag =
+    viewerCan(petSession, role, "manage_tags") && viewerCan(petSession, role, "register_records");
   const pet = useBrowse(
     async () =>
-      withSavedCopy(petScope, "pet", id, async () =>
-        // A scan handed over for performance testing times this request as its RECORD span.
-        fetchPet(id, { ...(await identity()), timing: recordTiming(peekHandedOver(id)) }),
-      ),
-    [identity, id, petScope],
+      draft && !draft.entityId
+        ? { kind: "offline" as const, message: "Waiting to sync." }
+        : withSavedCopy(petScope, "pet", id, async () =>
+            // A scan handed over for performance testing times this request as its RECORD span.
+            fetchPet(id, { ...(await identity()), timing: recordTiming(peekHandedOver(id)) }),
+          ),
+    [identity, id, petScope, draft?.entityId],
   );
 
   // An archived animal's history is read-only, as the server holds it.
@@ -208,7 +255,7 @@ export function PetRecordScreen({
   const canManageTags = viewerCan(petSession, role, "manage_tags");
   const canEditRecords = viewerCan(petSession, role, "edit_verified_records");
   const canSeeExact = viewerCan(petSession, role, "view_exact_location");
-  const petOwnerId = pet.data?.record.ownerId ?? null;
+  const petOwnerId = pet.data?.record.ownerId ?? draft?.ownerId ?? null;
   const petHousehold = useBrowse(async () => {
     if (!petOwnerId) return { kind: "ok" as const, data: null };
     const who = await identity();
@@ -250,10 +297,45 @@ export function PetRecordScreen({
   /** The vaccination whose full record is open ("View"). */
   const [viewing, setViewing] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [editingDraft, setEditingDraft] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const scrollTop = useScrollTop();
-  /* A replacement collar's code, between being minted and being confirmed. */
-  const [replacement, setReplacement] = useState<StockTagIssued | null>(null);
+  const [replacement, setReplacement] = useState<TagReplacement | null>(null);
+  const [tagWriterVisible, setTagWriterVisible] = useState(false);
+  const [tagWriterVersion, setTagWriterVersion] = useState(0);
+  const [draftMediaRev, setDraftMediaRev] = useState(0);
+  const [draftPhotos, setDraftPhotos] = useState<QueuedPhoto[]>([]);
+  const [draftLinks, setDraftLinks] = useState<QueuedTagLink[]>([]);
+  const [draftTags, setDraftTags] = useState<OfflineTag[]>([]);
+  const [cachedOwner, setCachedOwner] = useState<CachedOwner | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    if (!draft) {
+      setDraftPhotos([]);
+      setDraftLinks([]);
+      setDraftTags([]);
+      setCachedOwner(null);
+      return;
+    }
+    void Promise.all([
+      pendingPhotos().catch(() => []),
+      tagLinks().catch(() => []),
+      offlineTags().catch(() => []),
+      petScope && draft.ownerId
+        ? recallRecord(petScope, "owner", draft.ownerId).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(([photos, links, tags, ownerCopy]) => {
+      if (!live) return;
+      setDraftPhotos(photos.filter((p) => p.petClientOperationId === draft.localId));
+      setDraftLinks(links.filter((l) => l.petClientOperationId === draft.localId));
+      setDraftTags(tags);
+      setCachedOwner(ownerCopy);
+    });
+    return () => {
+      live = false;
+    };
+  }, [draft?.localId, draft?.ownerId, outbox, petScope, draftMediaRev]);
 
   /*
     A photograph for an animal already in the register.
@@ -312,10 +394,290 @@ export function PetRecordScreen({
     }
   }
 
+  function confirmRemovePetDraft() {
+    if (!draft) return;
+    void (async () => {
+      const [photos, links] = await Promise.all([
+        pendingPhotos().catch(() => []),
+        tagLinks().catch(() => []),
+      ]);
+      const counts = removalCountsFor(draft.localId, outboxItems, photos, links);
+      Alert.alert(`Remove ${draft.name}?`, describeRemovalWarning(counts), [
+        { text: "Keep", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const res = await discard(draft.localId);
+              if (res.kind === "discarded") {
+                await discardPhotosFor(res.petOperationIds);
+                await discardTagLinksFor(res.petOperationIds);
+                onRemoved?.(`${draft.name} removed from this phone.`);
+              } else {
+                setSaved(
+                  "This capture is being sent or has already synced. Refresh and try again.",
+                );
+              }
+            })();
+          },
+        },
+      ]);
+    })();
+  }
+
+  const hasServerPet = Boolean(pet.data) && (!draft || Boolean(draft.entityId));
+  if (draft && (!draft.entityId || (!hasServerPet && pet.problem?.kind !== "refused"))) {
+    const ownerDraft = draft.ownerLocalId
+      ? findOwnerDraft(outboxItems, draft.ownerLocalId)
+      : undefined;
+    const ownerTitle =
+      ownerDraft?.name ??
+      petHousehold.data?.owner?.name ??
+      cachedOwner?.displayName ??
+      draft.ownerName ??
+      "Household";
+    const ownerMeta = ownerDraft
+      ? [
+          ownerDraft.contactNumber,
+          ownerDraft.addressLine,
+          ownerDraft.barangayName,
+          "Saved on this phone",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : [
+          petHousehold.data?.owner?.contactNumber,
+          petHousehold.data?.owner?.address,
+          petHousehold.data?.owner?.barangayName ?? cachedOwner?.barangayName,
+        ]
+          .filter(Boolean)
+          .join(" · ") || "Open the household record";
+    const ownerOpenTarget = ownerDraft ? draftOpenId(ownerDraft) : draft.ownerId;
+    const tagById = new Map(draftTags.map((t) => [t.id, t]));
+    const firstPhoto = draftPhotos[0] ?? null;
+
+    return (
+      <View style={{ gap: 16 }}>
+        {draft.state === "failed" && draft.needsAttention ? (
+          <Banner tone="bad" title="Sync refused — kept on this phone">
+            <Text style={styles.bodyText}>
+              {draft.lastError ??
+                reasonText(draft.reason ?? undefined) ??
+                "The server refused this capture."}
+            </Text>
+          </Banner>
+        ) : draft.state === "synced" ? (
+          <Banner tone="ok" title="Synced — loading latest server record">
+            <Text style={styles.bodyText}>
+              This animal is now in the register. Loading the latest details from the office.
+            </Text>
+          </Banner>
+        ) : (
+          <Banner
+            tone={draft.state === "syncing" ? "info" : "warn"}
+            title={
+              draft.state === "syncing"
+                ? "Syncing to the office…"
+                : "Saved on this phone, waiting to sync"
+            }
+          >
+            <Text style={styles.bodyText}>
+              {draft.state === "syncing"
+                ? "This capture is being sent now. Editing waits for the send to finish."
+                : "Everything entered is kept safely on this phone and will send automatically when there is signal."}
+            </Text>
+          </Banner>
+        )}
+
+        <PageHeader title={draft.name}>
+          {[draft.breed, draft.color, draft.age].filter(Boolean).join(" · ")}
+        </PageHeader>
+
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <Badge tone="warning" mark="ring">
+            {draft.editedAt ? "Edited, waiting to sync" : "Waiting to sync"}
+          </Badge>
+        </View>
+
+        {saved ? (
+          <Banner tone="ok" title="Saved">
+            <Text style={styles.bodyText}>{saved}</Text>
+          </Banner>
+        ) : null}
+
+        {editingDraft ? (
+          <DraftPetEditForm
+            draft={draft}
+            currentPhoto={firstPhoto}
+            scope={petScope ?? undefined}
+            role={role}
+            capabilities={petSession?.capabilities ?? null}
+            onCancel={() => setEditingDraft(false)}
+            onSaved={(res: EditCaptureResult) => {
+              setEditingDraft(false);
+              setDraftMediaRev((v) => v + 1);
+              setSaved(describeEditResult(res));
+              onSyncNow?.();
+              scrollTop();
+            }}
+          />
+        ) : (
+          <Card>
+            <CardTitle>Animal</CardTitle>
+            <Detail label="Species" value={draft.species} />
+            <Detail label="Sex" value={draft.sex} />
+            <Detail label="Breed" value={draft.breed} />
+            <Detail label="Colour" value={draft.color} />
+            <Detail label="Birth date" value={draft.birthDate} />
+            <Detail label="Age" value={draft.age} />
+            <Detail label="Markings" value={draft.distinguishingMarks} />
+            {draft.editHistory.length > 0 ? (
+              <Hint>
+                {`${draft.editHistory.length} offline edit${draft.editHistory.length === 1 ? "" : "s"} saved · last edited ${new Date(draft.editHistory[draft.editHistory.length - 1]!.savedAt).toLocaleString()}`}
+              </Hint>
+            ) : null}
+            {canEditRecords && draft.reason !== "forbidden" && draft.state !== "synced" ? (
+              <Button
+                label="Edit"
+                variant="secondary"
+                onPress={() => {
+                  setSaved(null);
+                  setEditingDraft(true);
+                }}
+              />
+            ) : null}
+          </Card>
+        )}
+
+        <Card>
+          <CardTitle>Photograph</CardTitle>
+          {firstPhoto ? (
+            <>
+              <View style={{ borderRadius: 12, overflow: "hidden", marginTop: 8 }}>
+                <Image
+                  accessibilityLabel={`${draft.name}, photograph saved on this phone`}
+                  source={{ uri: firstPhoto.fileUri }}
+                  style={{ width: "100%", aspectRatio: 4 / 3 }}
+                  resizeMode="cover"
+                />
+              </View>
+              <Hint>Photograph saved on this phone — uploads once this animal syncs.</Hint>
+            </>
+          ) : (
+            <Hint>No photograph queued for this animal yet.</Hint>
+          )}
+        </Card>
+
+        {ownerOpenTarget ? (
+          <View style={{ gap: 8 }}>
+            <SectionLabel>Household</SectionLabel>
+            <List>
+              <ListRow
+                first
+                icon="owners"
+                title={ownerTitle}
+                meta={ownerMeta}
+                onPress={() => onOpenOwner(ownerOpenTarget)}
+              />
+            </List>
+            {ownerDraft?.location && canSeeExact ? (
+              <Card>
+                <CardTitle>Household location</CardTitle>
+                {ownerDraft.addressLine ? (
+                  <Detail label="Address" value={ownerDraft.addressLine} />
+                ) : null}
+                <Detail
+                  label="Coordinates"
+                  value={`${formatCoordinate(ownerDraft.location.latitude)}, ${formatCoordinate(ownerDraft.location.longitude)}`}
+                />
+                <View style={{ marginTop: 10 }}>
+                  <Button
+                    label="Directions"
+                    icon="map"
+                    variant="secondary"
+                    onPress={() =>
+                      void Linking.openURL(
+                        openDirectionsUrl(
+                          ownerDraft.location!.latitude,
+                          ownerDraft.location!.longitude,
+                        ),
+                      )
+                    }
+                  />
+                </View>
+              </Card>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={{ gap: 8 }}>
+          <SectionLabel>Vaccinations</SectionLabel>
+          <Card>
+            <Hint>
+              No vaccinations recorded yet. Vaccinations can be added once this animal reaches the
+              register.
+            </Hint>
+          </Card>
+        </View>
+
+        <View style={{ gap: 8 }}>
+          <SectionLabel>Collar tags</SectionLabel>
+          {draftLinks.length > 0 ? (
+            <List>
+              {draftLinks.map((link, index) => {
+                const offlineTag = link.offlineTagId ? tagById.get(link.offlineTagId) : undefined;
+                const displayLabel = offlineTag ? currentLabel(offlineTag) : link.label;
+                return (
+                  <ListRow
+                    key={link.id}
+                    first={index === 0}
+                    icon="tags"
+                    title={displayLabel}
+                    meta={
+                      link.lastError ??
+                      (offlineTag
+                        ? "Numbered offline — links once tag and pet sync"
+                        : "Saved on this phone — links after sync")
+                    }
+                  />
+                );
+              })}
+            </List>
+          ) : (
+            <Card>
+              <Hint>No collar tag queued for this animal yet.</Hint>
+            </Card>
+          )}
+          {canWriteTag ? (
+            <TagAssign
+              baseUrl={baseUrl}
+              role={role}
+              target={{ petClientOperationId: draft.localId, name: draft.name }}
+              writeLabel="Write new NFC tag"
+              onOfflineConfirmed={() => {
+                pet.reload();
+                setDraftMediaRev((v) => v + 1);
+              }}
+            />
+          ) : null}
+        </View>
+
+        {canEditRecords && draft.state !== "synced" && draft.state !== "syncing" ? (
+          <Button
+            label="Remove waiting capture"
+            variant="secondary"
+            onPress={confirmRemovePetDraft}
+          />
+        ) : null}
+      </View>
+    );
+  }
+
   if (pet.problem && !pet.data) return <Problem problem={pet.problem} />;
   if (!pet.data) return <EmptyState title="Loading the record…" />;
 
-  const record = pet.data.record;
+  const rawRecord = pet.data.record;
   const savedAt = pet.data.savedAt;
   /*
     A saved copy is read-only. It carries no photograph, tags or vaccination
@@ -325,6 +687,7 @@ export function PetRecordScreen({
     collared. Editing needs the live row version too. All wait for a signal.
   */
   const live = savedAt === null;
+  const record = live ? rawRecord : applyPendingChangesToPetDetail(rawRecord, outboxItems);
   const liveTags = record.tags.filter((tag) => tag.status === "active" || tag.status === "issued");
 
   return (
@@ -552,45 +915,49 @@ export function PetRecordScreen({
             </Hint>
           </Card>
         ) : (
-          <List>
-            {record.vaccinations.map((shot, index) => (
-              <ListRow
-                key={shot.id}
-                first={index === 0}
-                title={shot.vaccineName}
-                meta={[
-                  /*
+          <Paged rows={record.vaccinations} list={`pet:${record.id}:vaccinations`}>
+            {(shots) => (
+              <List>
+                {shots.map((shot, index) => (
+                  <ListRow
+                    key={shot.id}
+                    first={index === 0}
+                    title={shot.vaccineName}
+                    meta={[
+                      /*
                     A corrected row says so. The history keeps both on purpose
                     — a clinical record whose corrections were removed cannot
                     be audited — and a row that did not say which it was would
                     show a superseded shot as if it still stood.
                   */
-                  shot.archivedAt ? "Corrected — superseded" : `Given ${shot.dateAdministered}`,
-                  shot.nextDueDate ? `next due ${shot.nextDueDate}` : null,
-                  shot.facility,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-                /*
+                      shot.archivedAt ? "Corrected — superseded" : `Given ${shot.dateAdministered}`,
+                      shot.nextDueDate ? `next due ${shot.nextDueDate}` : null,
+                      shot.facility,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    /*
                   "View", not "Correct": opening a record to read it is the
                   common case, and correcting is a step inside it for those who
                   may. Dated in the label because a yearly rabies shot gives one
                   row per year.
                 */
-                badges={
-                  <Badge tone="neutral" mark="ring">
-                    View
-                  </Badge>
-                }
-                onPress={() => {
-                  setRecorded(null);
-                  setAdding(false);
-                  setCorrecting(null);
-                  setViewing((current) => (current === shot.id ? null : shot.id));
-                }}
-              />
-            ))}
-          </List>
+                    badges={
+                      <Badge tone="neutral" mark="ring">
+                        View
+                      </Badge>
+                    }
+                    onPress={() => {
+                      setRecorded(null);
+                      setAdding(false);
+                      setCorrecting(null);
+                      setViewing((current) => (current === shot.id ? null : shot.id));
+                    }}
+                  />
+                ))}
+              </List>
+            )}
+          </Paged>
         )}
 
         {record.vaccinations
@@ -634,17 +1001,21 @@ export function PetRecordScreen({
             </Hint>
           </Card>
         ) : (
-          <List>
-            {record.tags.map((tag, index) => (
-              <ListRow
-                key={tag.id}
-                first={index === 0}
-                icon="tags"
-                title={tag.label}
-                meta={`${tag.status}${tag.issuedAt ? ` · issued ${tag.issuedAt.slice(0, 10)}` : ""}`}
-              />
-            ))}
-          </List>
+          <Paged rows={record.tags} list={`pet:${record.id}:tags`}>
+            {(tags) => (
+              <List>
+                {tags.map((tag, index) => (
+                  <ListRow
+                    key={tag.id}
+                    first={index === 0}
+                    icon="tags"
+                    title={tag.label}
+                    meta={`${tag.status}${tag.issuedAt ? ` · issued ${tag.issuedAt.slice(0, 10)}` : ""}`}
+                  />
+                ))}
+              </List>
+            )}
+          </Paged>
         )}
 
         {/*
@@ -661,6 +1032,26 @@ export function PetRecordScreen({
           animal has one is the server's to say: the link is queued and the
           server refuses it if the animal was tagged meanwhile.
         */}
+        {canWriteTag &&
+        !record.archivedAt &&
+        !replacement &&
+        (liveTags.length === 0 || tagWriterVisible) ? (
+          <TagAssign
+            key={tagWriterVersion}
+            baseUrl={baseUrl}
+            role={role}
+            target={{ id: record.id, name: record.name }}
+            writeLabel="Write new NFC tag"
+            onBusyChange={(writing) => {
+              if (writing) setTagWriterVisible(true);
+            }}
+            onConfirmed={pet.reload}
+            onDone={() => {
+              setTagWriterVisible(false);
+              setTagWriterVersion((version) => version + 1);
+            }}
+          />
+        ) : null}
         {!live && canManageTags ? (
           <OfflineTagLink baseUrl={baseUrl} role={role} petId={record.id} petName={record.name} />
         ) : null}
@@ -693,15 +1084,13 @@ export function PetRecordScreen({
 
         {replacement ? (
           <ReplacementWriter
-            key={replacement.tagId}
-            issued={replacement}
-            identity={identity}
-            onConfirmed={(message) => {
-              setReplacement(null);
-              setSaved(message);
-              pet.reload();
-              scrollTop();
-            }}
+            key={replacement.oldTagId}
+            replacement={replacement}
+            baseUrl={baseUrl}
+            role={role}
+            target={{ id: record.id, name: record.name }}
+            onConfirmed={pet.reload}
+            onDone={() => setReplacement(null)}
           />
         ) : null}
 
@@ -714,14 +1103,15 @@ export function PetRecordScreen({
           ? liveTags
               // The one being written has the writer above; a second card for
               // it would offer to replace a collar that does not exist yet.
-              .filter((tag) => tag.id !== replacement?.tagId)
+              .filter((tag) => tag.id !== replacement?.oldTagId)
               .map((tag) => (
                 <TagActions
                   key={tag.id}
                   tag={tag}
                   identity={identity}
                   onChanged={() => pet.reload()}
-                  onReplacementIssued={setReplacement}
+                  onReplacementRequested={setReplacement}
+                  canWriteNew={canWriteTag}
                 />
               ))
           : null}
@@ -732,7 +1122,9 @@ export function PetRecordScreen({
         thing on the screen and belongs after everything somebody came here to
         read.
       */}
-      {!live && canEditRecords ? <OfflineRecordChange kind="pet" record={record} /> : null}
+      {!live && canEditRecords ? (
+        <OfflineRecordChange kind="pet" record={record} role={role} identity={identity} />
+      ) : null}
       {live && canEditRecords ? (
         <ArchiveCard
           kind="pet"
@@ -751,7 +1143,7 @@ export function PetRecordScreen({
 }
 
 export function OwnerRecordScreen({
-  id,
+  id: requestedId,
   baseUrl,
   role,
   onOpenPet,
@@ -759,6 +1151,8 @@ export function OwnerRecordScreen({
   onShowOnMap,
   onRecordLocation,
   onAddPet,
+  onSyncNow,
+  onRemoved,
 }: {
   id: string;
   baseUrl: string;
@@ -772,18 +1166,27 @@ export function OwnerRecordScreen({
   onRecordLocation?: (ownerId: string, householdName: string) => void;
   /** Registers an animal to this household — the console's "Add pet". */
   onAddPet?: (ownerId: string, householdName: string) => void;
+  onSyncNow?: () => void;
+  onRemoved?: (summary: string) => void;
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
   const { scope: ownerScope, session } = useSession();
+  const outbox = useOutboxSnapshot();
+  const outboxItems = outbox?.items ?? [];
+  const draft = findOwnerDraft(outboxItems, requestedId);
+  const id = draft?.entityId ?? requestedId;
+  const { data: barangays } = useBarangayList(identity);
   const canSeeExact = viewerCan(session, role, "view_exact_location");
   const canViewAggregateMap = viewerCan(session, role, "view_aggregate_map");
   const canEditRecords = viewerCan(session, role, "edit_verified_records");
   const canRegister = viewerCan(session, role, "register_records");
   const owner = useBrowse(
     async () =>
-      withSavedCopy(ownerScope, "owner", id, async () => fetchOwner(id, await identity())),
-    [identity, id, ownerScope],
+      draft && !draft.entityId
+        ? { kind: "offline" as const, message: "Waiting to sync." }
+        : withSavedCopy(ownerScope, "owner", id, async () => fetchOwner(id, await identity())),
+    [identity, id, ownerScope, draft?.entityId],
   );
   /*
     The console's "Possible duplicate record" on a household's page: the same
@@ -793,10 +1196,10 @@ export function OwnerRecordScreen({
   const last = owner.data?.record.lastName ?? "";
   const similar = useBrowse(
     async () =>
-      canRegister && first && last
+      canRegister && first && last && !(draft && !draft.entityId)
         ? fetchSimilarOwners(first, last, await identity(), id)
         : { kind: "ok" as const, data: { rows: [] } },
-    [identity, id, first, last, canRegister],
+    [identity, id, first, last, canRegister, draft?.entityId],
   );
   const canFetchLocation = Boolean(
     canSeeExact &&
@@ -812,16 +1215,258 @@ export function OwnerRecordScreen({
     [identity, id, canFetchLocation],
   );
   const [editing, setEditing] = useState(false);
+  const [editingDraft, setEditingDraft] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const scrollTop = useScrollTop();
+
+  function confirmRemoveOwnerDraft() {
+    if (!draft) return;
+    void (async () => {
+      const [photos, links] = await Promise.all([
+        pendingPhotos().catch(() => []),
+        tagLinks().catch(() => []),
+      ]);
+      const counts = removalCountsFor(draft.localId, outboxItems, photos, links);
+      Alert.alert(`Remove ${draft.name}?`, describeRemovalWarning(counts), [
+        { text: "Keep", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              const res = await discard(draft.localId);
+              if (res.kind === "discarded") {
+                await discardPhotosFor(res.petOperationIds);
+                await discardTagLinksFor(res.petOperationIds);
+                onRemoved?.(`${draft.name} removed from this phone.`);
+              } else {
+                setSaved(
+                  "This capture is being sent or has already synced. Refresh and try again.",
+                );
+              }
+            })();
+          },
+        },
+      ]);
+    })();
+  }
+
+  const hasServerOwner = Boolean(owner.data) && (!draft || Boolean(draft.entityId));
+  if (draft && (!draft.entityId || (!hasServerOwner && owner.problem?.kind !== "refused"))) {
+    const draftPets = petsOfOwnerDraft(outboxItems, draft.localId, draft.entityId);
+    const resolvedBarangay =
+      (draft.barangayId
+        ? (barangays?.rows.find((b) => b.id === draft.barangayId)?.name ??
+          draft.barangayName ??
+          CDO_BARANGAYS.find((b) => b.id === draft.barangayId)?.name)
+        : null) ?? null;
+
+    return (
+      <View style={{ gap: 16 }}>
+        {draft.state === "failed" && draft.needsAttention ? (
+          <Banner tone="bad" title="Sync refused — kept on this phone">
+            <Text style={styles.bodyText}>
+              {draft.lastError ??
+                reasonText(draft.reason ?? undefined) ??
+                "The server refused this capture."}
+            </Text>
+          </Banner>
+        ) : draft.state === "synced" ? (
+          <Banner tone="ok" title="Synced — loading latest server record">
+            <Text style={styles.bodyText}>
+              This household is now in the register. Loading the latest details from the office.
+            </Text>
+          </Banner>
+        ) : (
+          <Banner
+            tone={draft.state === "syncing" ? "info" : "warn"}
+            title={
+              draft.state === "syncing"
+                ? "Syncing to the office…"
+                : "Saved on this phone, waiting to sync"
+            }
+          >
+            <Text style={styles.bodyText}>
+              {draft.state === "syncing"
+                ? "This capture is being sent now. Editing waits for the send to finish."
+                : "Everything entered is kept safely on this phone and will send automatically when there is signal."}
+            </Text>
+          </Banner>
+        )}
+
+        <PageHeader title={draft.name}>{draft.addressLine ?? "No address recorded"}</PageHeader>
+
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+          <Badge tone="warning" mark="ring">
+            {draft.editedAt ? "Edited, waiting to sync" : "Waiting to sync"}
+          </Badge>
+        </View>
+
+        {saved ? (
+          <Banner tone="ok" title="Saved">
+            <Text style={styles.bodyText}>{saved}</Text>
+          </Banner>
+        ) : null}
+
+        {editingDraft ? (
+          <DraftOwnerEditForm
+            draft={draft}
+            baseUrl={baseUrl}
+            role={role}
+            scope={ownerScope ?? undefined}
+            capabilities={session?.capabilities ?? null}
+            identity={identity}
+            onCancel={() => setEditingDraft(false)}
+            onSaved={(res: EditCaptureResult) => {
+              setEditingDraft(false);
+              setSaved(describeEditResult(res));
+              onSyncNow?.();
+              scrollTop();
+            }}
+          />
+        ) : (
+          <Card>
+            <CardTitle>Contact</CardTitle>
+            <Detail label="First name" value={draft.firstName} />
+            <Detail label="Middle name" value={draft.middleName} />
+            <Detail label="Last name" value={draft.lastName} />
+            <Detail label="Contact number" value={draft.contactNumber} />
+            <Detail label="Email" value={draft.email} />
+            <Detail label="Street address" value={draft.addressLine} />
+            <Detail label="Barangay" value={resolvedBarangay} />
+            {draft.contactNumber ? (
+              <Button
+                label="Call this household"
+                variant="secondary"
+                onPress={() => {
+                  void Linking.openURL(`tel:${draft.contactNumber!.replace(/[^+\d]/g, "")}`);
+                }}
+              />
+            ) : null}
+            {draft.editHistory.length > 0 ? (
+              <Hint>
+                {`${draft.editHistory.length} offline edit${draft.editHistory.length === 1 ? "" : "s"} saved · last edited ${new Date(draft.editHistory[draft.editHistory.length - 1]!.savedAt).toLocaleString()}`}
+              </Hint>
+            ) : null}
+            {canEditRecords && draft.reason !== "forbidden" && draft.state !== "synced" ? (
+              <Button
+                label="Edit"
+                variant="secondary"
+                onPress={() => {
+                  setSaved(null);
+                  setEditingDraft(true);
+                }}
+              />
+            ) : null}
+          </Card>
+        )}
+
+        {canRegister && onAddPet ? (
+          <Button
+            label="Add pet"
+            icon="pets"
+            onPress={() => onAddPet(draftOpenId(draft), draft.name)}
+          />
+        ) : null}
+
+        <View style={{ gap: 8 }}>
+          <SectionLabel>Animals</SectionLabel>
+          {draftPets.length === 0 ? (
+            <Card>
+              <Hint>No animals queued for this household yet.</Hint>
+            </Card>
+          ) : (
+            <Paged rows={draftPets} list={`owner-draft:${draft.localId}:pets`}>
+              {(pets) => (
+                <List>
+                  {pets.map((pet, index) => (
+                    <ListRow
+                      key={pet.localId}
+                      first={index === 0}
+                      title={pet.name}
+                      meta={[pet.breed, pet.color, pet.age].filter(Boolean).join(" · ")}
+                      badges={
+                        <Badge tone="warning" mark="ring">
+                          {pet.editedAt ? "Edited, waiting to sync" : "Waiting to sync"}
+                        </Badge>
+                      }
+                      onPress={() => onOpenPet(draftOpenId(pet))}
+                    />
+                  ))}
+                </List>
+              )}
+            </Paged>
+          )}
+        </View>
+
+        <View style={{ gap: 8 }}>
+          <SectionLabel>Registered household location</SectionLabel>
+          <Card>
+            {draft.location ? (
+              <>
+                <Hint>Location saved on this phone, waiting to sync with the household.</Hint>
+                <Detail label="Address" value={draft.addressLine} />
+                {canSeeExact ? (
+                  <>
+                    <Detail
+                      label="Coordinates"
+                      value={`${formatCoordinate(draft.location.latitude)}, ${formatCoordinate(draft.location.longitude)}${draft.location.accuracyM != null ? ` · ±${Math.round(draft.location.accuracyM)} m` : ""}`}
+                    />
+                    <View style={{ marginTop: 10 }}>
+                      <Button
+                        label="Directions"
+                        icon="map"
+                        variant="secondary"
+                        onPress={() =>
+                          void Linking.openURL(
+                            openDirectionsUrl(draft.location!.latitude, draft.location!.longitude),
+                          )
+                        }
+                      />
+                    </View>
+                  </>
+                ) : (
+                  <Hint>Exact locations are shown only to staff entitled to them.</Hint>
+                )}
+              </>
+            ) : (
+              <>
+                <Hint>No household location captured yet.</Hint>
+                {(canRegister || canEditRecords) && onRecordLocation && !draft.entityId ? (
+                  <Button
+                    label="Record location"
+                    icon="map"
+                    onPress={() => onRecordLocation(draft.localId, draft.name)}
+                  />
+                ) : null}
+              </>
+            )}
+          </Card>
+        </View>
+
+        {canEditRecords && draft.state !== "synced" && draft.state !== "syncing" ? (
+          <Button
+            label="Remove waiting capture"
+            variant="secondary"
+            onPress={confirmRemoveOwnerDraft}
+          />
+        ) : null}
+      </View>
+    );
+  }
 
   if (owner.problem && !owner.data) return <Problem problem={owner.problem} />;
   if (!owner.data) return <EmptyState title="Loading the record…" />;
 
-  const record = owner.data.record;
+  const rawRecord = owner.data.record;
   const savedAt = owner.data.savedAt;
   /** A saved copy is read-only, except for adding an animal, which queues. */
   const live = savedAt === null;
+  const record = live ? rawRecord : applyPendingChangesToOwnerDetail(rawRecord, outboxItems);
+  const queuedPetsForOwner = unshown(
+    petDrafts(outboxItems).filter((p) => p.ownerId === record.id),
+    new Set(record.pets.map((p) => p.id)),
+  );
 
   return (
     <View style={{ gap: 16 }}>
@@ -924,7 +1569,25 @@ export function OwnerRecordScreen({
 
       <View style={{ gap: 8 }}>
         <SectionLabel>Animals</SectionLabel>
-        {record.pets.length === 0 ? (
+        {queuedPetsForOwner.length > 0 ? (
+          <List title="Captured on this phone">
+            {queuedPetsForOwner.map((pet, index) => (
+              <ListRow
+                key={pet.localId}
+                first={index === 0}
+                title={pet.name}
+                meta={[pet.breed, pet.color, pet.age].filter(Boolean).join(" · ")}
+                badges={
+                  <Badge tone="warning" mark="ring">
+                    {pet.editedAt ? "Edited, waiting to sync" : "Waiting to sync"}
+                  </Badge>
+                }
+                onPress={() => onOpenPet(draftOpenId(pet))}
+              />
+            ))}
+          </List>
+        ) : null}
+        {record.pets.length === 0 && queuedPetsForOwner.length === 0 ? (
           <Card>
             <Hint>
               {live
@@ -932,26 +1595,30 @@ export function OwnerRecordScreen({
                 : "No animals of this household are saved on this phone."}
             </Hint>
           </Card>
-        ) : (
-          <List>
-            {record.pets.map((pet, index) => (
-              <ListRow
-                key={pet.id}
-                first={index === 0}
-                title={pet.name}
-                meta={[pet.breed, pet.color, pet.age].filter(Boolean).join(" · ")}
-                badges={
-                  <>
-                    <RegistrationBadge status={pet.registrationStatus} />
-                    <VaccinationBadge standing={pet.vaccination} />
-                    <MissingInfo items={pet.missing} />
-                  </>
-                }
-                onPress={() => onOpenPet(pet.id)}
-              />
-            ))}
-          </List>
-        )}
+        ) : record.pets.length > 0 ? (
+          <Paged rows={record.pets} list={`owner:${record.id}:pets`}>
+            {(pets) => (
+              <List>
+                {pets.map((pet, index) => (
+                  <ListRow
+                    key={pet.id}
+                    first={index === 0}
+                    title={pet.name}
+                    meta={[pet.breed, pet.color, pet.age].filter(Boolean).join(" · ")}
+                    badges={
+                      <>
+                        <RegistrationBadge status={pet.registrationStatus} />
+                        <VaccinationBadge standing={pet.vaccination} />
+                        <MissingInfo items={pet.missing} />
+                      </>
+                    }
+                    onPress={() => onOpenPet(pet.id)}
+                  />
+                ))}
+              </List>
+            )}
+          </Paged>
+        ) : null}
       </View>
 
       {/*
@@ -1037,7 +1704,9 @@ export function OwnerRecordScreen({
         </Card>
       </View>
 
-      {!live && canEditRecords ? <OfflineRecordChange kind="owner" record={record} /> : null}
+      {!live && canEditRecords ? (
+        <OfflineRecordChange kind="owner" record={record} role={role} identity={identity} />
+      ) : null}
       {live && canEditRecords ? (
         <ArchiveCard
           kind="owner"

@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { optionMatches } from "@identipet/domain";
+import {
+  DEFAULT_PAGE_SIZE,
+  getPageItems,
+  optionMatches,
+  SUGGESTION_DELAY_MS,
+  SUGGESTION_LIMIT,
+} from "@identipet/domain";
 import { useActiveOptionInView, useDropPlacement } from "@/components/ui/drop-placement";
 import { CONTROL, describedBy, Wrapper } from "./fields";
 
@@ -25,13 +31,13 @@ import { CONTROL, describedBy, Wrapper } from "./fields";
  * field you typed into was not the field holding the answer. This is one
  * control.
  *
- * ## It still works with JavaScript off
+ * ## No-JavaScript fallback
  *
  * The server renders a real `<select>`, and so does the first client render —
  * so the markup matches and there is no hydration mismatch to explain. The
  * combobox replaces it in an effect after mount. With no JavaScript the field
- * stays the plain list it always was, which matters because these forms post
- * through a Server Action that Next can submit without JS.
+ * stays a real select. In async mode it contains the server-rendered recent
+ * suggestions; searching the full register requires JavaScript.
  *
  * Only one of the two is ever in the tree, so only one control carries `name`
  * and only one value can be submitted.
@@ -53,6 +59,7 @@ export function ComboField({
   hint,
   errors,
   placeholder,
+  searchOptions,
 }: {
   id: string;
   name: string;
@@ -63,6 +70,8 @@ export function ComboField({
   hint?: string;
   errors?: string[];
   placeholder?: string;
+  /** When provided, typed suggestions are fetched from the server after a short pause. */
+  searchOptions?: (query: string) => Promise<{ value: string; label: string }[]>;
 }) {
   /*
     Whether this has hydrated, asked the way React means it to be asked.
@@ -81,14 +90,20 @@ export function ComboField({
   );
 
   const [chosen, setChosen] = useState(defaultValue ?? "");
-  const [text, setText] = useState(
+  const [chosenLabel, setChosenLabel] = useState(
     () => options.find((o) => o.value === (defaultValue ?? ""))?.label ?? "",
   );
+  const [text, setText] = useState(chosenLabel);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [optionPage, setOptionPage] = useState(1);
+  const [remoteMatches, setRemoteMatches] = useState<{ value: string; label: string }[] | null>(
+    null,
+  );
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const latestSearch = useRef(0);
   const box = useRef<HTMLDivElement | null>(null);
-
-  const chosenLabel = options.find((o) => o.value === chosen)?.label ?? "";
 
   /*
     Where this list fits, and which way it opens.
@@ -109,20 +124,63 @@ export function ComboField({
     were trying to change.
   */
   const query = text === chosenLabel ? "" : text;
-  const shown = options.filter((o) => optionMatches(o.label, query));
+  const asyncMode = Boolean(searchOptions);
+  const shown = asyncMode
+    ? query.trim()
+      ? (remoteMatches ?? [])
+      : options
+    : options.filter((o) => optionMatches(o.label, query));
+  const optionPageCount = asyncMode ? 1 : Math.max(1, Math.ceil(shown.length / DEFAULT_PAGE_SIZE));
+  const currentOptionPage = Math.min(optionPage, optionPageCount);
+  const pageOptions = shown.slice(
+    (currentOptionPage - 1) * DEFAULT_PAGE_SIZE,
+    currentOptionPage * DEFAULT_PAGE_SIZE,
+  );
 
   /*
     Placed after `shown` and before the non-enhanced branch's early return: it
     needs the filtered list, and a hook may not be called after a conditional
     return.
   */
-  useActiveOptionInView(open, shown[active] ? `${id}-opt-${shown[active].value}` : undefined);
+  useActiveOptionInView(
+    open,
+    pageOptions[active] ? `${id}-opt-${pageOptions[active].value}` : undefined,
+  );
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!enhanced || !asyncMode || !open || !trimmed || !searchOptions) return;
+
+    const request = ++latestSearch.current;
+    const timer = window.setTimeout(() => {
+      void searchOptions(trimmed).then(
+        (matches) => {
+          if (request !== latestSearch.current) return;
+          setRemoteMatches(matches);
+          setSearchLoading(false);
+        },
+        () => {
+          if (request !== latestSearch.current) return;
+          setRemoteMatches([]);
+          setSearchFailed(true);
+          setSearchLoading(false);
+        },
+      );
+    }, SUGGESTION_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+      latestSearch.current += 1;
+    };
+  }, [asyncMode, enhanced, open, query, searchOptions]);
 
   const choose = useCallback((option: { value: string; label: string }) => {
     setChosen(option.value);
+    setChosenLabel(option.label);
     setText(option.label);
     setOpen(false);
     setActive(0);
+    setOptionPage(1);
   }, []);
 
   /*
@@ -164,12 +222,17 @@ export function ComboField({
             </option>
           ))}
         </select>
+        {searchOptions ? (
+          <p className="text-text-subtle mt-1 text-xs">
+            Enable JavaScript to search all owners; recent choices are shown here.
+          </p>
+        ) : null}
       </Wrapper>
     );
   }
 
   const listId = `${id}-listbox`;
-  const activeOption = shown[active];
+  const activeOption = pageOptions[active];
 
   return (
     <Wrapper id={id} label={label} required={required} hint={hint} errors={errors}>
@@ -194,15 +257,21 @@ export function ComboField({
           aria-describedby={describedBy(id, hint, errors)}
           className={CONTROL}
           onChange={(event) => {
-            setText(event.target.value);
+            const value = event.target.value;
+            setText(value);
             setOpen(true);
             setActive(0);
+            setOptionPage(1);
+            setRemoteMatches(null);
+            setSearchFailed(false);
+            setSearchLoading(Boolean(searchOptions && value.trim() && value !== chosenLabel));
             /*
               Emptying the box empties the choice. Leaving the old id behind
               would give a field that looks blank and still submits a
               household, which is the same lie as a stale fragment.
             */
             if (event.target.value.trim() === "") setChosen("");
+            if (event.target.value.trim() === "") setChosenLabel("");
           }}
           onFocus={() => setOpen(true)}
           onKeyDown={(event) => {
@@ -213,7 +282,21 @@ export function ComboField({
                 return;
               }
               const step = event.key === "ArrowDown" ? 1 : -1;
-              setActive((i) => Math.min(Math.max(i + step, 0), Math.max(shown.length - 1, 0)));
+              setActive((i) => {
+                const next = i + step;
+                if (next < 0 && currentOptionPage > 1) {
+                  setOptionPage(currentOptionPage - 1);
+                  return Math.min(
+                    DEFAULT_PAGE_SIZE - 1,
+                    shown.length - (currentOptionPage - 1) * DEFAULT_PAGE_SIZE - 1,
+                  );
+                }
+                if (next >= pageOptions.length && currentOptionPage < optionPageCount) {
+                  setOptionPage(currentOptionPage + 1);
+                  return 0;
+                }
+                return Math.min(Math.max(next, 0), Math.max(pageOptions.length - 1, 0));
+              });
               return;
             }
 
@@ -239,10 +322,15 @@ export function ComboField({
         />
 
         {open ? (
-          <ul
-            id={listId}
-            role="listbox"
-            /*
+          <div
+            className={`border-border-strong bg-surface-raised absolute z-30 w-full rounded-lg border shadow-lg ${
+              drop.up ? "bottom-full mb-1" : "top-full mt-1"
+            }`}
+          >
+            <ul
+              id={listId}
+              role="listbox"
+              /*
               Deliberately unnamed. `aria-label={label}` reads well in isolation
               and makes `getByLabel("Barangay")` match the listbox as well as
               the combobox — the same collision the separate filter box caused,
@@ -250,47 +338,106 @@ export function ComboField({
               with `aria-controls`, and is what the reader is in; the list needs
               no second name of its own.
             */
-            style={{ maxHeight: drop.maxHeight }}
-            className={`border-border-strong bg-surface-raised absolute z-30 w-full overflow-auto overscroll-contain rounded-lg border shadow-lg ${
-              drop.up ? "bottom-full mb-1" : "top-full mt-1"
-            }`}
-          >
-            {shown.length === 0 ? (
-              <li className="text-text-muted px-3 py-2 text-sm">
-                No matches. Clear the box to see the whole list.
-              </li>
-            ) : (
-              shown.map((option, index) => (
-                <li
-                  key={option.value}
-                  id={`${id}-opt-${option.value}`}
-                  role="option"
-                  aria-selected={option.value === chosen}
-                  /*
+              style={{ maxHeight: drop.maxHeight - (optionPageCount > 1 ? 48 : 0) }}
+              className="overflow-auto overscroll-contain"
+            >
+              {asyncMode && query.trim() && searchLoading ? (
+                <li className="text-text-muted px-3 py-2 text-sm">Searching…</li>
+              ) : asyncMode && query.trim() && searchFailed ? (
+                <li className="text-text-muted px-3 py-2 text-sm">
+                  Could not load matches. Try again.
+                </li>
+              ) : shown.length === 0 ? (
+                <li className="text-text-muted px-3 py-2 text-sm">
+                  {asyncMode
+                    ? "No matches. Clear the box to see recent owners."
+                    : "No matches. Clear the box to see the whole list."}
+                </li>
+              ) : (
+                pageOptions.map((option, index) => (
+                  <li
+                    key={option.value}
+                    id={`${id}-opt-${option.value}`}
+                    role="option"
+                    aria-selected={option.value === chosen}
+                    /*
                     `pointerdown`, not `click`. A click lands after blur, and
                     the outside-pointer handler above has by then closed the
                     list and restored the chosen name — so the option is gone
                     before the click reaches it.
                   */
-                  onPointerDown={(event) => {
-                    event.preventDefault();
-                    choose(option);
-                  }}
-                  onMouseEnter={() => setActive(index)}
-                  /*
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      choose(option);
+                    }}
+                    onMouseEnter={() => setActive(index)}
+                    /*
                     44px. This replaced a native picker, so it is now the only
                     way to choose one of eighty things on a phone held in one
                     hand at somebody's gate.
                   */
-                  className={`min-h-11 cursor-pointer px-3 py-2.5 text-sm ${
-                    index === active ? "bg-surface-sunken" : ""
-                  } ${option.value === chosen ? "font-medium" : ""}`}
+                    className={`min-h-11 cursor-pointer px-3 py-2.5 text-sm ${
+                      index === active ? "bg-surface-sunken" : ""
+                    } ${option.value === chosen ? "font-medium" : ""}`}
+                  >
+                    {option.label}
+                  </li>
+                ))
+              )}
+            </ul>
+            {optionPageCount > 1 ? (
+              <nav
+                aria-label={`${label} options pages`}
+                className="border-border-base flex flex-wrap items-center justify-center gap-1 border-t p-1"
+              >
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  disabled={currentOptionPage <= 1}
+                  className="min-h-11 min-w-11 rounded-md border px-2"
+                  onClick={() => {
+                    setOptionPage(currentOptionPage - 1);
+                    setActive(0);
+                  }}
                 >
-                  {option.label}
-                </li>
-              ))
-            )}
-          </ul>
+                  ‹
+                </button>
+                {getPageItems(currentOptionPage, optionPageCount).map((item, index) =>
+                  item === "ellipsis" ? (
+                    <span key={`ellipsis-${index}`} aria-hidden="true" className="px-1">
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-label={`Page ${item}`}
+                      aria-current={item === currentOptionPage ? "page" : undefined}
+                      className="min-h-11 min-w-11 rounded-md border px-2"
+                      onClick={() => {
+                        setOptionPage(item);
+                        setActive(0);
+                      }}
+                    >
+                      {item}
+                    </button>
+                  ),
+                )}
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  disabled={currentOptionPage >= optionPageCount}
+                  className="min-h-11 min-w-11 rounded-md border px-2"
+                  onClick={() => {
+                    setOptionPage(currentOptionPage + 1);
+                    setActive(0);
+                  }}
+                >
+                  ›
+                </button>
+              </nav>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -300,11 +447,21 @@ export function ComboField({
         options have simply gone.
       */}
       <p role="status" className="text-text-subtle mt-1 text-xs">
-        {query === ""
-          ? `${options.length} to choose from`
-          : shown.length === 0
-            ? "No matches"
-            : `${shown.length} of ${options.length} match`}
+        {asyncMode
+          ? query.trim()
+            ? searchLoading
+              ? "Searching all owners…"
+              : searchFailed
+                ? "Search failed"
+                : shown.length === SUGGESTION_LIMIT
+                  ? `First ${SUGGESTION_LIMIT} matches`
+                  : `${shown.length} owner suggestions`
+            : `Showing up to ${SUGGESTION_LIMIT} most recent owners. Type to search all owners.`
+          : query === ""
+            ? `${options.length} to choose from; showing ${pageOptions.length} on page ${currentOptionPage} of ${optionPageCount}`
+            : shown.length === 0
+              ? "No matches"
+              : `${shown.length} of ${options.length} match`}
       </p>
     </Wrapper>
   );

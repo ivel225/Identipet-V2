@@ -106,8 +106,8 @@ test.describe("paging the owners register", () => {
       The range as well as the total. "1–2 of 6 owners" answers "am I near the
       end", which is the question a count on its own cannot.
     */
-    await expect(nav).toContainText(/^1–2 of \d[\d,]* owners/);
-    await expect(nav).toContainText(/Page 1 of \d+/);
+    await expect(nav).toContainText(/^Showing 1–2 of \d[\d,]* owners/);
+    await expect(nav.locator('[aria-current="page"]')).toHaveText("1");
 
     // Two rows, because that is what was asked for.
     await expect(page.getByTestId("register-list").getByRole("listitem")).toHaveCount(2);
@@ -117,7 +117,7 @@ test.describe("paging the owners register", () => {
     // The window moved by exactly one page, which is the arithmetic that has a
     // wrong version looking right.
     await expect(page.getByRole("navigation", { name: "owners pages" })).toContainText(
-      /^3–4 of \d[\d,]* owners/,
+      /^Showing 3.*4 of \d[\d,]* owners/,
     );
     await expect(page).toHaveURL(/[?&]page=2/);
     // The page size survives the hop. Without it, page two would silently
@@ -143,7 +143,7 @@ test.describe("paging the owners register", () => {
     await expect(first.getByRole("link", { name: "Previous page" })).toHaveCount(0);
     await expect(first.getByRole("link", { name: "Next page" })).toHaveCount(1);
 
-    await first.getByRole("link", { name: "Last page" }).click();
+    await first.getByRole("link", { name: "Page 2" }).click();
 
     const last = page.getByRole("navigation", { name: "owners pages" });
     /*
@@ -155,7 +155,7 @@ test.describe("paging the owners register", () => {
     */
     await expect(last.getByRole("link", { name: "Next page" })).toHaveCount(0);
     await expect(last.getByRole("link", { name: "Previous page" })).toHaveCount(1);
-    await expect(last).toContainText("3–3 of 3 owners");
+    await expect(last).toContainText(/^Showing 3.*3 of 3 owners/);
   });
 
   /**
@@ -183,8 +183,23 @@ test.describe("paging the owners register", () => {
     await page.goto("/owners?pageSize=2&page=notanumber");
 
     await expect(page.getByRole("navigation", { name: "owners pages" })).toContainText(
-      /Page 1 of \d+/,
+      /Showing 1.* owners/,
     );
+  });
+
+  test("filter changes reset the page, and detail return keeps it in the URL", async ({ page }) => {
+    await page.goto("/owners?pageSize=2&page=2&status=verified");
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page).not.toHaveURL(/[?&]page=2/);
+    await expect(page.getByRole("navigation", { name: "owners pages" })).toContainText(
+      /^Showing 1.* owners/,
+    );
+
+    await page.goto("/owners?pageSize=2&page=2");
+    await page.getByTestId("register-list").getByRole("link").first().click();
+    await page.getByRole("link", { name: "Back to list" }).click();
+    await expect(page).toHaveURL(/[?&]page=2/);
+    await expect(page).toHaveURL(/[?&]pageSize=2/);
   });
 
   /**
@@ -206,6 +221,16 @@ test.describe("paging the owners register", () => {
     await expect(page.getByRole("navigation", { name: "owners pages" })).toContainText(
       "matching “Carmela”",
     );
+  });
+
+  test("changing the global search resets its independent result pages", async ({ page }) => {
+    await page.goto("/search?q=Carmela&ownersPage=2&petsPage=3&tagsPage=4");
+    await page
+      .getByRole("searchbox", { name: "Search households, animals and collar tags" })
+      .fill("Bantay");
+    await page.getByRole("button", { name: "Search" }).click();
+    await expect(page).toHaveURL(/[?&]q=Bantay/);
+    await expect(page).not.toHaveURL(/[?&](ownersPage|petsPage|tagsPage)=/);
   });
 
   /**
@@ -237,7 +262,7 @@ test.describe("paging the pets register", () => {
     await page.goto("/pets?pageSize=2");
 
     const nav = page.getByRole("navigation", { name: "pets pages" });
-    await expect(nav).toContainText(/^1–2 of \d[\d,]* pets/);
+    await expect(nav).toContainText(/^Showing 1.*2 of \d[\d,]* pets/);
     await expect(page.getByTestId("register-list").getByRole("listitem")).toHaveCount(2);
 
     await nav.getByRole("link", { name: "Next page" }).click();

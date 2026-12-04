@@ -14,6 +14,22 @@ async function viewAs(page: Page, role: "administrator" | "veterinary_staff" | "
   await page.context().addCookies([{ name: "identipet_dev_role", value: role, url: APP_ORIGIN }]);
 }
 
+test("pages report downloads on the server while preserving filters", async ({ page }) => {
+  await viewAs(page, "administrator");
+  await page.goto("/reports?year=2026&pageSize=2");
+  const pager = page.getByRole("navigation", { name: "reports pages" });
+  await expect(pager).toContainText(/Showing 1.*2 of 3 reports/);
+  await expect(page.getByRole("heading", { name: "Pet register", exact: true })).toHaveCount(0);
+  await pager.getByRole("link", { name: "Page 2", exact: true }).click();
+  await expect(page).toHaveURL(/[?&]page=2/);
+  await expect(page.getByRole("link", { name: "Download CSV for Pet register" })).toHaveAttribute(
+    "href",
+    "/api/reports/pets?year=2026",
+  );
+  await page.reload();
+  await expect(pager).toContainText(/Showing 3.*of 3 reports/);
+});
+
 test.describe("who may export", () => {
   test("administrators may", async ({ page }) => {
     await viewAs(page, "administrator");

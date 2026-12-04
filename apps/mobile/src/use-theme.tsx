@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useColorScheme } from "react-native";
 import { palettes } from "./palette";
+import { TextColorProvider } from "./components/text";
 import { tokens, type Theme } from "./theme";
 import { loadThemeChoice, resolveScheme, saveThemeChoice, type ThemeChoice } from "./theme-choice";
 
@@ -75,7 +76,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choice, reported]);
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  /*
+    Text that names no colour takes the theme's text colour. React Native draws
+    it in the platform default otherwise, black on Android, so a label styled
+    only for size (the big Tag ID after writing, notes on Scan) disappeared on
+    the dark theme. Banners set their own body colour inside this.
+  */
+  return (
+    <ThemeContext.Provider value={value}>
+      <TextColorProvider value={value.theme.color.text}>{children}</TextColorProvider>
+    </ThemeContext.Provider>
+  );
 }
 
 /** The theme for the current appearance. */

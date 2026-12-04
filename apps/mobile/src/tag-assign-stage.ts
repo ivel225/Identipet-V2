@@ -19,6 +19,7 @@ export interface IssuedTag {
   payload: string;
   /** The animal chosen while writing, linked after the tag is scanned back. */
   petId: string | null;
+  petClientOperationId?: string;
   petName: string | null;
   /**
    * Set when this tag was numbered on the phone with no signal (offline-tags.ts):
@@ -44,7 +45,13 @@ export type Stage =
   | { kind: "written"; issued: IssuedTag; locked: boolean; lockFailed?: boolean }
   /** Reading the chip back, which is what makes the tag active. */
   | { kind: "confirming"; issued: IssuedTag }
-  | { kind: "confirmed"; message: string };
+  | {
+      kind: "confirmed";
+      message: string;
+      label: string | null;
+      batch: boolean;
+      linkPending: boolean;
+    };
 
 /** The row id used while numbering a tag that belongs to no animal yet. */
 export const STOCK_ROW = "stock";
@@ -69,30 +76,19 @@ export function assignControl(
   return { busy: issuingPetId === petId, disabled: issuingPetId !== null };
 }
 
-/**
- * Only tags the register does NOT recognise may be overwritten.
- *
- * Known, stored, or inactive IdentiPet tags are never overwritten — even when
- * the caller explicitly wants to reuse a chip.
- */
-export function canRewriteResolution(result: ScanResolution["result"]): boolean {
-  return result === "unknown" || result === "malformed";
-}
-
-/**
- * Explain why an already-written tag was refused, or return null when the
- * server confirmed the tag is unrecognised and safe to overwrite.
- */
-export function occupiedTagReason(resolution: ScanResolution): string | null {
-  if (canRewriteResolution(resolution.result)) return null;
+/** Explain why an already-written tag was refused. */
+export function occupiedTagReason(resolution: ScanResolution): string {
+  if (resolution.result === "unknown" || resolution.result === "malformed") {
+    return "This tag already holds data. It was left alone. Use a blank tag.";
+  }
   if (resolution.result === "known") {
-    return `This tag is already registered to ${resolution.pet.name}, so it was left alone. Use a blank or unrecognised tag.`;
+    return `This tag is already registered to ${resolution.pet.name}, so it was left alone. Use a blank tag.`;
   }
   if (resolution.result === "unassigned") {
-    return `This tag${resolution.label ? ` (${resolution.label})` : ""} is already in IdentiPet tag storage, so it was left alone. Use a blank or unrecognised tag.`;
+    return `This tag${resolution.label ? ` (${resolution.label})` : ""} is already in IdentiPet tag storage, so it was left alone. Use a blank tag.`;
   }
   if (resolution.result === "inactive") {
-    return "This tag is an inactive IdentiPet tag, so it was left alone. Use a blank or unrecognised tag.";
+    return "This tag is an inactive IdentiPet tag, so it was left alone. Use a blank tag.";
   }
   return "This tag already belongs to IdentiPet or could not be checked, so it was left alone.";
 }
@@ -100,7 +96,7 @@ export function occupiedTagReason(resolution: ScanResolution): string | null {
 /** Whether the Tag ID input differs from the tag's current saved label. */
 export function idNeedsSave(draft: string, currentLabel: string | null): boolean {
   const trimmed = draft.trim();
-  return trimmed !== "" && trimmed !== (currentLabel ?? "");
+  return trimmed !== "" && trimmed.toUpperCase() !== (currentLabel ?? "").toUpperCase();
 }
 
 /**
@@ -123,4 +119,59 @@ export function idRefusedNote(
   return kept
     ? `${head} The Tag ID is back to ${kept} — tap "${buttonLabel}" to use it, or type a different unused ID.`
     : `${head} Type a different unused ID and tap "${buttonLabel}" again.`;
+}
+
+/**
+ * What reserving a Tag ID should do with the answer it got.
+ *
+ * Offline numbering is the fallback for EVERY way of not reaching the
+ * register, not only the one `postJson` labels "offline": a request that
+ * throws, a weak signal that times out, a captive portal or a server that is
+ * down (408, 429, 5xx, 511) all leave the person at the collar with no Tag ID
+ * otherwise. Only an answer the register itself means (400, 401, 403, 409,
+ * 422) is shown as a refusal.
+ *
+ * A tag that already holds unknown data is never rewritten without a
+ * connection: IdentiPet must check it first, so it waits for a signal.
+ */
+export type ReserveAnswer =
+  | { kind: "issued" }
+  | { kind: "offline" }
+  | { kind: "threw" }
+  | { kind: "refused"; status?: number };
+
+export type ReserveRoute = "use_issued" | "number_offline" | "needs_connection" | "refused";
+
+/** Statuses that mean the register could not be reached, not that it said no. */
+export function unreachableStatus(status: number | undefined): boolean {
+  if (status === undefined) return false;
+  return status === 408 || status === 429 || status === 511 || (status >= 500 && status <= 599);
+}
+
+export function reserveRoute(answer: ReserveAnswer, rewriting: boolean): ReserveRoute {
+  if (answer.kind === "issued") return "use_issued";
+  const unreachable =
+    answer.kind === "offline" ||
+    answer.kind === "threw" ||
+    (answer.kind === "refused" && unreachableStatus(answer.status));
+  if (!unreachable) return "refused";
+  return rewriting ? "needs_connection" : "number_offline";
+}
+
+/**
+ * The link to queue for a tag numbered and read back offline, or null for a tag
+ * going into storage. The link waits for the numbering to register and uses the
+ * ID it ends up with (tag-links.ts), so a renumbered tag still lands on the pet.
+ */
+export function offlineLinkFor(issued: IssuedTag) {
+  if (!issued.offlineId || !issued.label) return null;
+  const details = {
+    ...(issued.petName ? { petName: issued.petName } : {}),
+    label: issued.label,
+    offlineTagId: issued.offlineId,
+  };
+  if (issued.petClientOperationId) {
+    return { petClientOperationId: issued.petClientOperationId, ...details };
+  }
+  return issued.petId ? { petId: issued.petId, ...details } : null;
 }

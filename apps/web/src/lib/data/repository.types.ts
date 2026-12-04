@@ -47,6 +47,8 @@ export interface DuplicateOwnerMatch {
 export interface PageRequest {
   page?: number;
   pageSize?: number;
+  /** Stable ordering for result pickers; recent sorts newest first. */
+  order?: "name" | "recent";
 }
 
 /** One page of a list, and enough to say where it sits in the whole. */

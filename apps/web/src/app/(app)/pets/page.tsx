@@ -69,6 +69,12 @@ async function PetResults({
     { search: query, barangayId, status, species },
     { page, pageSize },
   );
+  const returnParams = new URLSearchParams();
+  for (const [key, value] of Object.entries(registerFilterParams(filters, pageSize))) {
+    if (value) returnParams.set(key, value);
+  }
+  if (result.page > 1) returnParams.set("page", String(result.page));
+  const returnTo = `/pets?${returnParams.toString()}`;
 
   const rows = await Promise.all(
     result.rows.map(async (pet) => ({
@@ -109,7 +115,7 @@ async function PetResults({
           {rows.map(({ pet, owner, standing }) => (
             <li key={pet.id}>
               <Link
-                href={`/pets/${pet.id}`}
+                href={`/pets/${pet.id}?returnTo=${encodeURIComponent(returnTo)}`}
                 className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
               >
                 <div className="min-w-0 flex-1">

@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { type EncodedRegisterPart } from "./parts";
 
 export interface RegisterSource {
-  owners: Pick<
+  owners: (Pick<
     Owner,
     | "id"
     | "firstName"
@@ -19,8 +19,8 @@ export interface RegisterSource {
     | "barangayId"
     | "barangayName"
     | "registrationStatus"
-  >[];
-  pets: Pick<
+  > & { createdAt?: string })[];
+  pets: (Pick<
     Pet,
     | "id"
     | "ownerId"
@@ -33,13 +33,13 @@ export interface RegisterSource {
     | "distinguishingMarks"
     | "birthDate"
     | "registrationStatus"
-  >[];
+  > & { createdAt?: string })[];
   barangays: Pick<Barangay, "id" | "code" | "name">[];
   vaccinations: (Parameters<typeof vaccinationStanding>[0][number] & { petId: string })[];
   tags: OfflineRegisterTag[];
 }
 
-export async function loadRegisterSource(): Promise<RegisterSource> {
+export async function loadRegisterSource(includeCreatedAt = false): Promise<RegisterSource> {
   if (DATA_SOURCE === "fixtures") {
     const [owners, pets, barangays, details] = await Promise.all([
       fixtures.listOwners(),
@@ -51,9 +51,59 @@ export async function loadRegisterSource(): Promise<RegisterSource> {
   }
   // One PostgreSQL statement, so all rows come from the same database view.
   const client = await createClient();
+  if (includeCreatedAt) {
+    const dated = await client.rpc("read_offline_register_source_dated");
+    if (!dated.error && dated.data) return dated.data as RegisterSource;
+    if (!dated.error || !["PGRST202", "42883"].includes(dated.error.code)) {
+      throw new Error("Offline register source is unavailable.");
+    }
+  }
   const { data, error } = await client.rpc("read_offline_register_source");
   if (error || !data) throw new Error("Offline register source is unavailable.");
-  return data as RegisterSource;
+  const source = data as RegisterSource;
+  if (!includeCreatedAt) return source;
+
+  // The existing RPC pins which rows belong to the snapshot. Read only the
+  // supplemental dates with the same staff client and join by that snapshot's IDs.
+  const [ownerDates, petDates] = await Promise.all([
+    loadRegistrationDates(client, "owners", source.owners),
+    loadRegistrationDates(client, "pets", source.pets),
+  ]);
+  return {
+    ...source,
+    owners: source.owners.map((owner) => ({ ...owner, createdAt: ownerDates.get(owner.id) })),
+    pets: source.pets.map((pet) => ({ ...pet, createdAt: petDates.get(pet.id) })),
+  };
+}
+
+// PostgREST encodes UUID lists in the URL. At most 160 UUIDs keep the
+// encoded filter under 6.3 KB. Limit concurrent lookups per table as well.
+const DATE_BATCH_SIZE = 160;
+const DATE_BATCH_CONCURRENCY = 8;
+
+async function loadRegistrationDates(
+  client: Awaited<ReturnType<typeof createClient>>,
+  table: "owners" | "pets",
+  snapshotRows: readonly { id: string }[],
+): Promise<Map<string, string>> {
+  const ids = snapshotRows.map(({ id }) => id);
+  const dates = new Map<string, string>();
+  for (let offset = 0; offset < ids.length;) {
+    const requests = [];
+    for (let batch = 0; batch < DATE_BATCH_CONCURRENCY && offset < ids.length; batch++) {
+      const chunk = ids.slice(offset, offset + DATE_BATCH_SIZE);
+      offset += chunk.length;
+      requests.push(
+        client.from(table).select("id,created_at").is("archived_at", null).in("id", chunk),
+      );
+    }
+    for (const { data, error } of await Promise.all(requests)) {
+      // The register can still be used with this table's dates absent.
+      if (error || !data) return new Map();
+      for (const { id, created_at } of data) dates.set(id, created_at);
+    }
+  }
+  return dates;
 }
 
 const FIXTURE_TTL_MS = 10 * 60_000;

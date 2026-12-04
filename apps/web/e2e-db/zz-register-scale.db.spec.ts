@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { offlineRegisterSnapshotSchema } from "@identipet/domain";
+import { DEFAULT_PAGE_SIZE, offlineRegisterSnapshotSchema } from "@identipet/domain";
 import { ACCOUNTS, PASSWORD, statePath } from "./support/accounts";
 import { sql } from "./support/sql";
 
@@ -51,18 +51,29 @@ test("downloads every record in a large register and reaches the advertised last
     const { accessToken } = await auth.json();
     const headers = { Authorization: "Bearer " + accessToken };
 
+    // The last page, at the shared page size the phone and console both use.
+    const lastOwnerPage = Math.ceil(20001 / DEFAULT_PAGE_SIZE);
     const ownerList = await request.get("/api/owners/search", {
       headers,
-      params: { q: names.active, page: 801 },
+      params: { q: names.active, page: lastOwnerPage },
     });
     expect(ownerList.status()).toBe(200);
-    expect(await ownerList.json()).toMatchObject({ page: 801, pageCount: 801, total: 20001 });
+    expect(await ownerList.json()).toMatchObject({
+      page: lastOwnerPage,
+      pageCount: lastOwnerPage,
+      total: 20001,
+    });
+    const lastPetPage = Math.ceil(5005 / DEFAULT_PAGE_SIZE);
     const petList = await request.get("/api/pets/list", {
       headers,
-      params: { q: names.pet, page: 201 },
+      params: { q: names.pet, page: lastPetPage },
     });
     expect(petList.status()).toBe(200);
-    expect(await petList.json()).toMatchObject({ page: 201, pageCount: 201, total: 5005 });
+    expect(await petList.json()).toMatchObject({
+      page: lastPetPage,
+      pageCount: lastPetPage,
+      total: 5005,
+    });
 
     const start = await request.get("/api/offline-register?part=1", { headers });
     expect(start.status()).toBe(200);

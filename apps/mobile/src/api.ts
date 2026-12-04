@@ -41,6 +41,7 @@ import {
   type DeviceSimilarOwner,
   type DeviceTagSummary,
   type DeviceTaggablePet,
+  type PageMeta,
   type ScanResolution,
   type UserRole,
 } from "@identipet/domain";
@@ -292,18 +293,40 @@ export async function resolveTag(
  * single animal with no contact details.
  */
 export async function searchPets(
-  query: string,
   options: RequestIdentity,
 ): Promise<
   | { kind: "results"; pets: DeviceTaggablePet[] }
   | { kind: "refused"; message: string }
   | { kind: "offline"; message: string }
+>;
+export async function searchPets(
+  query: string | undefined,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "results"; pets: DeviceTaggablePet[] }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
+>;
+export async function searchPets(
+  queryOrOptions: string | undefined | RequestIdentity,
+  maybeOptions?: RequestIdentity,
+): Promise<
+  | { kind: "results"; pets: DeviceTaggablePet[] }
+  | { kind: "refused"; message: string }
+  | { kind: "offline"; message: string }
 > {
+  const query =
+    typeof queryOrOptions === "object" && queryOrOptions !== null ? undefined : queryOrOptions;
+  const options =
+    typeof queryOrOptions === "object" && queryOrOptions !== null ? queryOrOptions : maybeOptions!;
+  const trimmed = query?.trim() ?? "";
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 8000);
 
   try {
-    const url = `${options.baseUrl.replace(/\/$/, "")}${PETS_SEARCH_PATH}?q=${encodeURIComponent(query)}`;
+    const base = `${options.baseUrl.replace(/\/$/, "")}${PETS_SEARCH_PATH}`;
+    const url = trimmed ? `${base}?q=${encodeURIComponent(trimmed)}` : base;
     const response = await fetch(url, {
       headers: identityHeaders(options),
       signal: controller.signal,
@@ -471,12 +494,24 @@ export async function fetchSummary(
   return readJson(SUMMARY_PATH, { year }, options, "The register summary was refused.");
 }
 
-/** One page of households. */
+/** One page of households, or the 10 most recent suggestions when `suggest` is set. */
 export async function fetchOwners(
-  query: { q?: string; status?: string; page?: number; barangay?: string },
+  query: {
+    q?: string;
+    status?: string;
+    page?: number;
+    barangay?: string;
+    suggest?: boolean | "1";
+  },
   options: RequestIdentity,
 ): Promise<BrowseResult<DeviceBrowsePage<DeviceOwnerSummary>>> {
-  return readJson(OWNERS_SEARCH_PATH, query, options, "That list was refused.");
+  const { suggest, ...rest } = query;
+  return readJson(
+    OWNERS_SEARCH_PATH,
+    { ...rest, suggest: suggest === true || suggest === "1" ? "1" : undefined },
+    options,
+    "That list was refused.",
+  );
 }
 
 /** One page of animals. */
@@ -498,7 +533,7 @@ export async function fetchOfflineRegister(
 ): Promise<BrowseResult<unknown>> {
   return readJson(
     OFFLINE_REGISTER_PATH,
-    snapshotId ? { part, snapshotId } : { part },
+    { part, snapshotId, includeCreatedAt: 1 },
     { ...options, timeoutMs: options.timeoutMs ?? 30_000 },
     "The office refused the offline register.",
   );
@@ -536,18 +571,29 @@ export async function fetchOwner(
  * The app can archive a record, and an archived record leaves every list it
  * can search — so this is what keeps archiving from being one-way on a phone.
  */
-export async function fetchArchive(options: RequestIdentity): Promise<BrowseResult<DeviceArchive>> {
-  return readJson(ARCHIVE_PATH, {}, options, "The archive was refused.");
+export async function fetchArchive(
+  options: RequestIdentity,
+  /** Each section's page; the server sends one page of each, with `pagination`. */
+  pages: { ownersPage?: number; petsPage?: number; tagsPage?: number } = {},
+): Promise<BrowseResult<DeviceArchivePage>> {
+  return readJson(ARCHIVE_PATH, pages, options, "The archive was refused.");
 }
+
+/** The archive; `pagination` is missing from a server that predates paging. */
+export type DeviceArchivePage = DeviceArchive & {
+  pagination?: { owners: PageMeta; pets: PageMeta; tags: PageMeta };
+};
 
 /** Animals overdue or due soon, optionally for one barangay. Any signed-in role. */
 export async function fetchDue(
   barangayId: string | undefined,
   options: RequestIdentity,
-): Promise<BrowseResult<DeviceDueList>> {
+  /** One page of rows; `overdue` and `dueSoon` still count the whole list. */
+  page?: number,
+): Promise<BrowseResult<DeviceDueList & Partial<PageMeta>>> {
   return readJson(
     VACCINATIONS_DUE_PATH,
-    { barangay: barangayId },
+    { barangay: barangayId, page },
     options,
     "The due list was refused.",
   );
@@ -578,8 +624,12 @@ export async function fetchSimilarOwners(
 /** Blank tags waiting to be linked. Needs `manage_tags`, checked by the server. */
 export async function fetchStockTags(
   options: RequestIdentity,
-): Promise<BrowseResult<{ rows: DeviceTagSummary[] }>> {
-  return readJson(TAGS_STOCK_PATH, {}, options, "Tag storage was refused.");
+  /** One page of stock; without it, the whole list (the offline copy needs all of it). */
+  page?: number,
+): Promise<
+  BrowseResult<{ rows: DeviceTagSummary[] } & Partial<PageMeta> & { readyCount?: number }>
+> {
+  return readJson(TAGS_STOCK_PATH, { page }, options, "Tag storage was refused.");
 }
 
 /**
@@ -756,7 +806,7 @@ export async function issueStockTag(
   options: RequestIdentity,
 ): Promise<
   | { kind: "issued"; issued: StockTagIssued }
-  | { kind: "refused"; message: string }
+  | { kind: "refused"; message: string; status?: number }
   | { kind: "offline"; message: string }
 > {
   return postJson("/api/tags/stock", {}, options, "That tag could not be numbered.", (body) => ({
@@ -1206,15 +1256,26 @@ async function writeJson(
 }
 
 /** The console's Scan & audit log. `view_audit_log`, checked by the server. */
-export async function fetchAudit(options: RequestIdentity): Promise<BrowseResult<DeviceAuditLog>> {
-  return readJson(AUDIT_PATH, {}, options, "The audit log was refused.");
+export async function fetchAudit(
+  options: RequestIdentity,
+  /** Each section's page; the server sends one page of each, with `pagination`. */
+  pages: { eventsPage?: number; scansPage?: number } = {},
+): Promise<BrowseResult<DeviceAuditPage>> {
+  return readJson(AUDIT_PATH, pages, options, "The audit log was refused.");
 }
+
+/** The audit log; `pagination` is missing from a server that predates paging. */
+export type DeviceAuditPage = DeviceAuditLog & {
+  pagination?: { events: PageMeta; scans: PageMeta };
+};
 
 /** Staff, exceptions and devices, for staff administration. `manage_users`. */
 export async function fetchUserAdmin(
   options: RequestIdentity,
-): Promise<BrowseResult<DeviceUserAdmin>> {
-  return readJson(USERS_PATH, {}, options, "Staff administration was refused.");
+  /** One page of staff; without it, everyone. */
+  page?: number,
+): Promise<BrowseResult<DeviceUserAdmin & Partial<PageMeta>>> {
+  return readJson(USERS_PATH, { page }, options, "Staff administration was refused.");
 }
 
 export type UserActionResult =

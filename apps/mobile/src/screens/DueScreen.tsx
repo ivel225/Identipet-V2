@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
@@ -13,10 +12,14 @@ import {
   useStyles,
 } from "../components/ui";
 import { Select } from "../components/select";
-import { fetchBarangayList, fetchDue } from "../api";
+import { fetchDue } from "../api";
+import { useBarangayList } from "../barangay-list";
+import { pageMetaIn, serverPageOf } from "../server-page";
 import { viewerCan } from "../auth";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
+import { PageFooter } from "../components/page-footer";
+import { useListView } from "../use-list-view";
 
 /**
  * Vaccinations due: the round's work list, on the phone.
@@ -42,15 +45,19 @@ export function DueScreen({
   const { session } = useSession();
   const canVaccinate = viewerCan(session, role, "manage_vaccinations");
   const identity = useIdentity(baseUrl, role);
-  const [barangay, setBarangay] = useState("");
+  // The barangay and page survive Back from an animal; a new barangay starts at page 1.
+  const { filters: barangay, setFilters: setBarangay, page, setPage } = useListView("due", "");
 
-  const barangays = useBrowse(async () => fetchBarangayList(await identity()), [identity]);
+  // The barangays saved on this phone first, so the filter works with no signal.
+  const { data: barangays } = useBarangayList(identity);
   const due = useBrowse(
-    async () => fetchDue(barangay || undefined, await identity()),
-    [identity, barangay],
+    async () => fetchDue(barangay || undefined, await identity(), page),
+    [identity, barangay, page],
   );
 
   const rows = due.data?.rows ?? [];
+  // The server sends one page of 20 and the counts; an older server sends the lot.
+  const paged = serverPageOf(rows, pageMetaIn(due.data), page);
 
   return (
     <View style={{ gap: 12 }}>
@@ -65,7 +72,7 @@ export function DueScreen({
           value={barangay}
           options={[
             { id: "", label: "All barangays" },
-            ...(barangays.data?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
+            ...(barangays?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
           ]}
           onChange={setBarangay}
         />
@@ -101,7 +108,7 @@ export function DueScreen({
       ) : rows.length > 0 ? (
         <>
           <List>
-            {rows.map((row, index) => (
+            {paged.rows.map((row, index) => (
               <ListRow
                 key={row.petId}
                 first={index === 0}
@@ -116,6 +123,13 @@ export function DueScreen({
               />
             ))}
           </List>
+          <PageFooter
+            page={paged.page}
+            pageCount={paged.pageCount}
+            total={paged.total}
+            shown={paged.rows.length}
+            onPage={setPage}
+          />
           <Hint>
             {canVaccinate
               ? "Open an animal to record its vaccination. It leaves this list once recorded."

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { statePath } from "./support/accounts";
+import { distinctName } from "./support/records";
 
 /**
  * Optimistic concurrency, where it is actually a WHERE clause.
@@ -30,7 +31,9 @@ test.describe("two people editing one household", () => {
     page,
     context,
   }) => {
-    const last = `Concurrent${Date.now()}`;
+    // Dissimilar to every earlier run's household, so the duplicate warning
+    // (which this suite's residue would otherwise trigger) stays out of the way.
+    const last = distinctName("Concurrent");
 
     // A record to fight over, created for this test so no other test's rows
     // are disturbed — this suite shares one database.

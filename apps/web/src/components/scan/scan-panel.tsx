@@ -20,7 +20,7 @@ import {
   type PerformanceStatus,
 } from "@identipet/domain";
 import { Badge, Card, VaccinationBadge, SectionLabel } from "@/components/ui/primitives";
-import { BlankTagAssign, type PetChoice } from "@/components/scan/blank-tag-assign";
+import { BlankTagAssign } from "@/components/scan/blank-tag-assign";
 import { nfcPermissionGranted, useNfcSupport } from "@/lib/nfc/support";
 import { formatTagPayload, toTagPayload } from "@identipet/domain";
 
@@ -99,7 +99,6 @@ export function ScanPanel({
     The registered pet chosen on the write card, kept here because that card
     is gone by the time the tag is read back — which is when it is linked.
   */
-  const [intended, setIntended] = useState<PetChoice | null>(null);
 
   const router = useRouter();
   /** Set when a read is about to open a pet's profile. See the cleanup below. */
@@ -358,7 +357,6 @@ export function ScanPanel({
     abortRef.current?.abort();
     setPhase({ kind: "idle" });
     setManualToken("");
-    setIntended(null);
     // With permission already held, go straight back to listening.
     void armIfPermitted();
   }, [armIfPermitted]);
@@ -411,6 +409,8 @@ export function ScanPanel({
           </p>
         </Card>
       ) : null}
+
+      {canManageTags ? <BlankTagAssign allowPetChoice instanceId="scan-direct-writer" /> : null}
 
       {/* ---------------- Code entry ---------------- */}
       <Card elevation="resting">
@@ -488,8 +488,6 @@ export function ScanPanel({
         onReset={reset}
         canManageTags={canManageTags}
         canRegister={canRegister}
-        intended={intended}
-        onChoosePet={setIntended}
       />
       <Card>
         <div className="flex items-center justify-between gap-2">
@@ -554,15 +552,11 @@ function ScanOutcome({
   onReset,
   canManageTags,
   canRegister,
-  intended,
-  onChoosePet,
 }: {
   phase: ScanPhase;
   onReset: () => void;
   canManageTags: boolean;
   canRegister: boolean;
-  intended: PetChoice | null;
-  onChoosePet: (choice: PetChoice | null) => void;
 }) {
   if (phase.kind === "idle" || phase.kind === "arming" || phase.kind === "listening") return null;
 
@@ -589,7 +583,13 @@ function ScanOutcome({
           the same capability for itself — this decides whether the control is
           shown, never whether it is allowed.
         */}
-        {canManageTags ? <BlankTagAssign onChoosePet={onChoosePet} /> : null}
+        {canManageTags ? (
+          <BlankTagAssign
+            buttonLabel="Write ID to this tag"
+            allowPetChoice
+            instanceId="scan-blank-writer"
+          />
+        ) : null}
       </div>
     );
   }
@@ -684,7 +684,6 @@ function ScanOutcome({
           payload={phase.payload}
           source={phase.source}
           canManageTags={canManageTags}
-          intended={intended}
           onReset={onReset}
         />
       );
@@ -692,11 +691,9 @@ function ScanOutcome({
     case "unknown":
       return (
         <UnknownTagOutcome
-          canReuse={canManageTags && phase.source === "nfc"}
           canRegister={canRegister}
           typed={phase.source === "typed"}
           onReset={onReset}
-          onChoosePet={onChoosePet}
         />
       );
 
@@ -751,35 +748,19 @@ function ScanOutcome({
 /**
  * A tag carrying an IdentiPet-format code the register does not know.
  *
- * The first physical test produced exactly this: a tag written and confirmed
- * on a development server whose in-memory data was then reset. The chip kept
- * its code; nothing anywhere points at it. The web write refuses a tag that
- * already carries data, so without this the tag could only be erased with
- * another app.
- *
- * "Reuse this tag" numbers it as fresh stock and rewrites it. Offered only to
- * staff who manage tags, and only for a tag actually READ — a typed code says
- * nothing about what is on a chip. A tag from another system reads
- * "not issued by IdentiPet" (malformed), not unknown, and is never offered;
- * nor is a blank tag, which has its own flow.
+ * Existing data is never overwritten. A blank tag has its own write flow.
  */
 function UnknownTagOutcome({
-  canReuse,
   canRegister,
   typed,
   onReset,
-  onChoosePet,
 }: {
-  canReuse: boolean;
   /** Field Personnel cannot register, so they are sent to Veterinary Staff. */
   canRegister: boolean;
   /** Nothing was read, so "this tag is readable" would be untrue. */
   typed: boolean;
   onReset: () => void;
-  onChoosePet: (choice: PetChoice | null) => void;
 }) {
-  const [reusing, setReusing] = useState(false);
-
   return (
     <div className="space-y-3">
       <Outcome tone="warning" title={typed ? "No tag has this ID" : "Tag not recognised"}>
@@ -792,19 +773,9 @@ function UnknownTagOutcome({
             : "Not registered. Ask Veterinary Staff to register this pet."}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          {canReuse && !reusing ? (
-            <button
-              type="button"
-              onClick={() => setReusing(true)}
-              className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover rounded-lg px-3.5 py-2 text-sm font-medium"
-            >
-              Reuse this tag
-            </button>
-          ) : null}
           <ResetButton onReset={onReset} />
         </div>
       </Outcome>
-      {reusing ? <BlankTagAssign allowOverwrite onChoosePet={onChoosePet} /> : null}
     </div>
   );
 }
@@ -825,7 +796,6 @@ function StockTagOutcome({
   payload,
   source,
   canManageTags,
-  intended,
   onReset,
 }: {
   label: string | null;
@@ -833,7 +803,6 @@ function StockTagOutcome({
   payload: string;
   source: "nfc" | "typed";
   canManageTags: boolean;
-  intended: PetChoice | null;
   onReset: () => void;
 }) {
   const [confirmation, setConfirmation] = useState<{
@@ -848,7 +817,7 @@ function StockTagOutcome({
     // Once per read; React runs effects twice in development.
     if (!confirms || started.current) return;
     started.current = true;
-    void confirmScannedStockTag(payload, intended ?? undefined).then((result) =>
+    void confirmScannedStockTag(payload).then((result) =>
       setConfirmation({
         ok: result.status === "success",
         message: result.message,
@@ -858,7 +827,7 @@ function StockTagOutcome({
             : null,
       }),
     );
-  }, [confirms, payload, intended]);
+  }, [confirms, payload]);
 
   const linkedPet = confirmation?.pet ?? null;
 

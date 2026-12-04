@@ -1,5 +1,14 @@
+"use client";
+
+import { useState } from "react";
 import Link from "next/link";
-import { MONTH_NAMES, type RegistrationSummary, type RegistrationTally } from "@identipet/domain";
+import {
+  DEFAULT_PAGE_SIZE,
+  MONTH_NAMES,
+  type RegistrationSummary,
+  type RegistrationTally,
+} from "@identipet/domain";
+import { ClientPagination } from "@/components/ui/client-pagination";
 
 /**
  * Registrations by month for one year, and by year overall.
@@ -70,6 +79,7 @@ function Head({ first }: { first: string }) {
 }
 
 export function RegistrationsCard({ summary }: { summary: RegistrationSummary }) {
+  const [yearPage, setYearPage] = useState(1);
   const yearTotals = summary.months.reduce(
     (sum, m) => ({
       pets: sum.pets + m.pets,
@@ -81,6 +91,12 @@ export function RegistrationsCard({ summary }: { summary: RegistrationSummary })
   );
   const busiest = Math.max(1, ...summary.months.map(total));
   const { pets: archivedPets, owners: archivedOwners } = summary.archivedTotals;
+  const yearPageCount = Math.max(1, Math.ceil(summary.byYear.length / DEFAULT_PAGE_SIZE));
+  const currentYearPage = Math.min(yearPage, yearPageCount);
+  const years = summary.byYear.slice(
+    (currentYearPage - 1) * DEFAULT_PAGE_SIZE,
+    currentYearPage * DEFAULT_PAGE_SIZE,
+  );
 
   return (
     <section
@@ -181,7 +197,7 @@ export function RegistrationsCard({ summary }: { summary: RegistrationSummary })
                 </td>
               </tr>
             ) : (
-              summary.byYear.map((y) => (
+              years.map((y) => (
                 <tr key={y.year}>
                   <th scope="row" className="py-2.5 pr-3 text-left font-medium tabular-nums">
                     {y.year}
@@ -193,6 +209,12 @@ export function RegistrationsCard({ summary }: { summary: RegistrationSummary })
           </tbody>
         </table>
       </div>
+      <ClientPagination
+        page={currentYearPage}
+        total={summary.byYear.length}
+        noun="registration years"
+        onPage={setYearPage}
+      />
     </section>
   );
 }

@@ -147,6 +147,9 @@ export async function record(input: {
   );
 }
 
+import { pageArray } from "@/lib/data/array-page";
+import type { Page, PageRequest } from "@/lib/data/repository.types";
+
 export interface AuditFilters {
   action?: AuditAction;
   actorId?: string;
@@ -168,4 +171,23 @@ export async function listAuditEvents(
     })
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
     .slice(0, limit);
+}
+
+/** One server-sliced page of audit events with total count. */
+export async function listAuditEventsPage(
+  filters: AuditFilters = {},
+  request: PageRequest = {},
+): Promise<Page<AuditEvent>> {
+  if (DATA_SOURCE === "supabase") return supabaseAudit.listAuditEventsPage(filters, request);
+
+  const matched = store()
+    .auditEvents.filter((e) => {
+      if (filters.action && e.action !== filters.action) return false;
+      if (filters.actorId && e.actorId !== filters.actorId) return false;
+      if (filters.entityId && e.entityId !== filters.entityId) return false;
+      return true;
+    })
+    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+
+  return pageArray(matched, request);
 }

@@ -13,6 +13,8 @@ import {
 } from "../api";
 import { barangayPlaces, groupByBarangay, type BarangayPlace } from "../barangay-groups";
 import { useIdentity } from "../use-register";
+import { PageFooter } from "../components/page-footer";
+import { useLocalPage } from "../use-list-view";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
 
@@ -560,9 +562,10 @@ export function MapScreen({
             : "No barangay recorded",
         at: Array.isArray(f.geometry?.coordinates) ? (f.geometry.coordinates as number[]) : null,
       }))
-      .filter((h) => h.at && h.name.toLowerCase().includes(term))
-      .slice(0, 5);
+      .filter((h) => h.at && h.name.toLowerCase().includes(term));
   }, [find, loaded]);
+  // Every match in view, 20 to a page; a new search starts at page 1.
+  const matchPage = useLocalPage(matches, find.trim().toLowerCase());
 
   /*
     Choosing a barangay moves the map to it, so its households are the ones in
@@ -760,24 +763,33 @@ export function MapScreen({
         {find.trim() === "" ? null : matches.length === 0 ? (
           <Text style={styles.hint}>No matching households in this view.</Text>
         ) : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {matches.map((h) => (
-              <Chip
-                key={h.ownerId}
-                label={`${h.name} · ${h.barangay}`}
-                active={false}
-                onPress={() => {
-                  // A household cannot be shown with households switched off.
-                  if (!layers.households) {
-                    const next = { ...layers, households: true };
-                    setLayers(next);
-                    post("layers", next);
-                  }
-                  post("jump", { ownerId: h.ownerId, longitude: h.at![0], latitude: h.at![1] });
-                }}
-              />
-            ))}
-          </View>
+          <>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {matchPage.rows.map((h) => (
+                <Chip
+                  key={h.ownerId}
+                  label={`${h.name} · ${h.barangay}`}
+                  active={false}
+                  onPress={() => {
+                    // A household cannot be shown with households switched off.
+                    if (!layers.households) {
+                      const next = { ...layers, households: true };
+                      setLayers(next);
+                      post("layers", next);
+                    }
+                    post("jump", { ownerId: h.ownerId, longitude: h.at![0], latitude: h.at![1] });
+                  }}
+                />
+              ))}
+            </View>
+            <PageFooter
+              page={matchPage.page}
+              pageCount={matchPage.pageCount}
+              total={matchPage.total}
+              shown={matchPage.rows.length}
+              onPage={matchPage.setPage}
+            />
+          </>
         )}
       </View>
 

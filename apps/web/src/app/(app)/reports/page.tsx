@@ -1,5 +1,10 @@
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { PermissionDeniedState } from "@/components/ui/states";
+import { Pagination } from "@/components/ui/pagination";
+import { pageArray } from "@/lib/data/array-page";
+import { pageParam, pageSizeParam } from "@/lib/data/page-request";
+import { canReadMobileSyncLogs } from "@/lib/reports/mobile-sync-logs";
+import Link from "next/link";
 import {
   listBarangays,
   listPerformanceAttempts,
@@ -14,7 +19,6 @@ import {
   MONTH_NAMES,
   pilotToday,
   REPORT_KINDS,
-  SYNC_LOG_PATH,
   sortByBarangayName,
   parsePerformanceFilters,
   performanceSince,
@@ -59,6 +63,16 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
   }
   const perfFilters = parsePerformanceFilters(perfQuery);
   const since = performanceSince(perfFilters.days);
+
+  // The download list pages on the server like every other list, with the
+  // shared page size. Paging never changes what a download contains.
+  const pageSize = pageSizeParam(params.pageSize);
+  const reports = pageArray(REPORTS, { page: pageParam(params.page), pageSize });
+  const pagerParams: Record<string, string | undefined> = {
+    ...Object.fromEntries(query.entries()),
+    ...Object.fromEntries(perfQuery.entries()),
+    pageSize: pageSize ? String(pageSize) : undefined,
+  };
 
   const [barangays, registrationRows, performanceAttempts] = await Promise.all([
     listBarangays(),
@@ -214,7 +228,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
       </Card>
 
       <ul className="mt-4 space-y-3">
-        {REPORTS.map((report) => (
+        {reports.rows.map((report) => (
           <li key={report.kind}>
             <Card>
               <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
@@ -237,26 +251,36 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
           </li>
         ))}
       </ul>
+      <Pagination
+        page={reports}
+        base="/reports"
+        params={pagerParams}
+        noun={{ one: "report", many: "reports" }}
+      />
 
-      <Card className="mt-4">
-        <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold">Mobile sync logs</h2>
-            <p className="text-text-muted mt-1 text-sm">
-              Download sync timing, status and attempts sent automatically by the field app.
-            </p>
+      {/* Sync logs are read and exported on their own page, by audit readers only. */}
+      {canReadMobileSyncLogs(viewer) ? (
+        <Card className="mt-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">Mobile sync logs</h2>
+              <p className="text-text-muted mt-1 text-sm">
+                Sync timing, status and attempts sent automatically by the field app, with filters
+                and a CSV export.
+              </p>
+            </div>
+            <Link
+              href="/audit/sync-logs"
+              className="border-border-strong bg-surface-raised hover:bg-surface-sunken inline-flex min-h-11 shrink-0 items-center rounded-lg border px-4 text-sm font-medium"
+            >
+              Open mobile sync logs
+            </Link>
           </div>
-          <a
-            href={SYNC_LOG_PATH}
-            download
-            className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 shrink-0 items-center rounded-lg px-4 text-sm font-medium"
-          >
-            Download sync logs CSV
-          </a>
-        </div>
-      </Card>
+        </Card>
+      ) : null}
 
       <ScanPerformanceOverview
+        key={JSON.stringify(perfFilters)}
         overview={overview}
         filters={perfFilters}
         labels={perfLabels}

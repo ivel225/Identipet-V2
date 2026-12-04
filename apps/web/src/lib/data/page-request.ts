@@ -1,4 +1,5 @@
 import type { Page, PageRequest } from "./repository.types";
+import { DEFAULT_PAGE_SIZE as SHARED_DEFAULT_PAGE_SIZE } from "@identipet/domain";
 
 /**
  * Turning a page request into a row window, once.
@@ -18,12 +19,10 @@ import type { Page, PageRequest } from "./repository.types";
 /**
  * Rows per page.
  *
- * Fifty is a register page somebody can actually read on a phone, and it is
- * well under PostgREST's thousand-row response cap — so a page is always one
- * request, and the walking in `paging.ts` is for the paths that genuinely need
- * everything rather than for this one.
+ * Kept as a compatibility export; the single default lives in the shared
+ * domain package so web and mobile use the same page size.
  */
-export const DEFAULT_PAGE_SIZE = 50;
+export const DEFAULT_PAGE_SIZE = SHARED_DEFAULT_PAGE_SIZE;
 
 /** The largest page a caller may ask for, so a URL cannot request the lot. */
 export const MAX_PAGE_SIZE = 200;
@@ -108,4 +107,33 @@ export function pageParam(value: unknown): number | undefined {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1) return undefined;
   return parsed;
+}
+
+/**
+ * Extract pagination query params from an API request URL.
+ *
+ * `requested` is true only when a caller explicitly asked for paging (via one
+ * of `pageKeys` or `pageSize`), allowing existing unpaged callers to stay
+ * unaffected while paginated callers receive clamped 20-row slices by default.
+ */
+export function readPageQuery(
+  params: URLSearchParams,
+  ...pageKeys: string[]
+): { requested: boolean; page?: number; pageSize?: number } {
+  const keys = pageKeys.length > 0 ? pageKeys : ["page"];
+  let rawPage: string | null = null;
+  let hasPageKey = false;
+  for (const key of keys) {
+    if (params.has(key)) {
+      hasPageKey = true;
+      rawPage = params.get(key);
+      break;
+    }
+  }
+  const hasPageSize = params.has("pageSize");
+  return {
+    requested: hasPageKey || hasPageSize,
+    page: pageParam(rawPage ?? undefined),
+    pageSize: pageSizeParam(params.get("pageSize") ?? undefined),
+  };
 }

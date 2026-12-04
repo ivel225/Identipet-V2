@@ -1,4 +1,10 @@
-import { listCapabilityGrants, listProfiles, listTrustedDevices } from "@/lib/data/repository";
+import {
+  listCapabilityGrants,
+  listProfiles,
+  listProfilesPage,
+  listTrustedDevices,
+} from "@/lib/data/repository";
+import { readPageQuery } from "@/lib/data/page-request";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
 import { getApiViewer } from "@/lib/session/viewer";
 import {
@@ -11,7 +17,12 @@ import {
   adminSetActive,
   adminSetCapability,
 } from "@/lib/users/admin";
-import type { DeviceUserAction, DeviceUserAdmin } from "@identipet/domain";
+import {
+  DEFAULT_PAGE_SIZE,
+  type DeviceUserAction,
+  type DeviceUserAdmin,
+  type PageMeta,
+} from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -52,13 +63,41 @@ export async function GET(request: NextRequest) {
   if (refused)
     return Response.json({ error: "refused", ...refused }, { status: refusalStatus(viewer) });
 
+  const paging = readPageQuery(request.nextUrl.searchParams);
+  if (paging.requested) {
+    const [profilesPage, grants, devices] = await Promise.all([
+      listProfilesPage({ page: paging.page, pageSize: paging.pageSize }),
+      listCapabilityGrants(),
+      listTrustedDevices(),
+    ]);
+    const visibleIds = new Set(profilesPage.rows.map((p) => p.id));
+    const body: DeviceUserAdmin & PageMeta = {
+      profiles: profilesPage.rows,
+      grants: grants.filter((g) => visibleIds.has(g.profileId)),
+      devices: devices.filter((d) => visibleIds.has(d.profileId)),
+      total: profilesPage.total,
+      page: profilesPage.page,
+      pageSize: profilesPage.pageSize,
+      pageCount: profilesPage.pageCount,
+    };
+    return Response.json(body, { headers: NO_STORE });
+  }
+
   const [profiles, grants, devices] = await Promise.all([
     listProfiles(),
     listCapabilityGrants(),
     listTrustedDevices(),
   ]);
 
-  const body: DeviceUserAdmin = { profiles, grants, devices };
+  const body: DeviceUserAdmin & PageMeta = {
+    profiles,
+    grants,
+    devices,
+    total: profiles.length,
+    page: 1,
+    pageSize: profiles.length || DEFAULT_PAGE_SIZE,
+    pageCount: 1,
+  };
   return Response.json(body, { headers: NO_STORE });
 }
 

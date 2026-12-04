@@ -10,7 +10,8 @@ import {
   type MapLayerMouseEvent,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { Barangay } from "@identipet/domain";
+import { DEFAULT_PAGE_SIZE, type Barangay } from "@identipet/domain";
+import { ClientPagination } from "@/components/ui/client-pagination";
 import { barangayPlaces, groupByBarangay, type BarangayPlace } from "./barangay-groups";
 import { CITY_BOUNDS, PILOT_CENTER, PILOT_ZOOM, STYLE_URL } from "./config";
 
@@ -139,6 +140,7 @@ export function HouseholdMap({
   const [filters, setFilters] = useState<MapFilters>(EMPTY_FILTERS);
   const [load, setLoad] = useState<LoadState>({ kind: "idle" });
   const [householdQuery, setHouseholdQuery] = useState("");
+  const [householdPage, setHouseholdPage] = useState(1);
   const [visibility, setVisibility] = useState<LayerVisibility>({
     boundaries: true,
     households: true,
@@ -153,8 +155,12 @@ export function HouseholdMap({
             properties.ownerName.toLocaleLowerCase().includes(householdTerm),
           )
           .sort((a, b) => a.properties.ownerName.localeCompare(b.properties.ownerName))
-          .slice(0, 8)
       : [];
+  const householdPageSize = DEFAULT_PAGE_SIZE;
+  const visibleMatches = matches.slice(
+    (householdPage - 1) * householdPageSize,
+    householdPage * householdPageSize,
+  );
 
   // Held in a ref so the moveend handler always reads current filters without
   // being torn down and rebound on every filter change. Written in an effect,
@@ -784,7 +790,10 @@ export function HouseholdMap({
           id="filter-barangay"
           label="Barangay"
           value={filters.barangayId}
-          onChange={(v) => setFilters((s) => ({ ...s, barangayId: v }))}
+          onChange={(v) => {
+            setHouseholdPage(1);
+            setFilters((s) => ({ ...s, barangayId: v }));
+          }}
           options={[
             { value: "", label: "All barangays" },
             ...barangays.map((b) => ({ value: b.id, label: b.name })),
@@ -794,20 +803,29 @@ export function HouseholdMap({
           id="filter-species"
           label="Species"
           value={filters.species}
-          onChange={(v) => setFilters((s) => ({ ...s, species: v }))}
+          onChange={(v) => {
+            setHouseholdPage(1);
+            setFilters((s) => ({ ...s, species: v }));
+          }}
           options={SPECIES_FILTERS}
         />
         <Select
           id="filter-vaccination"
           label="Vaccination"
           value={filters.vaccination}
-          onChange={(v) => setFilters((s) => ({ ...s, vaccination: v }))}
+          onChange={(v) => {
+            setHouseholdPage(1);
+            setFilters((s) => ({ ...s, vaccination: v }));
+          }}
           options={[{ value: "", label: "Any vaccination status" }, ...VACCINATION_STANDINGS]}
         />
         {activeFilters.length ? (
           <button
             type="button"
-            onClick={() => setFilters(EMPTY_FILTERS)}
+            onClick={() => {
+              setHouseholdPage(1);
+              setFilters(EMPTY_FILTERS);
+            }}
             className="border-border-strong hover:bg-surface-sunken min-h-11 self-end rounded-lg border px-3 text-sm"
           >
             Clear filters
@@ -824,7 +842,10 @@ export function HouseholdMap({
             id="household-jump"
             type="search"
             value={householdQuery}
-            onChange={(event) => setHouseholdQuery(event.target.value)}
+            onChange={(event) => {
+              setHouseholdQuery(event.target.value);
+              setHouseholdPage(1);
+            }}
             placeholder="Search by household name"
             autoComplete="off"
             aria-describedby="household-jump-scope"
@@ -834,25 +855,34 @@ export function HouseholdMap({
             Searches households in the current map view and filters.
           </p>
           {matches.length ? (
-            <ul aria-label="Matching households" className="mt-1 space-y-1">
-              {matches.map((household) => {
-                const { ownerId, ownerName, barangayName } = household.properties;
-                return (
-                  <li key={ownerId}>
-                    <button
-                      type="button"
-                      onClick={() => jumpToHousehold(household)}
-                      className="border-border-strong hover:bg-surface-sunken min-h-11 w-full rounded-lg border px-3 text-left text-sm"
-                    >
-                      {ownerName}
-                      {barangayName ? (
-                        <span className="text-text-muted"> · {barangayName}</span>
-                      ) : null}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              <ul aria-label="Matching households" className="mt-1 space-y-1">
+                {visibleMatches.map((household) => {
+                  const { ownerId, ownerName, barangayName } = household.properties;
+                  return (
+                    <li key={ownerId}>
+                      <button
+                        type="button"
+                        onClick={() => jumpToHousehold(household)}
+                        className="border-border-strong hover:bg-surface-sunken min-h-11 w-full rounded-lg border px-3 text-left text-sm"
+                      >
+                        {ownerName}
+                        {barangayName ? (
+                          <span className="text-text-muted"> · {barangayName}</span>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <ClientPagination
+                page={householdPage}
+                total={matches.length}
+                pageSize={householdPageSize}
+                noun="matching households"
+                onPage={setHouseholdPage}
+              />
+            </>
           ) : householdTerm && load.kind === "ready" ? (
             <p role="status" className="text-text-muted mt-1 text-sm">
               No matching households in this view.

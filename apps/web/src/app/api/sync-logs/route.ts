@@ -4,19 +4,20 @@ import { readBoundedJson } from "@/lib/http/bounded-json";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
 import { stampFor, streamCsv } from "@/lib/reports/csv";
 import {
-  listMobileSyncLogs,
-  MOBILE_SYNC_LOG_COLUMNS,
+  canReadMobileSyncLogs,
+  exportMobileSyncLogs,
+  MOBILE_SYNC_LOG_EXPORT_COLUMNS,
+  parseMobileSyncLogFilters,
   recordMobileSyncLogs,
   SyncLogExportTooLarge,
+  SyncLogStaffUnavailable,
 } from "@/lib/reports/mobile-sync-logs";
 import { getApiViewer, getExplicitViewer } from "@/lib/session/viewer";
-import { can, syncLogUploadSchema } from "@identipet/domain";
+import { syncLogUploadSchema } from "@identipet/domain";
 import type { NextRequest } from "next/server";
-import { z } from "zod";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const MAX_BODY_BYTES = 65_536;
-const exportRange = z.object({ from: z.iso.date().optional(), to: z.iso.date().optional() });
 
 function error(status: number, message: string, headers?: Record<string, string>) {
   return Response.json({ message }, { status, headers: { ...NO_STORE, ...headers } });
@@ -58,19 +59,16 @@ export async function GET(request: NextRequest) {
   }
   const viewer = await getExplicitViewer();
   if (!viewer?.active) return error(401, "Sign in to the website to download sync logs.");
-  if (!can(viewer, "export_reports"))
-    return error(403, "You do not have permission to export reports.");
+  // Same rule as the Mobile sync logs page: audit readers, never Field Personnel.
+  if (!canReadMobileSyncLogs(viewer))
+    return error(403, "You do not have permission to read mobile sync logs.");
 
-  const range = exportRange.safeParse({
-    from: request.nextUrl.searchParams.get("from") ?? undefined,
-    to: request.nextUrl.searchParams.get("to") ?? undefined,
-  });
-  if (!range.success || (range.data.from && range.data.to && range.data.from >= range.data.to)) {
-    return error(400, "Choose a valid UTC date range. The end date is excluded.");
-  }
+  const parsed = parseMobileSyncLogFilters(request.nextUrl.searchParams);
+  if (!parsed.ok) return error(400, parsed.message);
 
   try {
-    const rows = await listMobileSyncLogs(range.data);
+    // The export is every matching row; a `page` parameter from the page's URL is ignored.
+    const rows = await exportMobileSyncLogs(parsed.filters);
     await record({
       actor: actorFrom(viewer),
       action: "report.exported",
@@ -79,7 +77,7 @@ export async function GET(request: NextRequest) {
       reason: "Exported mobile sync logs",
       changes: [{ field: "rows", before: null, after: String(rows.length) }],
     });
-    return new Response(streamCsv(MOBILE_SYNC_LOG_COLUMNS, rows), {
+    return new Response(streamCsv(MOBILE_SYNC_LOG_EXPORT_COLUMNS, rows), {
       headers: {
         ...NO_STORE,
         "Content-Type": "text/csv; charset=utf-8",
@@ -88,6 +86,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (failure) {
     if (failure instanceof SyncLogExportTooLarge) return error(422, failure.message);
+    if (failure instanceof SyncLogStaffUnavailable) return error(409, failure.message);
     return error(503, "Sync logs are unavailable. Try again later.");
   }
 }

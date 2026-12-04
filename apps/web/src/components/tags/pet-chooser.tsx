@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { searchPetsForTagging, type TaggablePet } from "@/app/actions/tags";
 import { useActiveOptionInView, useDropPlacement } from "@/components/ui/drop-placement";
+import { SUGGESTION_DELAY_MS } from "@identipet/domain";
 
-/** Wait this long after the last keystroke before searching. */
-const SEARCH_DELAY_MS = 250;
-
-const LIST_ID = "tag-assign-options";
+/** Wait this long after the last keystroke before searching (shared with the phone). */
+const SEARCH_DELAY_MS = SUGGESTION_DELAY_MS;
 
 /**
  * Choose a registered pet for a tag: a list that drops down, and can be typed
@@ -15,7 +14,7 @@ const LIST_ID = "tag-assign-options";
  *
  * Only animals already in the register can be chosen — nothing here creates
  * one. The list comes from the `manage_tags`-guarded search, which shows no
- * archived records and at most eight at a time, and the link itself is refused
+ * archived records and at most ten at a time, and the link itself is refused
  * by the database for any pet that is missing, archived or already tagged,
  * whatever a client sends. A pet that already has a live tag is listed, so its
  * absence is not a mystery, but cannot be picked.
@@ -26,7 +25,13 @@ const LIST_ID = "tag-assign-options";
  * It shows owner names, which is why it is only ever rendered for somebody who
  * manages tags.
  */
-export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void }) {
+export function PetChooser({
+  onChoose,
+  idPrefix = "tag-assign",
+}: {
+  onChoose: (pet: TaggablePet) => void;
+  idPrefix?: string;
+}) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [matches, setMatches] = useState<TaggablePet[] | null>(null);
@@ -57,7 +62,7 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
   const drop = useDropPlacement(open, fieldRef, matches);
   useActiveOptionInView(
     open,
-    active >= 0 && matches?.[active] ? `tag-assign-option-${matches[active].id}` : undefined,
+    active >= 0 && matches?.[active] ? `${idPrefix}-option-${matches[active].id}` : undefined,
   );
 
   function choose(pet: TaggablePet) {
@@ -84,13 +89,15 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
   }
 
   const activePet = open && active >= 0 ? matches?.[active] : undefined;
+  const listId = `${idPrefix}-options`;
+  const inputId = `${idPrefix}-search`;
 
   return (
     <div>
-      <label htmlFor="tag-assign-search" className="block text-sm font-medium">
+      <label htmlFor={inputId} className="block text-sm font-medium">
         Assign to a pet <span className="text-text-subtle font-normal">(optional)</span>
       </label>
-      <p id="tag-assign-search-hint" className="text-text-muted mt-0.5 text-xs">
+      <p id={`${idPrefix}-search-hint`} className="text-text-muted mt-0.5 text-xs">
         Choose from the list, or type to find one. Only registered pets are listed. Leave this empty
         to keep the tag in storage.
       </p>
@@ -98,14 +105,14 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
       <div ref={fieldRef} className="relative mt-2">
         <input
           ref={inputRef}
-          id="tag-assign-search"
+          id={inputId}
           type="text"
           role="combobox"
           aria-expanded={open}
-          aria-controls={LIST_ID}
+          aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={activePet ? `tag-assign-option-${activePet.id}` : undefined}
-          aria-describedby="tag-assign-search-hint"
+          aria-describedby={`${idPrefix}-search-hint`}
           autoComplete="off"
           value={query}
           onChange={(event) => {
@@ -143,7 +150,7 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
 
         {open ? (
           <ul
-            id={LIST_ID}
+            id={listId}
             role="listbox"
             aria-label="Registered pets"
             style={{ maxHeight: drop.maxHeight }}
@@ -165,7 +172,7 @@ export function PetChooser({ onChoose }: { onChoose: (pet: TaggablePet) => void 
             {matches?.map((pet, index) => (
               <li
                 key={pet.id}
-                id={`tag-assign-option-${pet.id}`}
+                id={`${idPrefix}-option-${pet.id}`}
                 role="option"
                 aria-selected={index === active}
                 aria-disabled={pet.hasLiveTag || undefined}

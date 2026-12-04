@@ -1,9 +1,10 @@
 import { issueStockTagForActor } from "@/lib/tags/issue";
 import { actorFrom } from "@/lib/audit/record";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
-import { listUnassignedTags } from "@/lib/data/repository";
+import { readPageQuery } from "@/lib/data/page-request";
+import { listUnassignedTags, listUnassignedTagsPage } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
-import { can, type DeviceTagSummary } from "@identipet/domain";
+import { can, DEFAULT_PAGE_SIZE, type DeviceTagSummary, type PageMeta } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -22,6 +23,17 @@ import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
 
+function toDeviceTagSummaries(
+  tags: Awaited<ReturnType<typeof listUnassignedTags>>,
+): DeviceTagSummary[] {
+  return tags.map((tag) => ({
+    id: tag.id,
+    label: tag.label ?? `Tag ${tag.id.slice(0, 8)}`,
+    status: tag.status,
+    issuedAt: tag.issuedAt,
+  }));
+}
+
 export async function GET(request: NextRequest) {
   const viewer = await getApiViewer(request);
 
@@ -36,16 +48,30 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const tags = await listUnassignedTags();
+  const paging = readPageQuery(request.nextUrl.searchParams);
+  if (paging.requested) {
+    const result = await listUnassignedTagsPage({ page: paging.page, pageSize: paging.pageSize });
+    const body: { rows: DeviceTagSummary[]; readyCount: number } & PageMeta = {
+      rows: toDeviceTagSummaries(result.rows),
+      readyCount: result.readyCount,
+      total: result.total,
+      page: result.page,
+      pageSize: result.pageSize,
+      pageCount: result.pageCount,
+    };
+    return Response.json(body, { headers: { "Cache-Control": "no-store, private" } });
+  }
 
-  const rows: DeviceTagSummary[] = tags.map((tag) => ({
-    id: tag.id,
-    label: tag.label ?? `Tag ${tag.id.slice(0, 8)}`,
-    status: tag.status,
-    issuedAt: tag.issuedAt,
-  }));
-
-  return Response.json({ rows }, { headers: { "Cache-Control": "no-store, private" } });
+  const rows = toDeviceTagSummaries(await listUnassignedTags());
+  const body: { rows: DeviceTagSummary[]; readyCount: number } & PageMeta = {
+    rows,
+    readyCount: rows.filter((tag) => tag.status === "active").length,
+    total: rows.length,
+    page: 1,
+    pageSize: rows.length || DEFAULT_PAGE_SIZE,
+    pageCount: 1,
+  };
+  return Response.json(body, { headers: { "Cache-Control": "no-store, private" } });
 }
 
 /**

@@ -158,9 +158,19 @@ test.describe("replacing a tag", () => {
         addEventListener(type: string, handler: (event: unknown) => void) {
           (this.handlers[type] ??= []).push(handler);
         }
-        removeEventListener() {}
+        removeEventListener(type: string, handler: (event: unknown) => void) {
+          this.handlers[type] = (this.handlers[type] ?? []).filter((item) => item !== handler);
+        }
         async write(message: { records: { data: string }[] }) {
-          localStorage.setItem(KEY, message.records[0]!.data);
+          const payload = message.records[0]!.data;
+          localStorage.setItem(KEY, payload);
+          // The chip is still on the reader, so the read-back sees what was written.
+          const records = [
+            { recordType: "text", encoding: "utf-8", data: new TextEncoder().encode(payload) },
+          ];
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 0);
         }
         async scan() {
           const stored = localStorage.getItem(KEY);
@@ -175,17 +185,13 @@ test.describe("replacing a tag", () => {
       (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
     });
 
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    // One button numbers the blank, writes it and reads it back (Tag Storage).
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const stockId = (await idText.textContent())!.trim();
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText(/Written\./)).toBeVisible();
-
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+    await expect(page.getByText(`Ready: ${stockId} is active and ready to link.`)).toBeVisible();
 
     await page.goto(`/pets/${petId}`);
 

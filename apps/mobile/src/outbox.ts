@@ -4,8 +4,14 @@ import {
   REGISTRATION_FORBIDDEN_MESSAGE,
   SYNC_PATH,
   SYNC_RECEIPTS_PATH,
+  can,
+  householdLocationSchema,
+  ownerInputSchema,
+  petInputSchema,
   retryDelayMs,
   syncOperationSchema,
+  type Capability,
+  type HouseholdLocationInput,
   type SyncOperation,
   type SyncOperationOutcome,
   type ScanResolution,
@@ -122,6 +128,12 @@ export interface Receipt {
   evidence: "response" | "lookup" | "legacy";
 }
 
+export interface DraftEditEntry {
+  savedAt: string;
+  previousPayload: Record<string, unknown>;
+  payload: Record<string, unknown>;
+}
+
 export interface QueueItem {
   version: 2;
   operation: SyncOperation;
@@ -169,6 +181,10 @@ export interface QueueItem {
    * for this account exactly as an online scan would be. Sealed with the queue.
    */
   identification?: ScanResolution;
+  /** ISO UTC. Set when an unsent capture was edited in place on this phone. */
+  editedAt?: string;
+  /** Chronological record of offline edits saved on this phone before sync. */
+  editHistory?: DraftEditEntry[];
 }
 
 export interface OutboxSnapshot {
@@ -474,7 +490,7 @@ export type CapturePayload =
 export class CaptureNotSaved extends Error {
   constructor(
     message: string,
-    readonly cause: "invalid" | "storage",
+    readonly cause: "invalid" | "storage" | "forbidden",
   ) {
     super(message);
     this.name = "CaptureNotSaved";
@@ -666,6 +682,425 @@ export async function resubmitCorrected(
   return save(capture, { scope, correctionOf: originalId });
 }
 
+export type EditCaptureInput =
+  | {
+      entity: "owner_draft";
+      payload: Record<string, unknown>;
+      location?: HouseholdLocationInput | "clear" | null;
+    }
+  | {
+      entity: "pet_draft";
+      payload: Record<string, unknown>;
+    };
+
+export type EditCaptureResult =
+  | { kind: "updated_in_place"; clientOperationId: string; localSavedAt: string | null }
+  | {
+      kind: "queued_record_change";
+      entityId: string;
+      changeOperationId: string | null;
+      locationOperationId: string | null;
+      unheldChanged: string[];
+    };
+
+const petDraftFieldsSchema = petInputSchema.omit({ ownerId: true });
+
+function asFormStrings(
+  raw: Record<string, unknown>,
+  keys: readonly string[],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of keys) {
+    const value = raw[key];
+    out[key] = value == null ? "" : String(value);
+  }
+  return out;
+}
+
+const OWNER_EDIT_KEYS = [
+  "firstName",
+  "middleName",
+  "lastName",
+  "contactNumber",
+  "email",
+  "addressLine",
+  "barangayId",
+] as const;
+
+const PET_EDIT_KEYS = [
+  "name",
+  "species",
+  "breed",
+  "sex",
+  "color",
+  "birthDate",
+  "distinguishingMarks",
+] as const;
+
+const OWNER_SYNC_CHANGE_KEYS = ["firstName", "middleName", "lastName", "barangayId"] as const;
+const OWNER_UNHELD_CHANGE_KEYS = ["contactNumber", "email", "addressLine"] as const;
+const PET_SYNC_CHANGE_KEYS = [
+  "name",
+  "species",
+  "sex",
+  "breed",
+  "color",
+  "distinguishingMarks",
+] as const;
+
+function canEditOffline(options: {
+  role?: UserRole;
+  capabilities?: readonly Capability[] | null;
+}): boolean {
+  if (options.capabilities) return options.capabilities.includes("edit_verified_records");
+  if (options.role) return can({ role: options.role, active: true }, "edit_verified_records");
+  return true;
+}
+
+/**
+ * Edit a waiting capture in place in the outbox (same `localId` and
+ * `clientOperationId`).
+ *
+ * If the capture is in flight right now, waits for that send to finish rather
+ * than overwriting the request on the wire:
+ *   - accepted → queues the diff via `queueRecordChange` against the new
+ *     server version (plus location if provided);
+ *   - failed → applies the edit to the waiting capture in place.
+ */
+export async function editCapture(
+  clientOperationId: string,
+  input: EditCaptureInput,
+  options: {
+    scope?: StaffScope;
+    role?: UserRole;
+    capabilities?: readonly Capability[] | null;
+  } = {},
+): Promise<EditCaptureResult> {
+  if (!canEditOffline(options)) {
+    throw new CaptureNotSaved("You do not have permission to edit records.", "forbidden");
+  }
+
+  const scope = options.scope ?? workScope();
+
+  let validatedOwner: OwnerDraftOp["payload"] | null = null;
+  let validatedPet: Omit<PetDraftOp["payload"], "ownerId"> | null = null;
+  let validatedLocation: HouseholdLocationInput | "clear" | undefined;
+
+  if (input.entity === "owner_draft") {
+    const parsed = ownerInputSchema.safeParse(asFormStrings(input.payload, OWNER_EDIT_KEYS));
+    if (!parsed.success) {
+      throw new CaptureNotSaved("This capture is incomplete and was not saved.", "invalid");
+    }
+    validatedOwner = parsed.data;
+    if (input.location === "clear") {
+      validatedLocation = "clear";
+    } else if (input.location) {
+      const parsedLoc = householdLocationSchema.safeParse(input.location);
+      if (!parsedLoc.success) {
+        throw new CaptureNotSaved("This household location is invalid.", "invalid");
+      }
+      validatedLocation = parsedLoc.data;
+    }
+  } else {
+    const parsed = petDraftFieldsSchema.safeParse(asFormStrings(input.payload, PET_EDIT_KEYS));
+    if (!parsed.success) {
+      throw new CaptureNotSaved("This capture is incomplete and was not saved.", "invalid");
+    }
+    validatedPet = parsed.data;
+  }
+
+  const initialItems = await readItems(scope);
+  const initialTarget = initialItems.find(
+    (i) => i.operation.clientOperationId === clientOperationId,
+  );
+  if (!initialTarget) {
+    throw new CaptureNotSaved("This capture is no longer in the queue.", "invalid");
+  }
+  if (Boolean(initialTarget.inFlight) || initialTarget.state === "syncing") {
+    const activeDrain = running.get(scopeId(scope));
+    if (activeDrain) {
+      await activeDrain.promise.catch(() => undefined);
+    }
+  }
+
+  const currentItems = await readItems(scope);
+  const target = currentItems.find((i) => i.operation.clientOperationId === clientOperationId);
+  if (!target) {
+    throw new CaptureNotSaved("This capture is no longer in the queue.", "invalid");
+  }
+  if (target.operation.entity !== input.entity) {
+    throw new CaptureNotSaved("This capture cannot be edited with that form.", "invalid");
+  }
+  if (target.reason === "forbidden") {
+    throw new CaptureNotSaved(target.lastError ?? REGISTRATION_FORBIDDEN_MESSAGE, "forbidden");
+  }
+  if (
+    Boolean(target.inFlight) ||
+    (target.state === "syncing" && target.reason !== "awaiting_receipt")
+  ) {
+    throw new CaptureNotSaved(
+      "This capture is currently being sent. Wait for it to finish and try again.",
+      "storage",
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+
+  // In-flight send was accepted: queue follow-up changes against the new server record.
+  if ((target.state === "synced" || target.reason === "awaiting_receipt") && target.entityId) {
+    const entityId = target.entityId;
+    const unheldChanged: string[] = [];
+    let changeOperationId: string | null = null;
+    let locationOperationId: string | null = null;
+
+    if (input.entity === "owner_draft" && validatedOwner) {
+      const previous = (target.operation as OwnerDraftOp).payload;
+      const patch: Record<string, unknown> = {};
+      for (const key of OWNER_SYNC_CHANGE_KEYS) {
+        if ((validatedOwner[key] ?? null) !== (previous[key] ?? null)) {
+          patch[key] = validatedOwner[key];
+        }
+      }
+      for (const key of OWNER_UNHELD_CHANGE_KEYS) {
+        if ((validatedOwner[key] ?? null) !== (previous[key] ?? null)) {
+          unheldChanged.push(key);
+        }
+      }
+      const syncedLocations = currentItems.filter(
+        (i) =>
+          i.operation.entity === "household_location" &&
+          i.operation.ownerClientOperationId === clientOperationId &&
+          i.state === "synced",
+      ).length;
+      const serverVersion = (target.recordVersion ?? 1) + syncedLocations;
+      const subjectName = [validatedOwner.firstName, validatedOwner.lastName]
+        .filter(Boolean)
+        .join(" ");
+
+      if (Object.keys(patch).length > 0) {
+        const queued = await queueRecordChange(
+          { entity: "owner_update", ownerId: entityId, payload: patch } as never,
+          serverVersion,
+          scope,
+          subjectName,
+        );
+        changeOperationId = queued.clientOperationId;
+      }
+      if (validatedLocation && validatedLocation !== "clear") {
+        const queuedLoc = await save(
+          { entity: "household_location", ownerId: entityId, payload: validatedLocation },
+          { scope },
+        );
+        locationOperationId = queuedLoc.clientOperationId;
+      }
+      await mutate(scope, (items) => {
+        const settled = items.find((i) => i.operation.clientOperationId === clientOperationId);
+        if (settled) {
+          settled.editHistory = [
+            ...(settled.editHistory ?? []),
+            {
+              savedAt: nowIso,
+              previousPayload: previous as Record<string, unknown>,
+              payload: validatedOwner as Record<string, unknown>,
+            },
+          ];
+        }
+      });
+    } else if (input.entity === "pet_draft" && validatedPet) {
+      const previous = (target.operation as PetDraftOp).payload;
+      const patch: Record<string, unknown> = {};
+      for (const key of PET_SYNC_CHANGE_KEYS) {
+        if ((validatedPet[key] ?? null) !== (previous[key] ?? null)) {
+          patch[key] = validatedPet[key];
+        }
+      }
+      if ((validatedPet.birthDate ?? null) !== (previous.birthDate ?? null)) {
+        unheldChanged.push("birthDate");
+      }
+      const serverVersion = target.recordVersion ?? 1;
+      if (Object.keys(patch).length > 0) {
+        const queued = await queueRecordChange(
+          { entity: "pet_update", petId: entityId, payload: patch } as never,
+          serverVersion,
+          scope,
+          validatedPet.name,
+        );
+        changeOperationId = queued.clientOperationId;
+      }
+      await mutate(scope, (items) => {
+        const settled = items.find((i) => i.operation.clientOperationId === clientOperationId);
+        if (settled) {
+          settled.editHistory = [
+            ...(settled.editHistory ?? []),
+            {
+              savedAt: nowIso,
+              previousPayload: previous as Record<string, unknown>,
+              payload: validatedPet as Record<string, unknown>,
+            },
+          ];
+        }
+      });
+    }
+
+    return {
+      kind: "queued_record_change",
+      entityId,
+      changeOperationId,
+      locationOperationId,
+      unheldChanged,
+    };
+  }
+
+  const owner = queueOwner();
+  try {
+    await mutate(scope, (items) => {
+      const current = items.find((i) => i.operation.clientOperationId === clientOperationId);
+      if (!current) {
+        throw new CaptureNotSaved("This capture is no longer in the queue.", "invalid");
+      }
+      if (current.state === "synced" || Boolean(current.inFlight) || current.state === "syncing") {
+        throw new CaptureNotSaved(
+          "This capture is being sent or has already synced. Refresh and try again.",
+          "storage",
+        );
+      }
+      if (input.entity === "owner_draft" && validatedOwner) {
+        const op = current.operation as OwnerDraftOp;
+        const previousPayload = { ...op.payload } as Record<string, unknown>;
+        current.operation = { ...op, payload: validatedOwner };
+        current.editHistory = [
+          ...(current.editHistory ?? []),
+          {
+            savedAt: nowIso,
+            previousPayload,
+            payload: { ...validatedOwner } as Record<string, unknown>,
+          },
+        ];
+        current.editedAt = nowIso;
+        current.localSavedAt = nowIso;
+        delete current.localSavedAtUnknown;
+        current.state = "pending";
+        delete current.reason;
+        delete current.needsAttention;
+        delete current.lastError;
+        delete current.isolate;
+        current.nextAttemptAt = 0;
+
+        for (const child of items) {
+          const ref = child.operation as { ownerClientOperationId?: string };
+          if (ref.ownerClientOperationId !== clientOperationId || child.state === "synced") {
+            continue;
+          }
+          if (child.reason === "parent_rejected") {
+            child.state = "pending";
+            delete child.reason;
+            delete child.needsAttention;
+            delete child.lastError;
+            child.nextAttemptAt = 0;
+          }
+        }
+
+        if (validatedLocation === "clear") {
+          for (let idx = items.length - 1; idx >= 0; idx--) {
+            const candidate = items[idx]!;
+            if (
+              candidate.operation.entity === "household_location" &&
+              candidate.operation.ownerClientOperationId === clientOperationId &&
+              candidate.state !== "synced" &&
+              !unresolved(candidate)
+            ) {
+              items.splice(idx, 1);
+            }
+          }
+        } else if (validatedLocation) {
+          const existingLoc = items.find(
+            (i) =>
+              i.operation.entity === "household_location" &&
+              i.operation.ownerClientOperationId === clientOperationId &&
+              i.state !== "synced",
+          );
+          if (existingLoc && !unresolved(existingLoc)) {
+            const locOp = existingLoc.operation as LocationOp;
+            const prevLoc = { ...locOp.payload } as Record<string, unknown>;
+            existingLoc.operation = { ...locOp, payload: validatedLocation };
+            existingLoc.editHistory = [
+              ...(existingLoc.editHistory ?? []),
+              {
+                savedAt: nowIso,
+                previousPayload: prevLoc,
+                payload: { ...validatedLocation } as Record<string, unknown>,
+              },
+            ];
+            existingLoc.editedAt = nowIso;
+            existingLoc.localSavedAt = nowIso;
+            delete existingLoc.localSavedAtUnknown;
+            existingLoc.state = "pending";
+            delete existingLoc.reason;
+            delete existingLoc.needsAttention;
+            delete existingLoc.lastError;
+            delete existingLoc.isolate;
+            existingLoc.nextAttemptAt = 0;
+          } else if (!existingLoc) {
+            const locOpId = randomUUID();
+            items.push({
+              version: 2,
+              operation: {
+                clientOperationId: locOpId,
+                entity: "household_location",
+                capturedAt: Date.now(),
+                ownerClientOperationId: clientOperationId,
+                payload: validatedLocation,
+              },
+              ...(owner ? { owner } : {}),
+              state: "pending",
+              attempts: 0,
+              attemptLog: [],
+              nextAttemptAt: 0,
+              localSavedAt: nowIso,
+              queuedAt: nowIso,
+              editedAt: nowIso,
+            });
+          }
+        }
+      } else if (input.entity === "pet_draft" && validatedPet) {
+        const op = current.operation as PetDraftOp;
+        const previousPayload = { ...op.payload } as Record<string, unknown>;
+        const preservedOwnerId = op.payload.ownerId;
+        current.operation = {
+          ...op,
+          payload: preservedOwnerId ? { ...validatedPet, ownerId: preservedOwnerId } : validatedPet,
+        };
+        current.editHistory = [
+          ...(current.editHistory ?? []),
+          {
+            savedAt: nowIso,
+            previousPayload,
+            payload: { ...validatedPet } as Record<string, unknown>,
+          },
+        ];
+        current.editedAt = nowIso;
+        current.localSavedAt = nowIso;
+        delete current.localSavedAtUnknown;
+        current.state = "pending";
+        delete current.reason;
+        delete current.needsAttention;
+        delete current.lastError;
+        delete current.isolate;
+        current.nextAttemptAt = 0;
+      }
+    });
+  } catch (error) {
+    if (error instanceof CaptureNotSaved) throw error;
+    throw new CaptureNotSaved(
+      "This phone could not save the edit. Nothing was lost from the form; try again.",
+      "storage",
+    );
+  }
+
+  notifyQueued();
+  return { kind: "updated_in_place", clientOperationId, localSavedAt: nowIso };
+}
+
 // ---------------------------------------------------------------------------
 // Tidying and discarding
 // ---------------------------------------------------------------------------
@@ -768,6 +1203,7 @@ export async function discard(
     items.push(...keep);
     result = { kind: "discarded", count: doomed.size, petOperationIds };
   });
+  if ((result as DiscardResult).kind === "discarded") notifyQueued();
   return result;
 }
 

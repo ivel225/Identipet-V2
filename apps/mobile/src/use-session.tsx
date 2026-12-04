@@ -16,6 +16,7 @@ import {
   advanceGeneration,
   currentGeneration,
   isCurrentGeneration,
+  normaliseDeployment,
   noteAuthorized,
   scopeFor,
   setActiveScope,
@@ -95,7 +96,7 @@ async function saveDeployment(baseUrl: string | null): Promise<void> {
   }
 }
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+export function SessionProvider({ children, baseUrl }: { children: ReactNode; baseUrl?: string }) {
   const [session, setSession] = useState<DeviceSession | null>(null);
   const [scope, setScope] = useState<StaffScope | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,7 +147,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
       const previous = currentScope.current;
       const nextScope = scopeFor(outcome.session.profileId, baseUrl);
-      await saveDeployment(baseUrl);
+      await saveDeployment(nextScope.deployment);
       if (!stillCurrent()) return { kind: "superseded" } as const;
       /*
         A different person or server: every other scope's read copies, and a
@@ -162,7 +163,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await forgetStock();
       }
       if (!stillCurrent()) return { kind: "superseded" } as const;
-      apply(outcome.session, baseUrl);
+      apply(outcome.session, nextScope.deployment);
       void noteAuthorized(nextScope);
       return outcome;
     },
@@ -170,10 +171,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    const generation = advanceGeneration();
     const leaving = currentScope.current;
     inFlight.current = null;
+    // advanceGeneration() synchronously BEFORE apply(): apply calls setActiveScope(null),
+    // which would also advance generation if active was non-null, leaving generation after
+    // apply() one higher than a pre-apply advanceGeneration(). Capture after apply(null, null).
     apply(null, null);
+    const generation = advanceGeneration();
     // The leaving account's read copies go whatever happens next.
     if (leaving) await wipeReadCopies(leaving);
     /*
@@ -191,11 +195,22 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await forgetStock();
   }, [apply]);
 
+  useEffect(() => {
+    if (baseUrl === undefined || !scope) return;
+    if (normaliseDeployment(baseUrl) !== scope.deployment) {
+      void signOut();
+    }
+  }, [baseUrl, scope, signOut]);
+
   const token = useCallback(
-    async (baseUrl: string): Promise<string | null> => {
+    async (targetBaseUrl: string): Promise<string | null> => {
       const held = current.current;
       const heldScope = currentScope.current;
       if (!held) return null;
+      if (!heldScope || normaliseDeployment(targetBaseUrl) !== heldScope.deployment) {
+        await signOut();
+        return null;
+      }
       if (!isStale(held)) return held.accessToken;
 
       const generation = currentGeneration();
@@ -204,11 +219,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const stillCurrent = () => isCurrentGeneration(generation) && current.current === held;
       const promise = (async () => {
         try {
-          const outcome = await refreshSession(baseUrl, held.refreshToken, stillCurrent);
+          const outcome = await refreshSession(
+            heldScope.deployment,
+            held.refreshToken,
+            stillCurrent,
+          );
 
           if (outcome.kind === "signed_in") {
             if (!stillCurrent()) return null;
-            apply(outcome.session, heldScope?.deployment ?? baseUrl);
+            apply(outcome.session, heldScope.deployment);
             if (heldScope) void noteAuthorized(heldScope);
             return outcome.session.accessToken;
           }
@@ -237,7 +256,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       inFlight.current = { generation, promise };
       return promise;
     },
-    [apply],
+    [apply, signOut],
   );
 
   return (

@@ -21,6 +21,9 @@ import {
 } from "../components/ui";
 import { fetchAudit } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
+import { PageFooter } from "../components/page-footer";
+import { useListView } from "../use-list-view";
+import { serverPageOf } from "../server-page";
 
 /**
  * The Scan & audit log, on the phone.
@@ -36,7 +39,26 @@ import { useBrowse, useIdentity } from "../use-register";
 export function AuditScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const log = useBrowse(async () => fetchAudit(await identity()), [identity]);
+  /*
+    One page of audit entries and one of scans, 20 rows each, asked of the
+    server. An older server sends its last 100 and 50 whole; the phone cuts
+    those. Hooks before the early returns.
+  */
+  const eventsView = useListView("audit:events", "");
+  const scansView = useListView("audit:scans", "");
+  const log = useBrowse(
+    async () =>
+      fetchAudit(await identity(), { eventsPage: eventsView.page, scansPage: scansView.page }),
+    [identity, eventsView.page, scansView.page],
+  );
+  const eventPage = {
+    ...serverPageOf(log.data?.events ?? [], log.data?.pagination?.events, eventsView.page),
+    setPage: eventsView.setPage,
+  };
+  const scanPage = {
+    ...serverPageOf(log.data?.scans ?? [], log.data?.pagination?.scans, scansView.page),
+    setPage: scansView.setPage,
+  };
 
   if (log.problem && !log.data) {
     return (
@@ -64,13 +86,13 @@ export function AuditScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
       </PageHeader>
 
       <View style={{ gap: 8 }}>
-        <SectionLabel>Audit trail · {events.length}</SectionLabel>
+        <SectionLabel>Audit trail · {eventPage.total}</SectionLabel>
         {events.length === 0 ? (
           <Card>
             <Hint>Nothing has been recorded yet.</Hint>
           </Card>
         ) : (
-          events.map((event) => (
+          eventPage.rows.map((event) => (
             <Card key={event.id}>
               <View
                 style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}
@@ -94,15 +116,22 @@ export function AuditScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
             </Card>
           ))
         )}
+        <PageFooter
+          page={eventPage.page}
+          pageCount={eventPage.pageCount}
+          total={eventPage.total}
+          shown={eventPage.rows.length}
+          onPage={eventPage.setPage}
+        />
       </View>
 
       <View style={{ gap: 8 }}>
-        <SectionLabel>Scan history · {scans.length}</SectionLabel>
+        <SectionLabel>Scan history · {scanPage.total}</SectionLabel>
         <Card>
           {scans.length === 0 ? (
             <Hint>No scans recorded yet.</Hint>
           ) : (
-            scans.map((scan) => (
+            scanPage.rows.map((scan) => (
               <View
                 key={scan.id}
                 style={{
@@ -124,6 +153,13 @@ export function AuditScreen({ baseUrl, role }: { baseUrl: string; role: UserRole
             ))
           )}
         </Card>
+        <PageFooter
+          page={scanPage.page}
+          pageCount={scanPage.pageCount}
+          total={scanPage.total}
+          shown={scanPage.rows.length}
+          onPage={scanPage.setPage}
+        />
       </View>
     </View>
   );

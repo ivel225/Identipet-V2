@@ -1,7 +1,12 @@
-import { getActiveTagForPet, getOwner, listPets } from "@/lib/data/repository";
+import { getActiveTagForPet, getOwner, listPetsPage } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
 import { spendRateLimit } from "@/lib/rate-limit/limiter";
-import { can, petSearchQuerySchema, type DeviceTaggablePet } from "@identipet/domain";
+import {
+  can,
+  petSearchQuerySchema,
+  SUGGESTION_LIMIT,
+  type DeviceTaggablePet,
+} from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
@@ -20,14 +25,14 @@ import type { NextRequest } from "next/server";
  *
  * ## Why it is capped and why the cap is small
  *
- * Eight results. An endpoint that returns everything matching a two-character
+ * Ten results. An endpoint that returns everything matching a one-character
  * query is an export with extra steps, and a phone showing more than a handful
  * of results is unusable anyway.
  */
 
 export const dynamic = "force-dynamic";
 
-const MAX_RESULTS = 8;
+const MAX_RESULTS = SUGGESTION_LIMIT;
 
 export async function GET(request: NextRequest) {
   /*
@@ -57,7 +62,7 @@ export async function GET(request: NextRequest) {
   }
 
   const parsed = petSearchQuerySchema.safeParse({
-    q: request.nextUrl.searchParams.get("q") ?? "",
+    q: request.nextUrl.searchParams.get("q") ?? undefined,
   });
 
   if (!parsed.success) {
@@ -69,7 +74,13 @@ export async function GET(request: NextRequest) {
     return Response.json({ results: [] }, { headers: { "Cache-Control": "no-store, private" } });
   }
 
-  const pets = (await listPets({ search: parsed.data.q })).slice(0, MAX_RESULTS);
+  const query = parsed.data.q ?? "";
+  const page = await listPetsPage(query ? { search: query } : {}, {
+    page: 1,
+    pageSize: MAX_RESULTS,
+    order: query ? "name" : "recent",
+  });
+  const pets = page.rows;
 
   const results: DeviceTaggablePet[] = await Promise.all(
     pets.map(async (pet) => {
@@ -77,6 +88,7 @@ export async function GET(request: NextRequest) {
       return {
         id: pet.id,
         name: pet.name,
+        createdAt: pet.createdAt,
         species: pet.species,
         ownerName: owner?.fullName ?? "Unknown owner",
         hasLiveTag: Boolean(await getActiveTagForPet(pet.id)),

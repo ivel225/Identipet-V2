@@ -415,6 +415,7 @@ test.describe("browsing the register from a device", () => {
       "address",
       "barangayId",
       "barangayName",
+      "createdAt",
       "firstName",
       "hasHouseholdLocation",
       "id",
@@ -597,7 +598,8 @@ test.describe("opening a record from a device", () => {
 
     // The record shows what the browser's record page shows.
     // Plus the stored name parts, address line, barangay id, version and
-    // archive state an edit form needs, and the gaps list.
+    // archive state an edit form needs, the registration date the phone's
+    // offline copy shows, and the gaps list.
     expect(Object.keys(body).sort()).toEqual([
       "address",
       "addressLine",
@@ -606,6 +608,7 @@ test.describe("opening a record from a device", () => {
       "barangayId",
       "barangayName",
       "contactNumber",
+      "createdAt",
       "email",
       "firstName",
       "hasHouseholdLocation",

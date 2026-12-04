@@ -20,9 +20,13 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 const secure = new Map<string, string>();
+const secureGetOverride = vi.hoisted(() => ({
+  impl: null as null | ((k: string) => Promise<string | null>),
+}));
 vi.mock("expo-secure-store", () => ({
   setItemAsync: async (k: string, v: string) => void secure.set(k, v),
-  getItemAsync: async (k: string) => secure.get(k) ?? null,
+  getItemAsync: async (k: string) =>
+    secureGetOverride.impl ? secureGetOverride.impl(k) : (secure.get(k) ?? null),
   deleteItemAsync: async (k: string) => void secure.delete(k),
 }));
 let n = 0;
@@ -67,6 +71,7 @@ async function writtenTag(label: string, stage: "written" | "confirmed" = "confi
 beforeEach(() => {
   storage.clear();
   secure.clear();
+  secureGetOverride.impl = null;
   n = 0;
   registerOfflineTag.mockReset();
   linkTagToPet.mockReset();
@@ -199,32 +204,87 @@ describe("numbering offline", () => {
 });
 
 describe("linking an animal to a tag numbered offline", () => {
-  it("waits for the tag to register, then links it by the ID it ended up with", async () => {
-    linkTagToPet.mockResolvedValue({ kind: "linked", label: "CDO-000051", message: "Linked." });
-    const { id } = await writtenTag("CDO-000046");
-    await links.enqueueTagLink({
-      petClientOperationId: "op-pet",
-      label: "CDO-000046",
-      offlineTagId: id,
-    });
+  it("waits for the tag to register, then links it by permanent tagId and updates its label", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({ tagId: "t2", label: "CDO-000051", message: "Linked." }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { id } = await writtenTag("CDO-000046");
+      await links.enqueueTagLink({
+        petClientOperationId: "op-pet",
+        label: "CDO-000046",
+        offlineTagId: id,
+      });
 
-    // Not registered yet: the link waits.
-    await links.drainTagLinks({ ...IDENTITY, resolvePetId: () => "pet-1" });
-    expect(linkTagToPet).not.toHaveBeenCalled();
+      // Not registered yet: the link waits.
+      await links.drainTagLinks({ ...IDENTITY, resolvePetId: () => "pet-1" });
+      expect(fetchMock).not.toHaveBeenCalled();
 
-    // Registered, and renumbered because another phone had CDO-000046.
-    registerOfflineTag.mockResolvedValue({
-      kind: "registered",
-      tagId: "t2",
-      label: "CDO-000051",
-      renumbered: true,
-      status: "active",
-      message: "",
-    });
-    await tags.drainOfflineTags(IDENTITY);
-    await links.drainTagLinks({ ...IDENTITY, resolvePetId: () => "pet-1" });
+      // Registered, and renumbered because another phone had CDO-000046.
+      registerOfflineTag.mockResolvedValue({
+        kind: "registered",
+        tagId: "t2",
+        label: "CDO-000051",
+        renumbered: true,
+        status: "active",
+        message: "",
+      });
+      await tags.drainOfflineTags(IDENTITY);
+      await links.drainTagLinks({ ...IDENTITY, resolvePetId: () => "pet-1" });
 
-    expect(linkTagToPet).toHaveBeenCalledWith("pet-1", "CDO-000051", expect.anything());
+      expect(linkTagToPet).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://identipet.example/api/tags/t2/link",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ petId: "pet-1" }),
+        }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("stores permanent tagId on registration and links by tagId instead of label (surviving label rename/reuse)", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({ tagId: "tag-uuid-A", label: "CDO-000099", message: "Linked." }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const { id } = await writtenTag("CDO-000046");
+      await links.enqueueTagLink({
+        petClientOperationId: "op-pet",
+        label: "CDO-000046",
+        offlineTagId: id,
+      });
+
+      registerOfflineTag.mockResolvedValue({
+        kind: "registered",
+        tagId: "tag-uuid-A",
+        label: "CDO-000046",
+        renumbered: false,
+        status: "active",
+        message: "",
+      });
+      await tags.drainOfflineTags(IDENTITY);
+      expect((await tags.offlineTag(id)) as { tagId?: string }).toMatchObject({
+        tagId: "tag-uuid-A",
+      });
+
+      await links.drainTagLinks({ ...IDENTITY, resolvePetId: () => "pet-1" });
+      expect(linkTagToPet).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "https://identipet.example/api/tags/tag-uuid-A/link",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({ petId: "pet-1" }),
+        }),
+      );
+      expect(await links.tagLinks()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("fails the link, with a reason, when the tag could not be registered", async () => {
@@ -355,5 +415,132 @@ describe("faults found in review", () => {
     await tags.drainOfflineTags(IDENTITY);
 
     expect((await tags.offlineTags())[0]?.sync).toBe("pending");
+  });
+});
+
+it("does not register a live NFC attempt before the phone knows whether it wrote", async () => {
+  const { id } = await tags.prepareOfflineTag("CDO-000046", OWNER);
+  const allowSync = tags.holdOfflineTagWrite(id);
+  await tags.markOfflineTagWriting(id);
+
+  try {
+    await tags.drainOfflineTags(IDENTITY);
+    expect(registerOfflineTag).not.toHaveBeenCalled();
+    expect(await tags.discardOfflineTag(id)).toBe(false);
+    expect(secure.has(`identipet.offlinetag.${id}`)).toBe(true);
+    await tags.markOfflineTagNotWritten(id);
+  } finally {
+    allowSync();
+  }
+  expect(await tags.discardOfflineTag(id)).toBe(true);
+  expect(secure.has(`identipet.offlinetag.${id}`)).toBe(false);
+
+  await tags.drainOfflineTags(IDENTITY);
+  expect(registerOfflineTag).not.toHaveBeenCalled();
+});
+
+it("waits for activation before draining a prequeued link and sends it only once", async () => {
+  const fetchMock = vi.fn(async () =>
+    Response.json({ tagId: "t1", label: "CDO-000046", message: "Linked." }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const { id } = await writtenTag("CDO-000046", "written");
+    const selection = { petClientOperationId: "op-pet", label: "CDO-000046", offlineTagId: id };
+    await links.enqueueTagLink(selection);
+    await links.enqueueTagLink(selection);
+    registerOfflineTag
+      .mockResolvedValueOnce({ ...kept("CDO-000046"), status: "issued" })
+      .mockResolvedValueOnce(kept("CDO-000046"));
+    const options = { ...IDENTITY, resolvePetId: () => "pet-1" };
+
+    await tags.drainOfflineTags(IDENTITY);
+    await links.drainTagLinks(options);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await tags.markOfflineTagConfirmed(id);
+    await tags.drainOfflineTags(IDENTITY);
+    await links.drainTagLinks(options);
+    await links.drainTagLinks(options);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://identipet.example/api/tags/t1/link",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ petId: "pet-1" }),
+      }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+describe("tag storage visibility & recovery fixes", () => {
+  it("keeps an interrupted tag synced as issued visible in offlineTags until read-back activates it", async () => {
+    registerOfflineTag
+      .mockResolvedValueOnce({ ...kept("CDO-000046"), status: "issued" })
+      .mockResolvedValueOnce({ ...kept("CDO-000046"), status: "active" });
+
+    const { id } = await tags.prepareOfflineTag("CDO-000046", OWNER);
+    await tags.markOfflineTagWriting(id);
+    await tags.drainOfflineTags(IDENTITY);
+
+    const visible = await tags.offlineTags();
+    expect(visible).toHaveLength(1);
+    expect(visible[0]).toMatchObject({ id, sync: "registered", serverStatus: "issued" });
+
+    await tags.markOfflineTagConfirmed(id);
+    await tags.drainOfflineTags(IDENTITY);
+    expect(await tags.offlineTags()).toEqual([]);
+  });
+
+  it("exposes confirmed and unconfirmed local stock tags via localStockTags while excluding linked and prepared tags", async () => {
+    const prep = await tags.prepareOfflineTag("CDO-000070", OWNER);
+    const writing = await tags.prepareOfflineTag("CDO-000071", OWNER);
+    await tags.markOfflineTagWriting(writing.id);
+    const written = await writtenTag("CDO-000072", "written");
+    const confirmed = await writtenTag("CDO-000073", "confirmed");
+    const linked = await writtenTag("CDO-000074", "confirmed");
+
+    const excludeIds = new Set([linked.id]);
+    const confirmedOnly = await (tags as unknown as { localStockTags: Function }).localStockTags(
+      OWNER,
+      { excludeIds },
+    );
+    expect(confirmedOnly.map((t: { proposedLabel: string }) => t.proposedLabel)).toEqual([
+      "CDO-000073",
+    ]);
+
+    const withUnconfirmed = await (tags as unknown as { localStockTags: Function }).localStockTags(
+      OWNER,
+      { includeUnconfirmed: true, excludeIds },
+    );
+    expect(withUnconfirmed.map((t: { id: string }) => t.id)).toEqual([
+      writing.id,
+      written.id,
+      confirmed.id,
+    ]);
+    expect(withUnconfirmed.some((t: { id: string }) => t.id === prep.id)).toBe(false);
+  });
+
+  it("retries after a temporary SecureStore read error instead of permanently failing the tag", async () => {
+    const { id } = await writtenTag("CDO-000046");
+    secureGetOverride.impl = async () => {
+      throw new Error("Keystore temporarily locked");
+    };
+
+    await tags.drainOfflineTags(IDENTITY);
+    expect(registerOfflineTag).not.toHaveBeenCalled();
+    expect((await tags.offlineTags())[0]).toMatchObject({
+      id,
+      sync: "pending",
+      lastError: expect.stringContaining("try again"),
+    });
+
+    secureGetOverride.impl = null;
+    registerOfflineTag.mockResolvedValueOnce(kept("CDO-000046"));
+    expect(await tags.drainOfflineTags(IDENTITY)).toBe(1);
+    expect(registerOfflineTag).toHaveBeenCalledTimes(1);
+    expect(await tags.offlineTags()).toEqual([]);
   });
 });

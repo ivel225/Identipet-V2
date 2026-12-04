@@ -109,6 +109,16 @@ export async function listProfiles(): Promise<Profile[]> {
   return [...store().profiles];
 }
 
+export async function listProfilesPage(request: PageRequest = {}): Promise<Page<Profile>> {
+  const profiles = [...store().profiles].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const resolved = resolvePage(request, profiles.length);
+  return toPage(
+    profiles.slice(resolved.from, resolved.from + resolved.pageSize),
+    profiles.length,
+    resolved,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Owners
 // ---------------------------------------------------------------------------
@@ -117,6 +127,16 @@ export async function listArchivedOwners(): Promise<Owner[]> {
   return store()
     .owners.filter((o) => o.archivedAt)
     .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
+}
+
+export async function listArchivedOwnersPage(request: PageRequest = {}): Promise<Page<Owner>> {
+  const matched = await listArchivedOwners();
+  const resolved = resolvePage(request, matched.length);
+  return toPage(
+    matched.slice(resolved.from, resolved.from + resolved.pageSize),
+    matched.length,
+    resolved,
+  );
 }
 
 export async function listOwners(filters: OwnerFilters = {}): Promise<Owner[]> {
@@ -155,10 +175,16 @@ export async function listOwnersPage(
   request: PageRequest = {},
 ): Promise<Page<Owner>> {
   const matched = await listOwners(filters);
-  const resolved = resolvePage(request, matched.length);
+  const ordered =
+    request.order === "recent"
+      ? [...matched].sort(
+          (a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+        )
+      : matched;
+  const resolved = resolvePage(request, ordered.length);
   return toPage(
-    matched.slice(resolved.from, resolved.from + resolved.pageSize),
-    matched.length,
+    ordered.slice(resolved.from, resolved.from + resolved.pageSize),
+    ordered.length,
     resolved,
   );
 }
@@ -211,6 +237,16 @@ export async function listArchivedPets(): Promise<Pet[]> {
     .sort((a, b) => (b.archivedAt ?? "").localeCompare(a.archivedAt ?? ""));
 }
 
+export async function listArchivedPetsPage(request: PageRequest = {}): Promise<Page<Pet>> {
+  const matched = await listArchivedPets();
+  const resolved = resolvePage(request, matched.length);
+  return toPage(
+    matched.slice(resolved.from, resolved.from + resolved.pageSize),
+    matched.length,
+    resolved,
+  );
+}
+
 export async function listPets(filters: PetFilters = {}): Promise<Pet[]> {
   const search = filters.search?.trim().toLowerCase();
   const barangayOwners = filters.barangayId
@@ -248,10 +284,16 @@ export async function listPetsPage(
   request: PageRequest = {},
 ): Promise<Page<Pet>> {
   const matched = await listPets(filters);
-  const resolved = resolvePage(request, matched.length);
+  const ordered =
+    request.order === "recent"
+      ? [...matched].sort(
+          (a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+        )
+      : matched;
+  const resolved = resolvePage(request, ordered.length);
   return toPage(
-    matched.slice(resolved.from, resolved.from + resolved.pageSize),
-    matched.length,
+    ordered.slice(resolved.from, resolved.from + resolved.pageSize),
+    ordered.length,
     resolved,
   );
 }
@@ -307,6 +349,16 @@ export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
   return [...store().scanEvents]
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
     .slice(0, limit);
+}
+
+export async function listRecentScansPage(request: PageRequest = {}): Promise<Page<ScanEvent>> {
+  const matched = [...store().scanEvents].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+  const resolved = resolvePage(request, matched.length);
+  return toPage(
+    matched.slice(resolved.from, resolved.from + resolved.pageSize),
+    matched.length,
+    resolved,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -417,6 +469,7 @@ export async function listOfflineRegisterDetails(): Promise<OfflineRegisterDetai
 export async function searchTagsByLabel(
   search: string,
   limit: number,
+  offset = 0,
 ): Promise<{ rows: NfcTag[]; total: number }> {
   const term = search.trim().toLowerCase();
   const matches = store()
@@ -426,7 +479,7 @@ export async function searchTagsByLabel(
         (t.label ?? "").toLowerCase().includes(term),
     )
     .sort((a, b) => (a.label ?? "").localeCompare(b.label ?? ""));
-  return { rows: matches.slice(0, limit), total: matches.length };
+  return { rows: matches.slice(offset, offset + limit), total: matches.length };
 }
 
 /** Stock: tags with an ID and no animal yet, issued or confirmed, by ID. */
@@ -436,10 +489,36 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
     .sort((a, b) => (a.label ?? "").localeCompare(b.label ?? ""));
 }
 
+export async function listUnassignedTagsPage(
+  request: PageRequest = {},
+): Promise<Page<NfcTag> & { readyCount: number }> {
+  const matched = await listUnassignedTags();
+  const resolved = resolvePage(request, matched.length);
+  const readyCount = matched.filter((t) => t.status === "active").length;
+  return {
+    ...toPage(
+      matched.slice(resolved.from, resolved.from + resolved.pageSize),
+      matched.length,
+      resolved,
+    ),
+    readyCount,
+  };
+}
+
 export async function listRemovedStockTags(): Promise<NfcTag[]> {
   return store()
     .tags.filter((t) => t.petId === null && t.status === "revoked" && !t.numberReleasedAt)
     .sort((a, b) => (b.revokedAt ?? "").localeCompare(a.revokedAt ?? ""));
+}
+
+export async function listRemovedStockTagsPage(request: PageRequest = {}): Promise<Page<NfcTag>> {
+  const matched = await listRemovedStockTags();
+  const resolved = resolvePage(request, matched.length);
+  return toPage(
+    matched.slice(resolved.from, resolved.from + resolved.pageSize),
+    matched.length,
+    resolved,
+  );
 }
 
 /** The live pet whose photograph this is, if any. */

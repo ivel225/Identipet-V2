@@ -1,4 +1,8 @@
+"use client";
+
+import { useState } from "react";
 import { Card } from "@/components/ui/primitives";
+import { ClientPagination } from "@/components/ui/client-pagination";
 import { SplitRows } from "./split-rows";
 import { ms, TimingRow } from "./timing-row";
 import {
@@ -10,6 +14,7 @@ import {
   PERFORMANCE_RETENTION_DAYS,
   PERFORMANCE_STATUS_LABELS,
   PERFORMANCE_STATUSES,
+  DEFAULT_PAGE_SIZE,
   TECHNICAL_FAILURES,
   performanceFilterQuery,
   type PerformanceFilters,
@@ -65,6 +70,14 @@ export function ScanPerformanceOverview({
   /** The page's other filters, carried through this form unchanged. */
   keep: Record<string, string>;
 }) {
+  const [dayPage, setDayPage] = useState(1);
+  const dailyRows = [...overview.days].reverse();
+  const dayPageCount = Math.max(1, Math.ceil(dailyRows.length / DEFAULT_PAGE_SIZE));
+  const currentDayPage = Math.min(dayPage, dayPageCount);
+  const visibleDays = dailyRows.slice(
+    (currentDayPage - 1) * DEFAULT_PAGE_SIZE,
+    currentDayPage * DEFAULT_PAGE_SIZE,
+  );
   const displayed = overview.outcomes.success + overview.outcomes.success_saved_copy;
   const technical = TECHNICAL_FAILURES.reduce((sum, s) => sum + overview.outcomes[s], 0);
   const answeredOther =
@@ -312,7 +325,7 @@ export function ScanPerformanceOverview({
                     </tr>
                   </thead>
                   <tbody className="divide-border-base divide-y">
-                    {[...overview.days].reverse().map((day) => (
+                    {visibleDays.map((day) => (
                       <tr key={day.date}>
                         <th scope="row" className="py-2 pr-3 text-left font-medium tabular-nums">
                           {day.date}
@@ -336,6 +349,12 @@ export function ScanPerformanceOverview({
                   </tbody>
                 </table>
               </div>
+              <ClientPagination
+                page={currentDayPage}
+                total={dailyRows.length}
+                noun="performance days"
+                onPage={setDayPage}
+              />
             </Card>
           </div>
         </>

@@ -5,7 +5,8 @@ import * as Sharing from "expo-sharing";
 import { Text } from "../components/text";
 import { MONTH_NAMES, REPORT_KINDS, pilotToday, type UserRole } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Hint, PageHeader, useStyles } from "../components/ui";
-import { downloadReport, fetchBarangayList, fetchSummary } from "../api";
+import { downloadReport, fetchSummary } from "../api";
+import { useBarangayList } from "../barangay-list";
 import { Select } from "../components/select";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
@@ -39,7 +40,8 @@ export function ReportsScreen({ baseUrl, role }: { baseUrl: string; role: UserRo
   const [barangay, setBarangay] = useState("");
   const [year, setYear] = useState("");
   const [month, setMonth] = useState("");
-  const barangays = useBrowse(async () => fetchBarangayList(await identity()), [identity]);
+  // The barangays saved on this phone first, so the filter works with no signal.
+  const { data: barangays } = useBarangayList(identity);
   const summary = useBrowse(async () => fetchSummary(await identity()), [identity]);
 
   const thisYear = Number(pilotToday().slice(0, 4));
@@ -98,7 +100,7 @@ export function ReportsScreen({ baseUrl, role }: { baseUrl: string; role: UserRo
           value={barangay}
           options={[
             { id: "", label: "All barangays" },
-            ...(barangays.data?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
+            ...(barangays?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
           ]}
           onChange={setBarangay}
         />

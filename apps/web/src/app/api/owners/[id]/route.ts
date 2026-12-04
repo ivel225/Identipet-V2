@@ -55,6 +55,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const animals: DevicePetSummary[] = await Promise.all(
     pets.map(async (pet) => ({
       id: pet.id,
+      createdAt: pet.createdAt,
       name: pet.name,
       species: pet.species,
       breed: pet.breed,
@@ -70,6 +71,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
 
   const body: DeviceOwnerDetail = {
     id: owner.id,
+    createdAt: owner.createdAt,
     name: owner.fullName,
     address: [owner.addressLine, owner.barangayName].filter(Boolean).join(", ") || null,
     registrationStatus: owner.registrationStatus,

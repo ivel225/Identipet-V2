@@ -2,8 +2,16 @@ import { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 import { MONTH_NAMES, type RegistrationSummary, type RegistrationTally } from "@identipet/domain";
 import { Text } from "./text";
-import { Card, CardTitle, Hint } from "./ui";
+import { Badge, Card, CardTitle, Hint, List, ListRow } from "./ui";
+import { Paged } from "./page-footer";
 import { Select } from "./select";
+import {
+  draftOpenId,
+  ownerDrafts,
+  petDrafts,
+  petsOfOwnerDraft,
+  useOutboxSnapshot,
+} from "../local-records";
 import { useTheme } from "../use-theme";
 import type { Theme } from "../theme";
 
@@ -60,19 +68,99 @@ function Row({
 
 export function RegistrationsCard({
   summary,
+  offline = false,
   onYear,
+  onOpenOwner,
+  onOpenPet,
 }: {
   summary: RegistrationSummary | undefined;
+  offline?: boolean;
   onYear: (year: number) => void;
+  onOpenOwner?: (ownerId: string) => void;
+  onOpenPet?: (petId: string) => void;
 }) {
   const theme = useTheme();
   const own = useMemo(() => makeStyles(theme), [theme.scheme]);
+  const outbox = useOutboxSnapshot();
+  const waitingDrafts = useMemo(() => {
+    const items = outbox?.items ?? [];
+    const owners = ownerDrafts(items)
+      .filter((d) => !d.entityId)
+      .map((d) => {
+        const petCount = petsOfOwnerDraft(items, d.localId).length;
+        return {
+          key: `owner:${d.localId}`,
+          kind: "owner" as const,
+          id: draftOpenId(d),
+          title: d.name,
+          meta:
+            [
+              d.barangayName,
+              petCount === 1 ? "1 animal" : petCount > 1 ? `${petCount} animals` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "Household draft",
+          edited: Boolean(d.editedAt),
+        };
+      });
+    const pets = petDrafts(items)
+      .filter((d) => !d.entityId)
+      .map((d) => ({
+        key: `pet:${d.localId}`,
+        kind: "pet" as const,
+        id: draftOpenId(d),
+        title: d.name,
+        meta:
+          [d.species, d.breed, d.ownerName ? `Household: ${d.ownerName}` : null]
+            .filter(Boolean)
+            .join(" · ") || "Animal draft",
+        edited: Boolean(d.editedAt),
+      }));
+    return [...owners, ...pets];
+  }, [outbox?.items]);
+
+  const waitingSection =
+    waitingDrafts.length > 0 ? (
+      <>
+        <Text style={own.subTitle}>Waiting on this phone</Text>
+        <Paged rows={waitingDrafts} list="home:waiting-registrations">
+          {(rows) => (
+            <List>
+              {rows.map((d, index) => (
+                <ListRow
+                  key={d.key}
+                  first={index === 0}
+                  icon={d.kind === "owner" ? "owners" : "pets"}
+                  title={d.title}
+                  meta={d.meta}
+                  badges={
+                    <Badge tone="info" mark="ring">
+                      {d.edited ? "Edited, waiting to sync" : "Waiting to sync"}
+                    </Badge>
+                  }
+                  onPress={
+                    d.kind === "owner"
+                      ? onOpenOwner
+                        ? () => onOpenOwner(d.id)
+                        : undefined
+                      : onOpenPet
+                        ? () => onOpenPet(d.id)
+                        : undefined
+                  }
+                />
+              ))}
+            </List>
+          )}
+        </Paged>
+      </>
+    ) : null;
 
   if (!summary) {
     return (
       <Card>
         <CardTitle>Registrations</CardTitle>
-        <Hint>Loading the figures…</Hint>
+        <Hint>{offline ? "Totals load when there is a signal." : "Loading the figures…"}</Hint>
+        {waitingSection}
       </Card>
     );
   }
@@ -125,10 +213,16 @@ export function RegistrationsCard({
       {summary.byYear.length === 0 ? (
         <Hint>Nothing registered yet.</Hint>
       ) : (
-        summary.byYear.map((y) => (
-          <Row own={own} key={y.year} label={String(y.year)} values={cells(y)} />
-        ))
+        // One row per year since the pilot began, 20 years to a page as on the console.
+        <Paged rows={summary.byYear} list="home:registrations-by-year">
+          {(years) =>
+            years.map((y) => (
+              <Row own={own} key={y.year} label={String(y.year)} values={cells(y)} />
+            ))
+          }
+        </Paged>
       )}
+      {waitingSection}
     </Card>
   );
 }

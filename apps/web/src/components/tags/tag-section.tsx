@@ -7,7 +7,10 @@ import { Card, TagBadge } from "@/components/ui/primitives";
 import { CopyButton } from "@/components/ui/copy-button";
 import { TagIdCombo } from "./tag-id-combo";
 import { pilotDateOf } from "@identipet/domain";
-import type { NfcTag } from "@identipet/domain";
+import { DEFAULT_PAGE_SIZE, type NfcTag } from "@identipet/domain";
+import { ClientPagination } from "@/components/ui/client-pagination";
+import { BlankTagAssign } from "@/components/scan/blank-tag-assign";
+import type { WebTagReservation } from "@/lib/nfc/tag-write-flow";
 
 /**
  * A pet's collar tag.
@@ -25,11 +28,13 @@ import type { NfcTag } from "@identipet/domain";
  */
 export function TagSection({
   petId,
+  petName,
   tags,
   canManage,
   stockTagLabels = [],
 }: {
   petId: string;
+  petName: string;
   tags: NfcTag[];
   canManage: boolean;
   /** IDs of stock tags ready to link, suggested in the ID fields. */
@@ -44,9 +49,20 @@ export function TagSection({
   const [reason, setReason] = useState("");
   const [linkId, setLinkId] = useState("");
   const [replacementId, setReplacementId] = useState("");
+  const [requestedPage, setRequestedPage] = useState(1);
+  const [completedWrite, setCompletedWrite] = useState<{
+    reservation: WebTagReservation;
+    message: string;
+  } | null>(null);
 
   const live = tags.find((t) => t.status === "issued" || t.status === "active");
   const awaitingVerification = live?.status === "issued" ? live : null;
+  const pageCount = Math.max(1, Math.ceil(tags.length / DEFAULT_PAGE_SIZE));
+  const currentPage = Math.min(requestedPage, pageCount);
+  const visibleTags = tags.slice(
+    (currentPage - 1) * DEFAULT_PAGE_SIZE,
+    currentPage * DEFAULT_PAGE_SIZE,
+  );
 
   function run(fn: () => Promise<TagActionResult>) {
     startTransition(async () => {
@@ -74,26 +90,36 @@ export function TagSection({
       </h2>
 
       {canManage && !live ? (
-        <div className="mb-3">
-          <TagIdCombo
-            id="tag-link-id"
-            label="Link a tag from storage"
-            value={linkId}
-            onChange={setLinkId}
-            options={stockTagLabels}
-            hint={storageHint}
-            action={
-              <button
-                type="button"
-                disabled={pending || !linkId.trim()}
-                onClick={() => run(() => linkTagToPet(petId, linkId))}
-                className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
-              >
-                Link tag
-              </button>
-            }
+        <>
+          <div className="mb-3">
+            <TagIdCombo
+              id="tag-link-id"
+              label="Link a tag from storage"
+              value={linkId}
+              onChange={setLinkId}
+              options={stockTagLabels}
+              hint={storageHint}
+              action={
+                <button
+                  type="button"
+                  disabled={pending || !linkId.trim()}
+                  onClick={() => run(() => linkTagToPet(petId, linkId))}
+                  className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-3.5 text-sm font-medium disabled:opacity-60"
+                >
+                  Link tag
+                </button>
+              }
+            />
+          </div>
+          <BlankTagAssign
+            petId={petId}
+            petName={petName}
+            buttonLabel="Write new NFC tag"
+            showWriteAnother={false}
+            onSuccess={(reservation, message) => setCompletedWrite({ reservation, message })}
+            instanceId="pet-new-tag-writer"
           />
-        </div>
+        </>
       ) : null}
 
       {result ? (
@@ -107,6 +133,19 @@ export function TagSection({
         >
           {result.message}
         </div>
+      ) : null}
+
+      {completedWrite ? (
+        <Card className="border-success/40 bg-success-soft mb-3 border p-4" role="status">
+          <p className="text-success text-sm font-semibold">{completedWrite.message}</p>
+          <p className="text-text my-2 font-mono text-2xl font-bold tracking-wide">
+            {completedWrite.reservation.label}
+          </p>
+          <CopyButton
+            value={completedWrite.reservation.label}
+            label={`tag ID ${completedWrite.reservation.label}`}
+          />
+        </Card>
       ) : null}
 
       {/*
@@ -184,6 +223,18 @@ export function TagSection({
             rows={2}
             className="border-border-strong bg-surface-raised mt-2 w-full rounded-lg border p-3 text-sm"
           />
+          {reasonFor.kind === "replace" ? (
+            <BlankTagAssign
+              replaceTagId={reasonFor.id}
+              replacementReason={reason}
+              petName={petName}
+              buttonLabel="Write new NFC tag"
+              disabled={reason.trim().length < 10 || pending}
+              showWriteAnother={false}
+              onSuccess={(reservation, message) => setCompletedWrite({ reservation, message })}
+              instanceId="pet-replacement-tag-writer"
+            />
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-2">
             <button
               type="button"
@@ -221,64 +272,72 @@ export function TagSection({
             {canManage ? "" : " Ask veterinary staff to link one."}
           </p>
         ) : (
-          <ul className="divide-border-base divide-y text-sm">
-            {tags.map((tag) => (
-              <li key={tag.id} data-testid="tag-record" className="py-3 first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <TagBadge status={tag.status} />
-                  {tag.label ? (
-                    <>
-                      <span data-testid="tag-label" className="font-mono text-xs font-semibold">
-                        {tag.label}
-                      </span>
-                      {/*
+          <>
+            <ul className="divide-border-base divide-y text-sm">
+              {visibleTags.map((tag) => (
+                <li key={tag.id} data-testid="tag-record" className="py-3 first:pt-0 last:pb-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <TagBadge status={tag.status} />
+                    {tag.label ? (
+                      <>
+                        <span data-testid="tag-label" className="font-mono text-xs font-semibold">
+                          {tag.label}
+                        </span>
+                        {/*
                         The one value in this application that is routinely read
                         off a chip and typed somewhere else — into a form, into
                         a message about the animal wearing it. A dropped digit
                         in an ID that happens to exist points at the wrong
                         animal, which is worse than one that does not.
                       */}
-                      <CopyButton value={tag.label} label={`tag ID ${tag.label}`} />
-                    </>
-                  ) : null}
-                  <time dateTime={tag.issuedAt} className="text-text-subtle text-xs tabular-nums">
-                    Issued {pilotDateOf(tag.issuedAt) ?? tag.issuedAt}
-                  </time>
-                  {tag.replacedTagId ? (
-                    <span className="text-text-subtle text-xs">· replacement</span>
-                  ) : null}
+                        <CopyButton value={tag.label} label={`tag ID ${tag.label}`} />
+                      </>
+                    ) : null}
+                    <time dateTime={tag.issuedAt} className="text-text-subtle text-xs tabular-nums">
+                      Issued {pilotDateOf(tag.issuedAt) ?? tag.issuedAt}
+                    </time>
+                    {tag.replacedTagId ? (
+                      <span className="text-text-subtle text-xs">· replacement</span>
+                    ) : null}
 
-                  {canManage && (tag.status === "issued" || tag.status === "active") ? (
-                    <span className="ml-auto flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setResult(null);
-                          setReasonFor({ id: tag.id, kind: "replace" });
-                        }}
-                        className="text-primary min-h-11 text-sm hover:underline"
-                      >
-                        Replace
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setResult(null);
-                          setReasonFor({ id: tag.id, kind: "deactivate" });
-                        }}
-                        className="text-danger min-h-11 text-sm hover:underline"
-                      >
-                        Deactivate
-                      </button>
-                    </span>
+                    {canManage && (tag.status === "issued" || tag.status === "active") ? (
+                      <span className="ml-auto flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResult(null);
+                            setReasonFor({ id: tag.id, kind: "replace" });
+                          }}
+                          className="text-primary min-h-11 text-sm hover:underline"
+                        >
+                          Replace
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResult(null);
+                            setReasonFor({ id: tag.id, kind: "deactivate" });
+                          }}
+                          className="text-danger min-h-11 text-sm hover:underline"
+                        >
+                          Deactivate
+                        </button>
+                      </span>
+                    ) : null}
+                  </div>
+                  {tag.revokedReason ? (
+                    <p className="text-text-muted mt-1 text-xs">{tag.revokedReason}</p>
                   ) : null}
-                </div>
-                {tag.revokedReason ? (
-                  <p className="text-text-muted mt-1 text-xs">{tag.revokedReason}</p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+            <ClientPagination
+              page={currentPage}
+              total={tags.length}
+              noun="tag records"
+              onPage={setRequestedPage}
+            />
+          </>
         )}
       </Card>
     </section>

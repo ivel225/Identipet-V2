@@ -76,7 +76,10 @@ export interface OutboxState {
   lastSuccessAt: string | null;
   /** The phone's saved copy of the register, for offline use; null if none yet. */
   register: RegisterStatus | null;
-  /** Moves each time a sync lands records on the server. See `RevisionProvider`. */
+  /**
+   * Moves each time a sync lands records, offline-numbered tags or tag links on
+   * the server. See `RevisionProvider`.
+   */
   revision: number;
   scope: StaffScope;
   /** Force a sync now, e.g. from a Retry button. Resolves to the queue as it stands after. */
@@ -220,6 +223,12 @@ export function useOutbox(options: {
         })
       : 0;
     if (!isCurrentGeneration(generation)) return;
+    /*
+      Open lists re-read once these land, as they do for records. Tag storage
+      read the register when the phone came back online, BEFORE this send, and
+      went on listing the tag as "waiting to sync" after the server had it.
+    */
+    if (numbered > 0) setRevision((n) => n + 1);
 
     const sync: { attempt: ReturnType<typeof beginAttempt> } = { attempt: null };
     let result: Awaited<ReturnType<typeof drain>>;
@@ -301,7 +310,10 @@ export function useOutbox(options: {
     if (photos.uploaded > 0 && isCurrentGeneration(generation)) setRevision((n) => n + 1);
 
     if (!isCurrentGeneration(generation)) return;
-    const hadTagLinks = (await tagLinks()).some((link) => link.status === "pending");
+    const pendingLinks = async () =>
+      (await tagLinks()).filter((link) => link.status === "pending").length;
+    const linksBefore = await pendingLinks();
+    const hadTagLinks = linksBefore > 0;
     await drainTagLinks({
       baseUrl: identity.baseUrl,
       role: identity.role,
@@ -311,6 +323,13 @@ export function useOutbox(options: {
     });
 
     if (!isCurrentGeneration(generation)) return;
+    /*
+      A link that left the queue changed Tag storage and the pet's page. Only a
+      change counts: a link still waiting for its retry time re-reads nothing.
+    */
+    if (hadTagLinks && (await pendingLinks()) < linksBefore && isCurrentGeneration(generation)) {
+      setRevision((n) => n + 1);
+    }
     void refreshStockQuietly(
       { baseUrl: identity.baseUrl, role: identity.role, accessToken },
       { force: hadTagLinks || numbered > 0 },

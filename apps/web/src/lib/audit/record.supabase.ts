@@ -125,6 +125,38 @@ export async function record(input: {
   }
 }
 
+import { resolvePage, toPage } from "@/lib/data/page-request";
+import type { Page, PageRequest } from "@/lib/data/repository.types";
+
+type AuditRow = {
+  id: number | string;
+  occurred_at: string;
+  actor_id: string | null;
+  actor_role: AuditEvent["actorRole"];
+  action: AuditAction;
+  entity_table: string;
+  entity_id: string | null;
+  reason: string | null;
+  before_data: Record<string, string | null> | null;
+  after_data: Record<string, string | null> | null;
+  profiles?: { display_name: string } | null;
+};
+
+function toAuditEvent(r: AuditRow): AuditEvent {
+  return {
+    id: String(r.id),
+    occurredAt: r.occurred_at,
+    actorId: r.actor_id,
+    actorName: r.profiles?.display_name ?? null,
+    actorRole: r.actor_role,
+    action: r.action,
+    entityTable: r.entity_table,
+    entityId: r.entity_id,
+    reason: r.reason,
+    changes: toChanges(r.before_data, r.after_data),
+  };
+}
+
 export async function listAuditEvents(
   filters: AuditFilters = {},
   limit = 100,
@@ -154,32 +186,39 @@ export async function listAuditEvents(
   const { data, error } = await query;
   if (error) throw new Error(`listAuditEvents: ${error.message}`);
 
-  return (data ?? []).map((row) => {
-    const r = row as unknown as {
-      id: number | string;
-      occurred_at: string;
-      actor_id: string | null;
-      actor_role: AuditEvent["actorRole"];
-      action: AuditAction;
-      entity_table: string;
-      entity_id: string | null;
-      reason: string | null;
-      before_data: Record<string, string | null> | null;
-      after_data: Record<string, string | null> | null;
-      profiles?: { display_name: string } | null;
-    };
+  return ((data ?? []) as unknown as AuditRow[]).map(toAuditEvent);
+}
 
-    return {
-      id: String(r.id),
-      occurredAt: r.occurred_at,
-      actorId: r.actor_id,
-      actorName: r.profiles?.display_name ?? null,
-      actorRole: r.actor_role,
-      action: r.action,
-      entityTable: r.entity_table,
-      entityId: r.entity_id,
-      reason: r.reason,
-      changes: toChanges(r.before_data, r.after_data),
-    };
-  });
+/** One server-paged slice of audit events, clamped against the exact count. */
+export async function listAuditEventsPage(
+  filters: AuditFilters = {},
+  request: PageRequest = {},
+): Promise<Page<AuditEvent>> {
+  const supabase = await createClient();
+
+  const build = (columns: string, head: boolean) => {
+    let query = supabase.from("audit_events").select(columns, { count: "exact", head });
+    if (filters.action) query = query.eq("action", filters.action);
+    if (filters.actorId) query = query.eq("actor_id", filters.actorId);
+    if (filters.entityId) query = query.eq("entity_id", filters.entityId);
+    return query;
+  };
+
+  const counted = await build("id", true);
+  if (counted.error) throw new Error(`listAuditEventsPage: ${counted.error.message}`);
+  const total = counted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage([], 0, resolved);
+
+  const { data, error } = await build(
+    "id, occurred_at, actor_id, actor_role, action, entity_table, entity_id, " +
+      "reason, before_data, after_data, profiles!audit_events_actor_id_fkey ( display_name )",
+    false,
+  )
+    .order("occurred_at", { ascending: false })
+    .order("id", { ascending: false })
+    .range(resolved.from, resolved.to);
+
+  if (error) throw new Error(`listAuditEventsPage: ${error.message}`);
+  return toPage(((data ?? []) as unknown as AuditRow[]).map(toAuditEvent), total, resolved);
 }

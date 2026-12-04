@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The parts of NFC reading that are this project's, not the library's.
@@ -38,6 +38,19 @@ const tag = vi.hoisted(() => ({
   requestThrows: null as unknown,
   /** Thrown by the read-back after the write went out. */
   readBackThrows: null as unknown,
+  preReadThrows: null as unknown,
+  cachedMissing: false,
+  cachedOverride: undefined as string | undefined,
+  liveOverride: undefined as unknown,
+  techTypes: undefined as string[] | undefined,
+  maxSize: undefined as number | undefined,
+  chipMemory: null as number[] | null,
+  keepChipMemoryBlank: false,
+  staleEmptyReadBack: false,
+  connectedTech: "Ndef" as string | null,
+  techSwitches: [] as string[],
+  writeOptions: [] as unknown[],
+  postWriteOverride: undefined as unknown,
 }));
 
 /** The library's error classes. Android rejects a cancel with an empty-message UserCancel. */
@@ -76,6 +89,12 @@ vi.mock("react-native-nfc-manager", () => {
           ],
         };
 
+  const encodeType2TextTlv = (text: string): number[] => {
+    const payload = [2, 101, 110, ...new TextEncoder().encode(text)];
+    const record = [0xd1, 0x01, payload.length, 0x54, ...payload];
+    return [0x03, record.length, ...record, 0xfe];
+  };
+
   return {
     default: {
       start: async () => undefined,
@@ -93,26 +112,69 @@ vi.mock("react-native-nfc-manager", () => {
         if (tag.requestThrows) throw tag.requestThrows;
       },
       cancelTechnologyRequest: async () => undefined,
-      getTag: async () => message(tag.holds),
+      close: async () => {
+        tag.connectedTech = null;
+        tag.techSwitches.push("close");
+      },
+      connect: async (techs: string[]) => {
+        tag.connectedTech = techs[0] ?? null;
+        tag.techSwitches.push(`connect:${techs[0] ?? ""}`);
+      },
+      getTag: async () => ({
+        ...(tag.cachedMissing ? {} : (message(tag.cachedOverride ?? tag.holds) ?? {})),
+        ...(tag.techTypes ? { techTypes: tag.techTypes } : {}),
+        ...(tag.maxSize !== undefined ? { maxSize: tag.maxSize } : {}),
+      }),
+      mifareUltralightHandlerAndroid: {
+        mifareUltralightReadPages: async (page: number) => {
+          if (tag.connectedTech !== "MifareUltralight") {
+            throw new Error("MifareUltralight not connected");
+          }
+          const start = (page - 4) * 4;
+          return Array.from({ length: 16 }, (_, idx) => {
+            const pos = start + idx;
+            return tag.chipMemory && pos >= 0 && pos < tag.chipMemory.length
+              ? tag.chipMemory[pos]!
+              : 0x00;
+          });
+        },
+      },
       ndefHandler: {
-        writeNdefMessage: async (bytes: { text: string }[]) => {
+        writeNdefMessage: async (bytes: { text: string }[], options?: unknown) => {
+          tag.writeOptions.push(options);
           tag.writes += 1;
           tag.holds = bytes[0]!.text;
+          if (
+            !tag.keepChipMemoryBlank &&
+            tag.chipMemory === null &&
+            tag.techTypes?.includes("android.nfc.tech.MifareUltralight")
+          ) {
+            tag.chipMemory = encodeType2TextTlv(bytes[0]!.text);
+          }
         },
         getNdefMessage: async () => {
-          if (tag.readBackThrows) throw tag.readBackThrows;
-          return message(tag.holds);
+          if (!tag.writes && tag.preReadThrows) throw tag.preReadThrows;
+          if (tag.writes && tag.readBackThrows) throw tag.readBackThrows;
+          if (!tag.writes && tag.liveOverride !== undefined) return tag.liveOverride;
+          if (tag.writes && tag.postWriteOverride !== undefined) return tag.postWriteOverride;
+          if (tag.writes && tag.staleEmptyReadBack) return { type: "NDEF" };
+          return message(tag.holds) ?? null;
         },
         makeReadOnly: async () => {
+          if (tag.connectedTech !== "Ndef") {
+            throw new Error("Ndef not connected");
+          }
+          tag.techSwitches.push("makeReadOnly");
           tag.locks += 1;
           if (tag.lockThrows) throw new Error("lock bits refused");
         },
       },
     },
-    NfcTech: { Ndef: "Ndef" },
+    NfcTech: { Ndef: "Ndef", MifareUltralight: "MifareUltralight" },
     NfcEvents: { DiscoverTag: "NfcManagerDiscoverTag" },
     NfcError: nfcErrors,
     Ndef: {
+      TNF_EMPTY: 0x00,
       TNF_WELL_KNOWN,
       RTD_TEXT: "T",
       RTD_URI: "U",
@@ -138,6 +200,8 @@ const {
   isCancellation,
   readTagPayload,
   writeTagPayload,
+  extractType2NdefBytes,
+  decodeNdefBytes,
   ignoreTagsUnlessScanning,
   IGNORE_TAGS_READER_FLAGS,
   SCAN_READER_FLAGS,
@@ -277,14 +341,76 @@ describe("telling a cancellation from a failure", () => {
   });
 });
 
+function resetWritingTagState() {
+  tag.holds = null;
+  tag.lockThrows = false;
+  tag.locks = 0;
+  tag.writes = 0;
+  tag.requestThrows = null;
+  tag.readBackThrows = null;
+  tag.preReadThrows = null;
+  tag.cachedMissing = false;
+  tag.cachedOverride = undefined;
+  tag.liveOverride = undefined;
+  tag.techTypes = undefined;
+  tag.maxSize = undefined;
+  tag.chipMemory = null;
+  tag.keepChipMemoryBlank = false;
+  tag.staleEmptyReadBack = false;
+  tag.connectedTech = "Ndef";
+  tag.techSwitches = [];
+  tag.writeOptions = [];
+  tag.postWriteOverride = undefined;
+}
+
 describe("writing a tag", () => {
-  beforeEach(() => {
-    tag.holds = null;
-    tag.lockThrows = false;
-    tag.locks = 0;
-    tag.writes = 0;
-    tag.requestThrows = null;
-    tag.readBackThrows = null;
+  beforeEach(resetWritingTagState);
+  afterEach(resetWritingTagState);
+
+  it("refuses an occupied live tag when discovery omitted its cached message", async () => {
+    tag.cachedMissing = true;
+    tag.holds = "identipet:v1:0000000000000000000000000000beef";
+    expect(await writeTagPayload(PAYLOAD, "Hold", { lock: false })).toEqual({
+      kind: "occupied",
+      existingPayload: tag.holds,
+    });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("refuses before writing if the live pre-read throws", async () => {
+    tag.preReadThrows = new Error("read failed");
+    expect(await writeTagPayload(PAYLOAD, "Hold", { lock: false })).toMatchObject({
+      kind: "error",
+      writeStarted: false,
+    });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("refuses if discovery and live chip contents disagree", async () => {
+    tag.cachedOverride = "old text";
+    tag.holds = "different text";
+    expect(await writeTagPayload(PAYLOAD, "Hold", { lock: false })).toMatchObject({
+      kind: "error",
+      writeStarted: false,
+    });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("refuses an unreadable live response", async () => {
+    tag.liveOverride = {};
+    expect(await writeTagPayload(PAYLOAD, "Hold", { lock: false })).toMatchObject({
+      kind: "error",
+      writeStarted: false,
+    });
+    expect(tag.writes).toBe(0);
+  });
+
+  it("writes a blank tag when Android returns an NDEF object without a message", async () => {
+    tag.liveOverride = { type: "NDEF" };
+    expect(await writeTagPayload(PAYLOAD, "Hold", { lock: false })).toMatchObject({
+      kind: "written",
+    });
+    expect(tag.writes).toBe(1);
   });
 
   it("reports Cancel before any tag is held as a cancel, with nothing sent to a chip", async () => {
@@ -340,26 +466,25 @@ describe("writing a tag", () => {
     expect(tag.writes).toBe(0);
   });
 
-  it("rewrites an unrecognised tag when allowOverwritePayload matches what is on the chip", async () => {
-    const foreign = "identipet:v1:0000000000000000000000000000beef";
+  it("refuses an unrecognised tag without overwriting it", async () => {
+    const foreign = "a non-IdentiPet collar code";
     tag.holds = foreign;
 
     const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", {
       lock: false,
-      allowOverwritePayload: foreign,
     });
 
-    expect(outcome).toEqual({ kind: "written", locked: false });
-    expect(tag.holds).toBe(PAYLOAD);
-    expect(tag.writes).toBe(1);
+    expect(outcome).toEqual({ kind: "occupied", existingPayload: foreign });
+    expect(tag.holds).toBe(foreign);
+    expect(tag.writes).toBe(0);
   });
 
-  it("does not rewrite an EMPTY tag: rewriting is only for a tag that has data", async () => {
+  it("does not write an empty tag when recovery requires the original payload", async () => {
     tag.holds = null;
 
     const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", {
       lock: false,
-      allowOverwritePayload: "identipet:v1:0000000000000000000000000000beef",
+      samePayloadOnly: true,
     });
 
     expect(outcome).toEqual({ kind: "empty" });
@@ -368,13 +493,11 @@ describe("writing a tag", () => {
   });
 
   it("still refuses if the user taps a different tag than the unrecognised one checked", async () => {
-    const checkedForeign = "identipet:v1:0000000000000000000000000000beef";
     const anotherCollar = "identipet:v1:0000000000000000000000000000cafe";
     tag.holds = anotherCollar;
 
     const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", {
       lock: false,
-      allowOverwritePayload: checkedForeign,
     });
 
     expect(outcome).toEqual({ kind: "occupied", existingPayload: anotherCollar });
@@ -442,6 +565,139 @@ describe("writing a tag", () => {
 
     expect(second).toEqual({ kind: "written", locked: true });
   });
+
+  it("verifies a newly written blank Android Type 2 tag via raw page read when Android NDEF read-back stays stale-empty", async () => {
+    tag.holds = null;
+    tag.liveOverride = { type: "NDEF" };
+    tag.techTypes = [
+      "android.nfc.tech.NfcA",
+      "android.nfc.tech.MifareUltralight",
+      "android.nfc.tech.Ndef",
+    ];
+    tag.maxSize = 492;
+    tag.staleEmptyReadBack = true;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toEqual({ kind: "written", locked: false });
+    expect(tag.writes).toBe(1);
+    expect(tag.writeOptions[0]).toEqual({ reconnectAfterWrite: true });
+    expect(tag.techSwitches).toEqual(["close", "connect:MifareUltralight"]);
+  });
+
+  it("still fails when Android Type 2 raw page read shows the tag did not hold the code", async () => {
+    tag.holds = null;
+    tag.liveOverride = { type: "NDEF" };
+    tag.techTypes = [
+      "android.nfc.tech.NfcA",
+      "android.nfc.tech.MifareUltralight",
+      "android.nfc.tech.Ndef",
+    ];
+    tag.maxSize = 492;
+    tag.staleEmptyReadBack = true;
+    tag.keepChipMemoryBlank = true;
+    tag.chipMemory = [0x03, 0x00, 0xfe];
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toEqual({
+      kind: "error",
+      message: "The tag did not hold the code. Hold the phone still against it and try again.",
+      writeStarted: true,
+    });
+    expect(tag.techSwitches).toEqual(["close", "connect:MifareUltralight"]);
+  });
+
+  it("switches back to Ndef before makeReadOnly when locking after an Android Type 2 raw read-back", async () => {
+    tag.holds = null;
+    tag.liveOverride = { type: "NDEF" };
+    tag.techTypes = [
+      "android.nfc.tech.NfcA",
+      "android.nfc.tech.MifareUltralight",
+      "android.nfc.tech.Ndef",
+    ];
+    tag.maxSize = 492;
+    tag.staleEmptyReadBack = true;
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: true });
+
+    expect(outcome).toEqual({ kind: "written", locked: true });
+    expect(tag.locks).toBe(1);
+    expect(tag.techSwitches).toEqual([
+      "close",
+      "connect:MifareUltralight",
+      "close",
+      "connect:Ndef",
+      "makeReadOnly",
+    ]);
+  });
+
+  it("does not fall back to raw page read when getNdefMessage returns a different non-empty payload", async () => {
+    tag.holds = null;
+    tag.liveOverride = { type: "NDEF" };
+    tag.techTypes = [
+      "android.nfc.tech.NfcA",
+      "android.nfc.tech.MifareUltralight",
+      "android.nfc.tech.Ndef",
+    ];
+    tag.maxSize = 492;
+    tag.postWriteOverride = {
+      ndefMessage: [textRecord("identipet:v1:0000000000000000000000000000beef")],
+    };
+
+    const outcome = await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false });
+
+    expect(outcome).toMatchObject({
+      kind: "error",
+      writeStarted: true,
+      message: "The tag did not hold the code. Hold the phone still against it and try again.",
+    });
+    expect(tag.techSwitches).toEqual([]);
+  });
+
+  it("extractType2NdefBytes and decodeNdefBytes handle leading TLVs, 3-byte lengths, terminators, and truncated bytes", () => {
+    const payloadBytes = [2, 101, 110, ...new TextEncoder().encode(PAYLOAD)];
+    const shortRecord = [0xd1, 0x01, payloadBytes.length, 0x54, ...payloadBytes];
+    const memoryWithLeadingTlvs = [
+      0x00,
+      0x01,
+      0x03,
+      0xa0,
+      0x0c,
+      0x34,
+      0x02,
+      0x03,
+      0x00,
+      0x00,
+      0x00,
+      0x03,
+      shortRecord.length,
+      ...shortRecord,
+      0xfe,
+    ];
+
+    const extracted = extractType2NdefBytes(memoryWithLeadingTlvs);
+    expect(extracted).toEqual({ status: "found", bytes: shortRecord });
+
+    const decoded = decodeNdefBytes(shortRecord);
+    expect(decoded).toHaveLength(1);
+    expect(textFromNdef(decoded ?? undefined)).toBe(PAYLOAD);
+
+    const longBody = Array.from({ length: 256 }, (_, idx) => idx & 0xff);
+    const threeByteTlv = [0x03, 0xff, 0x01, 0x00, ...longBody, 0xfe];
+    expect(extractType2NdefBytes(threeByteTlv)).toEqual({ status: "found", bytes: longBody });
+    expect(extractType2NdefBytes(threeByteTlv.slice(0, 259))).toEqual({
+      status: "need_more",
+      neededBytes: 260,
+    });
+    expect(extractType2NdefBytes([0x00, 0xfe])).toEqual({ status: "none" });
+
+    expect(decodeNdefBytes(shortRecord.slice(0, shortRecord.length - 1))).toBeNull();
+    expect(decodeNdefBytes([shortRecord[0]! & ~0x80, ...shortRecord.slice(1)])).toBeNull();
+    expect(decodeNdefBytes([shortRecord[0]! & ~0x40, ...shortRecord.slice(1)])).toBeNull();
+    expect(decodeNdefBytes([...shortRecord, 0x00])).toBeNull();
+    expect(decodeNdefBytes([shortRecord[0]! | 0x20, ...shortRecord.slice(1)])).toBeNull();
+  });
 });
 
 describe("tags touched to the phone with no scan in progress", () => {
@@ -490,4 +746,23 @@ describe("the beep", () => {
     expect(SCAN_READER_FLAGS & 0x100).toBe(0); // sound on during the scan
     expect(SCAN_READER_FLAGS & 0xf).toBe(0xf); // still every tag type
   });
+});
+
+it("never writes a printed ID or other non-token content to the chip", async () => {
+  tag.writes = 0;
+  expect(await writeTagPayload("CDO-000024", "Hold the tag", { lock: false })).toMatchObject({
+    kind: "error",
+    writeStarted: false,
+  });
+  expect(tag.writes).toBe(0);
+});
+it("cannot overwrite another IdentiPet payload", async () => {
+  tag.writes = 0;
+  const other = "identipet:v1:0000000000000000000000000000beef";
+  tag.holds = other;
+  expect(await writeTagPayload(PAYLOAD, "Hold the tag", { lock: false })).toEqual({
+    kind: "occupied",
+    existingPayload: other,
+  });
+  expect(tag.writes).toBe(0);
 });

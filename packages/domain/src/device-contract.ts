@@ -158,13 +158,14 @@ export interface DeviceSession {
 }
 
 export const petSearchQuerySchema = z.object({
-  q: z.string().trim().min(2).max(80),
+  q: z.string().trim().max(80).optional(),
 });
 
 /** A pet a blank tag could be assigned to. Mirrors the web action's shape. */
 export interface DeviceTaggablePet {
   id: string;
   name: string;
+  createdAt?: string;
   species: string;
   ownerName: string;
   /** A pet may not hold two live tags. Reported so the list can say why. */
@@ -188,12 +189,14 @@ export const deviceBrowseQuerySchema = z.object({
   status: z.enum(["draft", "pending", "verified", "rejected"]).optional(),
   species: z.enum(["dog", "cat", "other"]).optional(),
   page: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
+  suggest: z.enum(["1"]).optional(),
 });
 
 /** One household, as the field app's Owners tab lists it. */
 export interface DeviceOwnerSummary {
   id: string;
   name: string;
+  createdAt?: string;
   version?: number;
   firstName?: string;
   middleName?: string | null;
@@ -228,6 +231,7 @@ export interface DevicePetSummary {
   ownerId?: string;
   version?: number;
   name: string;
+  createdAt?: string;
   species: PetSpecies;
   breed: string | null;
   /** Coat colour — the console's register lists breed · colour · age. */

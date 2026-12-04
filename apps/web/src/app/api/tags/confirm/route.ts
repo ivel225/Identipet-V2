@@ -1,5 +1,6 @@
 import { findTagByTokenHash, getPet } from "@/lib/data/repository";
-import { assignTagToPet, markTagVerified } from "@/lib/data/writes";
+import { markTagVerified } from "@/lib/data/writes";
+import { assignTagByIdToPet } from "@/lib/sync/tag-link";
 import { actorFrom } from "@/lib/audit/record";
 import { hashTagToken } from "@/lib/tags/token";
 import { rejectCrossSiteMutation } from "@/lib/http/csrf";
@@ -93,21 +94,27 @@ export async function POST(request: NextRequest) {
   }
 
   const pet = await getPet(petId);
-  const linked = await assignTagToPet(tag.label, petId, {
-    actor: actorFrom(viewer),
-    action: "tag.assigned",
-    changes: [
-      { field: "petId", before: null, after: petId },
-      { field: "label", before: tag.label, after: tag.label },
-    ],
-  });
+  const linked = await assignTagByIdToPet(tag.id, petId, actorFrom(viewer));
+  const finalLabel = linked.label ?? tag.label;
 
-  if (linked !== "linked") {
+  if (linked.result === "unavailable") {
     return Response.json(
       {
-        error: linked,
+        error: "unavailable",
+        message: `${confirmed} Linking is temporarily unavailable. Try again.`,
+        label: finalLabel,
+        linked: false,
+      },
+      { status: 503 },
+    );
+  }
+
+  if (linked.result !== "linked") {
+    return Response.json(
+      {
+        error: linked.result,
         message: `${confirmed} It could not be linked to that animal — link it from the pet's record.`,
-        label: tag.label,
+        label: finalLabel,
         linked: false,
       },
       { status: 422 },
@@ -116,7 +123,7 @@ export async function POST(request: NextRequest) {
 
   return Response.json(
     {
-      label: tag.label,
+      label: finalLabel,
       linked: true,
       message: `${confirmed} Linked to ${pet?.name ?? "the animal"}.`,
     },

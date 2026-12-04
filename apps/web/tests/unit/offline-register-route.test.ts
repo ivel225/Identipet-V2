@@ -28,17 +28,20 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 import { GET } from "@/app/api/offline-register/route";
+import { loadRegisterSource } from "@/app/api/offline-register/store";
 import { resetStore, store } from "@/lib/data/store";
 
 function request(headers: HeadersInit = {}, query = "") {
   return new Request(new URL(OFFLINE_REGISTER_PATH + query, "https://identipet.test"), { headers });
 }
 
-const phone = (part?: number, snapshotId?: string) =>
-  request(
-    { Authorization: "Bearer fixture-token" },
-    part === undefined ? "" : "?part=" + part + (snapshotId ? "&snapshotId=" + snapshotId : ""),
-  );
+const phone = (part?: number, snapshotId?: string, includeCreatedAt = false) => {
+  const params = new URLSearchParams();
+  if (part !== undefined) params.set("part", String(part));
+  if (snapshotId) params.set("snapshotId", snapshotId);
+  if (includeCreatedAt) params.set("includeCreatedAt", "1");
+  return request({ Authorization: "Bearer fixture-token" }, params.size ? "?" + params : "");
+};
 
 beforeEach(() => {
   resetStore();
@@ -48,6 +51,72 @@ beforeEach(() => {
 });
 
 describe("offline register", () => {
+  it("includes owner and pet registration dates in an opt-in snapshot", async () => {
+    const { owners, pets } = store();
+    const response = await GET(phone(1, undefined, true));
+    expect(response.status).toBe(200);
+    const snapshot = offlineRegisterSnapshotSchema.parse(await response.json());
+    expect(snapshot.owners).toContainEqual(
+      expect.objectContaining({ id: owners[0]!.id, createdAt: owners[0]!.createdAt }),
+    );
+    expect(snapshot.pets).toContainEqual(
+      expect.objectContaining({ id: pets[0]!.id, createdAt: pets[0]!.createdAt }),
+    );
+  });
+
+  it("keeps the old snapshot bytes and parses rows without registration dates", async () => {
+    const data = store();
+    const owner = data.owners[0]!;
+    const pet = data.pets[0]!;
+    data.owners = [owner];
+    data.pets = [{ ...pet, ownerId: owner.id, birthDate: null }];
+    data.tags = [];
+    data.vaccinations = [];
+    const body = await (await GET(phone(1))).text();
+    const parsed = offlineRegisterSnapshotSchema.parse(JSON.parse(body));
+    expect(body).toBe(
+      JSON.stringify({
+        generatedAt: parsed.generatedAt,
+        complete: true,
+        snapshotId: parsed.snapshotId,
+        part: 1,
+        parts: 1,
+        owners: [
+          {
+            id: owner.id,
+            name: owner.fullName,
+            version: owner.version,
+            firstName: owner.firstName,
+            middleName: owner.middleName,
+            lastName: owner.lastName,
+            barangayId: owner.barangayId,
+            barangayName: owner.barangayName,
+            registrationStatus: owner.registrationStatus,
+          },
+        ],
+        pets: [
+          {
+            id: pet.id,
+            ownerId: owner.id,
+            ownerName: owner.fullName,
+            version: pet.version,
+            name: pet.name,
+            species: pet.species,
+            sex: pet.sex,
+            breed: pet.breed,
+            color: pet.color,
+            markings: pet.distinguishingMarks,
+            age: "Unknown",
+            registrationStatus: pet.registrationStatus,
+            vaccination: "none",
+          },
+        ],
+        tags: [],
+        barangays: parsed.barangays,
+      }),
+    );
+  });
+
   it("rejects anonymous, cookie-only and malformed credentials before reading data", async () => {
     for (const headers of [{}, { Cookie: "session=website" }, { Authorization: "Bearer" }]) {
       const response = await GET(request(headers as Record<string, string>));
@@ -180,7 +249,7 @@ describe("offline register", () => {
     }
 
     async function read(part: number, snapshotId?: string) {
-      const response = await GET(phone(part, snapshotId));
+      const response = await GET(phone(part, snapshotId, true));
       expect(response.status).toBe(200);
       const body = await response.text();
       expect(Buffer.byteLength(body)).toBeLessThanOrEqual(3_000_000);
@@ -206,6 +275,8 @@ describe("offline register", () => {
         complete: true,
       });
       if (i !== 0) expect(page.barangays).toEqual([]);
+      expect(page.owners.every((row) => row.createdAt === owner.createdAt)).toBe(true);
+      expect(page.pets.every((row) => row.createdAt === pet.createdAt)).toBe(true);
       const owners = new Set(page.owners.map((row) => row.id));
       const pets = new Set(page.pets.map((row) => row.id));
       expect(page.pets.every((row) => owners.has(row.ownerId))).toBe(true);
@@ -291,6 +362,189 @@ describe("offline register", () => {
     expect(transport.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
       "/rest/v1/rpc/read_offline_register_source",
     ]);
+  });
+
+  it("uses the dated RPC for opt-in without supplemental date requests", async () => {
+    backend.value = "supabase";
+    const data = {
+      owners: [{ id: "o", createdAt: "2025-01-01T00:00:00+00:00" }],
+      pets: [{ id: "p", createdAt: "2025-02-01T00:00:00+00:00" }],
+      barangays: [],
+      tags: [],
+      vaccinations: [],
+    };
+    transport.mockImplementation(async (input) => {
+      expect(new URL(String(input)).pathname).toBe(
+        "/rest/v1/rpc/read_offline_register_source_dated",
+      );
+      return Response.json(data);
+    });
+    expect(await loadRegisterSource(true)).toEqual(data);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["PGRST202", "42883"])(
+    "falls back to batched dates only when dated RPC is missing (%s)",
+    async (code) => {
+      backend.value = "supabase";
+      transport.mockImplementation(async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/read_offline_register_source_dated"))
+          return Response.json({ code, message: "missing function" }, { status: 404 });
+        if (path.endsWith("/read_offline_register_source"))
+          return Response.json({
+            owners: [{ id: "o" }],
+            pets: [{ id: "p" }],
+            barangays: [],
+            tags: [],
+            vaccinations: [],
+          });
+        return Response.json([
+          { id: path.endsWith("/owners") ? "o" : "p", created_at: "2025-01-01T00:00:00+00:00" },
+        ]);
+      });
+      const result = await loadRegisterSource(true);
+      expect(result.owners[0]?.createdAt).toBe("2025-01-01T00:00:00+00:00");
+      expect(result.pets[0]?.createdAt).toBe("2025-01-01T00:00:00+00:00");
+      expect(transport).toHaveBeenCalledTimes(4);
+    },
+  );
+
+  it("does not hide a dated RPC permission failure as a missing function", async () => {
+    backend.value = "supabase";
+    transport.mockResolvedValue(
+      Response.json({ code: "42501", message: "denied" }, { status: 403 }),
+    );
+    await expect(loadRegisterSource(true)).rejects.toThrow(
+      "Offline register source is unavailable",
+    );
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds database registration dates to existing snapshot rows only", async () => {
+    const owner = store().owners[0]!;
+    const pet = { ...store().pets[0]!, ownerId: owner.id };
+    backend.value = "supabase";
+    const ownerDate = "2025-01-02T03:04:05+00:00";
+    const petDate = "2026-02-03T04:05:06.123456+00:00";
+    const archived = { ...owner, id: "a0000000-0000-4000-8000-000000000001", createdAt: undefined };
+    transport.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/read_offline_register_source_dated"))
+        return Response.json({ code: "PGRST202" }, { status: 404 });
+      switch (url.pathname) {
+        case "/rest/v1/rpc/read_offline_register_source":
+          return Response.json({
+            owners: [{ ...owner, createdAt: undefined }, archived],
+            pets: [{ ...pet, createdAt: undefined }],
+            barangays: [],
+            tags: [],
+            vaccinations: [],
+          });
+        case "/rest/v1/owners":
+          expect(url.searchParams.get("select")).toBe("id,created_at");
+          return Response.json([{ id: owner.id, created_at: ownerDate }]);
+        case "/rest/v1/pets":
+          expect(url.searchParams.get("select")).toBe("id,created_at");
+          return Response.json([{ id: pet.id, created_at: petDate }]);
+        default:
+          throw new Error("Unexpected database request");
+      }
+    });
+
+    const response = await GET(phone(undefined, undefined, true));
+    expect(response.status).toBe(200);
+    const snapshot = offlineRegisterSnapshotSchema.parse(await response.json());
+    expect(snapshot.owners).toMatchObject([
+      { id: owner.id, createdAt: ownerDate },
+      { id: archived.id },
+    ]);
+    expect(snapshot.owners[1]).not.toHaveProperty("createdAt");
+    expect(snapshot.pets).toMatchObject([{ id: pet.id, createdAt: petDate }]);
+  });
+
+  it("fetches only snapshot IDs in bounded batches on a large register", async () => {
+    backend.value = "supabase";
+    const id = (index: number) => `a0000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    const date = "2025-01-02T03:04:05+00:00";
+    const tableSizes = { owners: 50_000, pets: 100_000 };
+    const rows = {
+      owners: Array.from({ length: 161 }, (_, index) => ({ id: id(49_839 + index) })),
+      pets: Array.from({ length: 321 }, (_, index) => ({ id: id(99_679 + index) })),
+    };
+    const requests: { table: keyof typeof rows; url: URL }[] = [];
+    transport.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/read_offline_register_source_dated"))
+        return Response.json({ code: "PGRST202" }, { status: 404 });
+      if (url.pathname.endsWith("/rpc/read_offline_register_source")) {
+        return Response.json({ ...rows, barangays: [], tags: [], vaccinations: [] });
+      }
+      const table = url.pathname.endsWith("/owners") ? "owners" : "pets";
+      requests.push({ table, url });
+      const filter = url.searchParams.get("id");
+      if (filter?.startsWith("in.(")) {
+        const ids = filter.slice(4, -1).split(",");
+        return Response.json(ids.map((id) => ({ id, created_at: date })));
+      }
+      // Simulate the old cursor scan too, so we can measure its actual request count.
+      const start = filter ? Number(filter.slice(-12)) + 1 : 0;
+      const limit = Number(url.searchParams.get("limit"));
+      return Response.json(
+        Array.from({ length: Math.min(limit, tableSizes[table] - start) }, (_, index) => ({
+          id: id(start + index),
+          created_at: date,
+        })),
+      );
+    });
+
+    const result = await loadRegisterSource(true);
+
+    expect(requests).toHaveLength(5);
+    for (const table of ["owners", "pets"] as const) {
+      const dates = requests.filter((request) => request.table === table);
+      expect(dates).toHaveLength(table === "owners" ? 2 : 3);
+      const ids = dates.flatMap(({ url }) => {
+        expect(url.href.length).toBeLessThan(8_000);
+        expect(url.searchParams.get("select")).toBe("id,created_at");
+        expect(url.searchParams.get("archived_at")).toBe("is.null");
+        const filter = url.searchParams.get("id");
+        expect(filter).toMatch(/^in\.\(.+\)$/);
+        const ids = filter!.slice(4, -1).split(",");
+        expect(ids.length).toBeLessThanOrEqual(160);
+        return ids;
+      });
+      expect(ids.sort()).toEqual(rows[table].map(({ id }) => id));
+      expect(result[table]).toEqual(rows[table].map((row) => ({ ...row, createdAt: date })));
+    }
+  });
+
+  it("keeps the snapshot usable when a supplemental date lookup fails", async () => {
+    const owner = store().owners[0]!;
+    const pet = { ...store().pets[0]!, ownerId: owner.id };
+    backend.value = "supabase";
+    const date = "2025-01-02T03:04:05+00:00";
+    transport.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/read_offline_register_source_dated"))
+        return Response.json({ code: "PGRST202" }, { status: 404 });
+      if (url.pathname.endsWith("/owners")) return Response.json({}, { status: 403 });
+      if (url.pathname.endsWith("/pets")) return Response.json([{ id: pet.id, created_at: date }]);
+      return Response.json({
+        owners: [{ ...owner, createdAt: undefined }],
+        pets: [{ ...pet, createdAt: undefined }],
+        barangays: [],
+        tags: [],
+        vaccinations: [],
+      });
+    });
+
+    const response = await GET(phone(undefined, undefined, true));
+    expect(response.status).toBe(200);
+    const snapshot = offlineRegisterSnapshotSchema.parse(await response.json());
+    expect(snapshot.owners[0]).toMatchObject({ id: owner.id });
+    expect(snapshot.owners[0]).not.toHaveProperty("createdAt");
+    expect(snapshot.pets).toMatchObject([{ id: pet.id, createdAt: date }]);
   });
 
   it("fails safely when the database cannot materialize a source or find a continuation", async () => {

@@ -15,7 +15,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * suites and by `pnpm check:db`.
  */
 
-const { resolveTag, searchPets, issueTagForPet, fetchSummary } = await import("../src/api");
+const { resolveTag, searchPets, issueTagForPet, fetchSummary, fetchOwners, fetchOfflineRegister } =
+  await import("../src/api");
 
 const BASE = "http://localhost:3000";
 const VALID = "identipet:v1:a1b2c3d4e5f60718293a4b5c6d7e8f90";
@@ -245,5 +246,45 @@ describe("a lapsed session, on the tag-assignment endpoints", () => {
     expect(outcome.kind === "refused" && outcome.message).toBe(
       "That pet already has an active tag.",
     );
+  });
+});
+
+describe("suggestion query parameters", () => {
+  it("requests registration dates in the initial offline snapshot and its continuation", async () => {
+    respondWith(200, {});
+    const identity = { baseUrl: BASE, role: "field_personnel" as const };
+    const snapshotId = "10000000-0000-4000-8000-000000000001";
+    await fetchOfflineRegister(identity);
+    await fetchOfflineRegister(identity, 2, snapshotId);
+
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)));
+    expect(urls.map(({ searchParams }) => searchParams.get("includeCreatedAt"))).toEqual([
+      "1",
+      "1",
+    ]);
+    expect(urls.map(({ searchParams }) => searchParams.get("part"))).toEqual(["1", "2"]);
+    expect(urls[1]?.searchParams.get("snapshotId")).toBe(snapshotId);
+  });
+
+  it("omits q on searchPets when empty or undefined so the server returns recent pets", async () => {
+    respondWith(200, { results: [] });
+
+    await searchPets("", { baseUrl: BASE, role: "veterinary_staff" });
+    await searchPets(undefined as unknown as string, { baseUrl: BASE, role: "veterinary_staff" });
+    await searchPets("j", { baseUrl: BASE, role: "veterinary_staff" });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(`${BASE}/api/pets/search`);
+    expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe(`${BASE}/api/pets/search`);
+    expect(vi.mocked(fetch).mock.calls[2]?.[0]).toBe(`${BASE}/api/pets/search?q=j`);
+  });
+
+  it("sends suggest=1 on fetchOwners when requested and omits it for paged search", async () => {
+    respondWith(200, { rows: [], total: 0, page: 1, pageCount: 1 });
+
+    await fetchOwners({ suggest: true } as never, { baseUrl: BASE, role: "veterinary_staff" });
+    await fetchOwners({ q: "j", page: 2 }, { baseUrl: BASE, role: "veterinary_staff" });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(`${BASE}/api/owners/search?suggest=1`);
+    expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe(`${BASE}/api/owners/search?q=j&page=2`);
   });
 });

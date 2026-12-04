@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import { formatTagPayload, parseTagPayload } from "@identipet/domain";
 import NfcManager, {
   Ndef,
   NfcError,
@@ -305,22 +306,182 @@ export function isCancellation(error: unknown): boolean {
   return text.includes("cancel") || text.includes("session invalidated");
 }
 
+/** Locate the NFC Forum Type 2 NDEF Message TLV (0x03) inside raw user memory (page 4+). */
+export function extractType2NdefBytes(
+  memory: readonly number[],
+):
+  | { status: "found"; bytes: number[] }
+  | { status: "need_more"; neededBytes: number }
+  | { status: "none" } {
+  let offset = 0;
+  while (offset < memory.length) {
+    const type = memory[offset]! & 0xff;
+    if (type === 0x00) {
+      offset += 1;
+      continue;
+    }
+    if (type === 0xfe) {
+      return { status: "none" };
+    }
+    if (offset + 1 >= memory.length) {
+      return { status: "need_more", neededBytes: offset + 2 };
+    }
+    const firstLen = memory[offset + 1]! & 0xff;
+    let length: number;
+    let valueStart: number;
+    if (firstLen < 0xff) {
+      length = firstLen;
+      valueStart = offset + 2;
+    } else {
+      if (offset + 4 > memory.length) {
+        return { status: "need_more", neededBytes: offset + 4 };
+      }
+      length = ((memory[offset + 2]! & 0xff) << 8) | (memory[offset + 3]! & 0xff);
+      valueStart = offset + 4;
+    }
+    const valueEnd = valueStart + length;
+    if (type === 0x03) {
+      if (valueEnd > memory.length) {
+        return { status: "need_more", neededBytes: valueEnd };
+      }
+      return {
+        status: "found",
+        bytes: memory.slice(valueStart, valueEnd).map((b) => b & 0xff),
+      };
+    }
+    offset = valueEnd;
+    if (offset > memory.length) {
+      return { status: "need_more", neededBytes: offset + 1 };
+    }
+  }
+  return { status: "need_more", neededBytes: offset + 1 };
+}
+
+/** Decode raw NDEF message bytes strictly, rejecting chunked or truncated records. */
+export function decodeNdefBytes(bytes: readonly number[]): NdefRecord[] | null {
+  if (bytes.length === 0) return [];
+  const records: NdefRecord[] = [];
+  let offset = 0;
+  while (offset < bytes.length) {
+    const flags = bytes[offset++]! & 0xff;
+    const mb = (flags & 0x80) !== 0;
+    const me = (flags & 0x40) !== 0;
+    const cf = (flags & 0x20) !== 0;
+    const sr = (flags & 0x10) !== 0;
+    const il = (flags & 0x08) !== 0;
+    const tnf = (flags & 0x07) as NdefRecord["tnf"];
+
+    if (cf) return null;
+    if (records.length === 0 && !mb) return null;
+    if (records.length > 0 && mb) return null;
+
+    if (offset + 1 > bytes.length) return null;
+    const typeLength = bytes[offset++]! & 0xff;
+
+    let payloadLength: number;
+    if (sr) {
+      if (offset + 1 > bytes.length) return null;
+      payloadLength = bytes[offset++]! & 0xff;
+    } else {
+      if (offset + 4 > bytes.length) return null;
+      payloadLength =
+        (((bytes[offset]! & 0xff) << 24) |
+          ((bytes[offset + 1]! & 0xff) << 16) |
+          ((bytes[offset + 2]! & 0xff) << 8) |
+          (bytes[offset + 3]! & 0xff)) >>>
+        0;
+      offset += 4;
+    }
+
+    let idLength = 0;
+    if (il) {
+      if (offset + 1 > bytes.length) return null;
+      idLength = bytes[offset++]! & 0xff;
+    }
+
+    if (offset + typeLength + idLength + payloadLength > bytes.length) return null;
+
+    const type = bytes.slice(offset, offset + typeLength).map((b) => b & 0xff);
+    offset += typeLength;
+    const id = bytes.slice(offset, offset + idLength).map((b) => b & 0xff);
+    offset += idLength;
+    const payload = bytes.slice(offset, offset + payloadLength).map((b) => b & 0xff);
+    offset += payloadLength;
+
+    records.push({ tnf, type, id, payload });
+    if (me) {
+      return offset === bytes.length ? records : null;
+    }
+  }
+  return null;
+}
+
+async function readBackType2NdefAndroid(
+  tagMaxSize: number | undefined,
+  signal?: AbortSignal,
+  stillAllowed?: () => boolean,
+): Promise<NdefRecord[] | null> {
+  const TYPE2_USER_START_PAGE = 4;
+  const TYPE2_BYTES_PER_PAGE = 4;
+  const maxBytes = Math.min(
+    Math.max(typeof tagMaxSize === "number" && tagMaxSize > 0 ? tagMaxSize : 256, 64),
+    512,
+  );
+  await NfcManager.close();
+  if (signal?.aborted || stillAllowed?.() === false) {
+    throw new Error("Write verification interrupted.");
+  }
+  await NfcManager.connect([NfcTech.MifareUltralight]);
+
+  const memory: number[] = [];
+  let page = TYPE2_USER_START_PAGE;
+  while (memory.length < maxBytes) {
+    if (signal?.aborted || stillAllowed?.() === false) {
+      throw new Error("Write verification interrupted.");
+    }
+    const chunk = await NfcManager.mifareUltralightHandlerAndroid.mifareUltralightReadPages(page);
+    if (
+      !chunk ||
+      chunk.length < TYPE2_BYTES_PER_PAGE ||
+      chunk.length % TYPE2_BYTES_PER_PAGE !== 0
+    ) {
+      return null;
+    }
+    for (let i = 0; i < chunk.length; i += 1) {
+      memory.push(chunk[i]! & 0xff);
+    }
+    const parsed = extractType2NdefBytes(memory);
+    if (parsed.status === "found") {
+      return decodeNdefBytes(parsed.bytes);
+    }
+    if (parsed.status === "none") {
+      return null;
+    }
+    if (parsed.neededBytes > maxBytes) {
+      return null;
+    }
+    page += chunk.length / TYPE2_BYTES_PER_PAGE;
+  }
+  return null;
+}
+
+function normaliseChipId(id: string | undefined | null): string | undefined {
+  const trimmed = id?.trim();
+  return trimmed ? trimmed.toUpperCase() : undefined;
+}
+
 export type NfcWriteOutcome =
-  | { kind: "written"; locked: boolean; lockFailed?: boolean }
+  | { kind: "written"; locked: boolean; lockFailed?: boolean; chipId?: string }
   /** The tag already carried different data and was left alone. */
   | { kind: "occupied"; existingPayload: string }
-  /**
-   * A REWRITE was asked for, but the tag held no data, so it was left alone.
-   * Rewriting is only for a tag that carries an ID IdentiPet does not
-   * recognise; an empty tag is written through the ordinary "Write to tag".
-   */
+  /** Recovery requires the original payload, but the tag was empty. */
   | { kind: "empty" }
   | { kind: "cancelled" }
   /**
    * `writeStarted`: the code may be on the chip — the write was sent, or the
    * chip already held it — so the caller must not treat the ID as unused.
    */
-  | { kind: "error"; message: string; writeStarted: boolean };
+  | { kind: "error"; message: string; writeStarted: boolean; chipId?: string };
 
 /**
  * Write a payload onto a blank tag, and optionally lock it forever.
@@ -347,15 +508,86 @@ export type NfcWriteOutcome =
 export async function writeTagPayload(
   payload: string,
   alertMessage: string,
-  options: { lock: boolean; allowOverwritePayload?: string },
+  options: {
+    lock: boolean;
+    samePayloadOnly?: boolean;
+    expectedChipId?: string;
+    signal?: AbortSignal;
+    stillAllowed?: () => boolean;
+  },
 ): Promise<NfcWriteOutcome> {
   // From here on the code may be on the chip, whatever happens next.
   let writeStarted = false;
+  let chipId: string | undefined;
+  const parsed = parseTagPayload(payload);
+  if (!parsed.ok || formatTagPayload(parsed.token) !== payload) {
+    return { kind: "error", message: "Invalid IdentiPet chip payload.", writeStarted: false };
+  }
+  const signal = options.signal;
+  const cancel = () => void cancelRead();
+  if (signal?.aborted || options.stillAllowed?.() === false) return { kind: "cancelled" };
+  signal?.addEventListener("abort", cancel);
   try {
     await readerSound(true); // a real write beeps like one
+    if (signal?.aborted || options.stillAllowed?.() === false) return { kind: "cancelled" };
     await NfcManager.requestTechnology(NfcTech.Ndef, { alertMessage });
 
-    const existing = textFromNdef((await NfcManager.getTag())?.ndefMessage);
+    const tag = await NfcManager.getTag();
+    chipId = normaliseChipId(tag?.id);
+    const cachedRecords = tag?.ndefMessage;
+    if (signal?.aborted || options.stillAllowed?.() === false) return { kind: "cancelled" };
+    const expectedChip = normaliseChipId(options.expectedChipId);
+    if (expectedChip && chipId && chipId !== expectedChip) {
+      return {
+        kind: "error",
+        message: "That is a different tag. Hold the original tag to the phone and tap Retry.",
+        writeStarted: false,
+      };
+    }
+    // Android's discovery message can be absent even when the chip has data.
+    // Read over the active NDEF connection before deciding whether it is blank.
+    const live = await NfcManager.ndefHandler.getNdefMessage();
+    if (signal?.aborted || options.stillAllowed?.() === false) return { kind: "cancelled" };
+    // Android's native bridge represents a successful null NDEF message as
+    // { type: "NDEF" } (JSONObject.put omits the null ndefMessage property).
+    const liveRecords =
+      live === null || (live.type === "NDEF" && live.ndefMessage == null) ? [] : live?.ndefMessage;
+    const signature = (records: typeof cachedRecords): string | null => {
+      if (!Array.isArray(records)) return null;
+      for (const record of records) {
+        if (
+          !record ||
+          typeof record.tnf !== "number" ||
+          (record.tnf !== Ndef.TNF_EMPTY &&
+            (!Array.isArray(record.payload) || !Array.isArray(record.type)))
+        )
+          return null;
+      }
+      return JSON.stringify(
+        records.map((record) => [record.tnf, record.type, record.id, record.payload]),
+      );
+    };
+    const liveSignature = signature(liveRecords);
+    if (
+      liveSignature === null ||
+      (cachedRecords != null && signature(cachedRecords) !== liveSignature)
+    ) {
+      return {
+        kind: "error",
+        message:
+          "This tag could not be read clearly. It was left alone. Try again with a blank tag.",
+        writeStarted: false,
+      };
+    }
+    const content = liveRecords!.filter((record) => record.tnf !== Ndef.TNF_EMPTY);
+    const existing = textFromNdef(content);
+    if (content.length > 1 || (content.length > 0 && existing === null)) {
+      return {
+        kind: "error",
+        message: "This tag holds data this phone cannot verify. It was left alone.",
+        writeStarted: false,
+      };
+    }
 
     /*
       A tag already carrying THIS payload is not occupied — it is done.
@@ -369,15 +601,13 @@ export async function writeTagPayload(
       field worker will do regardless of what we intended.
     */
     const alreadyOurs = existing === payload;
-    const allowedToOverwrite =
-      options.allowOverwritePayload !== undefined && existing === options.allowOverwritePayload;
-
-    if (existing !== null && !alreadyOurs && !allowedToOverwrite) {
+    const requireExistingPayload =
+      Boolean(options.samePayloadOnly) || (expectedChip !== undefined && chipId === undefined);
+    if (existing !== null && !alreadyOurs) {
       return { kind: "occupied", existingPayload: existing };
     }
 
-    // Rewrite works only on a tag that has data. An empty tag is not rewritten.
-    if (existing === null && options.allowOverwritePayload !== undefined) {
+    if (existing === null && requireExistingPayload) {
       return { kind: "empty" };
     }
 
@@ -392,7 +622,7 @@ export async function writeTagPayload(
       }
 
       writeStarted = true;
-      await NfcManager.ndefHandler.writeNdefMessage(bytes);
+      await NfcManager.ndefHandler.writeNdefMessage(bytes, { reconnectAfterWrite: true });
     } else {
       writeStarted = true;
     }
@@ -406,15 +636,54 @@ export async function writeTagPayload(
       permanent and must not be applied to a tag that is not right.
     */
     const written = await NfcManager.ndefHandler.getNdefMessage();
-    if (textFromNdef(written?.ndefMessage) !== payload) {
+    const writtenEmpty =
+      written === null ||
+      (written.type === "NDEF" && written.ndefMessage == null) ||
+      (Array.isArray(written.ndefMessage) && written.ndefMessage.length === 0);
+    const isAndroidType2 =
+      Platform.OS === "android" &&
+      Array.isArray(tag?.techTypes) &&
+      tag.techTypes.includes("android.nfc.tech.MifareUltralight");
+    const hasRawRead =
+      typeof NfcManager.close === "function" &&
+      typeof NfcManager.connect === "function" &&
+      typeof NfcManager.mifareUltralightHandlerAndroid?.mifareUltralightReadPages === "function";
+    let writtenRecords: NdefRecord[] | undefined = written?.ndefMessage;
+    let switchedFromNdef = false;
+    if (!alreadyOurs && writtenEmpty && isAndroidType2 && hasRawRead) {
+      /*
+        Android caches the discovery-time `sCheckNdefCurrentSize` (0 on a
+        blank Type 2 tag) and does not refresh it on `writeNdefMessage`, even
+        after `ndef.close(); ndef.connect();`, so `getNdefMessage()` creates an
+        empty buffer without reading the chip. Verify directly from user pages
+        before declaring the write lost.
+      */
+      switchedFromNdef = true;
+      const rawRecords = await readBackType2NdefAndroid(tag?.maxSize, signal, options.stillAllowed);
+      if (rawRecords) writtenRecords = rawRecords;
+    }
+
+    const emptyTnf = Ndef.TNF_EMPTY ?? 0;
+    const writtenContent = Array.isArray(writtenRecords)
+      ? writtenRecords.filter((record) => record.tnf !== emptyTnf)
+      : null;
+    if (
+      !writtenContent ||
+      writtenContent.length !== 1 ||
+      textFromNdef(writtenContent) !== payload
+    ) {
       return {
         kind: "error",
         message: "The tag did not hold the code. Hold the phone still against it and try again.",
         writeStarted,
+        ...(chipId ? { chipId } : {}),
       };
     }
 
     if (options.lock) {
+      if (options.signal?.aborted) {
+        return { kind: "written", locked: false, lockFailed: true, ...(chipId ? { chipId } : {}) };
+      }
       /*
         A lock failure is not a write failure, and reporting it as one threw
         away good tags.
@@ -432,20 +701,25 @@ export async function writeTagPayload(
         take, and let somebody decide.
       */
       try {
+        if (switchedFromNdef) {
+          await NfcManager.close();
+          await NfcManager.connect([NfcTech.Ndef]);
+          switchedFromNdef = false;
+        }
         await NfcManager.ndefHandler.makeReadOnly();
       } catch {
-        return { kind: "written", locked: false, lockFailed: true };
+        return { kind: "written", locked: false, lockFailed: true, ...(chipId ? { chipId } : {}) };
       }
     }
 
-    return { kind: "written", locked: options.lock };
+    return { kind: "written", locked: options.lock, ...(chipId ? { chipId } : {}) };
   } catch (error) {
     /*
       A cancel before anything was sent to the chip is a plain cancel. A cancel
       after the write went out is not: the code may already be on the tag, so it
       is reported like a failed write, and the ID is kept for that tag.
     */
-    if (isCancellation(error) && !writeStarted) return { kind: "cancelled" };
+    if ((signal?.aborted || isCancellation(error)) && !writeStarted) return { kind: "cancelled" };
 
     return {
       kind: "error",
@@ -453,6 +727,7 @@ export async function writeTagPayload(
         ? "The write was interrupted, so the tag may already hold this code. Hold the same tag to the phone and tap the button again to finish."
         : "The tag could not be written. Hold the phone flat against it and try again.",
       writeStarted,
+      ...(writeStarted && chipId ? { chipId } : {}),
     };
   } finally {
     try {
@@ -460,6 +735,7 @@ export async function writeTagPayload(
     } catch {
       /* already closed */
     }
+    signal?.removeEventListener("abort", cancel);
     // Idle again: stray taps go back to being silent.
     await readerSound(false);
   }

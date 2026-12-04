@@ -33,8 +33,17 @@ export interface DueRow {
   vaccines: DueVaccine[];
 }
 
+import { pageArray } from "@/lib/data/array-page";
+import type { Page, PageRequest } from "@/lib/data/repository.types";
+
 export interface DueList {
   rows: DueRow[];
+  overdue: number;
+  dueSoon: number;
+}
+
+export interface DuePageResult {
+  page: Page<DueRow>;
   overdue: number;
   dueSoon: number;
 }
@@ -89,5 +98,19 @@ export async function listDue(
     rows,
     overdue: rows.filter((row) => row.standing === "overdue").length,
     dueSoon: rows.filter((row) => row.standing === "due_soon").length,
+  };
+}
+
+/** One page of the due list, preserving total overdue and due-soon counts across the filter. */
+export async function listDuePage(
+  filters: { barangayId?: string } = {},
+  request: PageRequest = {},
+  now: Date = new Date(),
+): Promise<DuePageResult> {
+  const due = await listDue(filters, now);
+  return {
+    page: pageArray(due.rows, request),
+    overdue: due.overdue,
+    dueSoon: due.dueSoon,
   };
 }

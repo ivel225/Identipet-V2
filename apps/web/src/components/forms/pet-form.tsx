@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { createPet, updatePet } from "@/app/actions/pets";
+import { searchOwnerSuggestions } from "@/app/actions/owner-suggestions";
 import { FormMessage, SelectField, TextAreaField, TextField } from "./fields";
 import { ComboField } from "./combo-field";
 import { useKeptFormAction } from "./use-kept-form-action";
@@ -75,6 +76,7 @@ export function PetForm({
           placeholder="Type or choose the owner"
           defaultValue={pet?.ownerId ?? defaultOwnerId}
           options={owners.map((o) => ({ value: o.id, label: o.fullName }))}
+          searchOptions={searchOwnerSuggestions}
           errors={errors.ownerId}
         />
 

@@ -49,10 +49,14 @@ export function HomeScreen({
   baseUrl,
   role,
   onGo,
+  onOpenOwner,
+  onOpenPet,
 }: {
   baseUrl: string;
   role: UserRole;
   onGo: (destination: Destination) => void;
+  onOpenOwner?: (ownerId: string) => void;
+  onOpenPet?: (petId: string) => void;
 }) {
   const theme = useTheme();
   const styles = useStyles();
@@ -172,7 +176,13 @@ export function HomeScreen({
         )}
       </Card>
 
-      <RegistrationsCard summary={summary.data?.registrations} onYear={setYear} />
+      <RegistrationsCard
+        summary={summary.data?.registrations}
+        offline={summary.problem?.kind === "offline"}
+        onYear={setYear}
+        onOpenOwner={onOpenOwner}
+        onOpenPet={onOpenPet}
+      />
 
       {/*
         The console's own quick actions, in its order, plus the two this app

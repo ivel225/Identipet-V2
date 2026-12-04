@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -248,6 +248,24 @@ const sql = readdirSync(MIGRATIONS)
   .join("\n");
 
 const functions = parseFunctions(sql);
+// These RPCs are optional until their proposals are applied. Each caller
+// explicitly falls back on PGRST202 / 42883; parsing the proposed signature
+// here checks the call shape, but does not assert it exists in any database.
+const OPTIONAL_PROPOSALS = [
+  ["read_offline_register_source_dated", "20261204000066_offline_register_source_dates.sql"],
+  ["read_mobile_sync_logs", "20261204000067_mobile_sync_log_browsing.sql"],
+];
+for (const [optionalName, file] of OPTIONAL_PROPOSALS) {
+  const optionalProposal = join(HERE, "../../../supabase/proposals", file);
+  if (functions.has(optionalName) || !existsSync(optionalProposal)) continue;
+  const optional = parseFunctions(readFileSync(optionalProposal, "utf8")).get(optionalName);
+  if (optional) {
+    functions.set(optionalName, optional);
+    console.log(
+      `Checking optional proposal signature: ${optionalName} (not necessarily deployed).`,
+    );
+  }
+}
 
 if (functions.size < 10) {
   console.error(
@@ -312,4 +330,6 @@ if (problems.length) {
   process.exit(1);
 }
 
-console.log("\nEvery RPC call names a real function and passes exactly what it declares.");
+console.log(
+  "\nEvery RPC call matches a migration or explicitly optional proposal signature; deployment is not checked.",
+);

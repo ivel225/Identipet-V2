@@ -1,6 +1,7 @@
 import { getOwner, listPetsPage, listVaccinationsForPet } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
 import {
+  DEFAULT_PAGE_SIZE,
   deviceBrowseQuerySchema,
   formatAge,
   vaccinationStanding,
@@ -28,14 +29,15 @@ import type { NextRequest } from "next/server";
  * ## The cost, stated plainly
  *
  * Each row costs an owner read and a vaccination read — the same N+1 twice
- * over the web page carries, and the same reason both are paged. Twenty-five
- * rows is a phone screen's worth and half the browser's page, because the
- * phone is likelier to be on a field connection.
+ * over the web page carries, and the same reason both are paged. Twenty rows,
+ * the shared page size, is a phone screen's worth and the same page the
+ * console shows, so a page number means the same rows on both.
  */
 
 export const dynamic = "force-dynamic";
 
-const PAGE_SIZE = 25;
+/** The one page size shared with the console and the phone (@identipet/domain). */
+const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
 export async function GET(request: NextRequest) {
   const viewer = await getApiViewer(request);
@@ -82,6 +84,7 @@ export async function GET(request: NextRequest) {
         ownerId: pet.ownerId,
         version: pet.version,
         name: pet.name,
+        createdAt: pet.createdAt,
         species: pet.species,
         breed: pet.breed,
         color: pet.color,

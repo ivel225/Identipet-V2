@@ -4,7 +4,8 @@ import { useCallback, useRef, useState } from "react";
 import { Badge, Card } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/ui/states";
 import { VaccinationForm } from "./vaccination-form";
-import type { PetSpecies, VaccinationRecord } from "@identipet/domain";
+import { DEFAULT_PAGE_SIZE, type PetSpecies, type VaccinationRecord } from "@identipet/domain";
+import { ClientPagination } from "@/components/ui/client-pagination";
 
 /**
  * Vaccination history, plus the controls to add and correct.
@@ -37,6 +38,7 @@ export function VaccinationSection({
   const [adding, setAdding] = useState(false);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [correcting, setCorrecting] = useState(false);
+  const [requestedPage, setRequestedPage] = useState(1);
   const dialog = useRef<HTMLDialogElement>(null);
 
   // Stable identities. The form calls these from an effect keyed on the
@@ -52,6 +54,9 @@ export function VaccinationSection({
   const viewed = records.find((record) => record.id === viewingId);
   const mayCorrect = canManage && viewed && !viewed.archivedAt;
   const supersededCount = records.filter((r) => r.archivedAt).length;
+  const pageCount = Math.max(1, Math.ceil(records.length / DEFAULT_PAGE_SIZE));
+  const page = Math.min(requestedPage, pageCount);
+  const visibleRecords = records.slice((page - 1) * DEFAULT_PAGE_SIZE, page * DEFAULT_PAGE_SIZE);
 
   return (
     <section aria-labelledby="vaccinations" className="mt-6">
@@ -144,7 +149,7 @@ export function VaccinationSection({
         <>
           {/* Phone layout: no horizontal scroll, action always reachable. */}
           <ul className="space-y-2 sm:hidden">
-            {records.map((record) => (
+            {visibleRecords.map((record) => (
               <li key={record.id} data-testid="vaccination-record">
                 <RecordCard record={record} onView={() => view(record.id)} />
               </li>
@@ -183,7 +188,7 @@ export function VaccinationSection({
                 </tr>
               </thead>
               <tbody className="divide-border-base divide-y">
-                {records.map((record) => {
+                {visibleRecords.map((record) => {
                   const superseded = Boolean(record.archivedAt);
                   return (
                     <tr
@@ -212,6 +217,12 @@ export function VaccinationSection({
               </tbody>
             </table>
           </Card>
+          <ClientPagination
+            page={page}
+            total={records.length}
+            noun="vaccination records"
+            onPage={setRequestedPage}
+          />
         </>
       )}
 

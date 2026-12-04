@@ -16,6 +16,9 @@ import {
 } from "../components/ui";
 import { actOnTag, fetchArchive } from "../api";
 import { useBrowse, useIdentity } from "../use-register";
+import { PageFooter } from "../components/page-footer";
+import { useListView } from "../use-list-view";
+import { serverPageOf } from "../server-page";
 
 /**
  * The archive: everything put away, with Restore.
@@ -46,9 +49,38 @@ export function ArchiveScreen({
 }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  const archive = useBrowse(async () => fetchArchive(await identity()), [identity]);
+  /*
+    Each section has its own numbered pages, kept across Back from a record.
+    The server sends one page of each section, 20 rows, with the section's
+    totals; an older server sends them whole and the phone cuts the pages.
+    Every hook runs before the early returns below.
+  */
+  const ownersView = useListView("archive:owners", "");
+  const petsView = useListView("archive:pets", "");
+  const tagsView = useListView("archive:tags", "");
+  const archive = useBrowse(
+    async () =>
+      fetchArchive(await identity(), {
+        ownersPage: ownersView.page,
+        petsPage: petsView.page,
+        tagsPage: tagsView.page,
+      }),
+    [identity, ownersView.page, petsView.page, tagsView.page],
+  );
   const [restoring, setRestoring] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const ownerPage = {
+    ...serverPageOf(archive.data?.owners ?? [], archive.data?.pagination?.owners, ownersView.page),
+    setPage: ownersView.setPage,
+  };
+  const petPage = {
+    ...serverPageOf(archive.data?.pets ?? [], archive.data?.pagination?.pets, petsView.page),
+    setPage: petsView.setPage,
+  };
+  const tagPage = {
+    ...serverPageOf(archive.data?.tags ?? [], archive.data?.pagination?.tags, tagsView.page),
+    setPage: tagsView.setPage,
+  };
 
   async function restoreTag(tagId: string) {
     if (restoring) return;
@@ -81,7 +113,7 @@ export function ArchiveScreen({
   if (!archive.data) return <EmptyState title="Loading the archive…" />;
 
   const { owners, pets, tags, mayRestoreRecords, mayRestoreTags } = archive.data;
-  const nothing = owners.length === 0 && pets.length === 0 && tags.length === 0;
+  const nothing = ownerPage.total === 0 && petPage.total === 0 && tagPage.total === 0;
 
   return (
     <View style={{ gap: 16 }}>
@@ -105,7 +137,7 @@ export function ArchiveScreen({
         <View style={{ gap: 8 }}>
           <SectionLabel>Archived households</SectionLabel>
           <List>
-            {owners.map((owner, index) => (
+            {ownerPage.rows.map((owner, index) => (
               <ListRow
                 key={owner.id}
                 first={index === 0}
@@ -116,6 +148,13 @@ export function ArchiveScreen({
               />
             ))}
           </List>
+          <PageFooter
+            page={ownerPage.page}
+            pageCount={ownerPage.pageCount}
+            total={ownerPage.total}
+            shown={ownerPage.rows.length}
+            onPage={ownerPage.setPage}
+          />
           <Hint>Open a household to restore it.</Hint>
         </View>
       ) : null}
@@ -124,7 +163,7 @@ export function ArchiveScreen({
         <View style={{ gap: 8 }}>
           <SectionLabel>Archived animals</SectionLabel>
           <List>
-            {pets.map((pet, index) => (
+            {petPage.rows.map((pet, index) => (
               <ListRow
                 key={pet.id}
                 first={index === 0}
@@ -135,6 +174,13 @@ export function ArchiveScreen({
               />
             ))}
           </List>
+          <PageFooter
+            page={petPage.page}
+            pageCount={petPage.pageCount}
+            total={petPage.total}
+            shown={petPage.rows.length}
+            onPage={petPage.setPage}
+          />
           <Hint>
             Open an animal to restore it. An animal whose household is archived needs the household
             back first.
@@ -151,7 +197,7 @@ export function ArchiveScreen({
               writing. A collar retired from an animal is not here — it is that animal&apos;s
               history.
             </Hint>
-            {tags.map((tag) => (
+            {tagPage.rows.map((tag) => (
               <Button
                 key={tag.id}
                 label={`Restore ${tag.label}`}
@@ -162,6 +208,13 @@ export function ArchiveScreen({
               />
             ))}
           </Card>
+          <PageFooter
+            page={tagPage.page}
+            pageCount={tagPage.pageCount}
+            total={tagPage.total}
+            shown={tagPage.rows.length}
+            onPage={tagPage.setPage}
+          />
         </View>
       ) : null}
     </View>

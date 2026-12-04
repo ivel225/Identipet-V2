@@ -5,6 +5,9 @@ import { ChevronRightMark } from "@/components/ui/icons";
 import { listBarangays } from "@/lib/data/repository";
 import { listDue } from "@/lib/vaccination/due";
 import { getViewer } from "@/lib/session/viewer";
+import { pageArray } from "@/lib/data/array-page";
+import { pageParam, pageSizeParam } from "@/lib/data/page-request";
+import { Pagination } from "@/components/ui/pagination";
 
 export const metadata = { title: "Vaccinations due" };
 
@@ -23,15 +26,23 @@ export const metadata = { title: "Vaccinations due" };
 export default async function DuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ barangay?: string }>;
+  searchParams: Promise<{ barangay?: string; page?: string; pageSize?: string }>;
 }) {
   const viewer = await getViewer();
   if (!viewer?.active) return null;
 
   const params = await searchParams;
   const barangay = params.barangay?.trim() || undefined;
+  const page = pageParam(params.page);
+  const pageSize = pageSizeParam(params.pageSize);
 
   const [due, barangays] = await Promise.all([listDue({ barangayId: barangay }), listBarangays()]);
+  const duePage = pageArray(due.rows, { page, pageSize });
+  const returnParams = new URLSearchParams();
+  if (barangay) returnParams.set("barangay", barangay);
+  if (duePage.page > 1) returnParams.set("page", String(duePage.page));
+  if (pageSize) returnParams.set("pageSize", String(pageSize));
+  const returnTo = `/due?${returnParams.toString()}`;
 
   return (
     <>
@@ -71,7 +82,7 @@ export default async function DuePage({
         <span className="text-warning font-semibold">{due.dueSoon} due soon</span>
       </p>
 
-      {due.rows.length === 0 ? (
+      {duePage.total === 0 ? (
         <EmptyState
           title="Nothing is due"
           description={
@@ -83,10 +94,10 @@ export default async function DuePage({
       ) : (
         <Card>
           <ul className="divide-border-base divide-y" data-testid="due-list">
-            {due.rows.map((row) => (
+            {duePage.rows.map((row) => (
               <li key={row.petId}>
                 <Link
-                  href={`/pets/${row.petId}`}
+                  href={`/pets/${row.petId}?returnTo=${encodeURIComponent(returnTo)}`}
                   className="hover:bg-surface-sunken flex items-center gap-3 px-1 py-3"
                 >
                   <div className="min-w-0 flex-1">
@@ -108,6 +119,12 @@ export default async function DuePage({
           </ul>
         </Card>
       )}
+      <Pagination
+        page={duePage}
+        base="/due"
+        params={{ barangay, pageSize: pageSize ? String(pageSize) : undefined }}
+        noun={{ one: "due animal", many: "due animals" }}
+      />
     </>
   );
 }

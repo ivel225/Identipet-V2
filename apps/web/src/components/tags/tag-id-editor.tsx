@@ -18,11 +18,13 @@ export function TagIdEditor({
   label,
   size = "large",
   testId = "tag-id",
+  onLabelChange,
 }: {
   tagId: string;
   label: string;
   size?: "large" | "small";
   testId?: string;
+  onLabelChange?: (label: string) => void;
 }) {
   const [current, setCurrent] = useState(label);
   const [editing, setEditing] = useState(false);
@@ -35,6 +37,7 @@ export function TagIdEditor({
       const result = await renameTag(tagId, draft);
       if (result.status === "success" && result.label) {
         setCurrent(result.label);
+        onLabelChange?.(result.label);
         setEditing(false);
         setNotice({ ok: true, text: result.message });
       } else {

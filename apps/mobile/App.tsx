@@ -31,7 +31,7 @@ import {
   UNSAVED_CHANGES_TITLE,
 } from "@identipet/domain";
 
-import { Banner, Button, Card, CardTitle, Chip, Field, Hint } from "./src/components/ui";
+import { Banner, Card, CardTitle, Chip, Hint } from "./src/components/ui";
 import { BrandMark, Icon, type Glyph } from "./src/components/icons";
 import { THEME_CHOICES } from "./src/theme-choice";
 import { CaptureScreen } from "./src/screens/CaptureScreen";
@@ -51,7 +51,7 @@ import { AuditScreen } from "./src/screens/AuditScreen";
 import { ReportsScreen } from "./src/screens/ReportsScreen";
 import { UsersScreen } from "./src/screens/UsersScreen";
 import { RevisionProvider } from "./src/use-register";
-import { OutboxSnapshotProvider } from "./src/local-records";
+import { OutboxSnapshotProvider, findOwnerDraft, retargetOpenRecords } from "./src/local-records";
 import { ScrollTopProvider } from "./src/scroll-top";
 import { UnsavedProvider } from "./src/unsaved";
 import { PasswordCard } from "./src/components/password-card";
@@ -59,12 +59,12 @@ import { TagStorageScreen } from "./src/screens/TagStorageScreen";
 import { AccountMenu } from "./src/components/account-menu";
 import { QueueScreen } from "./src/screens/QueueScreen";
 import { ScanScreen } from "./src/screens/ScanScreen";
-import { DEFAULT_API_URL } from "./src/api";
 import { STATUS_TEXT, useOutbox } from "./src/useOutbox";
 import { ThemeProvider, useTheme, useThemeChoice } from "./src/use-theme";
 import { greetingName, ROLE_SHORT } from "./src/greeting-name";
 import { viewerCan } from "./src/auth";
 import { SessionProvider, useSession } from "./src/use-session";
+import { ServerAddressCard, useServerAddress } from "./src/server-address";
 import { SignInCard } from "./src/components/sign-in";
 import { setQueueOwner } from "./src/queue-owner";
 import { setGuestDeployment } from "./src/outbox";
@@ -232,6 +232,7 @@ function FieldApp() {
   const [guest, setGuest] = useState(false);
 
   const openRecord = (record: OpenRecord) => setRecords((stack) => [...stack, record]);
+  const closeRecord = () => setRecords((stack) => stack.slice(0, -1));
 
   /*
     What a finished save says, on the screen it returns to.
@@ -278,10 +279,12 @@ function FieldApp() {
     scroller.current?.scrollTo({ y: 0, animated: false });
   }, [tab, overlay, records.length]);
   const record = records[records.length - 1] ?? null;
-  const [baseUrl, setBaseUrl] = useState(DEFAULT_API_URL);
   const [role, setRole] = useState<UserRole>("field_personnel");
 
-  const { session, scope: staffScope, loading: sessionLoading, token } = useSession();
+  const { session, scope: staffScope, loading: sessionLoading, token, signOut } = useSession();
+  // Changing the server signs out first; see src/server-address.tsx.
+  const server = useServerAddress(staffScope, signOut);
+  const baseUrl = server.baseUrl;
   const canRegister = viewerCan(session, role, "register_records");
   const canEditRecords = viewerCan(session, role, "edit_verified_records");
   const canViewAggregateMap = viewerCan(session, role, "view_aggregate_map");
@@ -290,22 +293,6 @@ function FieldApp() {
     [session, role],
   );
 
-  useEffect(() => {
-    if (tab === "map" && !canViewAggregateMap) {
-      setTab("home");
-    }
-    if (
-      (!canRegister && (overlay === "capture" || overlay === "pet" || overlay === "addPet")) ||
-      (!canEditRecords && overlay === "location")
-    ) {
-      setOverlay(null);
-    }
-  }, [tab, overlay, canViewAggregateMap, canRegister, canEditRecords]);
-  /*
-    Whoever is signed in, and where, is stamped on everything queued from now
-    on, and only their items are sent. Set before the outbox below, and in an
-    effect so it follows a sign-in, sign-out or server change. See queue-owner.ts.
-  */
   useEffect(() => {
     setQueueOwner(
       session ? { profileId: session.profileId, baseUrl, displayName: session.displayName } : null,
@@ -320,6 +307,36 @@ function FieldApp() {
     profileId: session?.profileId,
     scope: staffScope,
   });
+
+  /*
+    A record opened from its local id follows its capture to the server id once
+    it syncs, so the open screen never ends up naming a draft the Queue cleared.
+  */
+  useEffect(() => {
+    setRecords((stack) => retargetOpenRecords(stack, outbox.snapshot.items) as OpenRecord[]);
+  }, [outbox.snapshot.items]);
+
+  const locationOwnerDraft = locationFor
+    ? findOwnerDraft(outbox.snapshot.items, locationFor.id)
+    : undefined;
+  const locationOwnerTarget = locationFor
+    ? locationOwnerDraft && !locationOwnerDraft.entityId
+      ? ({ kind: "draft", clientOperationId: locationOwnerDraft.localId } as const)
+      : ({ kind: "registered", id: locationOwnerDraft?.entityId ?? locationFor.id } as const)
+    : null;
+  const canOpenLocation = canEditRecords || (Boolean(locationOwnerDraft) && canRegister);
+
+  useEffect(() => {
+    if (tab === "map" && !canViewAggregateMap) {
+      setTab("home");
+    }
+    if (
+      (!canRegister && (overlay === "capture" || overlay === "pet" || overlay === "addPet")) ||
+      (!canOpenLocation && overlay === "location")
+    ) {
+      setOverlay(null);
+    }
+  }, [tab, overlay, canViewAggregateMap, canRegister, canOpenLocation]);
 
   /*
     After a capture: send it NOW, and say what happened.
@@ -495,7 +512,11 @@ function FieldApp() {
           barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"}
           backgroundColor={theme.color.surface}
         />
-        <SignInScreen baseUrl={baseUrl} onSkip={() => setGuest(true)} />
+        <SignInScreen
+          baseUrl={baseUrl}
+          onSkip={() => setGuest(true)}
+          onUseBuiltIn={server.builtIn ? undefined : () => void server.resetToBuiltIn()}
+        />
       </SafeAreaView>
     );
   }
@@ -654,9 +675,7 @@ function FieldApp() {
                   {record ? (
                     <View style={{ gap: 12, marginBottom: 4 }}>
                       <Pressable
-                        onPress={() =>
-                          confirmLeave(() => setRecords((stack) => stack.slice(0, -1)))
-                        }
+                        onPress={() => confirmLeave(closeRecord)}
                         accessibilityRole="button"
                         style={({ pressed }) => [styles.backRow, pressed && styles.backRowPressed]}
                       >
@@ -682,6 +701,12 @@ function FieldApp() {
                       baseUrl={baseUrl}
                       role={role}
                       onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                      onSyncNow={() => void outbox.refresh().then(() => outbox.syncNow())}
+                      onRemoved={(summary) => {
+                        closeRecord();
+                        afterSave(null);
+                        setNotice(summary);
+                      }}
                     />
                   ) : null}
                   {record?.kind === "owner" ? (
@@ -702,7 +727,7 @@ function FieldApp() {
                           : undefined
                       }
                       onRecordLocation={
-                        canEditRecords
+                        canEditRecords || canRegister
                           ? (ownerId, name) => {
                               setLocationFor({ id: ownerId, name });
                               setRecords([]);
@@ -719,6 +744,12 @@ function FieldApp() {
                             }
                           : undefined
                       }
+                      onSyncNow={() => void outbox.refresh().then(() => outbox.syncNow())}
+                      onRemoved={(summary) => {
+                        closeRecord();
+                        afterSave(null);
+                        setNotice(summary);
+                      }}
                     />
                   ) : null}
 
@@ -746,6 +777,8 @@ function FieldApp() {
                     <HomeScreen
                       baseUrl={baseUrl}
                       role={role}
+                      onOpenOwner={(ownerId) => openRecord({ kind: "owner", id: ownerId })}
+                      onOpenPet={(petId) => openRecord({ kind: "pet", id: petId })}
                       /*
                 A quick action goes to a TAB where the console has a tab, and
                 opens an overlay where it does not. Sending everything to an
@@ -821,29 +854,32 @@ function FieldApp() {
                       }}
                     />
                   ) : null}
-                  {overlay === "addPet" && record === null && locationFor && canRegister ? (
+                  {overlay === "addPet" && record === null && locationOwnerTarget && canRegister ? (
                     <PetCaptureScreen
                       baseUrl={baseUrl}
                       role={role}
-                      owner={{ kind: "registered", id: locationFor.id }}
-                      householdName={locationFor.name}
+                      owner={locationOwnerTarget}
+                      householdName={locationFor?.name ?? ""}
                       onDone={(animals) => {
                         setOverlay(null);
                         // Back to the household the animal was added to.
-                        openRecord({ kind: "owner", id: locationFor.id });
+                        if (locationFor) openRecord({ kind: "owner", id: locationFor.id });
                         afterSave(animals.length > 0 ? `${animals.join(", ")} saved.` : null);
                       }}
                     />
                   ) : null}
-                  {overlay === "location" && record === null && locationFor && canEditRecords ? (
+                  {overlay === "location" &&
+                  record === null &&
+                  locationOwnerTarget &&
+                  canOpenLocation ? (
                     <LocationCaptureScreen
-                      owner={{ kind: "registered", id: locationFor.id }}
-                      householdName={locationFor.name}
+                      owner={locationOwnerTarget}
+                      householdName={locationFor?.name ?? ""}
                       onDone={() => {
                         setOverlay(null);
                         // Back to the household whose location this was, as Add pet
                         // already did. It used to drop to the Owners list.
-                        openRecord({ kind: "owner", id: locationFor.id });
+                        if (locationFor) openRecord({ kind: "owner", id: locationFor.id });
                         afterSave(null);
                       }}
                     />
@@ -859,7 +895,19 @@ function FieldApp() {
                     />
                   ) : null}
                   {overlay === "queue" && record === null ? (
-                    <QueueScreen outbox={outbox} role={role} />
+                    <QueueScreen
+                      outbox={outbox}
+                      role={role}
+                      baseUrl={baseUrl}
+                      onOpenOwner={(ownerId) => {
+                        setOverlay(null);
+                        openRecord({ kind: "owner", id: ownerId });
+                      }}
+                      onOpenPet={(petId) => {
+                        setOverlay(null);
+                        openRecord({ kind: "pet", id: petId });
+                      }}
+                    />
                   ) : null}
                   {overlay === "search" && record === null ? (
                     <SearchScreen
@@ -910,29 +958,11 @@ function FieldApp() {
 
                       <PerformanceCard />
 
-                      <Card>
-                        <CardTitle>Server</CardTitle>
-                        <Hint>
-                          The IdentiPet server this phone works against. It is built into the app;
-                          change it only if the office tells you to.
-                        </Hint>
-                        <Field
-                          label="Server address"
-                          value={baseUrl}
-                          onChangeText={setBaseUrl}
-                          keyboardType="url"
-                          autoCapitalize="none"
-                        />
-                        {baseUrl === DEFAULT_API_URL ? (
-                          <Hint>This is the built-in address.</Hint>
-                        ) : (
-                          <Button
-                            label="Use the built-in address"
-                            variant="secondary"
-                            onPress={() => setBaseUrl(DEFAULT_API_URL)}
-                          />
-                        )}
-                      </Card>
+                      <ServerAddressCard
+                        baseUrl={baseUrl}
+                        signedIn={session !== null}
+                        onChange={server.change}
+                      />
 
                       <SignInCard baseUrl={baseUrl} />
 

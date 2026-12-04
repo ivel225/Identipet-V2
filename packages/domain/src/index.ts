@@ -35,6 +35,8 @@ export * from "./location-quality";
 export * from "./rate-limit";
 export * from "./temporary-password";
 export * from "./barangay-order";
+export * from "./barangays";
+export * from "./pagination";
 export * from "./option-filter";
 export * from "./pilot-time";
 export * from "./grant-expiry";

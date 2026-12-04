@@ -2,7 +2,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { DeviceTagSummary } from "@identipet/domain";
 import { fetchStockTags, type BrowseResult, type RequestIdentity } from "./api";
 import { tagLinks } from "./tag-links";
-import { offlineTags } from "./offline-tags";
+import { currentLabel, localStockTags } from "./offline-tags";
+import { normaliseDeployment } from "./scope";
+import { sliceOfflinePage } from "./list-source";
+import { pageMetaIn } from "./server-page";
+import { serialise } from "./serial";
 
 /**
  * A saved copy of Tag storage, so a collar tag can be chosen with no signal.
@@ -40,6 +44,14 @@ import { offlineTags } from "./offline-tags";
  */
 
 const STORE_KEY = "identipet.stock.v1";
+const SEEN_LABELS_KEY = "identipet.stock.seen.v1";
+const MAX_STORED_SEEN_LABELS = 5000;
+
+interface SeenLabelsRecord {
+  deployment: string;
+  highestCdo: number;
+  labels: string[];
+}
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Background refreshes from the sync timer, at most this often. */
 const REFRESH_EVERY_MS = 5 * 60 * 1000;
@@ -63,6 +75,86 @@ function deniedAccess(result: BrowseResult<unknown>): boolean {
   return result.kind === "refused" && (result.status === 401 || result.status === 403);
 }
 
+function parseCdoSequence(label: string): number | null {
+  const match = label.trim().match(/^CDO-(\d{6,})$/i);
+  return match ? Number(match[1]) : null;
+}
+
+async function readSeenList(): Promise<SeenLabelsRecord[]> {
+  try {
+    const raw = await AsyncStorage.getItem(SEEN_LABELS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as SeenLabelsRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeSeenList(records: SeenLabelsRecord[]): Promise<void> {
+  try {
+    await AsyncStorage.setItem(SEEN_LABELS_KEY, JSON.stringify(records));
+  } catch {
+    // Failing to record history never breaks online reads.
+  }
+}
+
+const mutateSeen = serialise<SeenLabelsRecord>(readSeenList, writeSeenList);
+
+/**
+ * Remember printed tag labels ever seen from this server so a replaced or
+ * expired stock snapshot cannot make offline numbering reuse an old number.
+ * Never throws.
+ */
+export async function rememberSeenStockLabels(
+  baseUrl: string,
+  labels: readonly (string | null | undefined)[],
+): Promise<void> {
+  const cleaned = labels
+    .map((label) => (typeof label === "string" ? label.trim().toUpperCase() : ""))
+    .filter((label) => label.length > 0);
+  if (cleaned.length === 0) return;
+
+  const deployment = normaliseDeployment(baseUrl);
+  await mutateSeen((records) => {
+    const prev = records.find((item) => item.deployment === deployment);
+    let highestCdo = typeof prev?.highestCdo === "number" ? prev.highestCdo : 0;
+    const seen = new Set<string>(Array.isArray(prev?.labels) ? prev.labels : []);
+    for (const label of cleaned) {
+      const seq = parseCdoSequence(label);
+      if (seq !== null && seq > highestCdo) highestCdo = seq;
+      if (seen.has(label)) seen.delete(label);
+      seen.add(label);
+    }
+    const ordered = [...seen];
+    const trimmed =
+      ordered.length > MAX_STORED_SEEN_LABELS
+        ? ordered.slice(ordered.length - MAX_STORED_SEEN_LABELS)
+        : ordered;
+    if (prev) {
+      prev.highestCdo = highestCdo;
+      prev.labels = trimmed;
+    } else {
+      records.push({ deployment, highestCdo, labels: trimmed });
+    }
+  }).catch(() => undefined);
+}
+
+/**
+ * All printed labels remembered for this deployment (plus the highest seen
+ * CDO-# sequence so numbering never goes backwards even if old labels trim).
+ */
+export async function seenStockLabels(baseUrl: string): Promise<string[]> {
+  const deployment = normaliseDeployment(baseUrl);
+  const entry = (await readSeenList()).find((item) => item.deployment === deployment);
+  if (!entry) return [];
+  const out = new Set<string>(Array.isArray(entry.labels) ? entry.labels : []);
+  if (typeof entry.highestCdo === "number" && entry.highestCdo > 0) {
+    out.add(`CDO-${String(entry.highestCdo).padStart(6, "0")}`);
+  }
+  return [...out];
+}
+
 /** Keep a list just read from the server. Never throws. */
 export async function keepStock(baseUrl: string, rows: DeviceTagSummary[]): Promise<void> {
   try {
@@ -71,6 +163,10 @@ export async function keepStock(baseUrl: string, rows: DeviceTagSummary[]): Prom
   } catch {
     // A copy that could not be kept is a convenience lost, not an error.
   }
+  await rememberSeenStockLabels(
+    baseUrl,
+    rows.map((row) => row.label),
+  );
 }
 
 /** The saved list for this server, if there is a fresh one. Never throws. */
@@ -124,12 +220,18 @@ export async function fetchStockAndKeep(
 export async function stockWithSavedCopy(
   identity: RequestIdentity,
   profileId?: string | null,
+  options: { includeUnconfirmed?: boolean } = {},
 ): Promise<BrowseResult<{ rows: StockRow[]; savedAt: number | null }>> {
   const result = await fetchStockAndKeep(identity);
   const links = await tagLinks();
   // Never dropped for sharing an ID with a live tag: that is exactly the clash
   // the server settles at sync, and the two are different collars.
-  const local = profileId ? await numberedHere(links, profileId, identity.baseUrl) : [];
+  const local = profileId
+    ? await localStockRows(profileId, identity.baseUrl, {
+        includeUnconfirmed: options.includeUnconfirmed,
+        links,
+      })
+    : [];
 
   if (result.kind === "ok") {
     return { kind: "ok", data: { rows: [...result.data.rows, ...local], savedAt: null } };
@@ -168,28 +270,138 @@ export type StockRow = DeviceTagSummary & { offlineTagId?: string };
  * can be numbered and given to an animal in the same dead spot; the link waits
  * for the tag to register and uses the ID it ends up with (tag-links.ts).
  */
-async function numberedHere(
-  links: readonly { offlineTagId?: string }[],
+/**
+ * Tags numbered on this phone for Tag Storage / pet selection.
+ * By default exposes only confirmed tags (`status: "active"`); passing
+ * `includeUnconfirmed: true` also surfaces unfinished `issued` tags waiting
+ * for scan-back before linking.
+ */
+export async function localStockRows(
   profileId: string,
   baseUrl: string,
+  options: { includeUnconfirmed?: boolean; links?: readonly { offlineTagId?: string }[] } = {},
 ): Promise<StockRow[]> {
-  const chosen = new Set(links.map((link) => link.offlineTagId).filter(Boolean));
-  return (await offlineTags())
-    .filter(
-      (tag) =>
-        tag.owner?.profileId === profileId &&
-        tag.owner?.baseUrl === baseUrl &&
-        tag.sync === "pending" &&
-        tag.stage === "confirmed" &&
-        !chosen.has(tag.id),
-    )
-    .map((tag) => ({
-      id: `offline:${tag.id}`,
-      label: tag.proposedLabel,
-      status: "active",
-      issuedAt: new Date(tag.createdAt).toISOString(),
-      offlineTagId: tag.id,
-    }));
+  const links = options.links ?? (await tagLinks());
+  const excludeIds = new Set(
+    links.map((link) => link.offlineTagId).filter((id): id is string => typeof id === "string"),
+  );
+  const tags = await localStockTags(
+    { profileId, baseUrl },
+    { includeUnconfirmed: options.includeUnconfirmed, excludeIds },
+  );
+  return tags.map((tag) => ({
+    id: `offline:${tag.id}`,
+    label: currentLabel(tag),
+    status: tag.stage === "confirmed" ? "active" : "issued",
+    issuedAt: new Date(tag.createdAt).toISOString(),
+    offlineTagId: tag.id,
+  }));
+}
+
+/**
+ * One page of Tag storage, for the Tag Storage screen.
+ *
+ * `rows` are the office's stock for the page asked (the server cuts it), or
+ * this page of the saved copy when there is no signal. `local` are the tags
+ * numbered on this phone and not yet registered: they exist only here, so they
+ * are shown whole beside the page, marked as waiting to sync, and are never
+ * part of the server's numbers.
+ *
+ * Unlike `fetchStockAndKeep` this does not save what it reads, because a page
+ * is not the whole list the offline registration form needs. It asks for the
+ * whole list to be refreshed instead, at most every few minutes (`force` skips
+ * the wait, for after the screen has changed the stock itself). A server that
+ * predates paging sends everything and is kept and cut here.
+ */
+export interface StockPage {
+  rows: StockRow[];
+  total: number;
+  page: number;
+  pageCount: number;
+  readyCount: number;
+  local: StockRow[];
+  /** When the saved copy was taken; null for a live read. */
+  savedAt: number | null;
+  offline: boolean;
+}
+
+export async function stockPageWithLocal(
+  identity: RequestIdentity,
+  profileId: string | null | undefined,
+  page: number,
+  options: { force?: boolean } = {},
+): Promise<BrowseResult<StockPage>> {
+  const started = generation;
+  const result = await fetchStockTags(identity, page);
+  const links = await tagLinks();
+  const local = profileId
+    ? await localStockRows(profileId, identity.baseUrl, { includeUnconfirmed: true, links })
+    : [];
+  const ready = (rows: readonly DeviceTagSummary[]) =>
+    rows.filter((tag) => tag.status === "active").length;
+
+  if (result.kind === "ok") {
+    const body = result.data;
+    const meta = pageMetaIn(body);
+    if (started === generation) {
+      if (meta) void refreshStockQuietly(identity, { force: options.force });
+      else await keepStock(identity.baseUrl, body.rows);
+    }
+    if (meta) {
+      return {
+        kind: "ok",
+        data: {
+          rows: body.rows,
+          total: meta.total,
+          page: Math.max(1, meta.page),
+          pageCount: Math.max(1, meta.pageCount),
+          readyCount: body.readyCount ?? ready(body.rows),
+          local,
+          savedAt: null,
+          offline: false,
+        },
+      };
+    }
+    const cut = sliceOfflinePage(body.rows, page);
+    return {
+      kind: "ok",
+      data: {
+        rows: cut.rows,
+        total: cut.total,
+        page: cut.page,
+        pageCount: cut.pageCount,
+        readyCount: ready(body.rows),
+        local,
+        savedAt: null,
+        offline: false,
+      },
+    };
+  }
+
+  if (result.kind === "offline") {
+    const saved = await savedStock(identity.baseUrl);
+    if (saved || local.length > 0) {
+      // A tag already chosen for an animal is not stock, whatever the old copy says.
+      const chosen = new Set(links.map((link) => link.label));
+      const rows = saved ? saved.rows.filter((tag) => !chosen.has(tag.label)) : [];
+      const cut = sliceOfflinePage(rows, page);
+      return {
+        kind: "ok",
+        data: {
+          rows: cut.rows,
+          total: cut.total,
+          page: cut.page,
+          pageCount: cut.pageCount,
+          readyCount: ready(rows),
+          local,
+          savedAt: saved?.savedAt ?? null,
+          offline: true,
+        },
+      };
+    }
+  }
+  if (started === generation && deniedAccess(result)) await dropSaved();
+  return result;
 }
 
 /**

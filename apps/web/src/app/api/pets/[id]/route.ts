@@ -68,6 +68,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
 
   const body: DevicePetDetail = {
     id: pet.id,
+    createdAt: pet.createdAt,
     name: pet.name,
     species: pet.species,
     breed: pet.breed,

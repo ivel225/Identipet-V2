@@ -4,6 +4,7 @@ export const OFFLINE_REGISTER_PATH = "/api/offline-register";
 
 const registrationStatus = z.enum(["draft", "pending", "verified", "rejected"]);
 const nullableText = z.string().nullable();
+const createdAt = z.iso.datetime({ offset: true }).optional();
 
 const offlineOwner = z.strictObject({
   id: z.string().min(1),
@@ -15,6 +16,7 @@ const offlineOwner = z.strictObject({
   barangayName: nullableText,
   registrationStatus,
   version: z.number().int().positive(),
+  createdAt,
 });
 
 const offlinePet = z.strictObject({
@@ -31,6 +33,7 @@ const offlinePet = z.strictObject({
   registrationStatus,
   version: z.number().int().positive(),
   vaccination: z.enum(["current", "due_soon", "overdue", "none"]),
+  createdAt,
 });
 
 const offlineTag = z

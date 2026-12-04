@@ -19,13 +19,17 @@ import {
   listPetsForOwner,
   listVaccinationsForPet,
 } from "@/lib/data/repository";
-import { can, isAreaGeometry } from "@identipet/domain";
+import { can, DEFAULT_PAGE_SIZE, isAreaGeometry } from "@identipet/domain";
 import { formatAge, missingOwnerInfo, vaccinationStanding } from "@identipet/domain";
 import { MissingInfo } from "@/components/ui/missing-info";
 import { ArchivePanel } from "@/components/archive/archive-panel";
 import { LocationCapture } from "@/components/location/location-capture";
 import { getHouseholdLocation, locationAccessBasis } from "@/lib/location/access";
 import { getViewer } from "@/lib/session/viewer";
+import { pageArray } from "@/lib/data/array-page";
+import { pageParam, pageSizeParam } from "@/lib/data/page-request";
+import { Pagination } from "@/components/ui/pagination";
+import { safeReturnTo } from "@/lib/navigation/return-to";
 
 /*
   Not the owner's name. A tab title lands in browser history and in the
@@ -43,17 +47,29 @@ async function barangayOutlineFor(barangayId: string) {
     : null;
 }
 
-export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id]">) {
-  const { id } = await params;
+export default async function OwnerDetailPage({ params, searchParams }: PageProps<"/owners/[id]">) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
 
   const [viewer, owner] = await Promise.all([getViewer(), getOwner(id)]);
   if (!owner) notFound();
   if (!viewer) return null;
 
-  const [pets, duplicates] = await Promise.all([
+  const [allPets, duplicates] = await Promise.all([
     listPetsForOwner(owner.id),
     findPossibleDuplicateOwners(owner.firstName, owner.lastName, owner.id),
   ]);
+  const petsPage = pageArray(allPets, {
+    page: pageParam(query.petsPage),
+    pageSize: pageSizeParam(query.pageSize),
+  });
+  const pets = petsPage.rows;
+  const ownerReturnParams = new URLSearchParams();
+  if (petsPage.page > 1) ownerReturnParams.set("petsPage", String(petsPage.page));
+  if (petsPage.pageSize !== DEFAULT_PAGE_SIZE) {
+    ownerReturnParams.set("pageSize", String(petsPage.pageSize));
+  }
+  if (typeof query.returnTo === "string") ownerReturnParams.set("returnTo", query.returnTo);
+  const ownerReturnTo = `/owners/${owner.id}${ownerReturnParams.size ? `?${ownerReturnParams}` : ""}`;
 
   const petsWithStanding = await Promise.all(
     pets.map(async (pet) => ({
@@ -102,7 +118,7 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
   return (
     <>
       <PageHeader
-        parent={{ href: "/owners", label: "Owners" }}
+        parent={{ href: safeReturnTo(query.returnTo, "/owners"), label: "Back to list" }}
         title={owner.fullName}
         description="Owner and household record"
         updatedAt={owner.updatedAt}
@@ -230,41 +246,53 @@ export default async function OwnerDetailPage({ params }: PageProps<"/owners/[id
             description="This household has no registered animals yet."
           />
         ) : (
-          <Card className="!p-0" elevation="resting">
-            <ul className="divide-border-base divide-y">
-              {petsWithStanding.map(({ pet, standing }) => (
-                <li key={pet.id}>
-                  <Link
-                    href={`/pets/${pet.id}`}
-                    className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                        <span className="group-hover:text-primary font-medium transition-colors">
-                          {pet.name}
-                        </span>
-                        <RegistrationBadge status={pet.registrationStatus} />
-                        <VaccinationBadge standing={standing} />
+          <>
+            <Card className="!p-0" elevation="resting">
+              <ul className="divide-border-base divide-y">
+                {petsWithStanding.map(({ pet, standing }) => (
+                  <li key={pet.id}>
+                    <Link
+                      href={`/pets/${pet.id}?returnTo=${encodeURIComponent(ownerReturnTo)}`}
+                      className="group hover:bg-surface-sunken flex items-center gap-4 px-4 py-3.5 transition-colors duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <span className="group-hover:text-primary font-medium transition-colors">
+                            {pet.name}
+                          </span>
+                          <RegistrationBadge status={pet.registrationStatus} />
+                          <VaccinationBadge standing={standing} />
+                        </div>
+                        <p className="text-text-muted mt-1 truncate text-sm">
+                          {[
+                            pet.species === "other" ? "Other" : pet.species,
+                            pet.breed,
+                            formatAge(pet.birthDate),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
                       </div>
-                      <p className="text-text-muted mt-1 truncate text-sm">
-                        {[
-                          pet.species === "other" ? "Other" : pet.species,
-                          pet.breed,
-                          formatAge(pet.birthDate),
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </p>
-                    </div>
-                    <ChevronRightMark
-                      size={16}
-                      className="text-text-subtle group-hover:text-primary shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
-                    />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Card>
+                      <ChevronRightMark
+                        size={16}
+                        className="text-text-subtle group-hover:text-primary shrink-0 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-x-0.5"
+                      />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+            <Pagination
+              page={petsPage}
+              base={`/owners/${owner.id}`}
+              params={{
+                returnTo: typeof query.returnTo === "string" ? query.returnTo : undefined,
+                pageSize: typeof query.pageSize === "string" ? query.pageSize : undefined,
+              }}
+              pageParamName="petsPage"
+              noun={{ one: "pet in this household", many: "pets in this household" }}
+            />
+          </>
         )}
       </section>
 

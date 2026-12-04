@@ -196,3 +196,68 @@ describe("retrying transient tag-link failures with back-off (audit item 5)", ()
     },
   );
 });
+
+describe("linking by permanent tagId with idempotent retry", () => {
+  it("links directly by permanent tagId when queued with tagId and succeeds on retry", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ message: "Temporary outage" }, { status: 503 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          tagId: "tag-uuid-9",
+          label: "CDO-000900",
+          message: "Tag CDO-000900 linked.",
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await enqueueTagLink({
+        petId: "pet-1",
+        label: "CDO-000500",
+        tagId: "tag-uuid-9",
+      } as Parameters<typeof enqueueTagLink>[0]);
+
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_000 });
+      expect(linkTagToPet).not.toHaveBeenCalled();
+      expect((await tagLinks())[0]).toMatchObject({ status: "pending", attempts: 1 });
+
+      await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 3_000 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[1]?.[0]).toBe("http://localhost:3000/api/tags/tag-uuid-9/link");
+      expect(await tagLinks()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("exposing waiting state and linked offline tag ids", () => {
+  it("reports linkedOfflineTagIds and waiting_tag_scan_back for an interrupted issued tag", async () => {
+    const tlModule = (await import("../src/tag-links")) as unknown as {
+      linkedOfflineTagIds: () => Promise<Set<string>>;
+      tagLinkWaitingState: (
+        link: { status: "pending" | "failed" | "done" },
+        tag?: { sync: string; serverStatus?: string },
+      ) => string;
+      enqueueTagLink: typeof enqueueTagLink;
+      tagLinks: typeof tagLinks;
+    };
+    await tlModule.enqueueTagLink({
+      petId: "pet-1",
+      label: "CDO-000510",
+      offlineTagId: "off-issued-1",
+    });
+
+    const ids = await tlModule.linkedOfflineTagIds();
+    expect(ids.has("off-issued-1")).toBe(true);
+
+    const [link] = await tlModule.tagLinks();
+    expect(tlModule.tagLinkWaitingState(link!, { sync: "pending" })).toBe("waiting_tag_sync");
+    expect(
+      tlModule.tagLinkWaitingState(link!, { sync: "registered", serverStatus: "issued" }),
+    ).toBe("waiting_tag_scan_back");
+    expect(
+      tlModule.tagLinkWaitingState(link!, { sync: "registered", serverStatus: "active" }),
+    ).toBe("ready");
+  });
+});

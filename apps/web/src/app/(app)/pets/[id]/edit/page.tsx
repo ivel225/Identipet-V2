@@ -2,8 +2,8 @@ import { notFound } from "next/navigation";
 import { PetForm } from "@/components/forms/pet-form";
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { PermissionDeniedState } from "@/components/ui/states";
-import { getPet, listOwners } from "@/lib/data/repository";
-import { can } from "@identipet/domain";
+import { getOwner, getPet, listOwnersPage } from "@/lib/data/repository";
+import { can, SUGGESTION_LIMIT } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 
 export const metadata = { title: "Edit pet" };
@@ -19,7 +19,18 @@ export default async function EditPetPage({ params }: PageProps<"/pets/[id]/edit
     return <PermissionDeniedState what="verified pet records" />;
   }
 
-  const owners = await listOwners();
+  const [ownersPage, selectedOwner] = await Promise.all([
+    listOwnersPage({}, { page: 1, pageSize: SUGGESTION_LIMIT, order: "recent" }),
+    getOwner(pet.ownerId),
+  ]);
+  const owners = [...ownersPage.rows];
+  if (
+    selectedOwner &&
+    !selectedOwner.archivedAt &&
+    !owners.some((owner) => owner.id === selectedOwner.id)
+  ) {
+    owners.push(selectedOwner);
+  }
 
   return (
     <>

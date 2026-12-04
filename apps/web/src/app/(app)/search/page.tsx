@@ -9,6 +9,10 @@ import { ChevronRightMark } from "@/components/ui/icons";
 import { getOwner, listOwnersPage, listPetsPage, searchTagsByLabel } from "@/lib/data/repository";
 import { getViewer } from "@/lib/session/viewer";
 import { can } from "@identipet/domain";
+import { pageParam } from "@/lib/data/page-request";
+import { buildSearchReturnTo, SEARCH_RESULTS_PAGE_SIZE } from "@/lib/navigation/search-return-to";
+import { Pagination } from "@/components/ui/pagination";
+import type { Page } from "@/lib/data/repository.types";
 
 export const metadata = { title: "Search" };
 
@@ -37,7 +41,9 @@ export const metadata = { title: "Search" };
  * paginates three registers at once answers neither well.
  */
 
-const PER_KIND = 5;
+// Search is live/debounced, so keep the per-kind preview shallow; the full
+// registers use the shared 20-row default page size.
+const PER_KIND = SEARCH_RESULTS_PAGE_SIZE;
 const STATUS_ID = "global-search-status";
 
 /** Enough to tell a household from an animal from a tag at a glance. */
@@ -84,21 +90,55 @@ function Row({ href, children }: { href: string; children: React.ReactNode }) {
   );
 }
 
-async function Results({ query, mayManageTags }: { query: string; mayManageTags: boolean }) {
+async function Results({
+  query,
+  mayManageTags,
+  ownerPage,
+  petPage,
+  tagPage,
+}: {
+  query: string;
+  mayManageTags: boolean;
+  ownerPage: number;
+  petPage: number;
+  tagPage: number;
+}) {
   /*
     Asked in parallel. Three sequential round trips would put the slowest one
     on the end of the other two, and owner search is the slowest read in the
     application — duplicate detection runs a trigram comparison on that path.
   */
-  const [owners, pets, tags] = await Promise.all([
-    listOwnersPage({ search: query }, { pageSize: PER_KIND }),
-    listPetsPage({ search: query }, { pageSize: PER_KIND }),
-    // Matched by the database, five at a time: this runs on every pause in typing.
-    mayManageTags ? searchTagsByLabel(query, PER_KIND) : Promise.resolve({ rows: [], total: 0 }),
+  const [owners, pets, initialTags] = await Promise.all([
+    listOwnersPage({ search: query }, { page: ownerPage, pageSize: PER_KIND }),
+    listPetsPage({ search: query }, { page: petPage, pageSize: PER_KIND }),
+    mayManageTags
+      ? searchTagsByLabel(query, PER_KIND, (tagPage - 1) * PER_KIND)
+      : Promise.resolve({ rows: [], total: 0 }),
   ]);
 
+  const tagPageCount = Math.max(1, Math.ceil(initialTags.total / PER_KIND));
+  const resolvedTagPage = Math.min(tagPage, tagPageCount);
+  const resolvedOwnerPage = owners.page;
+  const resolvedPetPage = pets.page;
+  const tags =
+    resolvedTagPage === tagPage
+      ? initialTags
+      : await searchTagsByLabel(query, PER_KIND, (resolvedTagPage - 1) * PER_KIND);
+
   const petOwners = await Promise.all(pets.rows.map((pet) => getOwner(pet.ownerId)));
+  const returnTo = buildSearchReturnTo(query, {
+    owners: { page: resolvedOwnerPage, pageCount: owners.pageCount },
+    pets: { page: resolvedPetPage, pageCount: pets.pageCount },
+    tags: { page: resolvedTagPage, pageCount: tagPageCount },
+  });
   const shownTags = tags.rows;
+  const tagPageData: Page<(typeof shownTags)[number]> = {
+    rows: shownTags,
+    total: tags.total,
+    page: resolvedTagPage,
+    pageSize: PER_KIND,
+    pageCount: tagPageCount,
+  };
   const nothing = owners.total === 0 && pets.total === 0 && shownTags.length === 0;
 
   // One sentence for all three kinds: "2 households and 1 animal match “Aquino”."
@@ -147,7 +187,10 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
           <Card className="!p-0" elevation="resting">
             <ul data-testid="search-owners" className="divide-border-base divide-y">
               {owners.rows.map((owner) => (
-                <Row key={owner.id} href={`/owners/${owner.id}`}>
+                <Row
+                  key={owner.id}
+                  href={`/owners/${owner.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                >
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="group-hover:text-primary font-medium transition-colors">
                       {owner.fullName}
@@ -162,6 +205,18 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
               ))}
             </ul>
           </Card>
+          <Pagination
+            page={owners}
+            base="/search"
+            params={{
+              q: query,
+              petsPage: resolvedPetPage > 1 ? String(resolvedPetPage) : undefined,
+              tagsPage: resolvedTagPage > 1 ? String(resolvedTagPage) : undefined,
+            }}
+            pageParamName="ownersPage"
+            noun={{ one: "household", many: "households" }}
+            matching={query}
+          />
         </Section>
       ) : null}
 
@@ -177,7 +232,7 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
           <Card className="!p-0" elevation="resting">
             <ul data-testid="search-pets" className="divide-border-base divide-y">
               {pets.rows.map((pet, index) => (
-                <Row key={pet.id} href={`/pets/${pet.id}`}>
+                <Row key={pet.id} href={`/pets/${pet.id}?returnTo=${encodeURIComponent(returnTo)}`}>
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="group-hover:text-primary font-medium transition-colors">
                       {pet.name}
@@ -192,6 +247,18 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
               ))}
             </ul>
           </Card>
+          <Pagination
+            page={pets}
+            base="/search"
+            params={{
+              q: query,
+              ownersPage: resolvedOwnerPage > 1 ? String(resolvedOwnerPage) : undefined,
+              tagsPage: resolvedTagPage > 1 ? String(resolvedTagPage) : undefined,
+            }}
+            pageParamName="petsPage"
+            noun={{ one: "animal", many: "animals" }}
+            matching={query}
+          />
         </Section>
       ) : null}
 
@@ -205,7 +272,14 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
                   not on one. The tag itself has no page: what somebody holding
                   a collar wants is the record, not the row.
                 */
-                <Row key={tag.id} href={tag.petId ? `/pets/${tag.petId}` : "/tags"}>
+                <Row
+                  key={tag.id}
+                  href={
+                    tag.petId
+                      ? `/pets/${tag.petId}?returnTo=${encodeURIComponent(returnTo)}`
+                      : "/tags"
+                  }
+                >
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <span className="group-hover:text-primary font-mono text-sm font-medium transition-colors">
                       {tag.label ?? "No ID"}
@@ -219,6 +293,18 @@ async function Results({ query, mayManageTags }: { query: string; mayManageTags:
               ))}
             </ul>
           </Card>
+          <Pagination
+            page={tagPageData}
+            base="/search"
+            params={{
+              q: query,
+              ownersPage: resolvedOwnerPage > 1 ? String(resolvedOwnerPage) : undefined,
+              petsPage: resolvedPetPage > 1 ? String(resolvedPetPage) : undefined,
+            }}
+            pageParamName="tagsPage"
+            noun={{ one: "collar tag", many: "collar tags" }}
+            matching={query}
+          />
         </Section>
       ) : null}
     </>
@@ -275,7 +361,13 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
         </p>
       ) : (
         <Suspense key={raw} fallback={<ListSkeleton />}>
-          <Results query={raw} mayManageTags={mayManageTags} />
+          <Results
+            query={raw}
+            mayManageTags={mayManageTags}
+            ownerPage={pageParam(params.ownersPage) ?? 1}
+            petPage={pageParam(params.petsPage) ?? 1}
+            tagPage={pageParam(params.tagsPage) ?? 1}
+          />
         </Suspense>
       )}
     </>

@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
-import { Text, TextInput } from "./text";
+import { Text, TextColorProvider, TextInput } from "./text";
 import type { RegistrationStatus, VaccinationStanding } from "@identipet/domain";
 import { Icon, type Glyph } from "./icons";
 import { useTheme } from "../use-theme";
@@ -84,6 +84,10 @@ export function makeStyles(t: Theme) {
       borderWidth: 1,
       borderColor: t.color.borderStrong,
     },
+    buttonSelected: {
+      backgroundColor: t.color.primary,
+      borderColor: t.color.primary,
+    },
     buttonDisabled: { opacity: 0.5 },
     /*
       Pressed state is a scale, matching the web's `active:scale-[0.985]`.
@@ -97,6 +101,7 @@ export function makeStyles(t: Theme) {
     },
     buttonLabel: { color: t.color.primaryFg, fontWeight: "600", fontSize: 15 },
     buttonLabelSecondary: { color: t.color.text },
+    buttonLabelSelected: { color: t.color.primaryFg },
 
     chip: {
       backgroundColor: t.color.surfaceRaised,
@@ -241,10 +246,13 @@ export function Button({
   inline,
   compact,
   accessibilityLabel,
+  selected,
 }: {
   label: string;
   /** A fuller spoken name, for a button repeated per item ("Correct Anti-Rabies, 10 May"). */
   accessibilityLabel?: string;
+  /** A non-pressable current choice that remains announced as selected. */
+  selected?: boolean;
   onPress: () => void;
   disabled?: boolean;
   busy?: boolean;
@@ -270,18 +278,23 @@ export function Button({
   return (
     <Pressable
       onPress={onPress}
-      disabled={isDisabled}
+      disabled={isDisabled || selected}
       accessibilityRole="button"
       // Named explicitly: while busy the label is swapped for a spinner, and a
       // Pressable with no label is read out by its state ("busy") instead.
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: Boolean(isDisabled), busy: Boolean(busy) }}
+      accessibilityState={{
+        disabled: Boolean(isDisabled),
+        busy: Boolean(busy),
+        selected: Boolean(selected),
+      }}
       style={({ pressed }) => [
         styles.button,
         variant === "secondary" && styles.buttonSecondary,
+        selected && styles.buttonSelected,
         inline && styles.buttonInline,
         compact && styles.buttonCompact,
-        isDisabled && styles.buttonDisabled,
+        isDisabled && !selected && styles.buttonDisabled,
         pressed && (variant === "secondary" ? styles.buttonPressedSecondary : styles.buttonPressed),
       ]}
     >
@@ -297,7 +310,11 @@ export function Button({
             />
           ) : null}
           <Text
-            style={[styles.buttonLabel, variant === "secondary" && styles.buttonLabelSecondary]}
+            style={[
+              styles.buttonLabel,
+              variant === "secondary" && styles.buttonLabelSecondary,
+              selected && styles.buttonLabelSelected,
+            ]}
           >
             {label}
           </Text>
@@ -671,7 +688,10 @@ export function Banner({
   return (
     <View style={[styles.banner, toneStyle]} accessibilityLiveRegion="polite">
       <Text style={styles.bannerTitle}>{title}</Text>
-      {children}
+      {/* Body text that names no colour is readable on the box in either theme. */}
+      <TextColorProvider value={StyleSheet.flatten(styles.bodyText).color as string | undefined}>
+        {children}
+      </TextColorProvider>
     </View>
   );
 }

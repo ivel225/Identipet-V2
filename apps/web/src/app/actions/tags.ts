@@ -30,6 +30,7 @@ import {
   parseTagPayload,
   toTagPayload,
   PARSE_FAILURE_MESSAGES,
+  SUGGESTION_LIMIT,
 } from "@identipet/domain";
 import type { NfcTag } from "@identipet/domain";
 
@@ -701,7 +702,7 @@ export interface TaggablePet {
  * to browse households from a screen whose whole design assumes you are
  * holding an animal's collar.
  *
- * Capped at eight, typed or not. An empty query lists the first eight by name,
+ * Capped at ten, typed or not. An empty query lists the ten most recent,
  * so the list can drop down before anything is typed; returning the whole
  * register to a bare request would make this an export by another name.
  */
@@ -710,7 +711,11 @@ export async function searchPetsForTagging(query: unknown): Promise<TaggablePet[
   if (refused) return [];
 
   const trimmed = typeof query === "string" ? query.trim().slice(0, 80) : "";
-  const page = await listPetsPage(trimmed ? { search: trimmed } : {}, { page: 1, pageSize: 8 });
+  const page = await listPetsPage(trimmed ? { search: trimmed } : {}, {
+    page: 1,
+    pageSize: SUGGESTION_LIMIT,
+    order: trimmed ? "name" : "recent",
+  });
   const pets = page.rows;
 
   return Promise.all(

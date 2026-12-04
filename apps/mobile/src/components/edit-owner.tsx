@@ -2,16 +2,16 @@ import { saveOutcome, timeSave } from "../perf";
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "./text";
-import { fieldErrorsFrom, ownerInputSchema, type DeviceOwnerDetail } from "@identipet/domain";
+import {
+  CDO_BARANGAYS,
+  fieldErrorsFrom,
+  ownerInputSchema,
+  type DeviceOwnerDetail,
+} from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "./ui";
 import { Select } from "./select";
-import {
-  fetchBarangayList,
-  updateOwnerRecord,
-  type OwnerEditFields,
-  type RequestIdentity,
-} from "../api";
-import { useBrowse } from "../use-register";
+import { updateOwnerRecord, type OwnerEditFields, type RequestIdentity } from "../api";
+import { useBarangayList } from "../barangay-list";
 import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 
 /**
@@ -62,8 +62,16 @@ export function EditOwnerForm({
   const [problem, setProblem] = useState<{ stale: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  /* The console's barangay picker. Needs a connection, as it does there. */
-  const barangays = useBrowse(async () => fetchBarangayList(await identity()), [identity]);
+  const { data: barangays } = useBarangayList(identity);
+  const barangayOptions = (barangays?.rows ?? []).map(({ id, name }) => ({ id, label: name }));
+  // Keep the selected barangay visible if it is no longer in the active list.
+  if (form.barangayId && !barangayOptions.some(({ id }) => id === form.barangayId)) {
+    const name =
+      form.barangayId === record.barangayId
+        ? record.barangayName
+        : CDO_BARANGAYS.find(({ id }) => id === form.barangayId)?.name;
+    barangayOptions.push({ id: form.barangayId, label: name ?? "Current barangay" });
+  }
 
   const set = (key: keyof OwnerEditFields) => (value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -167,25 +175,9 @@ export function EditOwnerForm({
         <Select
           label="Barangay"
           value={form.barangayId}
-          options={[
-            { id: "", label: "No barangay" },
-            /*
-              With no connection the list is empty, and a value with no
-              matching option renders as "No barangay" — a form that silently
-              proposes clearing the barangay. So the record's own barangay is
-              always an option, named, whether or not the list arrived.
-            */
-            ...(barangays.data
-              ? barangays.data.rows.map((b) => ({ id: b.id, label: b.name }))
-              : record.barangayId
-                ? [{ id: record.barangayId, label: record.barangayName ?? "Current barangay" }]
-                : []),
-          ]}
+          options={[{ id: "", label: "No barangay" }, ...barangayOptions]}
           onChange={set("barangayId")}
         />
-        {barangays.problem && !barangays.data ? (
-          <Hint>The barangay list needs a connection. Leave it as it is until there is one.</Hint>
-        ) : null}
         {errors.barangayId ? <Text style={styles.error}>{errors.barangayId.join(" ")}</Text> : null}
       </View>
 

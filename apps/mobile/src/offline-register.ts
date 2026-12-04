@@ -15,7 +15,13 @@ import {
   type CachedRecord,
 } from "./record-cache";
 import { tagStore, updateRegister, writeRegister } from "./register-store";
-import { currentGeneration, isCurrentGeneration, scopeId, type StaffScope } from "./scope";
+import {
+  currentGeneration,
+  isCurrentGeneration,
+  offlineAccess,
+  scopeId,
+  type StaffScope,
+} from "./scope";
 import { vaultRead, vaultWrite } from "./vault";
 
 /**
@@ -407,6 +413,27 @@ async function resolveSavedTagRow(
       },
     },
   };
+}
+
+/**
+ * Pets known from this phone's fresh tag index to hold an active collar tag.
+ * Used offline so pickers keep already-tagged pets unselectable.
+ */
+export async function activeTaggedPetIds(
+  scope: StaffScope,
+  now = Date.now(),
+): Promise<Set<string>> {
+  const access = await offlineAccess(scope, now);
+  if (!access.allowed) return new Set();
+  const read = await tags().read(scope);
+  if (read.savedAt === null || now - read.savedAt >= MAX_AGE_MS) return new Set();
+  const ids = new Set<string>();
+  for (const row of read.items) {
+    if (row.status === "active" && typeof row.petId === "string" && row.petId.length > 0) {
+      ids.add(row.petId);
+    }
+  }
+  return ids;
 }
 
 export async function identifyOffline(

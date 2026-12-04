@@ -946,7 +946,7 @@
     "id": "barangay-names-match-psgc",
     "guard": "Barangay names match the national PSGC register",
     "why": "A barangay spelled the way somebody in the office says it, rather than the way the national register writes it, looks completely correct on screen. It surfaces later -- when a return is filed, an export is joined to PSA population figures, or a vaccination round is reconciled -- against a barangay that officially does not exist under that name. Two were wrong when this check was first run: Canitoan for Canito-an, and F.S. Catanico for F. S. Catanico. This mutation puts one of them back.",
-    "file": "src/lib/data/fixtures.ts",
+    "file": "../../packages/domain/src/barangays.ts",
     "edits": [
       {
         "find": "code: \"CDO-CANITO-AN\", name: \"Barangay Canito-an\"",
@@ -1507,8 +1507,8 @@
     "package": "mobile",
     "edits": [
       {
-        "find": "      try {\n        await NfcManager.ndefHandler.makeReadOnly();\n      } catch {\n        return { kind: \"written\", locked: false, lockFailed: true };\n      }",
-        "replace": "      await NfcManager.ndefHandler.makeReadOnly(); /* MUTANT: a lock failure is a write failure */",
+        "find": "        await NfcManager.ndefHandler.makeReadOnly();\n      } catch {\n        return { kind: \"written\", locked: false, lockFailed: true, ...(chipId ? { chipId } : {}) };\n      }",
+        "replace": "        await NfcManager.ndefHandler.makeReadOnly();\n      } finally {\n        /* MUTANT: a lock failure is a write failure */\n      }",
         "occurrences": 1
       }
     ],

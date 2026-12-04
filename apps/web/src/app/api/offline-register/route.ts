@@ -8,8 +8,12 @@ import { loadRegisterSource, loadSnapshotPart, saveSnapshot, type RegisterSource
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-async function buildSnapshot(snapshotId?: string): Promise<OfflineRegisterSnapshot> {
-  const { owners, pets, barangays, vaccinations, tags } = await loadRegisterSource();
+async function buildSnapshot(
+  includeCreatedAt: boolean,
+  snapshotId?: string,
+): Promise<OfflineRegisterSnapshot> {
+  const { owners, pets, barangays, vaccinations, tags } =
+    await loadRegisterSource(includeCreatedAt);
   const generated = new Date();
   const ownerNames = new Map(owners.map((owner) => [owner.id, owner.fullName]));
   const petIds = new Set(pets.map((pet) => pet.id));
@@ -42,6 +46,7 @@ async function buildSnapshot(snapshotId?: string): Promise<OfflineRegisterSnapsh
       barangayId: owner.barangayId,
       barangayName: owner.barangayName,
       registrationStatus: owner.registrationStatus,
+      createdAt: includeCreatedAt ? owner.createdAt : undefined,
     })),
     pets: pets.map((pet) => ({
       id: pet.id,
@@ -57,6 +62,7 @@ async function buildSnapshot(snapshotId?: string): Promise<OfflineRegisterSnapsh
       age: formatAge(pet.birthDate, generated),
       registrationStatus: pet.registrationStatus,
       vaccination: vaccinationStanding(doses.get(pet.id) ?? [], generated),
+      createdAt: includeCreatedAt ? pet.createdAt : undefined,
     })),
     tags: tags.map((tag) => ({
       tokenDigest: tag.tokenHash,
@@ -119,7 +125,11 @@ export async function GET(request: Request) {
       body = saved.body;
     } else {
       if (part > 1) return refusal(409, "snapshot_required");
-      const snapshot = await buildSnapshot(requested.length ? randomUUID() : undefined);
+      // Older phone builds validate snapshot row keys strictly.
+      const snapshot = await buildSnapshot(
+        params.get("includeCreatedAt") === "1",
+        requested.length ? randomUUID() : undefined,
+      );
       const parts = encodeRegisterParts(snapshot);
       if (parts.length > MAX_PARTS || parts.some(({ bytes }) => bytes > MAX_PART_BYTES)) {
         return refusal(413, "register_too_large");

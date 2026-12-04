@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
 import type { UserRole } from "@identipet/domain";
@@ -13,11 +13,16 @@ import {
   List,
   ListRow,
   PageHeader,
+  SectionLabel,
   useStyles,
 } from "../components/ui";
 import { actOnTag, renameTagId } from "../api";
-import { fetchStockAndKeep } from "../stock-cache";
+import { savedAgo, stockPageWithLocal } from "../stock-cache";
+import { TagAssign } from "../components/tag-assign";
 import { useBrowse, useIdentity } from "../use-register";
+import { useSession } from "../use-session";
+import { PageFooter } from "../components/page-footer";
+import { useListView, useLocalPage } from "../use-list-view";
 
 /**
  * Blank tags the office has written and numbered, waiting for an animal.
@@ -43,8 +48,25 @@ import { useBrowse, useIdentity } from "../use-register";
 export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: UserRole }) {
   const styles = useStyles();
   const identity = useIdentity(baseUrl, role);
-  // Every read is also saved, for choosing a tag while registering offline.
-  const tags = useBrowse(async () => fetchStockAndKeep(await identity()), [identity]);
+  const { session } = useSession();
+  const [writerVersion, setWriterVersion] = useState(0);
+  /*
+    One page of stock, asked of the server (20 rows), plus the tags numbered on
+    this phone and not yet registered, which only this phone knows about. With
+    no signal the page comes from the saved copy. The page survives Back.
+  */
+  const stockView = useListView("tags:stock", "");
+  const fresh = useRef(false);
+  const tags = useBrowse(async () => {
+    const force = fresh.current;
+    fresh.current = false;
+    return stockPageWithLocal(await identity(), session?.profileId, stockView.page, { force });
+  }, [identity, session?.profileId, stockView.page]);
+  /* After this screen changes the stock, the offline copy is brought up to date too. */
+  const reloadFresh = () => {
+    fresh.current = true;
+    tags.reload();
+  };
 
   /* The tag being taken out of storage, and why. */
   const [removing, setRemoving] = useState<{ id: string; label: string } | null>(null);
@@ -59,6 +81,8 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const rows = tags.data?.rows ?? [];
+  const waiting = tags.data?.local ?? [];
+  const waitingPage = useLocalPage(waiting, "", "tags:stock:waiting");
 
   async function saveId() {
     if (!removing || busy || idDraft.trim() === "" || idDraft.trim() === removing.label) return;
@@ -69,7 +93,7 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
       setNote({ ok: result.kind === "renamed", text: result.message });
       if (result.kind === "renamed") {
         setRemoving({ ...removing, label: result.label });
-        tags.reload();
+        reloadFresh();
       }
     } finally {
       setBusy(false);
@@ -86,7 +110,7 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
       if (result.kind === "done") {
         setRemoving(null);
         setReason("");
-        tags.reload();
+        reloadFresh();
       }
     } finally {
       setBusy(false);
@@ -95,7 +119,14 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
 
   return (
     <View style={{ gap: 12 }}>
-      <PageHeader title="Tag storage">Blank collar tags, numbered and not yet linked.</PageHeader>
+      <PageHeader title="Tag storage">Collar tags waiting to be linked.</PageHeader>
+      <TagAssign
+        key={writerVersion}
+        baseUrl={baseUrl}
+        role={role}
+        onConfirmed={reloadFresh}
+        onDone={() => setWriterVersion((version) => version + 1)}
+      />
 
       {tags.problem ? (
         <Banner
@@ -155,36 +186,88 @@ export function TagStorageScreen({ baseUrl, role }: { baseUrl: string; role: Use
         </Card>
       ) : null}
 
+      {tags.data?.offline ? (
+        <Banner tone="warn" title="No connection">
+          <Text style={styles.bodyText}>
+            {tags.data.savedAt !== null
+              ? `Showing the list saved ${savedAgo(tags.data.savedAt)} ago. It updates when there is a signal.`
+              : "The office list has not been saved on this phone yet. Only tags numbered here are shown."}
+          </Text>
+        </Banner>
+      ) : null}
+
       {tags.loading ? (
         <EmptyState title="Loading tag storage…" />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && waiting.length === 0 ? (
         <EmptyState title="No blank tags in storage">
-          Tap a blank tag on the Scan tab to number and write one.
+          Use Write new tag to number a blank collar.
         </EmptyState>
       ) : (
         <>
-          <List>
-            {rows.map((tag, index) => (
-              <ListRow
-                key={tag.id}
-                first={index === 0}
-                icon="tags"
-                title={tag.label}
-                meta={`${tag.status}${tag.issuedAt ? ` · written ${tag.issuedAt.slice(0, 10)}` : ""}`}
-                onPress={() => {
-                  setNote(null);
-                  setReason("");
-                  setRemoving({ id: tag.id, label: tag.label });
-                  setIdDraft(tag.label);
-                }}
+          {waiting.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              <SectionLabel>Waiting to sync · {waiting.length}</SectionLabel>
+              <List>
+                {waitingPage.rows.map((tag, index) => (
+                  <ListRow
+                    key={tag.id}
+                    first={index === 0}
+                    icon="tags"
+                    title={tag.label}
+                    meta={
+                      tag.status === "active"
+                        ? "Numbered on this phone · waiting to sync"
+                        : "Written, not read back yet · waiting to sync"
+                    }
+                  />
+                ))}
+              </List>
+              <PageFooter
+                page={waitingPage.page}
+                pageCount={waitingPage.pageCount}
+                total={waitingPage.total}
+                shown={waitingPage.rows.length}
+                onPage={waitingPage.setPage}
               />
-            ))}
-          </List>
-          <Hint>
-            {rows.length} blank {rows.length === 1 ? "tag" : "tags"} in storage. To link one, tap it
-            on the Scan tab — the app reads its code and asks which animal it belongs to. Tap a row
-            here to correct its printed ID or take it out of storage.
-          </Hint>
+              <Hint>
+                These were numbered on this phone with no signal. They reach the office, and can be
+                linked or corrected here, once the phone syncs.
+              </Hint>
+            </View>
+          ) : null}
+          {rows.length > 0 && tags.data ? (
+            <>
+              <List>
+                {rows.map((tag, index) => (
+                  <ListRow
+                    key={tag.id}
+                    first={index === 0}
+                    icon="tags"
+                    title={tag.label}
+                    meta={tag.status === "active" ? "Ready to link" : "Waiting for read-back"}
+                    onPress={() => {
+                      setNote(null);
+                      setReason("");
+                      setRemoving({ id: tag.id, label: tag.label });
+                      setIdDraft(tag.label);
+                    }}
+                  />
+                ))}
+              </List>
+              <PageFooter
+                page={tags.data.page}
+                pageCount={tags.data.pageCount}
+                total={tags.data.total}
+                shown={rows.length}
+                onPage={stockView.setPage}
+              />
+              <Hint>
+                {tags.data.total} blank {tags.data.total === 1 ? "tag" : "tags"} in storage. To link
+                one, tap it on the Scan tab — the app reads its code and asks which animal it
+                belongs to. Tap a row here to correct its printed ID or take it out of storage.
+              </Hint>
+            </>
+          ) : null}
         </>
       )}
     </View>

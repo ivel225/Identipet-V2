@@ -4,16 +4,18 @@ import * as Location from "expo-location";
 import { Text } from "../components/text";
 import {
   accuracyAdvice,
+  CDO_BARANGAYS,
   fieldErrorsFrom,
   ownerInputSchema,
   type UserRole,
 } from "@identipet/domain";
 import { Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "../components/ui";
 import { Select } from "../components/select";
-import { fetchBarangayList, fetchSimilarOwners } from "../api";
+import { fetchSimilarOwners } from "../api";
+import { useBarangayList } from "../barangay-list";
 import type { DeviceSimilarOwner } from "@identipet/domain";
 import { CaptureNotSaved, enqueue } from "../outbox";
-import { useBrowse, useIdentity } from "../use-register";
+import { useIdentity } from "../use-register";
 import { useTheme } from "../use-theme";
 import { useScrollTop } from "../scroll-top";
 import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
@@ -67,9 +69,13 @@ export function CaptureScreen({
   const theme = useTheme();
   const [form, setForm] = useState(EMPTY);
 
-  /* The console's barangay picker. Needs a connection; skipping it is allowed. */
   const identity = useIdentity(baseUrl, role);
-  const barangays = useBrowse(async () => fetchBarangayList(await identity()), [identity]);
+  const { data: barangays } = useBarangayList(identity);
+  const barangayOptions = (barangays?.rows ?? []).map(({ id, name }) => ({ id, label: name }));
+  if (form.barangayId && !barangayOptions.some(({ id }) => id === form.barangayId)) {
+    const selected = CDO_BARANGAYS.find(({ id }) => id === form.barangayId);
+    barangayOptions.push({ id: form.barangayId, label: selected?.name ?? "Current barangay" });
+  }
 
   /*
     The console's "Household location (optional)", on the same form.
@@ -346,17 +352,9 @@ export function CaptureScreen({
           <Select
             label="Barangay"
             value={form.barangayId}
-            options={[
-              { id: "", label: barangays.data ? "Choose a barangay" : "No barangay" },
-              ...(barangays.data?.rows ?? []).map((b) => ({ id: b.id, label: b.name })),
-            ]}
+            options={[{ id: "", label: "Choose a barangay" }, ...barangayOptions]}
             onChange={set("barangayId")}
           />
-          {barangays.problem && !barangays.data ? (
-            <Text style={styles.fieldHint}>
-              The barangay list needs a connection. You can save without one.
-            </Text>
-          ) : null}
           {errors.barangayId ? (
             <Text style={styles.error}>{errors.barangayId.join(" ")}</Text>
           ) : null}

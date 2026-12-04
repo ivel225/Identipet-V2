@@ -29,6 +29,7 @@ import { PetPhoto } from "@/components/pets/pet-photo";
 import { PerfDisplayMarker } from "@/components/perf/perf-display-marker";
 import { VaccinationSection } from "@/components/vaccinations/vaccination-section";
 import { getViewer } from "@/lib/session/viewer";
+import { safeReturnTo } from "@/lib/navigation/return-to";
 
 const SPECIES_LABEL = { dog: "Dog", cat: "Cat", other: "Other" } as const;
 const SEX_LABEL = { male: "Male", female: "Female", unknown: "Unknown" } as const;
@@ -43,7 +44,7 @@ export async function generateMetadata({ params }: PageProps<"/pets/[id]">): Pro
 export default async function PetDetailPage({ params, searchParams }: PageProps<"/pets/[id]">) {
   const { id } = await params;
   // Set by the scan screen when a collar read opened this record.
-  const { scanned } = await searchParams;
+  const { scanned, returnTo } = await searchParams;
   // This page's share of the request that opened it, for performance timing.
   const timing = new ServerTiming();
 
@@ -81,7 +82,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
       {/* Closes a performance-testing scan, if one is waiting for this pet. */}
       <PerfDisplayMarker petId={pet.id} serverTiming={timing.split()} />
       <PageHeader
-        parent={{ href: "/pets", label: "Pets" }}
+        parent={{ href: safeReturnTo(returnTo, "/pets"), label: "Back to list" }}
         title={pet.name}
         description={owner ? `Owned by ${owner.fullName}` : "Owner record unavailable"}
         updatedAt={pet.updatedAt}
@@ -174,7 +175,9 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
         </section>
 
         <TagSection
+          key={pet.id}
           petId={pet.id}
+          petName={pet.name}
           tags={tags}
           canManage={mayManageTags}
           stockTagLabels={stockTagLabels}
@@ -182,6 +185,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
       </div>
 
       <VaccinationSection
+        key={pet.id}
         petId={pet.id}
         petName={pet.name}
         species={pet.species}

@@ -315,6 +315,38 @@ export async function listProfiles(): Promise<Profile[]> {
   }));
 }
 
+export async function listProfilesPage(request: PageRequest = {}): Promise<Page<Profile>> {
+  const supabase = await createClient();
+  const counted = await supabase.from("profiles").select("id", { count: "exact", head: true });
+  if (counted.error) throw new Error(`listProfilesPage: ${counted.error.message}`);
+
+  const total = counted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage([], 0, resolved);
+
+  const rows = orThrow(
+    "listProfilesPage",
+    await supabase
+      .from("profiles")
+      .select("id, display_name, role, active, created_at")
+      .order("display_name")
+      .order("id")
+      .range(resolved.from, resolved.to),
+  );
+
+  return toPage(
+    rows.map((r) => ({
+      id: r.id,
+      displayName: r.display_name,
+      role: r.role,
+      active: r.active,
+      createdAt: r.created_at,
+    })),
+    total,
+    resolved,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Owners
 // ---------------------------------------------------------------------------
@@ -473,12 +505,15 @@ export async function listOwnersPage(
   const resolved = resolvePage(request, total);
   if (total === 0) return toPage<Owner>([], 0, resolved);
 
-  const { data, error } = await build(`${OWNER_COLUMNS}, barangays ( name )`, false)
+  let pageQuery = build(`${OWNER_COLUMNS}, barangays ( name )`, false);
+  if (request.order === "recent") {
+    pageQuery = pageQuery.order("created_at", { ascending: false }).order("id");
+  } else {
     // Same tie-break as the walked read: two people can share a full name, and
     // an unstable order makes page two overlap page one.
-    .order("full_name")
-    .order("id")
-    .range(resolved.from, resolved.to);
+    pageQuery = pageQuery.order("full_name").order("id");
+  }
+  const { data, error } = await pageQuery.range(resolved.from, resolved.to);
 
   if (error) throw new Error(`listOwnersPage: ${error.message}`);
   const rows = (data ?? []) as unknown as OwnerRow[];
@@ -515,6 +550,30 @@ export async function listArchivedOwners(): Promise<Owner[]> {
     COMPLETE_REGISTER_MAX_PAGES,
   )) as OwnerRow[];
   return rows.map(toOwner);
+}
+
+export async function listArchivedOwnersPage(request: PageRequest = {}): Promise<Page<Owner>> {
+  const supabase = await createClient();
+  const counted = await supabase
+    .from("owners")
+    .select("id", { count: "exact", head: true })
+    .not("archived_at", "is", null);
+  if (counted.error) throw new Error(`listArchivedOwnersPage: ${counted.error.message}`);
+
+  const total = counted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage([], 0, resolved);
+
+  const { data, error } = await supabase
+    .from("owners")
+    .select(`${OWNER_COLUMNS}, barangays ( name )`)
+    .not("archived_at", "is", null)
+    .order("archived_at", { ascending: false })
+    .order("id")
+    .range(resolved.from, resolved.to);
+
+  if (error) throw new Error(`listArchivedOwnersPage: ${error.message}`);
+  return toPage(((data ?? []) as unknown as OwnerRow[]).map(toOwner), total, resolved);
 }
 
 /**
@@ -683,10 +742,13 @@ export async function listPetsPage(
   const resolved = resolvePage(request, total);
   if (total === 0) return toPage<Pet>([], 0, resolved);
 
-  const { data, error } = await build(PET_COLUMNS, false)
-    .order("name")
-    .order("id")
-    .range(resolved.from, resolved.to);
+  let pageQuery = build(PET_COLUMNS, false);
+  if (request.order === "recent") {
+    pageQuery = pageQuery.order("created_at", { ascending: false }).order("id");
+  } else {
+    pageQuery = pageQuery.order("name").order("id");
+  }
+  const { data, error } = await pageQuery.range(resolved.from, resolved.to);
 
   if (error) throw new Error(`listPetsPage: ${error.message}`);
   const rows = (data ?? []) as unknown as PetRow[];
@@ -723,6 +785,30 @@ export async function listArchivedPets(): Promise<Pet[]> {
     COMPLETE_REGISTER_MAX_PAGES,
   )) as PetRow[];
   return rows.map(toPet);
+}
+
+export async function listArchivedPetsPage(request: PageRequest = {}): Promise<Page<Pet>> {
+  const supabase = await createClient();
+  const counted = await supabase
+    .from("pets")
+    .select("id", { count: "exact", head: true })
+    .not("archived_at", "is", null);
+  if (counted.error) throw new Error(`listArchivedPetsPage: ${counted.error.message}`);
+
+  const total = counted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage([], 0, resolved);
+
+  const { data, error } = await supabase
+    .from("pets")
+    .select(PET_COLUMNS)
+    .not("archived_at", "is", null)
+    .order("archived_at", { ascending: false })
+    .order("id")
+    .range(resolved.from, resolved.to);
+
+  if (error) throw new Error(`listArchivedPetsPage: ${error.message}`);
+  return toPage(((data ?? []) as unknown as PetRow[]).map(toPet), total, resolved);
 }
 
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
@@ -899,6 +985,39 @@ export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
     result: r.result,
     source: r.source,
   }));
+}
+
+export async function listRecentScansPage(request: PageRequest = {}): Promise<Page<ScanEvent>> {
+  const supabase = await createClient();
+  const counted = await supabase.from("scan_events").select("id", { count: "exact", head: true });
+  if (counted.error) throw new Error(`listRecentScansPage: ${counted.error.message}`);
+
+  const total = counted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage([], 0, resolved);
+
+  const rows = orThrow(
+    "listRecentScansPage",
+    await supabase
+      .from("scan_events")
+      .select("id, occurred_at, pet_id, actor_id, result, source")
+      .order("occurred_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(resolved.from, resolved.to),
+  );
+
+  return toPage(
+    rows.map((r) => ({
+      id: String(r.id),
+      occurredAt: r.occurred_at,
+      petId: r.pet_id,
+      actorId: r.actor_id,
+      result: r.result,
+      source: r.source,
+    })),
+    total,
+    resolved,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,6 +1390,7 @@ export async function listActiveTags(): Promise<NfcTag[]> {
 export async function searchTagsByLabel(
   search: string,
   limit: number,
+  offset = 0,
 ): Promise<{ rows: NfcTag[]; total: number }> {
   const supabase = await createClient();
   const { data, error, count } = await supabase
@@ -1280,7 +1400,7 @@ export async function searchTagsByLabel(
     .in("status", ["issued", "active"])
     .or("status.eq.active,pet_id.is.null")
     .order("label")
-    .limit(limit);
+    .range(offset, offset + limit - 1);
   if (error) throw new Error(`searchTagsByLabel: ${error.message}`);
 
   const rows = (data ?? []) as unknown as TagRow[];
@@ -1333,6 +1453,63 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
   }));
 }
 
+export async function listUnassignedTagsPage(
+  request: PageRequest = {},
+): Promise<Page<NfcTag> & { readyCount: number }> {
+  const supabase = await createClient();
+  const [counted, readyCounted] = await Promise.all([
+    supabase
+      .from("nfc_tags")
+      .select("id", { count: "exact", head: true })
+      .is("pet_id", null)
+      .in("status", ["issued", "active"]),
+    supabase
+      .from("nfc_tags")
+      .select("id", { count: "exact", head: true })
+      .is("pet_id", null)
+      .eq("status", "active"),
+  ]);
+  if (counted.error) throw new Error(`listUnassignedTagsPage: ${counted.error.message}`);
+  if (readyCounted.error) throw new Error(`listUnassignedTagsPage: ${readyCounted.error.message}`);
+
+  const total = counted.count ?? 0;
+  const readyCount = readyCounted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return { ...toPage([], 0, resolved), readyCount };
+
+  const rows = orThrow(
+    "listUnassignedTagsPage",
+    await supabase
+      .from("nfc_tags")
+      .select(TAG_COLUMNS)
+      .is("pet_id", null)
+      .in("status", ["issued", "active"])
+      .order("label")
+      .order("id")
+      .range(resolved.from, resolved.to),
+  );
+
+  return {
+    ...toPage(
+      rows.map((r) => ({
+        id: r.id,
+        petId: r.pet_id,
+        tokenHash: r.token_hash,
+        status: r.status,
+        issuedAt: r.issued_at,
+        verifiedAt: r.verified_at,
+        revokedAt: r.revoked_at,
+        revokedReason: r.revoked_reason,
+        replacedTagId: r.replaced_tag_id,
+        label: r.label,
+      })),
+      total,
+      resolved,
+    ),
+    readyCount,
+  };
+}
+
 export async function listRemovedStockTags(): Promise<NfcTag[]> {
   const supabase = await createClient();
   const rows = orThrow(
@@ -1358,6 +1535,51 @@ export async function listRemovedStockTags(): Promise<NfcTag[]> {
     replacedTagId: r.replaced_tag_id,
     label: r.label,
   }));
+}
+
+export async function listRemovedStockTagsPage(request: PageRequest = {}): Promise<Page<NfcTag>> {
+  const supabase = await createClient();
+  const counted = await supabase
+    .from("nfc_tags")
+    .select("id", { count: "exact", head: true })
+    .is("pet_id", null)
+    .eq("status", "revoked")
+    .is("number_released_at", null);
+  if (counted.error) throw new Error(`listRemovedStockTagsPage: ${counted.error.message}`);
+
+  const total = counted.count ?? 0;
+  const resolved = resolvePage(request, total);
+  if (total === 0) return toPage([], 0, resolved);
+
+  const rows = orThrow(
+    "listRemovedStockTagsPage",
+    await supabase
+      .from("nfc_tags")
+      .select(TAG_COLUMNS)
+      .is("pet_id", null)
+      .eq("status", "revoked")
+      .is("number_released_at", null)
+      .order("revoked_at", { ascending: false })
+      .order("id")
+      .range(resolved.from, resolved.to),
+  );
+
+  return toPage(
+    rows.map((r) => ({
+      id: r.id,
+      petId: r.pet_id,
+      tokenHash: r.token_hash,
+      status: r.status,
+      issuedAt: r.issued_at,
+      verifiedAt: r.verified_at,
+      revokedAt: r.revoked_at,
+      revokedReason: r.revoked_reason,
+      replacedTagId: r.replaced_tag_id,
+      label: r.label,
+    })),
+    total,
+    resolved,
+  );
 }
 
 /**

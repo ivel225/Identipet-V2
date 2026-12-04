@@ -11,8 +11,15 @@ import {
 } from "@/lib/data/repository";
 import { getViewer } from "@/lib/session/viewer";
 import { can, pilotDateOf, type Owner } from "@identipet/domain";
+import { pageArray } from "@/lib/data/array-page";
+import { pageParam, pageSizeParam } from "@/lib/data/page-request";
+import { Pagination } from "@/components/ui/pagination";
 
 export const metadata = { title: "Archive" };
+
+function queryString(value: string | string[] | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
 
 /**
  * The archive: everything put away, with Restore.
@@ -31,17 +38,34 @@ export const metadata = { title: "Archive" };
  * every action checks for itself. A collar retired from an animal is not here:
  * it is that animal's history, not something removed.
  */
-export default async function ArchivePage() {
+export default async function ArchivePage({ searchParams }: PageProps<"/archive">) {
   const viewer = await getViewer();
   const mayRestoreRecords = Boolean(viewer && can(viewer, "edit_verified_records"));
   const mayRestoreTags = Boolean(viewer && can(viewer, "manage_tags"));
   if (!mayRestoreRecords && !mayRestoreTags) return <PermissionDeniedState what="the archive" />;
 
-  const [owners, pets, tags] = await Promise.all([
+  const params = await searchParams;
+  const pageSize = pageSizeParam(params.pageSize);
+  const [ownerRows, petRows, tagRows] = await Promise.all([
     mayRestoreRecords ? listArchivedOwners() : Promise.resolve([]),
     mayRestoreRecords ? listArchivedPets() : Promise.resolve([]),
     mayRestoreTags ? listRemovedStockTags() : Promise.resolve([]),
   ]);
+  const ownersPage = pageArray(ownerRows, { page: pageParam(params.ownersPage), pageSize });
+  const petsPage = pageArray(petRows, { page: pageParam(params.petsPage), pageSize });
+  const tagsPage = pageArray(tagRows, { page: pageParam(params.tagsPage), pageSize });
+  const returnParams = new URLSearchParams();
+  if (ownersPage.page > 1) returnParams.set("ownersPage", String(ownersPage.page));
+  if (petsPage.page > 1) returnParams.set("petsPage", String(petsPage.page));
+  if (tagsPage.page > 1) returnParams.set("tagsPage", String(tagsPage.page));
+  if (params.pageSize) returnParams.set("pageSize", String(pageSize));
+  const returnTo = `/archive?${returnParams.toString()}`;
+  const owners = ownersPage.rows;
+  const pets = petsPage.rows;
+  const tags = tagsPage.rows;
+  const ownerTotal = ownersPage.total;
+  const petTotal = petsPage.total;
+  const tagTotal = tagsPage.total;
 
   // Each animal's household, archived or not — the row says which.
   const households = new Map<string, Owner>();
@@ -51,7 +75,7 @@ export default async function ArchivePage() {
     if (owner) households.set(owner.id, owner);
   }
 
-  const nothing = owners.length === 0 && pets.length === 0 && tags.length === 0;
+  const nothing = ownerTotal === 0 && petTotal === 0 && tagTotal === 0;
 
   return (
     <>
@@ -67,9 +91,9 @@ export default async function ArchivePage() {
         />
       ) : null}
 
-      {mayRestoreRecords && owners.length > 0 ? (
+      {mayRestoreRecords && ownerTotal > 0 ? (
         <section aria-labelledby="archived-owners" className="mb-6">
-          <SectionLabel id="archived-owners">Owners · {owners.length}</SectionLabel>
+          <SectionLabel id="archived-owners">Owners · {ownerTotal}</SectionLabel>
           <Card>
             <ul className="divide-border-base divide-y">
               {owners.map((owner) => (
@@ -77,7 +101,10 @@ export default async function ArchivePage() {
                   key={owner.id}
                   testId="archived-owner"
                   title={
-                    <Link href={`/owners/${owner.id}`} className="font-medium hover:underline">
+                    <Link
+                      href={`/owners/${owner.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                      className="font-medium hover:underline"
+                    >
                       {owner.fullName}
                     </Link>
                   }
@@ -90,12 +117,23 @@ export default async function ArchivePage() {
               ))}
             </ul>
           </Card>
+          <Pagination
+            page={ownersPage}
+            base="/archive"
+            params={{
+              petsPage: queryString(params.petsPage),
+              tagsPage: queryString(params.tagsPage),
+              pageSize: queryString(params.pageSize),
+            }}
+            pageParamName="ownersPage"
+            noun={{ one: "archived owner", many: "archived owners" }}
+          />
         </section>
       ) : null}
 
-      {mayRestoreRecords && pets.length > 0 ? (
+      {mayRestoreRecords && petTotal > 0 ? (
         <section aria-labelledby="archived-pets" className="mb-6">
-          <SectionLabel id="archived-pets">Pets · {pets.length}</SectionLabel>
+          <SectionLabel id="archived-pets">Pets · {petTotal}</SectionLabel>
           <Card>
             <ul className="divide-border-base divide-y">
               {pets.map((pet) => {
@@ -105,7 +143,10 @@ export default async function ArchivePage() {
                     key={pet.id}
                     testId="archived-pet"
                     title={
-                      <Link href={`/pets/${pet.id}`} className="font-medium hover:underline">
+                      <Link
+                        href={`/pets/${pet.id}?returnTo=${encodeURIComponent(returnTo)}`}
+                        className="font-medium hover:underline"
+                      >
                         {pet.name}
                       </Link>
                     }
@@ -124,12 +165,23 @@ export default async function ArchivePage() {
               })}
             </ul>
           </Card>
+          <Pagination
+            page={petsPage}
+            base="/archive"
+            params={{
+              ownersPage: queryString(params.ownersPage),
+              tagsPage: queryString(params.tagsPage),
+              pageSize: queryString(params.pageSize),
+            }}
+            pageParamName="petsPage"
+            noun={{ one: "archived pet", many: "archived pets" }}
+          />
         </section>
       ) : null}
 
-      {mayRestoreTags && tags.length > 0 ? (
+      {mayRestoreTags && tagTotal > 0 ? (
         <section aria-labelledby="removed-tags" className="mb-6">
-          <SectionLabel id="removed-tags">Tags removed from storage · {tags.length}</SectionLabel>
+          <SectionLabel id="removed-tags">Tags removed from storage · {tagTotal}</SectionLabel>
           <Card>
             <ul className="divide-border-base divide-y">
               {tags.map((tag) => (
@@ -150,6 +202,17 @@ export default async function ArchivePage() {
               writing again.
             </p>
           </Card>
+          <Pagination
+            page={tagsPage}
+            base="/archive"
+            params={{
+              ownersPage: queryString(params.ownersPage),
+              petsPage: queryString(params.petsPage),
+              pageSize: queryString(params.pageSize),
+            }}
+            pageParamName="tagsPage"
+            noun={{ one: "removed tag", many: "removed tags" }}
+          />
         </section>
       ) : null}
     </>

@@ -10,6 +10,7 @@ import { useScrollTop } from "../scroll-top";
 import { enqueueTagLink } from "../tag-links";
 import { savedAgo, stockWithSavedCopy } from "../stock-cache";
 import { Select } from "../components/select";
+import { DEFAULT_TAG_WRITE_SETTINGS, TagAssign, TagWriteOptions } from "../components/tag-assign";
 import { useBrowse, useIdentity } from "../use-register";
 import { useSession } from "../use-session";
 import { sessionCan } from "../auth";
@@ -111,7 +112,7 @@ export function PetCaptureScreen({
     animal is queued, so the link is queued behind it (see tag-links.ts).
   */
   const { session } = useSession();
-  const canTag = sessionCan(session, "manage_tags");
+  const canTag = sessionCan(session, "manage_tags") && sessionCan(session, "register_records");
   const identity = useIdentity(baseUrl, role);
   const stock = useBrowse(
     async () =>
@@ -140,6 +141,10 @@ export function PetCaptureScreen({
   /** A local save that failed: the form is kept exactly as typed. */
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState<string[]>([]);
+  const [tagSettings, setTagSettings] = useState(DEFAULT_TAG_WRITE_SETTINGS);
+  const [tagTarget, setTagTarget] = useState<{ petClientOperationId: string; name: string } | null>(
+    null,
+  );
 
   /*
     A visit runs household, then its animals, then where it is. Location comes
@@ -206,7 +211,8 @@ export function PetCaptureScreen({
     onDone(names);
   }
 
-  async function save(then: "finish" | "another") {
+  async function save(then: "finish" | "another" | "tag") {
+    if (busy || (then === "tag" && !canTag)) return;
     const parsed = petFieldsSchema.safeParse(form);
 
     if (!parsed.success) {
@@ -248,7 +254,7 @@ export function PetCaptureScreen({
       // The picture is keyed to the operation that creates the animal. It
       // uploads once that animal has a server id, which is the same
       // wait-for-the-record shape the animal itself uses for its household.
-      if (chosenTag) {
+      if (chosenTag && then !== "tag") {
         // A tag numbered here offline is linked by its operation, not its ID:
         // its ID is only settled once it registers.
         await enqueueTagLink({
@@ -274,7 +280,11 @@ export function PetCaptureScreen({
       setPhoto(null);
       setPhotoProblem(null);
 
-      if (then === "finish") {
+      if (then === "tag") {
+        setTagChoice("");
+        setTagTarget({ petClientOperationId: petRef, name: parsed.data.name });
+        scrollTop();
+      } else if (then === "finish") {
         finish(names);
       } else {
         // Back to the top, where the banner says it worked and the Name
@@ -284,6 +294,26 @@ export function PetCaptureScreen({
     } finally {
       setBusy(false);
     }
+  }
+
+  if (tagTarget) {
+    return (
+      <TagAssign
+        key={tagTarget.petClientOperationId}
+        baseUrl={baseUrl}
+        role={role}
+        target={tagTarget}
+        initialSettings={tagSettings}
+        autoStart
+        writeLabel="Write new NFC tag"
+        onOfflineConfirmed={stock.reload}
+        onDone={() => {
+          setTagTarget(null);
+          setTagSettings(DEFAULT_TAG_WRITE_SETTINGS);
+          scrollTop();
+        }}
+      />
+    );
   }
 
   if (atLocation) {
@@ -406,6 +436,14 @@ export function PetCaptureScreen({
               ]}
               onChange={setTagChoice}
             />
+            <Button
+              label="Write new NFC tag"
+              icon="nfc"
+              onPress={() => void save("tag")}
+              busy={busy}
+            />
+            <TagWriteOptions settings={tagSettings} onChange={setTagSettings} disabled={busy} />
+            <Hint>Writing a new tag saves this animal first, then queues the link.</Hint>
             <Hint>
               {stock.problem?.kind === "offline"
                 ? "No connection, and no recent copy of Tag storage is saved on this phone. Link a tag from the animal's record later."

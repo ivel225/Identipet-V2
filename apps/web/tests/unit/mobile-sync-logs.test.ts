@@ -15,6 +15,8 @@ vi.mock("@/lib/data/source", () => ({ DATA_SOURCE: "fixtures" }));
 import { GET, POST } from "@/app/api/sync-logs/route";
 import { recordMobileSyncLogs } from "@/lib/reports/mobile-sync-logs";
 
+import { resetStore, store } from "@/lib/data/store";
+
 const staff = {
   active: true,
   role: "field_personnel",
@@ -50,6 +52,13 @@ function request(body?: unknown, mobile = body !== undefined) {
 }
 
 beforeEach(() => {
+  resetStore();
+  store().profiles.push({
+    ...staff.profile,
+    role: "field_personnel",
+    active: true,
+    createdAt: instant,
+  });
   getApiViewer.mockReset().mockResolvedValue(staff);
   getExplicitViewer.mockReset().mockResolvedValue(staff);
   budget.mockReset().mockResolvedValue({ allowed: true });
@@ -90,7 +99,7 @@ describe("mobile sync log transfer", () => {
     expect(entries[0]).toContain(",scan_event,synced,");
     expect(entries[0]).toContain(instant);
     expect(csv).not.toContain(staff.profile.id);
-    expect(csv).not.toContain(staff.profile.displayName);
+    expect(csv).toContain(staff.profile.displayName);
   });
 
   it("refuses non-log data, duplicate IDs in one batch, and unauthorized exports", async () => {
@@ -106,6 +115,55 @@ describe("mobile sync log transfer", () => {
     getExplicitViewer.mockResolvedValue({ ...admin, active: false });
     expect((await POST(request({ entries: [entry] }))).status).toBe(401);
     expect((await GET(request())).status).toBe(401);
+  });
+
+  it("restricts sync log exports to audit readers and excludes Field Personnel even with a grant", async () => {
+    getExplicitViewer.mockResolvedValue({
+      ...admin,
+      grants: { view_audit_log: false, export_reports: true },
+    });
+    expect((await GET(request())).status).toBe(403);
+
+    getExplicitViewer.mockResolvedValue({
+      ...admin,
+      grants: { view_audit_log: true, export_reports: false },
+    });
+    expect((await GET(request())).status).toBe(200);
+
+    getExplicitViewer.mockResolvedValue({ ...staff, grants: { view_audit_log: true } });
+    expect((await GET(request())).status).toBe(403);
+  });
+
+  it("exports only matching staff, date and status and escapes a name as text", async () => {
+    const profile = store().profiles.find(({ id }) => id === staff.profile.id)!;
+    profile.displayName = "=1+1";
+    const matching = { ...operation(), status: "failed" as const };
+    const wrongStatus = operation();
+    const wrongStaff = { ...operation(), status: "failed" as const };
+    await recordMobileSyncLogs([matching, wrongStatus], profile.id);
+    await recordMobileSyncLogs([wrongStaff], store().profiles[0]!.id);
+    getExplicitViewer.mockResolvedValue(admin);
+
+    const response = await GET(
+      new NextRequest(
+        "https://identipet.test/api/sync-logs?staff=%3D1%2B1&status=failed&from=2000-01-01&to=2099-01-01&page=2",
+      ),
+    );
+    expect(response.status).toBe(200);
+    const csv = await response.text();
+    expect(csv).toContain(matching.entry_id);
+    expect(csv).toContain("\t=1+1");
+    expect(csv).not.toContain(wrongStatus.entry_id);
+    expect(csv).not.toContain(wrongStaff.entry_id);
+    expect(csv).not.toMatch(/profile_id|internal-staff-id|device_id|payload/);
+  });
+
+  it("refuses a filter that cannot be honoured", async () => {
+    getExplicitViewer.mockResolvedValue(admin);
+    for (const query of ["status=unknown", "staff=Ana&staff=Jonas", "device=unknown"]) {
+      const response = await GET(new NextRequest("https://identipet.test/api/sync-logs?" + query));
+      expect(response.status).toBe(400);
+    }
   });
 
   it("refuses CSV export to a mobile bearer session even for an administrator", async () => {

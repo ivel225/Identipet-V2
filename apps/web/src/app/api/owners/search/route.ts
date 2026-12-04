@@ -1,6 +1,8 @@
 import { listOwnersPage } from "@/lib/data/repository";
 import { getApiViewer } from "@/lib/session/viewer";
 import {
+  DEFAULT_PAGE_SIZE,
+  SUGGESTION_LIMIT,
   deviceBrowseQuerySchema,
   type DeviceOwnerSummary,
   missingOwnerInfo,
@@ -36,7 +38,8 @@ import type { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const PAGE_SIZE = 25;
+/** The one page size shared with the console and the phone; suggestions use their 10-row cap. */
+const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
 export async function GET(request: NextRequest) {
   const viewer = await getApiViewer(request);
@@ -51,6 +54,7 @@ export async function GET(request: NextRequest) {
     q: params.get("q") ?? undefined,
     status: params.get("status") ?? undefined,
     page: params.get("page") ?? undefined,
+    suggest: params.get("suggest") ?? undefined,
   });
 
   if (!parsed.success) {
@@ -60,14 +64,20 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const suggestions = parsed.data.suggest === "1";
   const result = await listOwnersPage(
     { barangayId: parsed.data.barangay, search: parsed.data.q, status: parsed.data.status },
-    { page: parsed.data.page ?? 1, pageSize: PAGE_SIZE },
+    {
+      page: suggestions ? 1 : (parsed.data.page ?? 1),
+      pageSize: suggestions ? SUGGESTION_LIMIT : PAGE_SIZE,
+      ...(suggestions ? { order: parsed.data.q ? "name" : "recent" } : {}),
+    },
   );
 
   const rows: DeviceOwnerSummary[] = result.rows.map((owner) => ({
     id: owner.id,
     name: owner.fullName,
+    createdAt: owner.createdAt,
     version: owner.version,
     firstName: owner.firstName,
     middleName: owner.middleName,

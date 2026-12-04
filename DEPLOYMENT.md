@@ -231,6 +231,13 @@ the profile row is missing or `active` is false; if sign-in refuses, the auth us
   A local build gives the same signed APK without Expo: `gradlew assembleRelease` in
   `apps/mobile/android`, which reads the server address from `apps/mobile/.env.production`.
 
+  **Release order: the website and its migrations go live BEFORE the new APK reaches a phone.** The
+  field app links queued collar tags by tag ID through `POST /api/tags/:id/link` (migration 064). A
+  server without that route answers 404, which the phone treats as final: the link is marked failed
+  and never retried. So: apply the migrations, deploy the website, check the route answers (a
+  signed-in request for an unknown tag gives 404 with a message, not the framework's page), and only
+  then build and install the APK.
+
 - [ ] **Survey-precision barangay boundaries** from the city's own GIS. The current outlines are
       drawn approximations, fine for a pin's neighbourhood and not for a boundary dispute.
 - [ ] **Measure the acceptance targets on the pilot network**, not a laptop. The two-second budget

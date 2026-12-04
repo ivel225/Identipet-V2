@@ -2,6 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_PAGE_SIZE } from "@identipet/domain";
 import type { DeviceBrowsePage, DeviceOwnerSummary, DevicePetSummary } from "@identipet/domain";
 
 const { viewer, backend, transport } = vi.hoisted(() => ({
@@ -23,6 +24,8 @@ vi.mock("@/lib/supabase/server", () => ({
     }),
 }));
 
+import { GET as ownerDetail } from "@/app/api/owners/[id]/route";
+import { GET as petDetail } from "@/app/api/pets/[id]/route";
 import { GET as owners } from "@/app/api/owners/search/route";
 import { GET as pets } from "@/app/api/pets/list/route";
 import { BARANGAYS } from "@/lib/data/fixtures";
@@ -47,6 +50,32 @@ beforeEach(() => {
   backend.value = "fixtures";
   viewer.mockReset().mockResolvedValue({ active: true });
   transport.mockReset();
+});
+
+describe("device record details", () => {
+  it("returns registration dates for the household and each of its animals", async () => {
+    const pet = store().pets[0]!;
+    const owner = store().owners.find(({ id }) => id === pet.ownerId)!;
+    owner.createdAt = "2024-01-01T00:00:00.000Z";
+    pet.createdAt = "2025-01-01T00:00:00.000Z";
+
+    const response = await ownerDetail(request(""), { params: Promise.resolve({ id: owner.id }) });
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ id: owner.id, createdAt: owner.createdAt });
+    expect(body.pets).toContainEqual(
+      expect.objectContaining({ id: pet.id, createdAt: pet.createdAt }),
+    );
+  });
+
+  it("returns the animal's registration date when opening its record", async () => {
+    const pet = store().pets[0]!;
+    const response = await petDetail(request(""), { params: Promise.resolve({ id: pet.id }) });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: pet.id, createdAt: pet.createdAt });
+  });
 });
 
 describe("device list query", () => {
@@ -109,7 +138,7 @@ describe("fixture barangay lists", () => {
     );
   });
 
-  it("filters before counting and slicing pages of 25", async () => {
+  it("filters before counting and slicing pages of the shared size (20)", async () => {
     const [owner] = store().owners;
     const [pet] = store().pets;
     store().owners = Array.from({ length: 27 }, (_, index) => ({
@@ -129,10 +158,10 @@ describe("fixture barangay lists", () => {
     for (const route of [owners, pets]) {
       const pageOne = await browse(route, "barangay=" + carmen!.id);
       expect(pageOne).toMatchObject({ total: 26, page: 1, pageCount: 2 });
-      expect(pageOne.rows).toHaveLength(25);
+      expect(pageOne.rows).toHaveLength(DEFAULT_PAGE_SIZE);
       const pageTwo = await browse(route, "barangay=" + carmen!.id + "&page=2");
       expect(pageTwo).toMatchObject({ total: 26, page: 2, pageCount: 2 });
-      expect(pageTwo.rows).toHaveLength(1);
+      expect(pageTwo.rows).toHaveLength(26 - DEFAULT_PAGE_SIZE);
     }
   });
 });
@@ -195,8 +224,8 @@ describe("Supabase barangay lists", () => {
         }
       }
       const pageParams = new URL(String(pageUrl)).searchParams;
-      expect(pageParams.get("limit")).toBe("25");
-      expect(pageParams.get("offset")).toBe("25");
+      expect(pageParams.get("limit")).toBe(String(DEFAULT_PAGE_SIZE));
+      expect(pageParams.get("offset")).toBe(String(DEFAULT_PAGE_SIZE));
     },
   );
 });

@@ -106,7 +106,60 @@ test.describe("a pet's collar comes from storage", () => {
     await page.goto(`/pets/${petId}`);
     await expect(page.getByRole("button", { name: "Issue a tag" })).toHaveCount(0);
     await expect(page.getByLabel("Link a tag from storage")).toBeVisible();
+    await expect(
+      page.getByText(
+        "NFC tag writing requires the IdentiPet Android app or Chrome on Android over HTTPS.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Write new NFC tag" })).toHaveCount(0);
     await expect(page.locator("code").filter({ hasText: "identipet:v1:" })).toHaveCount(0);
+  });
+
+  test("a pet writer issues, reads back, and links in one button press", async ({
+    page,
+    request,
+  }, testInfo) => {
+    await page.addInitScript(() => {
+      class FakeNDEFReader {
+        private handlers: Record<string, ((event: unknown) => void)[]> = {};
+        addEventListener(type: string, handler: (event: unknown) => void) {
+          (this.handlers[type] ??= []).push(handler);
+        }
+        removeEventListener(type: string, handler: (event: unknown) => void) {
+          this.handlers[type] = (this.handlers[type] ?? []).filter((item) => item !== handler);
+        }
+        async write(message: { records: { data: string }[] }) {
+          const records = [
+            {
+              recordType: "text",
+              encoding: "utf-8",
+              data: new TextEncoder().encode(message.records[0]!.data),
+            },
+          ];
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 0);
+        }
+        async scan() {
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? [])
+              handler({ message: { records: [] } });
+          }, 0);
+        }
+      }
+      (window as unknown as { NDEFReader: unknown }).NDEFReader = FakeNDEFReader;
+    });
+    await viewAs(page, "veterinary_staff");
+    const name = `PetWrite${label(testInfo)}`;
+    const petId = await freshPet(request, label(testInfo), name);
+
+    await page.goto(`/pets/${petId}`);
+    await page.getByRole("button", { name: "Write new NFC tag" }).click();
+    await expect(
+      page.getByText(new RegExp(`Ready: CDO-\\d{6} is active and linked to ${name}\\.`)),
+    ).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("tag-label")).toHaveText(/^CDO-\d{6}$/);
   });
 
   test("a pet with a live tag is offered no second one", async ({ page, request }, testInfo) => {
@@ -310,9 +363,27 @@ test.describe("writing a tag", () => {
         addEventListener(type: string, handler: (event: unknown) => void) {
           (this.handlers[type] ??= []).push(handler);
         }
-        removeEventListener() {}
+        removeEventListener(type: string, handler: (event: unknown) => void) {
+          this.handlers[type] = (this.handlers[type] ?? []).filter((item) => item !== handler);
+        }
         async write(message: unknown, options?: unknown) {
           calls.push({ message, options });
+          const record = (message as { records: { data: string }[] }).records[0]!;
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) {
+              handler({
+                message: {
+                  records: [
+                    {
+                      recordType: "text",
+                      encoding: "utf-8",
+                      data: new TextEncoder().encode(record.data),
+                    },
+                  ],
+                },
+              });
+            }
+          }, 0);
         }
         async scan() {
           setTimeout(() => {
@@ -332,11 +403,8 @@ test.describe("writing a tag", () => {
     await viewAs(page, "veterinary_staff");
 
     await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
-
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText("Written.")).toBeVisible();
+    await page.getByRole("button", { name: "Write new tag" }).click();
+    await expect(page.getByText(/Ready: CDO-\d{6} is active and ready to link\./)).toBeVisible();
 
     const writes = await page.evaluate(
       () => (window as unknown as { __nfcWrites: unknown[] }).__nfcWrites,
@@ -374,8 +442,7 @@ test.describe("writing a tag", () => {
     await viewAs(page, "veterinary_staff");
 
     await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+    await expect(page.getByRole("button", { name: "Write new tag" })).toBeVisible();
 
     await expect(page.getByRole("button", { name: /lock/i })).toHaveCount(0);
   });
@@ -400,7 +467,9 @@ test.describe("assigning a blank tag", () => {
         addEventListener(type: string, handler: (event: unknown) => void) {
           (this.handlers[type] ??= []).push(handler);
         }
-        removeEventListener() {}
+        removeEventListener(type: string, handler: (event: unknown) => void) {
+          this.handlers[type] = (this.handlers[type] ?? []).filter((item) => item !== handler);
+        }
         async write() {}
         async scan() {
           // A real blank NTAG215 reads as a message with no records.
@@ -437,12 +506,12 @@ test.describe("assigning a blank tag", () => {
     await page.goto("/scan");
     await page.getByRole("button", { name: /scan/i }).first().click();
 
-    await expect(page.getByRole("heading", { name: "Tag ID" })).toBeVisible();
-    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
-    await expect(page.getByRole("button", { name: "Write to tag" })).toBeVisible();
-    // Generated, not typed. A registered pet may be chosen; nothing requires one.
-    await expect(page.getByLabel("Assign to a pet (optional)")).toBeVisible();
-    await expect(page.getByLabel(/Label printed on the collar/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Write ID to this tag" })).toBeVisible();
+    await expect(page.getByTestId("stock-tag-id")).toHaveCount(0);
+    const blankWriter = page.getByTestId("tag-writer-scan-blank-writer");
+    await blankWriter.getByText("More options").click();
+    await expect(blankWriter.locator("#scan-blank-writer-printed-id")).toBeVisible();
+    await expect(blankWriter.locator("#scan-blank-writer-pet-search")).toBeVisible();
   });
 
   /*
@@ -475,9 +544,18 @@ test.describe("assigning a blank tag", () => {
         addEventListener(type: string, handler: (event: unknown) => void) {
           (this.handlers[type] ??= []).push(handler);
         }
-        removeEventListener() {}
+        removeEventListener(type: string, handler: (event: unknown) => void) {
+          this.handlers[type] = (this.handlers[type] ?? []).filter((item) => item !== handler);
+        }
         async write(message: { records: { data: string }[] }) {
-          localStorage.setItem(KEY, message.records[0]!.data);
+          const payload = message.records[0]!.data;
+          localStorage.setItem(KEY, payload);
+          const records = [
+            { recordType: "text", encoding: "utf-8", data: new TextEncoder().encode(payload) },
+          ];
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 0);
         }
         async scan() {
           const stored = localStorage.getItem(KEY);
@@ -508,29 +586,17 @@ test.describe("assigning a blank tag", () => {
 
     const petId = await freshPet(page.request, label(testInfo), `Stock${label(testInfo)}`);
 
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const id = (await idText.textContent())!.trim();
-
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText(/Written\./)).toBeVisible();
-
-    await page.goto(`/pets/${petId}`);
-
-    await page.getByLabel("Link a tag from storage").fill(id);
-    await page.getByRole("button", { name: "Link tag" }).click();
-    await expect(page.getByText(/has not been scanned back yet/)).toBeVisible();
-
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByRole("heading", { name: `Tag ${id}` })).toBeVisible();
-    await expect(page.getByText("Written and confirmed.")).toBeVisible();
-    // An ID but no animal: said as a badge, not left to the body text.
-    await expect(page.getByText("Not assigned", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`Ready: ${id} is active and ready to link`)),
+    ).toBeVisible();
 
     await page.goto(`/pets/${petId}`);
+
     // Typed on a phone, in whatever case: normalised to the one ID.
     await page.getByLabel("Link a tag from storage").fill(id.toLowerCase());
     await page.getByRole("button", { name: "Link tag" }).click();
@@ -549,21 +615,22 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByText("No tag has that ID.", { exact: false })).toBeVisible();
   });
 
-  test("tag storage lists a new stock tag, and says what it still needs", async ({ page }) => {
-    await stubBlankTag(page);
+  test("tag storage lists a newly written stock tag as ready to link", async ({ page }) => {
+    await stubOneRealTag(page);
     await viewAs(page, "veterinary_staff");
 
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const id = (await idText.textContent())!.trim();
+    await expect(page.getByText(`Ready: ${id} is active and ready to link.`)).toBeVisible();
 
     await page.goto("/tags");
     const row = page.getByTestId("stock-tag").filter({ hasText: id });
     await expect(row).toBeVisible();
-    // Never read back, so not linkable yet — and the row says what to do about it.
-    await expect(row).toContainText("Scan once to confirm");
+    // Write and read-back happened together; the stock tag is ready to link.
+    await expect(row).toContainText("Ready to link");
   });
 
   /**
@@ -574,17 +641,21 @@ test.describe("assigning a blank tag", () => {
   test("a generated ID can be changed by hand, and one already taken is refused", async ({
     page,
   }) => {
-    await stubBlankTag(page);
+    await stubOneRealTag(page);
     await viewAs(page, "veterinary_staff");
     const chosen = `PRE-${Date.now().toString(36)}`.toUpperCase();
 
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const generated = (await idText.textContent())!.trim();
 
-    await page.getByRole("button", { name: "Change ID" }).click();
+    await page.getByTestId("tag-write-success").getByText("More options").click();
+    await page
+      .getByTestId("tag-write-success")
+      .getByRole("button", { name: `Change ID of ${generated}` })
+      .click();
     // Typed in lower case on a phone; stored as the one normalised ID.
     await page.getByLabel("New ID").fill(chosen.toLowerCase());
     await page.getByRole("button", { name: "Save ID", exact: true }).click();
@@ -615,10 +686,15 @@ test.describe("assigning a blank tag", () => {
     await expect(renamed).not.toContainText(generated);
 
     // A second blank tag cannot take the ID the first one now carries.
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.evaluate(() => localStorage.removeItem("e2e-fake-tag-contents"));
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
-    await page.getByRole("button", { name: "Change ID" }).click();
+    await page.getByTestId("tag-write-success").getByText("More options").click();
+    await page
+      .getByTestId("tag-write-success")
+      .getByRole("button", { name: /^Change ID of CDO-/ })
+      .click();
     await page.getByLabel("New ID").fill(chosen);
     await page.getByRole("button", { name: "Save ID", exact: true }).click();
     await expect(
@@ -626,12 +702,8 @@ test.describe("assigning a blank tag", () => {
     ).toBeVisible();
   });
 
-  /**
-   * A tag carrying a well-formed code the register does not know — what a
-   * development server reset leaves behind — is reused rather than stranded,
-   * and the rewrite is confirmed the same way as any other stock tag.
-   */
-  test("a tag with a code the register does not know can be reused", async ({ page }) => {
+  /** Existing chip data is protected, even when this register does not know it. */
+  test("a tag with a code the register does not know cannot be reused", async ({ page }) => {
     await page.addInitScript(() => {
       const KEY = "e2e-fake-tag-contents";
       if (localStorage.getItem(KEY) === null) {
@@ -643,13 +715,22 @@ test.describe("assigning a blank tag", () => {
         addEventListener(type: string, handler: (event: unknown) => void) {
           (this.handlers[type] ??= []).push(handler);
         }
-        removeEventListener() {}
+        removeEventListener(type: string, handler: (event: unknown) => void) {
+          this.handlers[type] = (this.handlers[type] ?? []).filter((item) => item !== handler);
+        }
         async write(message: { records: { data: string }[] }, options?: { overwrite?: boolean }) {
           // A real tag that already carries data refuses a non-overwriting write.
           if (options?.overwrite === false && localStorage.getItem(KEY)) {
             throw new DOMException("The tag is not empty.", "NotSupportedError");
           }
-          localStorage.setItem(KEY, message.records[0]!.data);
+          const payload = message.records[0]!.data;
+          localStorage.setItem(KEY, payload);
+          const records = [
+            { recordType: "text", encoding: "utf-8", data: new TextEncoder().encode(payload) },
+          ];
+          setTimeout(() => {
+            for (const handler of this.handlers.reading ?? []) handler({ message: { records } });
+          }, 0);
         }
         async scan() {
           const stored = localStorage.getItem(KEY);
@@ -669,21 +750,13 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("button", { name: /scan/i }).first().click();
     await expect(page.getByRole("heading", { name: "Tag not recognised" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Reuse this tag" }).click();
-    const idText = page.getByTestId("stock-tag-id");
-    await expect(idText).toHaveText(/^CDO-\d{6}$/);
-    const id = (await idText.textContent())!.trim();
-
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText(/Written\./)).toBeVisible();
-
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByRole("heading", { name: `Tag ${id}` })).toBeVisible();
-    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+    await expect(page.getByRole("button", { name: /reuse|rewrite/i })).toHaveCount(0);
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem("e2e-fake-tag-contents")))
+      .toBe(`identipet:v1:${"ab".repeat(16)}`);
   });
 
-  test("field personnel are not offered to reuse an unknown tag", async ({ page }) => {
+  test("field personnel cannot reuse a nonblank unknown tag", async ({ page }) => {
     await page.addInitScript(() => {
       class FakeNDEFReader {
         private handlers: Record<string, ((event: unknown) => void)[]> = {};
@@ -716,16 +789,15 @@ test.describe("assigning a blank tag", () => {
    * recorded as "no reason given" rather than left blank.
    */
   test("a tag can be removed from storage without giving a reason", async ({ page }) => {
-    await stubBlankTag(page);
+    await stubOneRealTag(page);
     await viewAs(page, "veterinary_staff");
 
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const id = (await idText.textContent())!.trim();
 
-    await page.goto("/tags");
     const row = page.getByTestId("stock-tag").filter({ hasText: id });
     await row.getByRole("button", { name: "Remove" }).click();
 
@@ -769,19 +841,16 @@ test.describe("assigning a blank tag", () => {
     await expect(page.getByText("Not assigned", { exact: true })).toBeVisible();
   });
 
-  /** A confirmed tag in storage — scanned blank, written, read back. Returns its ID. */
+  /** A confirmed tag in storage — written and read back in one NFC hold. */
   async function confirmedStockTag(page: Page): Promise<string> {
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const id = (await idText.textContent())!.trim();
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText(/Written\./)).toBeVisible();
-
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByText("Written and confirmed.")).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`Ready: ${id} is active and ready to link`)),
+    ).toBeVisible();
     return id;
   }
 
@@ -877,25 +946,19 @@ test.describe("assigning a blank tag", () => {
     const petId = await freshPet(page.request, label(testInfo), name);
 
     await page.goto("/scan");
-    await page.getByRole("button", { name: "Start NFC scan" }).click();
-    const idText = page.getByTestId("stock-tag-id");
-    await expect(idText).toHaveText(/^CDO-\d{6}$/);
-    const id = (await idText.textContent())!.trim();
-
-    await page.getByLabel("Assign to a pet (optional)").fill(name);
+    const directWriter = page.getByTestId("tag-writer-scan-direct-writer");
+    await directWriter.getByText("More options").click();
+    const idText = directWriter.getByTestId("stock-tag-id");
+    await directWriter.locator("#scan-direct-writer-pet-search").fill(name);
     await page.getByRole("option", { name: new RegExp(name) }).click();
     await expect(page.getByTestId("chosen-pet")).toContainText(name);
 
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText(/Written\./)).toBeVisible();
+    await directWriter.getByRole("button", { name: "Write new tag" }).click();
+    await expect(idText).toHaveText(/^CDO-\d{6}$/);
+    const id = (await idText.textContent())!.trim();
+    await expect(page.getByText(`Ready: ${id} is active and linked to ${name}.`)).toBeVisible();
 
-    // Read back on the same screen: the choice lives until the tag is confirmed.
-    await page.getByRole("button", { name: "Start NFC scan" }).click();
-    await expect(page.getByText(`Written, confirmed and linked to ${name}.`)).toBeVisible();
-    await expect(page.getByText("Assigned", { exact: true })).toBeVisible();
-
-    await page.getByRole("link", { name: new RegExp(`Open ${name}.s record`) }).click();
-    await expect(page).toHaveURL(new RegExp(`/pets/${petId}$`));
+    await page.goto(`/pets/${petId}`);
     await expect(page.getByTestId("tag-label")).toHaveText(id);
   });
 
@@ -910,11 +973,11 @@ test.describe("assigning a blank tag", () => {
     await issueForPet(request, petId, ADMIN);
 
     await page.goto("/scan");
-    await page.getByRole("button", { name: "Start NFC scan" }).click();
-    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+    const directWriter = page.getByTestId("tag-writer-scan-direct-writer");
+    await directWriter.getByText("More options").click();
 
     // Nothing is created from a typed name: an animal not in the register is not offered.
-    const search = page.getByLabel("Assign to a pet (optional)");
+    const search = directWriter.locator("#scan-direct-writer-pet-search");
     await search.fill(`Unregistered${label(testInfo)}`);
     await expect(page.getByText(/No registered pet matches that/)).toBeVisible();
 
@@ -932,10 +995,10 @@ test.describe("assigning a blank tag", () => {
     await viewAs(page, "veterinary_staff");
 
     await page.goto("/scan");
-    await page.getByRole("button", { name: "Start NFC scan" }).click();
-    await expect(page.getByTestId("stock-tag-id")).toHaveText(/^CDO-\d{6}$/);
+    const directWriter = page.getByTestId("tag-writer-scan-direct-writer");
+    await directWriter.getByText("More options").click();
 
-    await page.getByRole("button", { name: "Show pets" }).click();
+    await directWriter.getByRole("button", { name: "Show pets" }).click();
     const list = page.getByRole("listbox", { name: "Registered pets" });
     await expect(list).toBeVisible();
     // Scoped to the list: the development role switcher has options too.
@@ -962,22 +1025,17 @@ test.describe("assigning a blank tag", () => {
     await stubOneRealTag(page);
     await viewAs(page, "veterinary_staff");
 
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
+    await page.goto("/tags");
+    await page.getByRole("button", { name: "Write new tag" }).click();
     const idText = page.getByTestId("stock-tag-id");
     await expect(idText).toHaveText(/^CDO-\d{6}$/);
     const id = (await idText.textContent())!.trim();
-    await page.getByRole("button", { name: "Write to tag" }).click();
-    await expect(page.getByText(/Written\./)).toBeVisible();
+    await expect(
+      page.getByText(new RegExp(`Ready: ${id} is active and ready to link`)),
+    ).toBeVisible();
 
     await page.goto("/pets/new");
-    await expect(page.locator(`#tagLabel option[value="${id}"]`)).toHaveCount(0);
-
-    await page.goto("/scan");
-    await page.getByRole("button", { name: /scan/i }).first().click();
-    await expect(page.getByText("Written and confirmed.")).toBeVisible();
-    // An ID but no animal: said as a badge, not left to the body text.
-    await expect(page.getByText("Not assigned", { exact: true })).toBeVisible();
+    await expect(page.locator(`#tagLabel option[value="${id}"]`)).toHaveCount(1);
 
     const name = `Collared${label(testInfo)}`;
     await page.goto("/pets/new");

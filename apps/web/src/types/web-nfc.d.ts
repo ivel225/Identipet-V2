@@ -37,7 +37,7 @@ declare class NDEFReader extends EventTarget {
   scan(options?: { signal?: AbortSignal }): Promise<void>;
   write(
     message: string | BufferSource | NDEFMessageInit,
-    options?: { overwrite?: boolean; signal?: AbortSignal },
+    options?: { overwrite?: false; signal?: AbortSignal },
   ): Promise<void>;
 
   addEventListener<K extends keyof NDEFReaderEventMap>(

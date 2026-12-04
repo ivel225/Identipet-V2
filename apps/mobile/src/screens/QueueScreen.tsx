@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, StyleSheet, View } from "react-native";
+import { Alert, Pressable, StyleSheet, View } from "react-native";
 import type { UserRole } from "@identipet/domain";
 import { Text } from "../components/text";
-import { Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
+import { Badge, Banner, Button, Card, CardTitle, Hint, useStyles } from "../components/ui";
+import { Paged } from "../components/page-footer";
 import { clearCompleted, discard, type QueueItem } from "../outbox";
 import { reasonText } from "../field-access-copy";
 import { viewerCan } from "../auth";
@@ -11,7 +12,14 @@ import { SyncBadge } from "../components/sync-badge";
 import { CorrectCapture, canCorrect } from "../components/correct-capture";
 import { describeIdentification } from "../components/identified-later";
 import { ago } from "../use-saved-records";
-import { discardPhotosFor, referencedPetOperations } from "../photos";
+import { useIdentity } from "../use-register";
+import { describeRemovalWarning, removalCountsFor } from "../local-records";
+import {
+  discardPhotosFor,
+  pendingPhotos,
+  referencedPetOperations,
+  type QueuedPhoto,
+} from "../photos";
 import {
   discardTagLink,
   discardTagLinksFor,
@@ -39,10 +47,23 @@ import type { Theme } from "../theme";
  * device. A silent queue is how a day's work disappears without anyone
  * noticing until an audit.
  */
-export function QueueScreen({ outbox, role }: { outbox: OutboxState; role?: UserRole }) {
+export function QueueScreen({
+  outbox,
+  role,
+  baseUrl,
+  onOpenOwner,
+  onOpenPet,
+}: {
+  outbox: OutboxState;
+  role?: UserRole;
+  baseUrl?: string;
+  onOpenOwner?: (ownerId: string) => void;
+  onOpenPet?: (petId: string) => void;
+}) {
   const { session } = useSession();
   const canRegister =
     session || role ? viewerCan(session, role ?? "field_personnel", "register_records") : true;
+  const identity = useIdentity(baseUrl ?? outbox.scope.deployment, role ?? "field_personnel");
   const styles = useStyles();
   const theme = useTheme();
   const rowStyles = useMemo(() => makeRowStyles(theme), [theme.scheme]);
@@ -62,11 +83,13 @@ export function QueueScreen({ outbox, role }: { outbox: OutboxState; role?: User
   /** The refused capture whose fix-and-resend form is open, if any. */
   const [fixing, setFixing] = useState<string | null>(null);
 
+  const [photos, setPhotos] = useState<QueuedPhoto[]>([]);
   /* Collar tags chosen at registration, waiting for their animal to land. */
   const [links, setLinks] = useState<QueuedTagLink[]>([]);
   /* Blank tags numbered here with no signal: waiting, refused, or renumbered. */
   const [numbered, setNumbered] = useState<OfflineTag[]>([]);
   useEffect(() => {
+    void pendingPhotos().then(setPhotos);
     void tagLinks().then(setLinks);
     void offlineTags().then(setNumbered);
   }, [snap]);
@@ -125,18 +148,16 @@ export function QueueScreen({ outbox, role }: { outbox: OutboxState; role?: User
   */
   function confirmDiscard(item: QueueItem, label: string) {
     const id = item.operation.clientOperationId;
-    const dependents = live.filter(
-      (other) =>
-        (other.operation as { ownerClientOperationId?: string }).ownerClientOperationId === id,
-    ).length;
+    const counts = removalCountsFor(id, snap.items, photos, links);
+    const countWarning = describeRemovalWarning(counts);
 
     Alert.alert(
       `Discard ${label}?`,
       (item.attempts > 0
         ? "It was sent before and the server confirmed it does not have it. "
         : "") +
-        (dependents > 0
-          ? `It has not been sent. Its ${dependents} queued ${dependents === 1 ? "item goes" : "items go"} too. This cannot be undone.`
+        (countWarning
+          ? `It has not been sent. ${countWarning} This cannot be undone.`
           : "It has not been sent. This cannot be undone."),
       [
         { text: "Keep", style: "cancel" },
@@ -319,134 +340,216 @@ export function QueueScreen({ outbox, role }: { outbox: OutboxState; role?: User
           </Hint>
         ) : null}
 
-        {live.map((item) =>
-          fixing === item.operation.clientOperationId ? (
-            <CorrectCapture
-              key={item.operation.clientOperationId}
-              item={item}
-              scope={outbox.scope}
-              onCancel={() => setFixing(null)}
-              onDone={(label) => {
-                setFixing(null);
-                setNote({
-                  ok: true,
-                  title: "Corrected",
-                  text: `${label || "The capture"} was corrected and is sent with the queue.`,
-                });
-                void outbox.refresh().then(() => outbox.syncNow());
-              }}
-            />
-          ) : (
-            <QueueRow
-              key={item.operation.clientOperationId}
-              item={item}
-              canRegister={canRegister}
-              onDiscard={(label) => confirmDiscard(item, label)}
-              onFix={
-                canCorrect(item, canRegister)
-                  ? () => setFixing(item.operation.clientOperationId)
-                  : undefined
-              }
-            />
-          ),
-        )}
+        {(() => {
+          const openTargetFor = (item: QueueItem): (() => void) | undefined => {
+            const op = item.operation;
+            if (op.entity === "owner_draft") {
+              return onOpenOwner
+                ? () => onOpenOwner(item.entityId ?? op.clientOperationId)
+                : undefined;
+            }
+            if (op.entity === "pet_draft") {
+              return onOpenPet ? () => onOpenPet(item.entityId ?? op.clientOperationId) : undefined;
+            }
+            if (op.entity === "owner_update" || op.entity === "owner_archive") {
+              return onOpenOwner ? () => onOpenOwner(op.ownerId) : undefined;
+            }
+            if (op.entity === "pet_update" || op.entity === "pet_archive") {
+              return onOpenPet ? () => onOpenPet(op.petId) : undefined;
+            }
+            if (op.entity === "household_location") {
+              const targetId =
+                ("ownerId" in op && op.ownerId) ||
+                ("ownerClientOperationId" in op ? op.ownerClientOperationId : undefined);
+              return targetId && onOpenOwner ? () => onOpenOwner(targetId) : undefined;
+            }
+            return undefined;
+          };
+          return (
+            <>
+              <Paged rows={live} list="queue:waiting">
+                {(page) =>
+                  page.map((item) =>
+                    fixing === item.operation.clientOperationId ? (
+                      <CorrectCapture
+                        key={item.operation.clientOperationId}
+                        item={item}
+                        scope={outbox.scope}
+                        role={role ?? "field_personnel"}
+                        identity={identity}
+                        onCancel={() => setFixing(null)}
+                        onDone={(label) => {
+                          setFixing(null);
+                          setNote({
+                            ok: true,
+                            title: "Corrected",
+                            text: `${label || "The capture"} was corrected and is sent with the queue.`,
+                          });
+                          void outbox.refresh().then(() => outbox.syncNow());
+                        }}
+                      />
+                    ) : (
+                      <QueueRow
+                        key={item.operation.clientOperationId}
+                        item={item}
+                        canRegister={canRegister}
+                        onOpen={openTargetFor(item)}
+                        onDiscard={(label) => confirmDiscard(item, label)}
+                        onFix={
+                          canCorrect(item, canRegister)
+                            ? () => setFixing(item.operation.clientOperationId)
+                            : undefined
+                        }
+                      />
+                    ),
+                  )
+                }
+              </Paged>
+            </>
+          );
+        })()}
 
         {myLinks.length > 0 ? (
           <>
             <Text style={rowStyles.sectionLabel}>Collar tags to link</Text>
-            {myLinks.map((link) => {
-              const blocked =
-                link.status === "pending" &&
-                Boolean(link.petClientOperationId && failedPetOps.has(link.petClientOperationId));
-              return (
-                <View key={link.id} style={rowStyles.row}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={rowStyles.name}>{link.label}</Text>
-                    <Text
-                      style={[
-                        rowStyles.status,
-                        {
-                          color:
-                            link.status === "failed" || blocked
-                              ? theme.color.danger
-                              : theme.color.textMuted,
-                        },
-                      ]}
-                    >
-                      {link.status === "failed"
-                        ? "Not linked"
-                        : blocked
-                          ? "Blocked — its animal could not be registered"
-                          : link.petId
-                            ? `Links to ${link.petName ?? "the animal"} when there is a signal`
-                            : "Links once its animal is sent"}
-                    </Text>
-                    {link.lastError ? <Text style={rowStyles.error}>{link.lastError}</Text> : null}
-                  </View>
-                  <Button
-                    label="Discard"
-                    accessibilityLabel={`Discard tag link for ${link.label}`}
-                    variant="secondary"
-                    inline
-                    compact
-                    onPress={() => {
-                      void discardTagLink(link.id).then(() => tagLinks().then(setLinks));
-                    }}
-                  />
-                </View>
-              );
-            })}
+            <Paged rows={myLinks} list="queue:links">
+              {(page) =>
+                page.map((link) => {
+                  const blocked =
+                    link.status === "pending" &&
+                    Boolean(
+                      link.petClientOperationId && failedPetOps.has(link.petClientOperationId),
+                    );
+                  return (
+                    <View key={link.id} style={rowStyles.row}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={rowStyles.name}>{link.label}</Text>
+                        <Text
+                          style={[
+                            rowStyles.status,
+                            {
+                              color:
+                                link.status === "failed" || blocked
+                                  ? theme.color.danger
+                                  : theme.color.textMuted,
+                            },
+                          ]}
+                        >
+                          {link.status === "failed"
+                            ? "Not linked"
+                            : blocked
+                              ? "Blocked — its animal could not be registered"
+                              : link.petId
+                                ? `Links to ${link.petName ?? "the animal"} when there is a signal`
+                                : "Links once its animal is sent"}
+                        </Text>
+                        {link.lastError ? (
+                          <Text style={rowStyles.error}>{link.lastError}</Text>
+                        ) : null}
+                      </View>
+                      <Button
+                        label="Discard"
+                        accessibilityLabel={`Discard tag link for ${link.label}`}
+                        variant="secondary"
+                        inline
+                        compact
+                        onPress={() => {
+                          void discardTagLink(link.id).then(() => tagLinks().then(setLinks));
+                        }}
+                      />
+                    </View>
+                  );
+                })
+              }
+            </Paged>
           </>
         ) : null}
 
         {waiting.length > 0 ? (
           <>
             <Text style={rowStyles.sectionLabel}>Tags numbered offline</Text>
-            {waiting.map((tag) => (
-              <View key={tag.id} style={rowStyles.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={rowStyles.name}>{currentLabel(tag)}</Text>
-                  <Text
-                    style={[
-                      rowStyles.status,
-                      {
-                        color: tag.sync === "failed" ? theme.color.danger : theme.color.textMuted,
-                      },
-                    ]}
-                  >
-                    {tag.sync === "failed"
-                      ? "Not registered"
-                      : tag.stage === "prepared"
-                        ? "Not written to a tag"
-                        : tag.stage === "writing"
-                          ? "May have been written · sent as unconfirmed"
-                          : tag.stage === "written"
-                            ? "Written, not read back · waiting to send"
-                            : "Waiting to send"}
-                  </Text>
-                  {tag.lastError ? <Text style={rowStyles.error}>{tag.lastError}</Text> : null}
-                </View>
-                {tag.sync !== "registered" ? (
-                  <Button
-                    label="Discard"
-                    accessibilityLabel={`Discard tag ${tag.proposedLabel}`}
-                    variant="secondary"
-                    inline
-                    compact
-                    onPress={() => confirmDiscardTag(tag)}
-                  />
-                ) : null}
-              </View>
-            ))}
+            <Paged rows={waiting} list="queue:tags">
+              {(page) =>
+                page.map((tag) => (
+                  <View key={tag.id} style={rowStyles.row}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={rowStyles.name}>{currentLabel(tag)}</Text>
+                      <Text
+                        style={[
+                          rowStyles.status,
+                          {
+                            color:
+                              tag.sync === "failed" ? theme.color.danger : theme.color.textMuted,
+                          },
+                        ]}
+                      >
+                        {tag.sync === "failed"
+                          ? "Not registered"
+                          : tag.stage === "prepared"
+                            ? "Not written to a tag"
+                            : tag.stage === "writing"
+                              ? "May have been written · sent as unconfirmed"
+                              : tag.stage === "written"
+                                ? "Written, not read back · waiting to send"
+                                : "Waiting to send"}
+                      </Text>
+                      {tag.lastError ? <Text style={rowStyles.error}>{tag.lastError}</Text> : null}
+                    </View>
+                    {tag.sync !== "registered" ? (
+                      <Button
+                        label="Discard"
+                        accessibilityLabel={`Discard tag ${tag.proposedLabel}`}
+                        variant="secondary"
+                        inline
+                        compact
+                        onPress={() => confirmDiscardTag(tag)}
+                      />
+                    ) : null}
+                  </View>
+                ))
+              }
+            </Paged>
           </>
         ) : null}
 
         {done.length > 0 ? (
           <>
             <Text style={rowStyles.sectionLabel}>Sent</Text>
-            {done.map((item) => (
-              <QueueRow key={item.operation.clientOperationId} item={item} />
-            ))}
+            <Paged rows={done} list="queue:sent">
+              {(page) =>
+                page.map((item) => {
+                  const op = item.operation;
+                  const onOpen =
+                    op.entity === "owner_draft" && onOpenOwner
+                      ? () => onOpenOwner(item.entityId ?? op.clientOperationId)
+                      : op.entity === "pet_draft" && onOpenPet
+                        ? () => onOpenPet(item.entityId ?? op.clientOperationId)
+                        : (op.entity === "owner_update" || op.entity === "owner_archive") &&
+                            onOpenOwner
+                          ? () => onOpenOwner(op.ownerId)
+                          : (op.entity === "pet_update" || op.entity === "pet_archive") && onOpenPet
+                            ? () => onOpenPet(op.petId)
+                            : op.entity === "household_location" && onOpenOwner
+                              ? (() => {
+                                  const targetId =
+                                    ("ownerId" in op && op.ownerId) ||
+                                    ("ownerClientOperationId" in op
+                                      ? op.ownerClientOperationId
+                                      : undefined);
+                                  return targetId ? () => onOpenOwner(targetId) : undefined;
+                                })()
+                              : undefined;
+                  return (
+                    <QueueRow
+                      key={item.operation.clientOperationId}
+                      item={item}
+                      canRegister={canRegister}
+                      onOpen={onOpen}
+                    />
+                  );
+                })
+              }
+            </Paged>
           </>
         ) : null}
       </Card>
@@ -457,11 +560,13 @@ export function QueueScreen({ outbox, role }: { outbox: OutboxState; role?: User
 function QueueRow({
   item,
   canRegister = true,
+  onOpen,
   onDiscard,
   onFix,
 }: {
   item: QueueItem;
   canRegister?: boolean;
+  onOpen?: () => void;
   /** Offered on anything not yet sent. */
   onDiscard?: (label: string) => void;
   /** Offered on a refused household or animal: fix it and send it again. */
@@ -499,26 +604,52 @@ function QueueRow({
     .filter(Boolean)
     .join(" · ");
 
-  return (
-    <View style={rowStyles.row}>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={rowStyles.name}>{label || "Untitled capture"}</Text>
+  const edited =
+    (Boolean(item.editedAt) ||
+      item.operation.entity === "owner_update" ||
+      item.operation.entity === "pet_update") &&
+    item.state !== "synced";
+
+  const body = (
+    <>
+      <Text style={rowStyles.name}>{label || "Untitled capture"}</Text>
+      <View style={rowStyles.badges}>
         <SyncBadge state={item.state} needsAttention={Boolean(item.needsAttention)} />
-        <Text style={rowStyles.status}>{detail}</Text>
-        {item.lastError ? (
-          <Text style={[rowStyles.error, item.state === "failed" && { color: theme.color.danger }]}>
-            {item.lastError}
-          </Text>
-        ) : null}
-        {item.identification ? (
-          <Text style={rowStyles.status}>
-            {describeIdentification(item.identification, canRegister)}
-          </Text>
-        ) : null}
-        {item.correctedBy ? (
-          <Text style={rowStyles.error}>Corrected by a later capture.</Text>
+        {edited ? (
+          <Badge tone="info" mark="ring">
+            Edited, waiting to sync
+          </Badge>
         ) : null}
       </View>
+      <Text style={rowStyles.status}>{detail}</Text>
+      {item.lastError ? (
+        <Text style={[rowStyles.error, item.state === "failed" && { color: theme.color.danger }]}>
+          {item.lastError}
+        </Text>
+      ) : null}
+      {item.identification ? (
+        <Text style={rowStyles.status}>
+          {describeIdentification(item.identification, canRegister)}
+        </Text>
+      ) : null}
+      {item.correctedBy ? <Text style={rowStyles.error}>Corrected by a later capture.</Text> : null}
+    </>
+  );
+
+  return (
+    <View style={rowStyles.row}>
+      {onOpen ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${label || "capture"}`}
+          onPress={onOpen}
+          style={{ flex: 1, gap: 2 }}
+        >
+          {body}
+        </Pressable>
+      ) : (
+        <View style={{ flex: 1, gap: 2 }}>{body}</View>
+      )}
       {onFix ? (
         <Button
           label="Fix"
@@ -563,6 +694,7 @@ function makeRowStyles(t: Theme) {
       borderBottomColor: t.color.border,
     },
     name: { fontWeight: "600", color: t.color.text },
+    badges: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
     status: { fontSize: 12, marginTop: 2 },
     error: { fontSize: 12, color: t.color.textSubtle, marginTop: 2 },
     /* The shared micro-label voice, same as the web's SectionLabel. */

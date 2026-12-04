@@ -5,6 +5,9 @@ import { formatTagPayload, parseTagPayload, type UserRole } from "@identipet/dom
 import { serialise } from "./serial";
 import { registerOfflineTag, type RequestIdentity } from "./api";
 import type { QueueOwner } from "./queue-owner";
+import { notifyQueued } from "./queue-events";
+import { tagStore } from "./register-store";
+import { normaliseDeployment, type StaffScope } from "./scope";
 
 /**
  * Blank tags numbered on this phone while it had no signal.
@@ -61,6 +64,8 @@ export interface OfflineTag {
    */
   stage: "prepared" | "writing" | "written" | "confirmed";
   sync: "pending" | "registered" | "failed";
+  /** Permanent server tag ID once registered. */
+  tagId?: string;
   /** The ID the server registered it under — the proposed one, or its replacement. */
   label?: string;
   /** The proposed ID was taken, so `label` is a different one. */
@@ -187,14 +192,20 @@ export async function confirmOfflineTagByPayload(
 ): Promise<OfflineTag | null> {
   const parsed = parseTagPayload(payload);
   if (!parsed.ok) return null;
+  const deployment = normaliseDeployment(who.baseUrl);
   const waiting = (await read()).filter(
     (tag) =>
       (tag.stage === "written" || tag.stage === "writing") &&
       tag.owner.profileId === who.profileId &&
-      tag.owner.baseUrl === who.baseUrl,
+      normaliseDeployment(tag.owner.baseUrl) === deployment,
   );
   for (const tag of waiting) {
-    const token = await SecureStore.getItemAsync(tokenKey(tag.id));
+    let token: string | null = null;
+    try {
+      token = await SecureStore.getItemAsync(tokenKey(tag.id));
+    } catch {
+      continue;
+    }
     if (token !== null && token === parsed.token) {
       await markOfflineTagConfirmed(tag.id);
       return { ...tag, stage: "confirmed" };
@@ -211,14 +222,55 @@ export async function acknowledgeRenumber(id: string): Promise<void> {
 }
 
 /**
- * Every numbering still worth showing: waiting, refused, or renumbered and not
- * yet acknowledged. A registration that kept its ID, or whose new ID has been
- * written on the tag, has nothing left to say.
+ * Whether an offline-numbered tag is fully settled on the register (active, not
+ * waiting for a renumber acknowledgement) and no longer needs Queue attention.
+ * Interrupted writes synced as `issued` stay visible until scan-back activates them.
+ */
+export function isSettledOfflineTag(tag: OfflineTag): boolean {
+  return (
+    tag.sync === "registered" &&
+    tag.serverStatus !== "issued" &&
+    (!tag.renumbered || Boolean(tag.acknowledged))
+  );
+}
+
+/** Whether an offline-numbered tag still needs a physical scan-back on the phone. */
+export function offlineTagNeedsScanBack(tag: OfflineTag): boolean {
+  return (
+    tag.stage === "writing" ||
+    tag.stage === "written" ||
+    (tag.sync === "registered" && tag.serverStatus === "issued")
+  );
+}
+
+/**
+ * Every numbering still worth showing: waiting, refused, synced as unconfirmed
+ * (`issued`) awaiting scan-back, or renumbered and not yet acknowledged.
  */
 export async function offlineTags(): Promise<OfflineTag[]> {
-  return (await read()).filter(
-    (tag) => !(tag.sync === "registered" && (!tag.renumbered || tag.acknowledged)),
-  );
+  return (await read()).filter((tag) => !isSettledOfflineTag(tag));
+}
+
+/**
+ * Local stock tags owned by this staff account on this server.
+ * By default returns confirmed tags ready to link; pass `includeUnconfirmed: true`
+ * for Tag Storage visibility of interrupted tags still awaiting scan-back.
+ */
+export async function localStockTags(
+  who: { profileId: string; baseUrl: string },
+  options: { includeUnconfirmed?: boolean; excludeIds?: ReadonlySet<string> } = {},
+): Promise<OfflineTag[]> {
+  const deployment = normaliseDeployment(who.baseUrl);
+  return (await read()).filter((tag) => {
+    if (tag.sync !== "pending") return false;
+    if (tag.owner?.profileId !== who.profileId) return false;
+    if (normaliseDeployment(tag.owner.baseUrl) !== deployment) return false;
+    if (options.excludeIds?.has(tag.id)) return false;
+    return (
+      tag.stage === "confirmed" ||
+      (Boolean(options.includeUnconfirmed) && (tag.stage === "writing" || tag.stage === "written"))
+    );
+  });
 }
 
 /** One numbering, settled ones included, for resolving a queued link. */
@@ -231,8 +283,8 @@ export async function offlineTag(id: string): Promise<OfflineTag | undefined> {
  * a collar already written with it will not resolve until it is numbered again.
  */
 export async function discardOfflineTag(id: string): Promise<boolean> {
-  // Being sent right now: the answer may carry a new ID that must be shown.
-  if (sending.has(id)) return false;
+  // Being sent or held by an active NFC write: cannot drop while in flight.
+  if (sending.has(id) || activeWrites.has(id)) return false;
   let dropped = false;
   await mutate((items) => {
     const index = items.findIndex((item) => item.id === id && item.sync !== "registered");
@@ -246,6 +298,45 @@ export async function discardOfflineTag(id: string): Promise<boolean> {
 }
 
 /**
+ * Every printed ID this phone has seen, for proposing the next one offline.
+ *
+ * Three sources, because any one alone can be empty: the saved Tag storage
+ * (only tags waiting in storage), the saved offline register (every tag the
+ * person may see, linked ones included), and EVERY numbering made on this
+ * phone, settled ones too. Before, only storage and the unsettled numberings
+ * were used, so a phone with no saved storage proposed CDO-000001, and one
+ * whose earlier numberings had settled proposed a number it had already used.
+ */
+export async function knownTagLabels(sources: {
+  stock: readonly { label: string | null }[] | null;
+  seen?: readonly (string | null)[];
+  register: readonly (string | null)[];
+  baseUrl?: string;
+}): Promise<string[]> {
+  const deployment = sources.baseUrl !== undefined ? normaliseDeployment(sources.baseUrl) : null;
+  const own = (await read())
+    .filter((tag) => deployment === null || normaliseDeployment(tag.owner.baseUrl) === deployment)
+    .flatMap((tag) => [tag.proposedLabel, tag.label ?? null]);
+  return [
+    ...(sources.stock ?? []).map((row) => row.label),
+    ...(sources.seen ?? []),
+    ...sources.register,
+    ...own,
+  ].filter((label): label is string => typeof label === "string" && label.length > 0);
+}
+
+/** Printed IDs in the saved offline register, however old: any of them is taken. */
+export async function registerTagLabels(scope: StaffScope | null): Promise<(string | null)[]> {
+  if (!scope) return [];
+  try {
+    const saved = await tagStore<{ label: string | null }>().read(scope);
+    return saved.items.map((row) => row.label);
+  } catch {
+    return [];
+  }
+}
+
+/**
  * The next ID to propose: one past the highest CDO number this phone knows of.
  *
  * `known` is everything the phone has seen — the saved Tag storage and its own
@@ -254,7 +345,7 @@ export async function discardOfflineTag(id: string): Promise<boolean> {
  */
 export function nextProposedLabel(known: readonly string[]): string {
   const highest = known.reduce((max, label) => {
-    const match = label.match(/^CDO-(\d{6})$/);
+    const match = label.trim().match(/^CDO-(\d{6,})$/i);
     return match ? Math.max(max, Number(match[1])) : max;
   }, 0);
   return `CDO-${String(highest + 1).padStart(6, "0")}`;
@@ -265,6 +356,16 @@ const FINAL = new Set([400, 403, 409, 422]);
 
 /** Numberings with a request in flight, so a discard cannot pull one out from under it. */
 const sending = new Set<string>();
+const activeWrites = new Set<string>();
+
+/** During an NFC attempt only a confirmed read-back or a recovered write may sync. */
+export function holdOfflineTagWrite(id: string): () => void {
+  activeWrites.add(id);
+  return () => {
+    activeWrites.delete(id);
+    notifyQueued();
+  };
+}
 let draining: Promise<number> | null = null;
 
 type DrainIdentity = RequestIdentity & { role: UserRole; profileId: string };
@@ -287,18 +388,29 @@ export function drainOfflineTags(options: DrainIdentity): Promise<number> {
 async function drain(options: DrainIdentity): Promise<number> {
   const mine = (tag: OfflineTag) =>
     tag.owner?.profileId === options.profileId && tag.owner?.baseUrl === options.baseUrl;
-  const ready = (await read()).filter(
-    (tag) =>
-      mine(tag) &&
-      ((tag.sync === "pending" && tag.stage !== "prepared") ||
-        (tag.sync === "registered" && tag.stage === "confirmed" && tag.serverStatus !== "active")),
-  );
+  const canSend = (tag: OfflineTag) =>
+    !activeWrites.has(tag.id) &&
+    mine(tag) &&
+    ((tag.sync === "pending" && tag.stage !== "prepared") ||
+      (tag.sync === "registered" && tag.stage === "confirmed" && tag.serverStatus !== "active"));
+  const ready = (await read()).filter(canSend);
   let registered = 0;
 
-  for (const tag of ready) {
+  for (const candidate of ready) {
+    const tag = await offlineTag(candidate.id);
+    if (!tag || !canSend(tag)) continue;
     sending.add(tag.id);
     try {
-      const token = await SecureStore.getItemAsync(tokenKey(tag.id)).catch(() => null);
+      let token: string | null;
+      try {
+        token = await SecureStore.getItemAsync(tokenKey(tag.id));
+      } catch {
+        await update(tag.id, (current) => {
+          current.lastError =
+            "Could not read the tag's code from secure storage right now. Will try again.";
+        });
+        continue;
+      }
       if (!token) {
         await update(tag.id, (current) => {
           if (current.sync !== "pending") return;
@@ -330,6 +442,7 @@ async function drain(options: DrainIdentity): Promise<number> {
             items.push(current);
           }
           current.sync = "registered";
+          if (result.tagId) current.tagId = result.tagId;
           current.label = result.label;
           current.renumbered = result.renumbered;
           current.serverStatus = result.status;

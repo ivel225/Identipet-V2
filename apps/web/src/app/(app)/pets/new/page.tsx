@@ -2,8 +2,8 @@ import { PetForm } from "@/components/forms/pet-form";
 import { Card, PageHeader } from "@/components/ui/primitives";
 import { EmptyState, PermissionDeniedState } from "@/components/ui/states";
 import { ButtonLink } from "@/components/ui/primitives";
-import { listOwners, listUnassignedTags } from "@/lib/data/repository";
-import { can } from "@identipet/domain";
+import { getOwner, listOwnersPage, listUnassignedTags } from "@/lib/data/repository";
+import { can, SUGGESTION_LIMIT } from "@identipet/domain";
 import { getViewer } from "@/lib/session/viewer";
 
 export const metadata = { title: "New pet" };
@@ -16,11 +16,22 @@ export default async function NewPetPage({ searchParams }: PageProps<"/pets/new"
   const params = await searchParams;
   const ownerId = typeof params.ownerId === "string" ? params.ownerId : undefined;
 
-  const owners = await listOwners();
+  const [ownersPage, selectedOwner] = await Promise.all([
+    listOwnersPage({}, { page: 1, pageSize: SUGGESTION_LIMIT, order: "recent" }),
+    ownerId ? getOwner(ownerId) : Promise.resolve(null),
+  ]);
+  const owners = [...ownersPage.rows];
+  if (
+    selectedOwner &&
+    !selectedOwner.archivedAt &&
+    !owners.some((owner) => owner.id === selectedOwner.id)
+  ) {
+    owners.push(selectedOwner);
+  }
 
   // A pet cannot exist without an owner, so say so plainly rather than
   // presenting a form with an empty required dropdown.
-  if (owners.length === 0) {
+  if (ownersPage.total === 0) {
     return (
       <>
         <PageHeader parent={{ href: "/pets", label: "Pets" }} title="Register a pet" />

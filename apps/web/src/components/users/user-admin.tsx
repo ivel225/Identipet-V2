@@ -16,6 +16,7 @@ import { Badge, Card } from "@/components/ui/primitives";
 import { Icon } from "@/components/shell/icons";
 import {
   ALL_CAPABILITIES,
+  DEFAULT_PAGE_SIZE,
   capabilitiesFor,
   grantExpiryDate,
   ROLE_LABELS,
@@ -26,6 +27,7 @@ import {
   type UserRole,
   pilotDateOf,
 } from "@identipet/domain";
+import { ClientPagination } from "@/components/ui/client-pagination";
 
 /**
  * Staff administration.
@@ -97,8 +99,15 @@ function UserCard({
     reachable rather than gone.
   */
   const [showOlderDevices, setShowOlderDevices] = useState(false);
+  const [requestedDevicePage, setRequestedDevicePage] = useState(1);
   const olderDevicesId = useId();
   const olderDevices = devices.slice(1);
+  const devicePageCount = Math.max(1, Math.ceil(olderDevices.length / DEFAULT_PAGE_SIZE));
+  const devicePage = Math.min(requestedDevicePage, devicePageCount);
+  const visibleDevices = [
+    ...devices.slice(0, 1),
+    ...olderDevices.slice((devicePage - 1) * DEFAULT_PAGE_SIZE, devicePage * DEFAULT_PAGE_SIZE),
+  ];
   const revokedCount = olderDevices.filter((device) => device.revokedAt).length;
 
   const effective = new Set(
@@ -198,10 +207,19 @@ function UserCard({
             move somewhere else while they are looking at it.
           */}
           <ul id={olderDevicesId} className="mt-1.5 space-y-1.5">
-            {devices.map((device, index) => (
-              <DeviceRow key={device.id} device={device} hidden={index > 0 && !showOlderDevices} />
+            {visibleDevices.map((device) => (
+              <DeviceRow key={device.id} device={device} hidden={false} />
             ))}
           </ul>
+
+          {showOlderDevices ? (
+            <ClientPagination
+              page={devicePage}
+              total={olderDevices.length}
+              noun={`older devices for ${profile.displayName}`}
+              onPage={setRequestedDevicePage}
+            />
+          ) : null}
 
           {devices.length > 1 ? (
             <button

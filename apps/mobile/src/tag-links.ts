@@ -1,9 +1,9 @@
 import { sealedList } from "./sealed-list";
 import { randomUUID } from "expo-crypto";
-import type { UserRole } from "@identipet/domain";
+import { DEV_ROLE_HEADER, type UserRole } from "@identipet/domain";
 import { serialise } from "./serial";
 import { linkTagToPet, type RequestIdentity } from "./api";
-import { currentLabel, offlineTag } from "./offline-tags";
+import { currentLabel, offlineTag, type OfflineTag } from "./offline-tags";
 import { queueOwner, sendableBy, type QueueOwner } from "./queue-owner";
 import { notifyQueued } from "./queue-events";
 
@@ -42,6 +42,8 @@ export interface QueuedTagLink {
   petName?: string;
   /** The tag's printed ID, as chosen. */
   label: string;
+  /** Permanent server tag ID when known (e.g. after offline registration). */
+  tagId?: string;
   /**
    * Set when the tag was numbered on this phone offline (offline-tags.ts). Its
    * ID is not settled until it syncs — another phone may have taken it first
@@ -83,12 +85,16 @@ export async function enqueueTagLink(
     | { petId: string; petClientOperationId?: undefined }
   ) & {
     label: string;
+    tagId?: string;
     offlineTagId?: string;
     petName?: string;
   },
 ): Promise<void> {
   const owner = queueOwner(); // now, before the queued write; see outbox.enqueue
   await mutate((items) => {
+    if (input.offlineTagId && items.some((item) => item.offlineTagId === input.offlineTagId)) {
+      return;
+    }
     items.push({ id: randomUUID(), ...input, owner, status: "pending" });
   });
   notifyQueued();
@@ -97,6 +103,36 @@ export async function enqueueTagLink(
 /** Links not yet made, for the Queue screen. Done ones are dropped as they land. */
 export async function tagLinks(): Promise<QueuedTagLink[]> {
   return (await read()).filter((item) => item.status !== "done");
+}
+
+/** Offline tag IDs that already have a waiting or failed pet link. */
+export async function linkedOfflineTagIds(): Promise<Set<string>> {
+  return new Set(
+    (await tagLinks())
+      .map((item) => item.offlineTagId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  );
+}
+
+export type TagLinkWaitingState = "failed" | "waiting_tag_sync" | "waiting_tag_scan_back" | "ready";
+
+/** Why a queued pet link for an offline-numbered tag is still waiting. */
+export function tagLinkWaitingState(
+  link: Pick<QueuedTagLink, "status">,
+  tag?: Pick<OfflineTag, "sync" | "serverStatus">,
+): TagLinkWaitingState {
+  if (link.status === "failed" || tag?.sync === "failed") return "failed";
+  if (!tag || tag.sync !== "registered") return "waiting_tag_sync";
+  if (tag.serverStatus === "issued") return "waiting_tag_scan_back";
+  return "ready";
+}
+
+/** Remove the pending link when an unused offline tag has been released. */
+export async function discardTagLinkForOfflineTag(offlineTagId: string): Promise<void> {
+  await mutate((items) => {
+    const index = items.findIndex((item) => item.offlineTagId === offlineTagId);
+    if (index !== -1) items.splice(index, 1);
+  });
 }
 
 /** Operations a waiting link still needs the server id of. See `clearCompleted`. */
@@ -147,6 +183,60 @@ export function tagLinkBackoffMs(attempts: number): number {
   return Math.min(2 ** Math.max(1, attempts) * 1000, 5 * 60_000);
 }
 
+export async function linkTagByIdToPet(
+  tagId: string,
+  petId: string,
+  options: RequestIdentity,
+): Promise<
+  | { kind: "linked"; label: string; message: string }
+  | { kind: "refused"; message: string; status?: number }
+  | { kind: "offline"; message: string }
+> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 10_000);
+  try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(options.accessToken
+        ? { Authorization: `Bearer ${options.accessToken}` }
+        : { [DEV_ROLE_HEADER]: options.role }),
+    };
+    const response = await fetch(
+      `${options.baseUrl.replace(/\/$/, "")}/api/tags/${encodeURIComponent(tagId)}/link`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ petId }),
+        signal: controller.signal,
+      },
+    );
+    if (!response.ok) {
+      let message = "That tag could not be linked.";
+      if (response.status === 401) {
+        message = "This phone is no longer signed in. Sign in again on the Settings tab.";
+      } else {
+        try {
+          const body = (await response.json()) as { message?: string };
+          if (body?.message) message = body.message;
+        } catch {
+          // Keep generic refusal when non-JSON.
+        }
+      }
+      return { kind: "refused", message, status: response.status };
+    }
+    const body = (await response.json()) as { label?: string | null; message?: string };
+    return {
+      kind: "linked",
+      label: typeof body.label === "string" ? body.label : "",
+      message: String(body.message ?? "Tag linked."),
+    };
+  } catch {
+    return { kind: "offline", message: "Could not reach the server." };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function drainTagLinks(
   options: RequestIdentity & {
     role: UserRole;
@@ -171,8 +261,9 @@ export async function drainTagLinks(
   for (const item of ready) {
     const petId = petIdOf(item)!;
 
-    // A tag numbered offline: link it by the ID it was registered under.
+    // A tag numbered offline: keep and link by its permanent tag ID once registered.
     let label = item.label;
+    let tagId = item.tagId;
     if (item.offlineTagId) {
       const tag = await offlineTag(item.offlineTagId);
       if (!tag || tag.sync === "failed") {
@@ -184,11 +275,22 @@ export async function drainTagLinks(
         });
         continue;
       }
-      if (tag.sync !== "registered") continue; // not synced yet; next time
+      if (tag.sync !== "registered" || tag.serverStatus === "issued") continue;
       label = currentLabel(tag);
+      tagId = tagId ?? tag.tagId;
+      if (tagId !== item.tagId || label !== item.label) {
+        await mutate((items) => {
+          const current = items.find((i) => i.id === item.id);
+          if (!current) return;
+          if (tagId) current.tagId = tagId;
+          current.label = label;
+        });
+      }
     }
 
-    const result = await linkTagToPet(petId, label, options);
+    const result = tagId
+      ? await linkTagByIdToPet(tagId, petId, options)
+      : await linkTagToPet(petId, label, options);
     if (result.kind === "offline") return; // try the rest next time
 
     await mutate((items) => {

@@ -84,6 +84,10 @@ export async function listProfiles(): Promise<Profile[]> {
   return backend().listProfiles();
 }
 
+export async function listProfilesPage(request: PageRequest = {}): Promise<Page<Profile>> {
+  return backend().listProfilesPage(request);
+}
+
 // ---------------------------------------------------------------------------
 // Owners
 // ---------------------------------------------------------------------------
@@ -128,6 +132,10 @@ export async function listArchivedOwners(): Promise<Owner[]> {
   return backend().listArchivedOwners();
 }
 
+export async function listArchivedOwnersPage(request: PageRequest = {}): Promise<Page<Owner>> {
+  return backend().listArchivedOwnersPage(request);
+}
+
 /** Owners whose canonical name closely matches a candidate, most similar first. */
 export async function findPossibleDuplicateOwners(
   firstName: string,
@@ -166,6 +174,10 @@ export async function listArchivedPets(): Promise<Pet[]> {
   return backend().listArchivedPets();
 }
 
+export async function listArchivedPetsPage(request: PageRequest = {}): Promise<Page<Pet>> {
+  return backend().listArchivedPetsPage(request);
+}
+
 export async function listPetsForOwner(ownerId: string): Promise<Pet[]> {
   return backend().listPetsForOwner(ownerId);
 }
@@ -200,6 +212,10 @@ export async function listVaccinationHistoryForPet(petId: string): Promise<Vacci
 
 export async function listRecentScans(limit = 25): Promise<ScanEvent[]> {
   return backend().listRecentScans(limit);
+}
+
+export async function listRecentScansPage(request: PageRequest = {}): Promise<Page<ScanEvent>> {
+  return backend().listRecentScansPage(request);
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +274,12 @@ export async function listUnassignedTags(): Promise<NfcTag[]> {
   return backend().listUnassignedTags();
 }
 
+export async function listUnassignedTagsPage(
+  request: PageRequest = {},
+): Promise<Page<NfcTag> & { readyCount: number }> {
+  return backend().listUnassignedTagsPage(request);
+}
+
 /** Every active tag, for reports that need one lookup per pet. */
 export async function listActiveTags(): Promise<NfcTag[]> {
   return backend().listActiveTags();
@@ -267,8 +289,9 @@ export async function listActiveTags(): Promise<NfcTag[]> {
 export async function searchTagsByLabel(
   search: string,
   limit: number,
+  offset = 0,
 ): Promise<{ rows: NfcTag[]; total: number }> {
-  return backend().searchTagsByLabel(search, limit);
+  return backend().searchTagsByLabel(search, limit, offset);
 }
 
 /**
@@ -277,6 +300,10 @@ export async function searchTagsByLabel(
  */
 export async function listRemovedStockTags(): Promise<NfcTag[]> {
   return backend().listRemovedStockTags();
+}
+
+export async function listRemovedStockTagsPage(request: PageRequest = {}): Promise<Page<NfcTag>> {
+  return backend().listRemovedStockTagsPage(request);
 }
 
 /** The live pet whose photograph this is, if any. */
