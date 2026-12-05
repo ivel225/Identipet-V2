@@ -101,13 +101,13 @@ export const REPORT_KINDS = [
     kind: "owners",
     name: "Owner register",
     description:
-      "All registered households, their barangay, registration status and pet count. Archived households are included and marked.",
+      "All registered households, their barangay and pet count. Includes archived households.",
   },
   {
     kind: "pets",
     name: "Pet register",
     description:
-      "All registered animals with owner, derived age and whether a tag is active. Archived animals are included and marked.",
+      "All registered animals with owner, derived age and whether a tag is active. Includes archived animals.",
   },
 ] as const;
 

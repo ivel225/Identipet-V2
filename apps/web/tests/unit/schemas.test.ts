@@ -36,7 +36,7 @@ const PET = {
   name: "Bantay",
   species: "dog" as const,
   breed: "",
-  sex: "unknown" as const,
+  sex: "male" as const,
   color: "",
   distinguishingMarks: "",
 };

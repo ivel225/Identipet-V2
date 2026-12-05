@@ -6,11 +6,14 @@ import {
   CDO_BARANGAYS,
   accuracyAdvice,
   fieldErrorsFrom,
+  isPetSexChoice,
   ownerInputSchema,
   petInputSchema,
   type Capability,
+  type PetSexChoice,
   type UserRole,
 } from "@identipet/domain";
+import { PET_SEX_OPTIONS } from "../pet-sex";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "./ui";
 import { Select } from "./select";
 import {
@@ -52,12 +55,6 @@ const SPECIES = [
   { id: "cat", label: "Cat" },
   { id: "other", label: "Other" },
 ] as const;
-const SEXES = [
-  { id: "male", label: "Male" },
-  { id: "female", label: "Female" },
-  { id: "unknown", label: "Unknown" },
-] as const;
-
 const petFieldsSchema = petInputSchema.omit({ ownerId: true });
 
 export function CorrectCapture({
@@ -89,7 +86,11 @@ export function CorrectCapture({
     return Object.fromEntries(
       Object.entries(payload)
         .filter(([key]) => key !== "ownerId")
-        .map(([key, value]) => [key, value == null ? "" : String(value)]),
+        .map(([key, value]) => [
+          key,
+          // A waiting "Unknown" sex starts blank: it must be chosen to resend.
+          key === "sex" ? (isPetSexChoice(value) ? value : "") : value == null ? "" : String(value),
+        ]),
     );
   });
   const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -208,12 +209,16 @@ export function CorrectCapture({
               options={[...SPECIES]}
               onChange={set("species")}
             />
-            <Select
-              label="Sex"
-              value={(form.sex ?? "unknown") as (typeof SEXES)[number]["id"]}
-              options={[...SEXES]}
-              onChange={set("sex")}
-            />
+            <View style={{ marginTop: 12, gap: 6 }}>
+              <Text style={styles.label}>Sex</Text>
+              <Select<PetSexChoice | "">
+                label="Sex"
+                value={(form.sex ?? "") as PetSexChoice | ""}
+                options={[{ id: "", label: "Choose…" }, ...PET_SEX_OPTIONS]}
+                onChange={set("sex")}
+              />
+              {errors.sex ? <Text style={styles.error}>{errors.sex.join(" ")}</Text> : null}
+            </View>
             {field("breed", "Breed")}
             {field("color", "Colour")}
             {field("birthDate", "Birth date (YYYY-MM-DD)")}
@@ -552,7 +557,7 @@ export function DraftPetEditForm({
   const initialForm = {
     name: draft.name,
     species: draft.species,
-    sex: draft.sex,
+    sex: isPetSexChoice(draft.sex) ? draft.sex : ("" as PetSexChoice | ""),
     breed: draft.breed ?? "",
     color: draft.color ?? "",
     birthDate: draft.birthDate ?? "",
@@ -674,7 +679,7 @@ export function DraftPetEditForm({
         style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
         accessibilityRole="radiogroup"
       >
-        {SEXES.map((option) => (
+        {PET_SEX_OPTIONS.map((option) => (
           <Chip
             key={option.id}
             label={option.label}
@@ -683,6 +688,7 @@ export function DraftPetEditForm({
           />
         ))}
       </View>
+      {errors.sex?.length ? <Text style={styles.error}>{errors.sex.join(" ")}</Text> : null}
 
       <Field
         label="Breed"

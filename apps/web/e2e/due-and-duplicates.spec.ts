@@ -72,7 +72,7 @@ async function freshPet(
             name: petName,
             species: "dog",
             breed: "",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",
@@ -179,7 +179,11 @@ test.describe("the /due page", () => {
     const link = page.getByTestId("due-list").getByRole("link", { name: new RegExp(petName) });
     await expect(link).toBeVisible();
     await link.click();
-    await expect(page).toHaveURL(new RegExp(`/pets/${petId}$`));
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === `/pets/${petId}` &&
+        /^\/due\??$/.test(url.searchParams.get("returnTo") ?? ""),
+    );
   });
 });
 

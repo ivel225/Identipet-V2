@@ -370,3 +370,52 @@ describe("a photograph taken while the queue is uploading", () => {
     await inFlight;
   });
 });
+
+describe("Sync now and photograph retry times", () => {
+  async function queueAt(uri: string, petId: string) {
+    files.set(uri, Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]));
+    await enqueuePhoto({ petId, fileUri: uri, byteLength: 4 });
+  }
+
+  it("retryNow sends a photograph waiting after a server failure before its retry time", async () => {
+    await queueAt("cache/identipet-photos/r1.jpeg", "pet-r1");
+    vi.stubGlobal("fetch", respond(503));
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined });
+
+    const ok = respond(200);
+    vi.stubGlobal("fetch", ok);
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined });
+    expect(ok).not.toHaveBeenCalled(); // an ordinary sync still waits
+
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined, retryNow: true });
+    expect(ok).toHaveBeenCalledTimes(1);
+    expect(await pendingPhotoCount()).toBe(0);
+  });
+
+  it("keeps a wait the server asked for (429), and skips no other wait while it runs", async () => {
+    await queueAt("cache/identipet-photos/r2.jpeg", "pet-r2");
+    vi.stubGlobal("fetch", respond(429));
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined });
+    await queueAt("cache/identipet-photos/r3.jpeg", "pet-r3");
+    vi.stubGlobal("fetch", respond(503));
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined });
+
+    const ok = respond(200);
+    vi.stubGlobal("fetch", ok);
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined, retryNow: true });
+    expect(ok).not.toHaveBeenCalled();
+  });
+
+  it("after one upload goes through, sends the ones still waiting at once", async () => {
+    await queueAt("cache/identipet-photos/r4.jpeg", "pet-r4");
+    vi.stubGlobal("fetch", respond(503));
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined });
+    await queueAt("cache/identipet-photos/r5.jpeg", "pet-r5");
+
+    const ok = respond(200);
+    vi.stubGlobal("fetch", ok);
+    await drainPhotos({ ...OPTIONS, resolvePetId: () => undefined });
+    expect(ok).toHaveBeenCalledTimes(2);
+    expect(await pendingPhotoCount()).toBe(0);
+  });
+});

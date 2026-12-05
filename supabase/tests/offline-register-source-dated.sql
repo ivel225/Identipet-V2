@@ -1,5 +1,5 @@
--- Run only after applying proposal 066 to a disposable local database seeded
--- with the normal IdentiPet test fixtures. This test rolls back all changes.
+-- Run against a migrated disposable database seeded with the normal fixtures.
+-- This test rolls back all changes.
 begin;
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-4000-8000-000000000003","role":"authenticated"}', true);

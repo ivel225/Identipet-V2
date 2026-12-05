@@ -60,10 +60,9 @@ export function PetChooser({
     the bottom bar does to a list that assumes it can drop 16rem downwards.
   */
   const drop = useDropPlacement(open, fieldRef, matches);
-  useActiveOptionInView(
-    open,
-    active >= 0 && matches?.[active] ? `${idPrefix}-option-${matches[active].id}` : undefined,
-  );
+  const activePet = open ? matches?.[active] : undefined;
+  const activeOptionId = activePet ? `${idPrefix}-option-${activePet.id}` : undefined;
+  useActiveOptionInView(open, activeOptionId);
 
   function choose(pet: TaggablePet) {
     if (pet.hasLiveTag) return;
@@ -79,16 +78,15 @@ export function PetChooser({
       setActive((index) => Math.min(count - 1, index + 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActive((index) => Math.max(0, index - 1));
-    } else if (event.key === "Enter" && open && matches && active >= 0) {
+      setActive((index) => (count ? Math.max(0, index - 1) : -1));
+    } else if (event.key === "Enter" && activePet) {
       event.preventDefault();
-      choose(matches[active]!);
+      choose(activePet);
     } else if (event.key === "Escape") {
       setOpen(false);
     }
   }
 
-  const activePet = open && active >= 0 ? matches?.[active] : undefined;
   const listId = `${idPrefix}-options`;
   const inputId = `${idPrefix}-search`;
 
@@ -111,7 +109,7 @@ export function PetChooser({
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={activePet ? `tag-assign-option-${activePet.id}` : undefined}
+          aria-activedescendant={activeOptionId}
           aria-describedby={`${idPrefix}-search-hint`}
           autoComplete="off"
           value={query}
@@ -127,6 +125,7 @@ export function PetChooser({
         />
         <button
           type="button"
+          data-testid="pet-picker-toggle"
           tabIndex={-1}
           aria-label={open ? "Hide pets" : "Show pets"}
           // Keep focus in the input, so opening the list does not also close it.

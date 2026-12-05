@@ -31,6 +31,9 @@ import {
   registerTagLabels,
 } from "../offline-tags";
 import { discardTagLinkForOfflineTag, enqueueTagLink } from "../tag-links";
+
+/** `TagLinkWaitingError`'s name: matched by name so a mocked queue module still works. */
+const TAG_LINK_WAITING = "TagLinkWaitingError";
 import { rememberSeenStockLabels, savedStock, seenStockLabels } from "../stock-cache";
 import { identifyOffline } from "../offline-register";
 import { tokenDigest } from "../scan-digest";
@@ -594,17 +597,27 @@ export function TagAssign({
       if (link) {
         try {
           await enqueueTagLink(link);
-        } catch {
+        } catch (error) {
           unwrittenRef.current = null;
           releaseWriteHold();
           await releaseUnwritten(current);
           setStage({ kind: "searching" });
-          setRetry(true);
-          setNote({
-            title: "Pet link not saved",
-            tone: "warn",
-            text: `Could not save the link to ${current.petName ?? "this pet"} on this phone. The app did not write the tag. Tap Retry to try again.`,
-          });
+          // One tag per animal: a retry would be refused the same way.
+          const taken = error instanceof Error && error.name === TAG_LINK_WAITING;
+          setRetry(!taken);
+          setNote(
+            taken
+              ? {
+                  title: "Not written",
+                  tone: "warn",
+                  text: `${(error as Error).message} The app did not write this tag.`,
+                }
+              : {
+                  title: "Pet link not saved",
+                  tone: "warn",
+                  text: `Could not save the link to ${current.petName ?? "this pet"} on this phone. The app did not write the tag. Tap Retry to try again.`,
+                },
+          );
           return;
         }
       }

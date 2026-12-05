@@ -16,20 +16,46 @@ import {
   filterSuffix,
   instantInPeriod,
   parseReportFilters,
+  type ReportFilters,
 } from "@/lib/reports/filters";
 import { getApiViewer } from "@/lib/session/viewer";
+import { detailPdfDownload, renderTablePdf } from "@/lib/reports/pdf";
+import {
+  friendlyHeader,
+  renderXlsx,
+  XLSX_CONTENT_TYPE,
+  XLSX_MAX_BYTES,
+  XLSX_MAX_ROWS,
+  xlsxRefusal,
+  xlsxTooHeavyMessage,
+  xlsxTooLargeMessage,
+} from "@/lib/reports/xlsx";
+import { registerAbout, registerColumnTypes, summaryWorkbook } from "@/lib/reports/workbooks";
+import {
+  barangaySummary,
+  isSummaryReportKind,
+  speciesSummary,
+  SUMMARY_REPORTS,
+  type SummaryOwner,
+  type SummaryPet,
+  type SummaryReportKind,
+} from "@/lib/reports/summary";
 import {
   can,
   dueVaccines,
   formatAge,
   latestDoses,
+  MONTH_NAMES,
+  petSexLabel,
   pilotDateOf,
+  pilotTimestampOf,
+  REPORT_KINDS,
   vaccinationStanding,
 } from "@identipet/domain";
 import type { NextRequest } from "next/server";
 
 /**
- * GET /api/reports/[kind] — CSV extracts.
+ * GET /api/reports/[kind] — report downloads.
  *
  * Three rules, all of which have bitten real systems:
  *
@@ -86,10 +112,19 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     );
   }
 
-  if (!isReportKind(kind)) {
+  if (!isReportKind(kind) && !isSummaryReportKind(kind)) {
+    const available = [...SUMMARY_REPORTS.map((r) => r.kind), ...REPORTS];
     return Response.json(
-      { error: "unknown_report", message: `Unknown report. Available: ${REPORTS.join(", ")}.` },
+      { error: "unknown_report", message: `Unknown report. Available: ${available.join(", ")}.` },
       { status: 404 },
+    );
+  }
+
+  const format = request.nextUrl.searchParams.get("format") ?? "csv";
+  if (format !== "csv" && format !== "pdf" && format !== "xlsx") {
+    return Response.json(
+      { error: "bad_format", message: "The format must be csv, xlsx or pdf." },
+      { status: 400 },
     );
   }
 
@@ -117,7 +152,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     that hands over every household at once.
 
     Archived records are read too. The owner and pet registers include them,
-    marked, so a month's registrations add up to the dashboard's figure; and a
+    so a month's registrations add up to the dashboard's figure; and a
     live pet whose household was archived still needs its barangay.
   */
   const sources = await Promise.all([
@@ -156,6 +191,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
   ) {
     return incompleteReport();
   }
+  if (isSummaryReportKind(kind)) {
+    return summaryExport({ kind, format, viewer, filters, barangayName, barangays, owners, pets });
+  }
+
   const activeTagPetIds = new Set(activeTags.map((t) => t.petId));
   const inBarangay = (barangayId: string | null | undefined) =>
     filters.barangayId === null || barangayId === filters.barangayId;
@@ -171,17 +210,13 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
 
   if (kind === "owners") {
     headers = [
-      "owner_id",
       "full_name",
       "barangay",
-      "registration_status",
       "pet_count",
       "has_household_location",
       "longitude",
       "latitude",
       "registered_on",
-      "archived",
-      "archived_on",
     ];
     keyed = owners
       .filter((o) => inBarangay(o.barangayId) && instantInPeriod(o.createdAt, filters))
@@ -192,10 +227,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
           barangay,
           name: owner.fullName,
           row: [
-            owner.id,
             owner.fullName,
             barangay,
-            owner.registrationStatus,
             petCounts.get(owner.id) ?? 0,
             /*
               Whether a point EXISTS is an ordinary owner column
@@ -210,26 +243,20 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
             includeCoordinates ? (point?.longitude ?? "") : "restricted",
             includeCoordinates ? (point?.latitude ?? "") : "restricted",
             pilotDateOf(owner.createdAt) ?? "",
-            owner.archivedAt ? "yes" : "no",
-            owner.archivedAt ? (pilotDateOf(owner.archivedAt) ?? "") : "",
           ],
         };
       });
   } else if (kind === "pets") {
     headers = [
-      "pet_id",
       "name",
       "species",
       "breed",
       "sex",
       "age",
-      "registration_status",
       "owner_name",
       "barangay",
       "has_active_tag",
       "registered_on",
-      "archived",
-      "archived_on",
     ];
     keyed = pets
       .filter((pet) => {
@@ -243,26 +270,23 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
           barangay,
           name: pet.name,
           row: [
-            pet.id,
             pet.name,
             pet.species,
             pet.breed ?? "",
-            pet.sex,
+            // Male / Female; pets saved before sex was required print
+            // "Not recorded" rather than a code nobody can choose any more.
+            petSexLabel(pet.sex),
             formatAge(pet.birthDate, now),
-            pet.registrationStatus,
             owner?.fullName ?? "",
             barangay,
             activeTagPetIds.has(pet.id) ? "yes" : "no",
             pilotDateOf(pet.createdAt) ?? "",
-            pet.archivedAt ? "yes" : "no",
-            pet.archivedAt ? (pilotDateOf(pet.archivedAt) ?? "") : "",
           ],
         };
       });
   } else {
     // vaccinations-due — the report the pilot actually runs on.
     headers = [
-      "pet_id",
       "pet_name",
       "species",
       "owner_name",
@@ -313,7 +337,6 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
         barangay,
         name: pet.name,
         row: [
-          pet.id,
           pet.name,
           pet.species,
           owner?.fullName ?? "",
@@ -334,6 +357,50 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
   // By barangay, in the register's order, then by name.
   const rows = keyed.sort(compareReportRows).map((entry) => entry.row);
 
+  const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.${format}`;
+  // Refuse downloads that are too large before recording an audit entry.
+  let workbook: Uint8Array | null = null;
+  let pdf: Response | null = null;
+  if (format !== "csv") {
+    const period =
+      filters.year === null
+        ? kind === "vaccinations-due"
+          ? "animals overdue or due within 30 days"
+          : "all dates"
+        : `${kind === "vaccinations-due" ? "due" : "registered"} in ${periodLabel(filters)}`;
+    const title = REPORT_KINDS.find((r) => r.kind === kind)!.name;
+    const extras = `${kind === "vaccinations-due" ? "" : " Includes archived records."}${
+      kind === "owners"
+        ? includeCoordinates
+          ? " Contains exact household coordinates."
+          : " Coordinates are restricted."
+        : ""
+    }`;
+    const scope = `${barangayName ?? "Every barangay"}, ${period}.${extras}`;
+    const notes = ["IdentiPet · City Veterinary Office", scope, generatedNote(now)];
+    if (format === "pdf") {
+      pdf = detailPdfDownload(filename, title, notes, headers, rows);
+      if (!pdf.ok) return pdf;
+    } else {
+      if (rows.length > XLSX_MAX_ROWS) return xlsxRefusal(xlsxTooLargeMessage(rows.length));
+      workbook = renderXlsx({
+        sheetName: title,
+        title,
+        notes: [
+          ...notes.slice(0, 2),
+          `${generatedNote(now)} · ${rows.length.toLocaleString("en-PH")} records`,
+        ],
+        headers,
+        rows,
+        columnTypes: registerColumnTypes(kind),
+        about: registerAbout(kind, title, scope, generatedNote(now), headers, friendlyHeader),
+      });
+      if (workbook.length > XLSX_MAX_BYTES) {
+        return xlsxRefusal(xlsxTooHeavyMessage(workbook.length));
+      }
+    }
+  }
+
   await record({
     actor: actorFrom(viewer),
     action: "report.exported",
@@ -342,6 +409,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     reason: `Exported ${kind}`,
     changes: [
       { field: "report", before: null, after: kind },
+      { field: "format", before: null, after: format },
       { field: "rows", before: null, after: String(rows.length) },
       {
         field: "coordinates",
@@ -362,7 +430,17 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     ],
   });
 
-  const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.csv`;
+  if (pdf) return pdf;
+  if (workbook) {
+    return new Response(workbook.buffer as ArrayBuffer, {
+      status: 200,
+      headers: {
+        "Content-Type": XLSX_CONTENT_TYPE,
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store, private",
+      },
+    });
+  }
 
   return new Response(streamCsv(headers, rows), {
     status: 200,
@@ -373,4 +451,123 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
       "Cache-Control": "no-store, private",
     },
   });
+}
+
+/**
+ * The two count reports, as Excel, CSV or PDF. Same gate, same filters and the same
+ * audit entry as the registers; only counts leave, so there is no coordinate
+ * question to answer.
+ */
+async function summaryExport({
+  kind,
+  format,
+  viewer,
+  filters,
+  barangayName,
+  barangays,
+  owners,
+  pets,
+}: {
+  kind: SummaryReportKind;
+  format: "csv" | "pdf" | "xlsx";
+  viewer: NonNullable<Awaited<ReturnType<typeof getApiViewer>>>;
+  filters: ReportFilters;
+  barangayName: string | null;
+  barangays: readonly { id: string; name: string }[];
+  owners: readonly SummaryOwner[];
+  pets: readonly SummaryPet[];
+}) {
+  const now = new Date();
+  const table =
+    kind === "barangay-summary"
+      ? barangaySummary(barangays, owners, pets, filters)
+      : speciesSummary(owners, pets, filters);
+  const report = SUMMARY_REPORTS.find((r) => r.kind === kind)!;
+
+  await record({
+    actor: actorFrom(viewer),
+    action: "report.exported",
+    entityTable: "reports",
+    entityId: null,
+    reason: `Exported ${kind}`,
+    changes: [
+      { field: "report", before: null, after: kind },
+      { field: "format", before: null, after: format },
+      { field: "rows", before: null, after: String(table.rows.length) },
+      { field: "barangay", before: null, after: barangayName ?? "all" },
+      { field: "period", before: null, after: periodKey(filters) },
+    ],
+  });
+
+  const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.${format}`;
+  const headers = {
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Cache-Control": "no-store, private",
+  };
+
+  if (format === "csv") {
+    return new Response(streamCsv(table.headers, [...table.rows, table.total]), {
+      status: 200,
+      headers: { ...headers, "Content-Type": "text/csv; charset=utf-8" },
+    });
+  }
+
+  const period = filters.year === null ? "all dates" : `registered in ${periodLabel(filters)}`;
+  const notes = [
+    "IdentiPet · City Veterinary Office",
+    `Covers ${barangayName ?? "every barangay"}, ${period}. Archived records are not counted.`,
+    generatedNote(now),
+  ];
+
+  if (format === "xlsx") {
+    const workbook = renderXlsx(
+      summaryWorkbook(
+        kind,
+        table,
+        report.name,
+        notes,
+        `${barangayName ?? "Every barangay"}, ${period}.`,
+        generatedNote(now),
+      ),
+    );
+    return new Response(workbook.buffer as ArrayBuffer, {
+      status: 200,
+      headers: { ...headers, "Content-Type": XLSX_CONTENT_TYPE },
+    });
+  }
+
+  const pdf = renderTablePdf({
+    heading: report.name,
+    notes,
+    band: kind === "barangay-summary" ? "PET OWNERS AND PETS BY BARANGAY" : "SUMMARY",
+    columns: table.headers.map((label, i) => ({
+      label,
+      align: i === 0 ? "left" : "right",
+      weight:
+        i === 0 ? (kind === "barangay-summary" ? 2 : 2.4) : kind === "barangay-summary" ? 1.3 : 1.2,
+    })),
+    rows: table.rows,
+    total: table.total,
+  });
+  return new Response(pdf.buffer as ArrayBuffer, {
+    status: 200,
+    headers: { ...headers, "Content-Type": "application/pdf" },
+  });
+}
+
+/** "2026" or "March 2026". */
+function periodLabel(filters: ReportFilters): string {
+  return filters.month === null
+    ? String(filters.year)
+    : `${MONTH_NAMES[filters.month - 1]} ${filters.year}`;
+}
+
+function generatedNote(now: Date): string {
+  return `Generated ${pilotTimestampOf(now.getTime()) ?? ""} (Philippine time)`;
+}
+
+function periodKey(filters: ReportFilters): string {
+  if (filters.year === null) return "all";
+  if (filters.month === null) return String(filters.year);
+  return `${filters.year}-${String(filters.month).padStart(2, "0")}`;
 }

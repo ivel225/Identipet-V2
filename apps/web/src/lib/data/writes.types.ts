@@ -61,6 +61,11 @@ export interface PetWriteInput {
   name: string;
   species: Pet["species"];
   breed: string | null;
+  /**
+   * Forms and APIs validate Male or Female (`petSexChoiceSchema`). The wider
+   * type stays because an offline field change that does not touch sex keeps
+   * an old "unknown" pet as it is.
+   */
   sex: Pet["sex"];
   color: string | null;
   birthDate: string | null;

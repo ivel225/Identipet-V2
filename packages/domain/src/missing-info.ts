@@ -13,6 +13,8 @@
  * whether the value looks right.
  */
 
+import type { PetSex } from "./types";
+
 const blank = (value: string | null | undefined) => value == null || value.trim() === "";
 
 export function missingOwnerInfo(owner: {
@@ -32,6 +34,11 @@ export function missingOwnerInfo(owner: {
 }
 
 export function missingPetInfo(pet: {
+  /**
+   * Optional so callers without the field keep compiling. A pet saved as
+   * "unknown" before sex became required is flagged until staff choose one.
+   */
+  sex?: PetSex;
   breed: string | null;
   color: string | null;
   birthDate: string | null;
@@ -39,6 +46,7 @@ export function missingPetInfo(pet: {
   photoPath: string | null;
 }): string[] {
   const missing: string[] = [];
+  if (pet.sex === "unknown") missing.push("Sex not recorded");
   if (blank(pet.breed)) missing.push("No breed");
   if (blank(pet.color)) missing.push("No colour");
   if (blank(pet.birthDate)) missing.push("No birth date");

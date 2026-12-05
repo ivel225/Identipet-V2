@@ -4,6 +4,7 @@ import { View } from "react-native";
 import { Text } from "./text";
 import {
   fieldErrorsFrom,
+  isPetSexChoice,
   petInputSchema,
   type DeviceBrowsePage,
   type DeviceOwnerSummary,
@@ -13,6 +14,7 @@ import { Banner, Button, Card, CardTitle, Chip, Field, Hint, List, ListRow, useS
 import { fetchOwners, updatePetRecord, type PetEditFields, type RequestIdentity } from "../api";
 import { UNSAVED_INPUT, useUnsavedChanges } from "../unsaved";
 import { useBrowse, useDebounced } from "../use-register";
+import { PET_SEX_OPTIONS } from "../pet-sex";
 
 /**
  * The console's "Edit" on an animal's record.
@@ -37,20 +39,18 @@ const SPECIES = [
   { value: "other", label: "Other" },
 ] as const;
 
-const SEX = [
-  { value: "male", label: "Male" },
-  { value: "female", label: "Female" },
-  { value: "unknown", label: "Unknown" },
-] as const;
-
-/** The record's own values, as the form holds them: strings, blanks for nulls. */
+/**
+ * The record's own values, as the form holds them: strings, blanks for nulls.
+ * A sex that is not Male or Female (an old "Not recorded" pet) starts blank, so
+ * saving needs a choice.
+ */
 function initial(record: DevicePetDetail): PetEditFields {
   return {
     ownerId: record.ownerId,
     name: record.name,
     species: record.species,
     breed: record.breed ?? "",
-    sex: record.sex,
+    sex: isPetSexChoice(record.sex) ? record.sex : "",
     color: record.color ?? "",
     birthDate: record.birthDate ?? "",
     distinguishingMarks: record.markings ?? "",
@@ -176,19 +176,23 @@ export function EditPetForm({
       </View>
 
       <Text style={styles.label}>Sex</Text>
+      {record.sex === "unknown" && form.sex === "" ? (
+        <Hint>Not recorded yet. Choose Male or Female.</Hint>
+      ) : null}
       <View
         style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
         accessibilityRole="radiogroup"
       >
-        {SEX.map((option) => (
+        {PET_SEX_OPTIONS.map((option) => (
           <Chip
-            key={option.value}
+            key={option.id}
             label={option.label}
-            active={form.sex === option.value}
-            onPress={() => set("sex")(option.value)}
+            active={form.sex === option.id}
+            onPress={() => set("sex")(option.id)}
           />
         ))}
       </View>
+      {err("sex") ? <Text style={styles.error}>{err("sex")}</Text> : null}
 
       <Field
         label="Breed"

@@ -55,7 +55,40 @@ export interface QueuedTagLink {
   status: "pending" | "failed" | "done";
   attempts?: number;
   nextAttemptAt?: number;
+  /**
+   * Why the last try is being retried later. A wait the server asked for
+   * (`rate_limited`) is never skipped; see `drainTagLinks` `retryNow`.
+   */
+  retryReason?: "rate_limited" | "signed_out" | "server";
   lastError?: string;
+}
+
+/**
+ * Thrown by `enqueueTagLink` when the animal already has a link waiting.
+ *
+ * One tag per animal: a second link would only be refused when it syncs, and a
+ * tag written to a chip for it would be left with nowhere to go. The screens
+ * hide both ways to add a tag while one waits; this is the backstop for a stale
+ * screen or a fast second tap. Nothing is queued.
+ */
+export class TagLinkWaitingError extends Error {
+  constructor(readonly waitingLabel: string) {
+    super(
+      `This animal already has a tag waiting to link (${waitingLabel}). To use a different tag, discard that one in the Queue first.`,
+    );
+    this.name = "TagLinkWaitingError";
+  }
+}
+
+/** The same animal: by its waiting capture, or by its register id. */
+function sameAnimal(
+  a: Pick<QueuedTagLink, "petClientOperationId" | "petId">,
+  b: Pick<QueuedTagLink, "petClientOperationId" | "petId">,
+): boolean {
+  if (a.petClientOperationId && b.petClientOperationId)
+    return a.petClientOperationId === b.petClientOperationId;
+  if (a.petId && b.petId) return a.petId === b.petId;
+  return false;
 }
 
 /*
@@ -91,12 +124,21 @@ export async function enqueueTagLink(
   },
 ): Promise<void> {
   const owner = queueOwner(); // now, before the queued write; see outbox.enqueue
+  const refused: { label: string | null } = { label: null };
   await mutate((items) => {
+    // The same numbered tag again (a retried write): already queued, nothing to add.
     if (input.offlineTagId && items.some((item) => item.offlineTagId === input.offlineTagId)) {
+      return;
+    }
+    // A refused (failed) link does not count: another tag may then be chosen.
+    const waiting = items.find((item) => item.status === "pending" && sameAnimal(item, input));
+    if (waiting) {
+      refused.label = waiting.label;
       return;
     }
     items.push({ id: randomUUID(), ...input, owner, status: "pending" });
   });
+  if (refused.label !== null) throw new TagLinkWaitingError(refused.label);
   notifyQueued();
 }
 
@@ -244,21 +286,52 @@ export async function drainTagLinks(
     /** Who is signed in. Only their links, and ownerless ones, are made. */
     profileId?: string | null;
     now?: number;
+    /**
+     * Sync now, or the server just accepted something: links waiting after a
+     * lost connection or a server failure go now instead of at their retry
+     * time. A wait the server asked for (429) is kept, and while any link is
+     * under one, none skips its wait.
+     */
+    retryNow?: boolean;
   },
 ): Promise<void> {
   const now = options.now ?? Date.now();
   const petIdOf = (item: QueuedTagLink) =>
     item.petId ??
     (item.petClientOperationId ? options.resolvePetId(item.petClientOperationId) : undefined);
-  const ready = (await read()).filter(
-    (item) =>
-      item.status === "pending" &&
-      (item.nextAttemptAt ?? 0) <= now &&
-      sendableBy(item.owner, options) &&
-      petIdOf(item),
+  const all = await read();
+  const toldToWait = all.some(
+    (item) => item.status === "pending" && isRateLimited(item) && (item.nextAttemptAt ?? 0) > now,
   );
+  const candidates = all.filter(
+    (item) => item.status === "pending" && sendableBy(item.owner, options) && petIdOf(item),
+  );
+  const due = candidates.filter((item) => (item.nextAttemptAt ?? 0) <= now);
+  /* Waiting out a retry time that skipping is allowed for (see `retryNow`). */
+  const skippable = toldToWait
+    ? []
+    : candidates.filter((item) => (item.nextAttemptAt ?? 0) > now && !isRateLimited(item));
 
-  for (const item of ready) {
+  const queue = options.retryNow ? [...due, ...skippable] : [...due];
+  let deferred = options.retryNow ? [] : skippable;
+  for (let index = 0; index < queue.length; index++) {
+    const outcome = await sendOne(queue[index]!);
+    if (outcome === "offline") break; // try the rest next time
+    // One link went through: the server is reachable, so the rest go now too.
+    if (outcome === "linked" && deferred.length > 0) {
+      queue.push(...deferred);
+      deferred = [];
+    }
+  }
+
+  // Done links have nothing left to say; keep the queue small.
+  await mutate((items) => {
+    const keep = items.filter((item) => item.status !== "done");
+    items.length = 0;
+    items.push(...keep);
+  });
+
+  async function sendOne(item: QueuedTagLink): Promise<"linked" | "offline" | "other"> {
     const petId = petIdOf(item)!;
 
     // A tag numbered offline: keep and link by its permanent tag ID once registered.
@@ -273,9 +346,9 @@ export async function drainTagLinks(
           current.status = "failed";
           current.lastError = `Tag ${item.label} was not registered, so it could not be linked.`;
         });
-        continue;
+        return "other";
       }
-      if (tag.sync !== "registered" || tag.serverStatus === "issued") continue;
+      if (tag.sync !== "registered" || tag.serverStatus === "issued") return "other";
       label = currentLabel(tag);
       tagId = tagId ?? tag.tagId;
       if (tagId !== item.tagId || label !== item.label) {
@@ -291,7 +364,7 @@ export async function drainTagLinks(
     const result = tagId
       ? await linkTagByIdToPet(tagId, petId, options)
       : await linkTagToPet(petId, label, options);
-    if (result.kind === "offline") return; // try the rest next time
+    if (result.kind === "offline") return "offline";
 
     await mutate((items) => {
       const current = items.find((i) => i.id === item.id);
@@ -303,25 +376,31 @@ export async function drainTagLinks(
         current.status = "pending";
         current.attempts = attempts;
         current.nextAttemptAt = now + tagLinkBackoffMs(attempts);
+        current.retryReason =
+          result.status === 429 ? "rate_limited" : result.status === 401 ? "signed_out" : "server";
         current.lastError =
           result.status === 401
             ? "Signed out. Sign in again and this will link itself."
             : result.status === 429
-              ? "The office is busy. This will try again shortly."
+              ? RATE_LIMITED_TEXT
               : result.message;
       } else {
         current.status = "failed";
         current.lastError = result.message;
       }
     });
+    return result.kind === "linked" ? "linked" : "other";
   }
+}
 
-  // Done links have nothing left to say; keep the queue small.
-  await mutate((items) => {
-    const keep = items.filter((item) => item.status !== "done");
-    items.length = 0;
-    items.push(...keep);
-  });
+const RATE_LIMITED_TEXT = "The office is busy. This will try again shortly.";
+
+/** A wait the server asked for. Links saved before `retryReason` say so in their text. */
+function isRateLimited(item: QueuedTagLink): boolean {
+  return (
+    item.retryReason === "rate_limited" ||
+    (item.retryReason === undefined && item.lastError === RATE_LIMITED_TEXT)
+  );
 }
 
 /** Move waiting tag links from a refused animal capture to its correction. See photos.ts. */

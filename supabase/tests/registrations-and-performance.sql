@@ -58,7 +58,7 @@ values
   ('cccccccc-0000-4000-8000-000000000102', 'bbbbbbbb-0000-4000-8000-000000000101',
    'Live Two', 'cat', 'female', 'verified', '2031-02-03T02:00:00Z', null, null),
   ('cccccccc-0000-4000-8000-000000000103', 'bbbbbbbb-0000-4000-8000-000000000102',
-   'Gone One', 'dog', 'unknown', 'verified', '2031-02-11T02:00:00Z',
+   'Gone One', 'dog', 'male', 'verified', '2031-02-11T02:00:00Z',
    '2031-03-01T02:00:00Z', 'Died.');
 
 create temporary table results (

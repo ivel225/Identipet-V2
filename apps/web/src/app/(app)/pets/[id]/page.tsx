@@ -20,7 +20,13 @@ import {
   listVaccinationsForPet,
 } from "@/lib/data/repository";
 import { can } from "@identipet/domain";
-import { formatAge, missingPetInfo, pilotDateOf, vaccinationStanding } from "@identipet/domain";
+import {
+  formatAge,
+  missingPetInfo,
+  petSexLabel,
+  pilotDateOf,
+  vaccinationStanding,
+} from "@identipet/domain";
 import { MissingInfo } from "@/components/ui/missing-info";
 import { PrintButton } from "@/components/ui/print-button";
 import { ArchivePanel } from "@/components/archive/archive-panel";
@@ -32,7 +38,6 @@ import { getViewer } from "@/lib/session/viewer";
 import { safeReturnTo } from "@/lib/navigation/return-to";
 
 const SPECIES_LABEL = { dog: "Dog", cat: "Cat", other: "Other" } as const;
-const SEX_LABEL = { male: "Male", female: "Female", unknown: "Unknown" } as const;
 
 /** The pet's name in the browser tab, so several open records can be told apart. */
 export async function generateMetadata({ params }: PageProps<"/pets/[id]">): Promise<Metadata> {
@@ -151,7 +156,7 @@ export default async function PetDetailPage({ params, searchParams }: PageProps<
             <dl className="grid grid-cols-2 gap-4">
               <Field label="Species">{SPECIES_LABEL[pet.species]}</Field>
               <Field label="Breed">{pet.breed ?? "—"}</Field>
-              <Field label="Sex">{SEX_LABEL[pet.sex]}</Field>
+              <Field label="Sex">{petSexLabel(pet.sex)}</Field>
               <Field label="Colour">{pet.color ?? "—"}</Field>
               <Field label="Age">{formatAge(pet.birthDate)}</Field>
               <Field label="Birth date">{pet.birthDate ?? "Unknown"}</Field>

@@ -85,6 +85,7 @@ import { useSession } from "../use-session";
 import { viewerCan } from "../auth";
 import { useBarangayList } from "../barangay-list";
 import { discard, type EditCaptureResult } from "../outbox";
+import { displaySex } from "../pet-sex";
 import { reasonText } from "../field-access-copy";
 import {
   applyPendingChangesToOwnerDetail,
@@ -214,6 +215,51 @@ function Problem({ problem }: { problem: { kind: "refused" | "offline"; message:
   );
 }
 
+/**
+ * One tag per animal, on a page with no live view of its tags: a pet still
+ * waiting to sync, or a pet in the register opened from its saved copy.
+ *
+ * A link still waiting means a second tag could only be refused when it syncs
+ * (and a chip written for it would be left with nowhere to go), so neither way
+ * to add one is offered. A refused (failed) link does not count: another tag
+ * may then be chosen. A write under way keeps its writer open even though its
+ * own link now waits — the link is queued before the chip is written — until
+ * the writer says the write is over. `enqueueTagLink` refuses a second link
+ * too, as the backstop.
+ */
+export function oneTagRule(
+  links: readonly Pick<QueuedTagLink, "status">[],
+  writing: boolean,
+): { showWaitingHint: boolean; canWrite: boolean; canLink: boolean } {
+  const tagWaiting = links.some((link) => link.status === "pending");
+  return {
+    showWaitingHint: tagWaiting && !writing,
+    canWrite: !tagWaiting || writing,
+    canLink: !tagWaiting && !writing,
+  };
+}
+
+function TagWaitingHint() {
+  return (
+    <Hint>
+      This animal already has a tag waiting to link. To use a different tag, discard this one in the
+      Queue first.
+    </Hint>
+  );
+}
+
+/** What the writer said before it closed: the chip is written and its link saved. */
+function TagVerifiedNotice({ name }: { name: string }) {
+  const styles = useStyles();
+  return (
+    <Banner tone="ok" title="Tag verified">
+      <Text style={styles.bodyText}>
+        Saved on this phone. This tag will link to {name} when the phone syncs.
+      </Text>
+    </Banner>
+  );
+}
+
 export function PetRecordScreen({
   id: requestedId,
   baseUrl,
@@ -307,7 +353,56 @@ export function PetRecordScreen({
   const [draftPhotos, setDraftPhotos] = useState<QueuedPhoto[]>([]);
   const [draftLinks, setDraftLinks] = useState<QueuedTagLink[]>([]);
   const [draftTags, setDraftTags] = useState<OfflineTag[]>([]);
+  /*
+    The animal whose tag writer has a write under way (the waiting capture's
+    local id, or the register id). A write queues its link BEFORE the chip is
+    written, so the writer must stay mounted until the write ends even though a
+    link now waits. Cleared when the writer reports the write over — finished,
+    cancelled or failed — so the one-tag rule applies again. See `oneTagRule`.
+  */
+  const [writerFor, setWriterFor] = useState<string | null>(null);
+  /* "Tag verified" for a write that ended: the writer closes once its link waits. */
+  const [tagVerifiedFor, setTagVerifiedFor] = useState<string | null>(null);
+  /* Links queued for an animal in the register, shown while its saved copy is open. */
+  const [recordLinks, setRecordLinks] = useState<QueuedTagLink[]>([]);
   const [cachedOwner, setCachedOwner] = useState<CachedOwner | null>(null);
+
+  /** Props for a tag writer on this page, keyed to the animal it writes for. */
+  function writerEvents(animal: string) {
+    return {
+      onBusyChange: (writing: boolean) => {
+        if (writing) {
+          setWriterFor(animal);
+          setTagVerifiedFor(null);
+          return;
+        }
+        setWriterFor((current) => (current === animal ? null : current));
+        // Re-read the queue: the write may have queued its link, or released it.
+        setDraftMediaRev((v) => v + 1);
+      },
+      onOfflineConfirmed: () => {
+        setTagVerifiedFor(animal);
+        setDraftMediaRev((v) => v + 1);
+      },
+    };
+  }
+
+  const stillWaiting = Boolean(draft) && !draft?.entityId;
+  useEffect(() => {
+    let live = true;
+    if (stillWaiting) {
+      setRecordLinks([]);
+      return;
+    }
+    void tagLinks()
+      .catch(() => [])
+      .then((links) => {
+        if (live) setRecordLinks(links.filter((l) => l.petId === id));
+      });
+    return () => {
+      live = false;
+    };
+  }, [id, stillWaiting, outbox, draftMediaRev]);
 
   useEffect(() => {
     let live = true;
@@ -455,6 +550,8 @@ export function PetRecordScreen({
           .join(" · ") || "Open the household record";
     const ownerOpenTarget = ownerDraft ? draftOpenId(ownerDraft) : draft.ownerId;
     const tagById = new Map(draftTags.map((t) => [t.id, t]));
+    const tagRule = oneTagRule(draftLinks, writerFor === draft.localId);
+    const draftWriter = writerEvents(draft.localId);
     const firstPhoto = draftPhotos[0] ?? null;
 
     return (
@@ -526,7 +623,7 @@ export function PetRecordScreen({
           <Card>
             <CardTitle>Animal</CardTitle>
             <Detail label="Species" value={draft.species} />
-            <Detail label="Sex" value={draft.sex} />
+            <Detail label="Sex" value={displaySex(draft.sex)} />
             <Detail label="Breed" value={draft.breed} />
             <Detail label="Colour" value={draft.color} />
             <Detail label="Birth date" value={draft.birthDate} />
@@ -649,16 +746,37 @@ export function PetRecordScreen({
               <Hint>No collar tag queued for this animal yet.</Hint>
             </Card>
           )}
-          {canWriteTag ? (
+          {tagVerifiedFor === draft.localId && tagRule.showWaitingHint ? (
+            <TagVerifiedNotice name={draft.name} />
+          ) : null}
+          {tagRule.showWaitingHint ? <TagWaitingHint /> : null}
+          {canWriteTag && tagRule.canWrite ? (
             <TagAssign
               baseUrl={baseUrl}
               role={role}
               target={{ petClientOperationId: draft.localId, name: draft.name }}
               writeLabel="Write new NFC tag"
+              onBusyChange={draftWriter.onBusyChange}
               onOfflineConfirmed={() => {
                 pet.reload();
-                setDraftMediaRev((v) => v + 1);
+                draftWriter.onOfflineConfirmed();
               }}
+            />
+          ) : null}
+          {/*
+            A tag already written and confirmed (in Tag storage, or numbered on
+            this phone) can be linked without a blank one, queued behind this
+            capture as a tag picked on the registration form is. One tag per
+            animal: hidden while a link waits or a write is under way, and while
+            the capture is being sent.
+          */}
+          {canManageTags && tagRule.canLink && draft.state !== "syncing" ? (
+            <OfflineTagLink
+              baseUrl={baseUrl}
+              role={role}
+              target={{ petClientOperationId: draft.localId }}
+              petName={draft.name}
+              onQueued={() => setDraftMediaRev((v) => v + 1)}
             />
           ) : null}
         </View>
@@ -689,6 +807,8 @@ export function PetRecordScreen({
   const live = savedAt === null;
   const record = live ? rawRecord : applyPendingChangesToPetDetail(rawRecord, outboxItems);
   const liveTags = record.tags.filter((tag) => tag.status === "active" || tag.status === "issued");
+  const offlineTagRule = oneTagRule(recordLinks, writerFor === record.id);
+  const recordWriter = writerEvents(record.id);
 
   return (
     <View style={{ gap: 16 }}>
@@ -739,7 +859,7 @@ export function PetRecordScreen({
         <Card>
           <CardTitle>Animal</CardTitle>
           <Detail label="Species" value={record.species} />
-          <Detail label="Sex" value={record.sex} />
+          <Detail label="Sex" value={displaySex(record.sex)} />
           <Detail label="Breed" value={record.breed} />
           <Detail label="Colour" value={record.color} />
           <Detail label="Markings" value={record.markings} />
@@ -1032,10 +1152,31 @@ export function PetRecordScreen({
           animal has one is the server's to say: the link is queued and the
           server refuses it if the animal was tagged meanwhile.
         */}
+        {/*
+          Offline, the same one-tag rule as a waiting capture: once a link is
+          queued for this animal, neither way to add another is offered.
+        */}
+        {!live && recordLinks.length > 0 ? (
+          <List>
+            {recordLinks.map((link, index) => (
+              <ListRow
+                key={link.id}
+                first={index === 0}
+                icon="tags"
+                title={link.label}
+                meta={link.lastError ?? "Saved on this phone — links when back online"}
+              />
+            ))}
+          </List>
+        ) : null}
+        {!live && tagVerifiedFor === record.id && offlineTagRule.showWaitingHint ? (
+          <TagVerifiedNotice name={record.name} />
+        ) : null}
+        {!live && offlineTagRule.showWaitingHint ? <TagWaitingHint /> : null}
         {canWriteTag &&
         !record.archivedAt &&
         !replacement &&
-        (liveTags.length === 0 || tagWriterVisible) ? (
+        (live ? liveTags.length === 0 || tagWriterVisible : offlineTagRule.canWrite) ? (
           <TagAssign
             key={tagWriterVersion}
             baseUrl={baseUrl}
@@ -1044,7 +1185,9 @@ export function PetRecordScreen({
             writeLabel="Write new NFC tag"
             onBusyChange={(writing) => {
               if (writing) setTagWriterVisible(true);
+              recordWriter.onBusyChange(writing);
             }}
+            onOfflineConfirmed={recordWriter.onOfflineConfirmed}
             onConfirmed={pet.reload}
             onDone={() => {
               setTagWriterVisible(false);
@@ -1052,8 +1195,14 @@ export function PetRecordScreen({
             }}
           />
         ) : null}
-        {!live && canManageTags ? (
-          <OfflineTagLink baseUrl={baseUrl} role={role} petId={record.id} petName={record.name} />
+        {!live && canManageTags && offlineTagRule.canLink ? (
+          <OfflineTagLink
+            baseUrl={baseUrl}
+            role={role}
+            target={{ petId: record.id }}
+            petName={record.name}
+            onQueued={() => setDraftMediaRev((v) => v + 1)}
+          />
         ) : null}
         {live && canManageTags && liveTags.length === 0 ? (
           <Card>

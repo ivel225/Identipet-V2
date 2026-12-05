@@ -41,6 +41,8 @@ export async function createPet(page: Page, name: string): Promise<string> {
   await page.getByRole("listbox").getByRole("option").first().click();
   await page.getByLabel("Pet name").fill(name);
   await page.getByLabel("Species").selectOption("dog");
+  // Sex is required: Male or Female, nothing preselected.
+  await page.getByLabel("Sex").selectOption("male");
   await page.getByRole("button", { name: "Register pet" }).click();
 
   await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();

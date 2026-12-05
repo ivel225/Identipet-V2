@@ -1,11 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { randomUUID } from "expo-crypto";
 import {
+  PET_SEX_CHOICE_MESSAGE,
   REGISTRATION_FORBIDDEN_MESSAGE,
   SYNC_PATH,
   SYNC_RECEIPTS_PATH,
   can,
   householdLocationSchema,
+  isPetSexChoice,
   ownerInputSchema,
   petInputSchema,
   retryDelayMs,
@@ -1239,7 +1241,17 @@ export interface Selection {
  * back without spending the child's attempts; a parent that needs attention
  * marks the child `parent_rejected`, kept and recoverable, not dropped.
  */
-export function selectDue(items: QueueItem[], now: number): Selection {
+export function selectDue(
+  items: QueueItem[],
+  now: number,
+  options: {
+    /**
+     * Items whose retry wait may be skipped (Sync now, or the server just took
+     * something). Everything else about sendability still applies.
+     */
+    skipWait?: (item: QueueItem) => boolean;
+  } = {},
+): Selection {
   const byId = new Map(items.map((i) => [i.operation.clientOperationId, i]));
   const chosen = new Set<string>();
   const batch: QueueItem[] = [];
@@ -1251,7 +1263,7 @@ export function selectDue(items: QueueItem[], now: number): Selection {
     !i.needsAttention &&
     !i.inFlight &&
     i.reason !== "awaiting_receipt" &&
-    i.nextAttemptAt <= now;
+    (i.nextAttemptAt <= now || options.skipWait?.(i) === true);
 
   // An isolated item goes alone, to find which one a refused batch choked on.
   const isolated = items.find((i) => i.isolate && sendable(i));
@@ -1393,10 +1405,49 @@ export interface DrainOptions {
   timing?: RequestTiming;
   /** Who is signed in. Kept for callers; the scope is what binds. */
   profileId?: string | null;
+  /**
+   * Sync now: send every waiting item at once instead of waiting out its retry
+   * time. Only waits that came from a lost connection or a server failure are
+   * skipped. See `mayRetryNow`.
+   */
+  retryNow?: boolean;
+}
+
+/**
+ * Whether an item's retry wait may be skipped in a drain that has already sent
+ * the requests `sentThisDrain`.
+ *
+ * The wait after a lost connection, a timeout or a server failure only spaces
+ * out attempts nobody is watching. When a person presses Sync now, or the
+ * server has just accepted something (so it is reachable again), waiting it out
+ * leaves records sitting for up to a minute for no reason.
+ *
+ * Never skipped:
+ *   * a wait the server asked for (429 / Retry-After): while ANY item is under
+ *     one, no wait is skipped at all, so the phone does not keep knocking;
+ *   * an item already tried in this drain: a server that is still down is
+ *     asked once per drain, not in a loop.
+ * Refused items need attention and are never sendable, so they are unaffected.
+ */
+export function mayRetryNow(
+  items: readonly QueueItem[],
+  now: number,
+  sentThisDrain: ReadonlySet<string>,
+): (item: QueueItem) => boolean {
+  const toldToWait = items.some((i) => i.reason === "rate_limited" && i.nextAttemptAt > now);
+  if (toldToWait) return () => false;
+  return (item) => {
+    if (item.reason === "rate_limited") return false;
+    const last = item.attemptLog[item.attemptLog.length - 1];
+    return !last || !sentThisDrain.has(last.requestId);
+  };
 }
 
 /** One drain per scope. A trigger during a drain joins it and asks for one more pass. */
-const running = new Map<string, { promise: Promise<DrainResult>; again: boolean }>();
+const running = new Map<
+  string,
+  { promise: Promise<DrainResult>; again: boolean; retryNow: boolean }
+>();
 
 export function drainInProgress(scope: StaffScope = workScope()): boolean {
   return running.has(scopeId(scope));
@@ -1408,9 +1459,14 @@ export async function drain(options: DrainOptions): Promise<DrainResult> {
   const existing = running.get(id);
   if (existing) {
     existing.again = true;
+    if (options.retryNow) existing.retryNow = true;
     return existing.promise;
   }
-  const entry = { promise: Promise.resolve(EMPTY_DRAIN), again: false };
+  const entry = {
+    promise: Promise.resolve(EMPTY_DRAIN),
+    again: false,
+    retryNow: options.retryNow === true,
+  };
   entry.promise = (async () => {
     const total: DrainResult = { ...EMPTY_DRAIN, requests: [] };
     try {
@@ -1418,7 +1474,9 @@ export async function drain(options: DrainOptions): Promise<DrainResult> {
       // children whose parents just landed, without looping for ever.
       for (let pass = 0; pass < MAX_BATCH + 6; pass++) {
         entry.again = false;
-        const result = await drainOnce(scope, options);
+        // Sync now, or the server just took something: the rest need not wait.
+        const skipWaits = entry.retryNow || total.applied + total.duplicate > 0;
+        const result = await drainOnce(scope, options, skipWaits ? new Set(total.requests) : null);
         total.attempted += result.attempted;
         total.applied += result.applied;
         total.duplicate += result.duplicate;
@@ -1444,7 +1502,12 @@ function base(url: string): string {
   return url.replace(/\/$/, "");
 }
 
-async function drainOnce(scope: StaffScope, options: DrainOptions): Promise<DrainResult> {
+async function drainOnce(
+  scope: StaffScope,
+  options: DrainOptions,
+  /** Set when retry waits may be skipped: the requests this drain already sent. See `mayRetryNow`. */
+  skipWaitsExcept: ReadonlySet<string> | null,
+): Promise<DrainResult> {
   const signedIn = scope.profileId !== GUEST_PROFILE;
   const requireCredential = options.requireCredential ?? signedIn;
 
@@ -1458,7 +1521,11 @@ async function drainOnce(scope: StaffScope, options: DrainOptions): Promise<Drai
   const credentialMissing = requireCredential && !options.accessToken;
 
   await mutate(scope, (items) => {
-    selection = selectDue(items, now);
+    selection = selectDue(
+      items,
+      now,
+      skipWaitsExcept ? { skipWait: mayRetryNow(items, now, skipWaitsExcept) } : {},
+    );
     for (const item of items) {
       const id = item.operation.clientOperationId;
       const wait = selection.waiting.get(id);
@@ -1493,7 +1560,14 @@ async function drainOnce(scope: StaffScope, options: DrainOptions): Promise<Drai
       item.state = "failed";
       item.needsAttention = true;
       item.reason = "invalid_payload";
-      item.lastError = "This capture is incomplete or damaged. Correct it or discard it.";
+      // A waiting animal with no Male or Female sex (saved before "Unknown" was
+      // removed) goes to Fix and resend with the sex to choose, not a generic message.
+      const op = bad.operation;
+      const sexMissing =
+        op.entity === "pet_draft" && !isPetSexChoice((op.payload as { sex?: unknown }).sex);
+      item.lastError = sexMissing
+        ? `${PET_SEX_CHOICE_MESSAGE} Correct it and resend.`
+        : "This capture is incomplete or damaged. Correct it or discard it.";
     }
     if (credentialMissing) {
       for (const sel of selection.batch) {

@@ -6,6 +6,7 @@ import { searchOwnerSuggestions } from "@/app/actions/owner-suggestions";
 import { FormMessage, SelectField, TextAreaField, TextField } from "./fields";
 import { ComboField } from "./combo-field";
 import { useKeptFormAction } from "./use-kept-form-action";
+import { PET_SEX_CHOICES, isPetSexChoice, petSexLabel } from "@identipet/domain";
 import type { Owner, Pet } from "@identipet/domain";
 
 const SPECIES = [
@@ -14,11 +15,9 @@ const SPECIES = [
   { value: "other", label: "Other" },
 ];
 
-const SEX = [
-  { value: "unknown", label: "Unknown" },
-  { value: "male", label: "Male" },
-  { value: "female", label: "Female" },
-];
+// Male or Female only. A pet saved as "unknown" before this rule opens with
+// nothing chosen, so saving it means picking one.
+const SEX = PET_SEX_CHOICES.map((value) => ({ value, label: petSexLabel(value) }));
 
 export function PetForm({
   pet,
@@ -116,7 +115,9 @@ export function PetForm({
             id="sex"
             name="sex"
             label="Sex"
-            defaultValue={pet?.sex ?? "unknown"}
+            required
+            placeholder="Choose…"
+            defaultValue={pet && isPetSexChoice(pet.sex) ? pet.sex : ""}
             options={SEX}
             errors={errors.sex}
           />

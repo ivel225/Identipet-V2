@@ -15,6 +15,7 @@
  */
 
 export * from "./types";
+export * from "./pet-sex";
 export * from "./capabilities";
 export * from "./derive";
 export * from "./missing-info";

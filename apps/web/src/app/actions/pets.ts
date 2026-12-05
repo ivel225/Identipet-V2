@@ -21,7 +21,8 @@ function readPetForm(formData: FormData) {
     name: String(formData.get("name") ?? ""),
     species: String(formData.get("species") ?? ""),
     breed: String(formData.get("breed") ?? ""),
-    sex: String(formData.get("sex") ?? "unknown"),
+    // No default: a missing choice fails validation with "Choose Male or Female."
+    sex: String(formData.get("sex") ?? ""),
     color: String(formData.get("color") ?? ""),
     birthDate: String(formData.get("birthDate") ?? ""),
     distinguishingMarks: String(formData.get("distinguishingMarks") ?? ""),

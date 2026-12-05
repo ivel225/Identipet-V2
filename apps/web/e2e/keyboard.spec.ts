@@ -109,6 +109,9 @@ test.describe("nothing is unreachable", () => {
             const style = getComputedStyle(el);
             if (style.display === "none" || style.visibility === "hidden") return false;
             if (el.closest("[hidden]")) return false;
+            // The pet chooser opens from its input and supports arrows, Enter and Escape.
+            // Its pointer toggle deliberately stays outside the tab sequence.
+            if (el.matches('[data-testid="pet-picker-toggle"]')) return false;
             // A file input inside a styled label is reached through the label.
             if (el instanceof HTMLInputElement && el.type === "file") return false;
 

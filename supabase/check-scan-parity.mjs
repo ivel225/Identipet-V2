@@ -142,7 +142,7 @@ function databaseAnswers(list, name) {
       `insert into public.pets (id, owner_id, name, species, sex, registration_status,
                                 archived_at, archive_reason)
          values ('${petId}', 'e0000000-0000-4000-8000-0000000000aa',
-                 'Parity ${index}', 'dog', 'unknown', 'draft',
+                 'Parity ${index}', 'dog', 'male', 'draft',
                  ${testCase.archived ? "now()" : "null"},
                  ${testCase.archived ? "'Archived for the parity comparison.'" : "null"});`,
     );

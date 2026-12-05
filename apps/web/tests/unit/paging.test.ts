@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { fetchEveryPage, MAX_PAGES, MAX_ROWS_PER_RESPONSE } from "@/lib/data/paging";
+import {
+  fetchEveryPage,
+  MAX_PAGES,
+  MAX_ROWS_PER_RESPONSE,
+  TooManyRowsError,
+} from "@/lib/data/paging";
 
 /**
  * The loop that reads a register bigger than one response.
@@ -139,6 +144,8 @@ describe("reading every page", () => {
       new RegExp(`after ${MAX_PAGES} pages`),
     );
     expect(asked).toBe(MAX_PAGES);
+    // Its own type, so an export can answer "narrow the filters" rather than fail.
+    await expect(fetchEveryPage("owners", alwaysFull)).rejects.toBeInstanceOf(TooManyRowsError);
   });
 
   it("names the query in every message it raises", async () => {

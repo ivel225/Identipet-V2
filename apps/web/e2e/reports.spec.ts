@@ -72,7 +72,9 @@ test.describe("what the file contains", () => {
     await viewAs(page, "administrator");
     const csv = await (await page.request.get("/api/reports/owners")).text();
 
-    expect(csv).toContain("owner_id,full_name");
+    expect(csv.replace(/^\uFEFF/, "").split("\r\n")[0]).toBe(
+      "full_name,barangay,pet_count,has_household_location,longitude,latitude,registered_on",
+    );
     expect(csv).toContain("Carmela B. Aquino");
     // Administrators hold view_exact_location.
     expect(csv).toContain("124.63");
@@ -83,6 +85,9 @@ test.describe("what the file contains", () => {
     await viewAs(page, "administrator");
     const csv = await (await page.request.get("/api/reports/pets")).text();
 
+    expect(csv.replace(/^\uFEFF/, "").split("\r\n")[0]).toBe(
+      "name,species,breed,sex,age,owner_name,barangay,has_active_tag,registered_on",
+    );
     // Without the BOM, Excel on Windows mangles accented names.
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv).toContain("\r\n");
@@ -92,7 +97,9 @@ test.describe("what the file contains", () => {
     await viewAs(page, "administrator");
     const csv = await (await page.request.get("/api/reports/vaccinations-due")).text();
 
-    expect(csv).toContain("vaccination_status");
+    expect(csv.replace(/^\uFEFF/, "").split("\r\n")[0]).toBe(
+      "pet_name,species,owner_name,barangay,vaccination_status,earliest_next_due",
+    );
     // Rocky is seeded overdue; a pet that is up to date must not appear.
     expect(csv).toContain("Rocky");
     for (const line of csv.split("\r\n").slice(1).filter(Boolean)) {

@@ -59,7 +59,7 @@ async function sparseHousehold(request: APIRequestContext, lastName: string) {
             name: lastName,
             species: "dog",
             breed: "Aspin",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",

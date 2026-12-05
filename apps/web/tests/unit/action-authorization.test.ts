@@ -82,7 +82,7 @@ function petForm(name: string, ownerId: string) {
   form.set("name", name);
   form.set("species", "dog");
   form.set("breed", "");
-  form.set("sex", "unknown");
+  form.set("sex", "male");
   form.set("color", "Amended by a caller with no link");
   form.set("birthDate", "");
   form.set("distinguishingMarks", "");

@@ -14,8 +14,8 @@ insert into public.profiles (id, display_name, role, active, deactivated_at) val
   ('fb000000-0000-4000-8000-000000000003', 'Inactive Test', 'field_personnel', false, now());
 insert into public.owners (id, first_name, last_name)
 values ('fb000000-0000-4000-8000-000000000010', 'Test', 'Household');
-insert into public.pets (id, owner_id, name, species)
-values ('fb000000-0000-4000-8000-000000000011', 'fb000000-0000-4000-8000-000000000010', 'Test', 'dog');
+insert into public.pets (id, owner_id, name, species, sex)
+values ('fb000000-0000-4000-8000-000000000011', 'fb000000-0000-4000-8000-000000000010', 'Test', 'dog', 'male');
 
 insert into public.nfc_tags (pet_id, token_hash, status, verified_at)
 values ('fb000000-0000-4000-8000-000000000011',

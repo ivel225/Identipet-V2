@@ -56,7 +56,22 @@ function findContainer() {
     process.exit(2);
   }
 
-  const db = names.split("\n").find((n) => n.trim().startsWith("supabase_db_"));
+  const databases = names
+    .split(/\r?\n/)
+    .map((n) => n.trim())
+    .filter((n) => n.startsWith("supabase_db_"));
+  const requested = process.env.IDENTIPET_DB_CONTAINER;
+  if (requested && !databases.includes(requested)) {
+    console.error(`Requested database container ${requested} is not running.`);
+    process.exit(2);
+  }
+  if (!requested && databases.length > 1) {
+    console.error(
+      "Multiple local databases are running. Set IDENTIPET_DB_CONTAINER to the disposable test database.",
+    );
+    process.exit(2);
+  }
+  const db = requested || databases[0];
   if (!db) {
     console.error(
       "No supabase_db_* container is running.\n\n" +

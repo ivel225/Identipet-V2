@@ -1,6 +1,5 @@
 import { Suspense } from "react";
-import { Badge, ButtonLink, Card, PageHeader, SectionLabel } from "@/components/ui/primitives";
-import { canReadMobileSyncLogs } from "@/lib/reports/mobile-sync-logs";
+import { Badge, Card, PageHeader, SectionLabel } from "@/components/ui/primitives";
 import { EmptyState, ListSkeleton, PermissionDeniedState } from "@/components/ui/states";
 import { listRecentScans } from "@/lib/data/repository";
 import { listAuditEvents } from "@/lib/audit/record";
@@ -185,7 +184,7 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
     this". Deciding whether the page exists for this viewer has to happen
     before anything is sent.
   */
-  const { allowed, viewer } = await requireCapability("view_audit_log");
+  const { allowed } = await requireCapability("view_audit_log");
   if (!allowed) return <PermissionDeniedState what="the audit log" />;
 
   const params = await searchParams;
@@ -198,13 +197,6 @@ export default async function AuditPage({ searchParams }: PageProps<"/audit">) {
       <PageHeader
         title="Scan & audit log"
         description="Who changed what, and every tag resolution — including the ones that failed."
-        actions={
-          canReadMobileSyncLogs(viewer) ? (
-            <ButtonLink href="/audit/sync-logs" variant="secondary">
-              Mobile sync logs
-            </ButtonLink>
-          ) : undefined
-        }
       />
 
       <section aria-labelledby="audit-trail" className="mb-8">

@@ -206,14 +206,32 @@ export function ScanPerformanceOverview({
           <Card className="mt-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold">Timings</h3>
-              <a
-                href={exportHref}
-                download
-                className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium"
-              >
-                Download CSV
-                <span className="sr-only"> for scan performance timings</span>
-              </a>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={`${exportHref}&format=xlsx`}
+                  download
+                  className="bg-primary-solid text-primary-fg hover:bg-primary-solid-hover inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium"
+                >
+                  Download Excel
+                  <span className="sr-only"> for scan performance timings</span>
+                </a>
+                <a
+                  href={`${exportHref}&format=pdf`}
+                  download
+                  className="border-border-strong bg-surface-raised hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-4 text-sm font-medium"
+                >
+                  Download PDF
+                  <span className="sr-only"> for scan performance timings</span>
+                </a>
+                <a
+                  href={exportHref}
+                  download
+                  className="border-border-strong bg-surface-raised hover:bg-surface-sunken inline-flex min-h-11 items-center rounded-lg border px-4 text-sm font-medium"
+                >
+                  Download CSV
+                  <span className="sr-only"> for scan performance timings</span>
+                </a>
+              </div>
             </div>
             <div
               className="relative mt-2 overflow-x-auto [contain:inline-size]"

@@ -102,7 +102,7 @@ test.describe("concurrent veterinary uploads", () => {
             payload: {
               name: "Synthetic pet",
               species: "dog",
-              sex: "unknown",
+              sex: "male",
               breed: "",
               color: "",
               birthDate: "",

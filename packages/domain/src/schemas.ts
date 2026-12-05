@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ALL_CAPABILITIES } from "./labels";
 import { isAfterPilotToday } from "./pilot-time";
+import { petSexChoiceSchema } from "./pet-sex";
 
 import { MIN_PASSWORD_LENGTH } from "./temporary-password";
 
@@ -101,7 +102,9 @@ export const petInputSchema = z.object({
   name: requiredText("Pet name", 80),
   species: z.enum(["dog", "cat", "other"], { message: "Select a species" }),
   breed: optionalText(80),
-  sex: z.enum(["male", "female", "unknown"]),
+  // Male or Female only. Stored "unknown" rows stay readable as `PetSex`, but
+  // no write may create or set one. See `pet-sex.ts`.
+  sex: petSexChoiceSchema,
   color: optionalText(80),
   birthDate,
   distinguishingMarks: optionalText(2000),

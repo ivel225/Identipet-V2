@@ -67,7 +67,7 @@ async function createPet(
             name,
             species: "dog",
             breed: "",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",

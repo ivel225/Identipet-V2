@@ -48,16 +48,31 @@ export function parseBatch(operations: unknown[]): BatchItem[] {
     const id = operationIdSchema.safeParse(
       raw && typeof raw === "object" && "clientOperationId" in raw ? raw.clientOperationId : null,
     );
+    const fieldErrors = payloadFieldErrors(parsed.error);
     return {
       invalid: {
         clientOperationId: id.success ? id.data : "",
         index,
         status: "rejected",
         reasonCode: "invalid_payload",
-        reason: "This operation does not match the sync contract.",
+        // A missing or "unknown" sex is the refusal staff can fix themselves,
+        // so it is named; anything else keeps the contract message.
+        reason: fieldErrors?.sex?.[0] ?? "This operation does not match the sync contract.",
+        ...(fieldErrors ? { fieldErrors } : {}),
       },
     };
   });
+}
+
+/** Errors on `payload.<field>`, keyed by field, for the device's fix-and-resend. */
+function payloadFieldErrors(error: z.ZodError): Record<string, string[]> | undefined {
+  const fields: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const [root, field] = issue.path;
+    if (root !== "payload" || typeof field !== "string") continue;
+    (fields[field] ??= []).push(issue.message);
+  }
+  return Object.keys(fields).length > 0 ? fields : undefined;
 }
 
 export async function applyOperation(

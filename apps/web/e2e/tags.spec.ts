@@ -56,7 +56,7 @@ async function freshPet(request: APIRequestContext, label: string, name?: string
             name: name ?? `Pet${label}`,
             species: "dog",
             breed: "",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",
@@ -638,12 +638,40 @@ test.describe("assigning a blank tag", () => {
    * number — and the refusal that keeps a typed ID as trustworthy as a
    * generated one: no two tags may share it.
    */
+  test.describe("copying a tag ID", () => {
+    test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+    test("copies a linked tag ID to the clipboard", async ({ page }, testInfo) => {
+      test.skip(
+        testInfo.project.name !== "chromium",
+        "Clipboard permissions are Chromium-only here.",
+      );
+      await stubOneRealTag(page);
+      await viewAs(page, "veterinary_staff");
+      const petId = await freshPet(page.request, label(testInfo));
+
+      await page.goto("/tags");
+      await page.getByRole("button", { name: "Write new tag" }).click();
+      const idText = page.getByTestId("stock-tag-id");
+      await expect(idText).toHaveText(/^CDO-\d{6}$/);
+      const id = (await idText.textContent())!.trim();
+
+      await page.goto(`/pets/${petId}`);
+      await page.getByLabel("Link a tag from storage").fill(id);
+      await page.getByRole("button", { name: "Link tag" }).click();
+      await expect(page.getByTestId("tag-label")).toHaveText(id);
+      await page.getByRole("button", { name: `Copy tag ID ${id}` }).click();
+      await expect(page.getByRole("button", { name: `tag ID ${id} copied` })).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+    });
+  });
+
   test("a generated ID can be changed by hand, and one already taken is refused", async ({
     page,
-  }) => {
+  }, testInfo) => {
     await stubOneRealTag(page);
     await viewAs(page, "veterinary_staff");
-    const chosen = `PRE-${Date.now().toString(36)}`.toUpperCase();
+    const chosen = `PRE-${label(testInfo)}`.toUpperCase();
 
     await page.goto("/tags");
     await page.getByRole("button", { name: "Write new tag" }).click();
@@ -661,7 +689,7 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("button", { name: "Save ID", exact: true }).click();
     await expect(idText).toHaveText(chosen);
 
-    await page.goto("/tags");
+    await page.goto("/tags?pageSize=200");
     const renamed = page.getByTestId("stock-tag").filter({ hasText: chosen });
     // Exactly one: a rename that ADDED a tag rather than relabelling one would
     // leave two rows carrying this ID.
@@ -1005,6 +1033,32 @@ test.describe("assigning a blank tag", () => {
     await expect(list.getByRole("option").first()).toBeVisible();
   });
 
+  test("the Scan pet picker identifies the active option while focus stays in the input", async ({
+    page,
+  }) => {
+    await stubBlankTag(page);
+    await viewAs(page, "veterinary_staff");
+
+    await page.goto("/scan");
+    const writer = page.getByTestId("tag-writer-scan-direct-writer");
+    await writer.getByText("More options").click();
+    const input = writer.getByRole("combobox", { name: /Assign to a pet/ });
+    await input.focus();
+    const list = writer.getByRole("listbox", { name: "Registered pets" });
+    await expect(list.getByRole("option").first()).toBeVisible();
+
+    await input.press("ArrowDown");
+    const first = list.getByRole("option", { selected: true });
+    const optionId = await first.getAttribute("id");
+    expect(optionId).toBeTruthy();
+    await expect(input).toHaveAttribute("aria-activedescendant", optionId!);
+    await expect(input).toBeFocused();
+
+    await input.press("Escape");
+    await expect(list).toBeHidden();
+    await expect(input).not.toHaveAttribute("aria-activedescendant", /.+/);
+  });
+
   test("field personnel cannot open tag storage", async ({ page }) => {
     await viewAs(page, "field_personnel");
     await page.goto("/tags");
@@ -1043,6 +1097,7 @@ test.describe("assigning a blank tag", () => {
     await page.getByRole("listbox").getByRole("option").first().click();
     await page.getByLabel("Pet name").fill(name);
     await page.getByLabel("Species").selectOption("dog");
+    await page.getByLabel("Sex").selectOption("male");
     await page.getByLabel("Collar tag (optional)").selectOption(id);
     await page.getByRole("button", { name: "Register pet" }).click();
 

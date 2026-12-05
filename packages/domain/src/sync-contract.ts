@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { petSexChoiceSchema } from "./pet-sex";
 import type { ScanResolution } from "./scan-contract";
 import {
   archiveSchema,
@@ -65,7 +66,9 @@ export const petUpdatePayloadSchema = z
   .strictObject({
     name: petInputSchema.shape.name.optional(),
     species: petInputSchema.shape.species.optional(),
-    sex: petInputSchema.shape.sex.optional(),
+    // Optional because a field change sends only what changed, but when it is
+    // sent it must be Male or Female: a change cannot set a pet to "unknown".
+    sex: petSexChoiceSchema.optional(),
     breed: petInputSchema.shape.breed.optional(),
     color: petInputSchema.shape.color.optional(),
     distinguishingMarks: petInputSchema.shape.distinguishingMarks.optional(),
@@ -271,6 +274,12 @@ export type SyncOperationOutcome = { clientOperationId: string; index?: number }
       reason: string;
       reasonCode?: SyncRejectedReasonCode;
       currentVersion?: number;
+      /**
+       * For "invalid_payload": the payload fields that failed and why, keyed by
+       * field name (e.g. `{ sex: ["Choose Male or Female."] }`), so the device
+       * can point fix-and-resend at the field. Absent from older servers.
+       */
+      fieldErrors?: Record<string, string[]>;
     }
   | { status: "failed"; reason: string; reasonCode?: SyncRetryableReasonCode }
 );

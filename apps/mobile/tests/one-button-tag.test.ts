@@ -470,16 +470,47 @@ it("pet capture saves a draft and starts its tag writer from the same press", as
     name.value = "Test puppy";
     name.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  await press("Male");
   await press("Write new NFC tag");
 
   expect(m.savePet).toHaveBeenCalledWith(
-    expect.objectContaining({ entity: "pet_draft", ownerClientOperationId: "draft-owner" }),
+    expect.objectContaining({
+      entity: "pet_draft",
+      ownerClientOperationId: "draft-owner",
+      payload: expect.objectContaining({ sex: "male" }),
+    }),
   );
   expect(m.savePet).toHaveBeenCalledBefore(m.write);
   expect(m.enqueue).toHaveBeenCalledWith(
     expect.objectContaining({ petClientOperationId: "new-pet-draft", offlineTagId: "local-tag" }),
   );
   expect(m.write).toHaveBeenCalledTimes(1);
+});
+
+it("pet capture needs Male or Female before it saves or starts a tag writer", async () => {
+  await React.act(async () =>
+    root.render(
+      React.createElement(PetCaptureScreen, {
+        baseUrl: base.baseUrl,
+        role: base.role,
+        owner: { kind: "draft", clientOperationId: "draft-owner" },
+        householdName: "Test household",
+        onDone: () => undefined,
+      }),
+    ),
+  );
+  const name = box.querySelector<HTMLInputElement>('input[aria-label="Name"]');
+  if (!name) throw new Error("Pet name field missing");
+  await React.act(async () => {
+    name.value = "Test puppy";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Write new NFC tag");
+
+  expect(box.textContent).toContain("Choose Male or Female.");
+  expect(box.textContent).not.toContain("Unknown");
+  expect(m.savePet).not.toHaveBeenCalled();
+  expect(m.write).not.toHaveBeenCalled();
 });
 
 it("does not offer a writer to Field Personnel", async () => {
@@ -568,4 +599,68 @@ it("releases the offline write hold before discarding an unwritten offline tag",
 
   expect(m.markNotWritten).toHaveBeenCalledBefore(m.releaseHold);
   expect(m.releaseHold).toHaveBeenCalledBefore(m.discard);
+});
+
+it("does not write the chip when the animal already has a tag waiting to link", async () => {
+  m.issue.mockRejectedValue(new Error("Network request failed"));
+  const waiting = new Error(
+    "This animal already has a tag waiting to link (CDO-000050). To use a different tag, discard that one in the Queue first.",
+  );
+  waiting.name = "TagLinkWaitingError";
+  m.enqueue.mockRejectedValueOnce(waiting);
+  await render({ target: { id: "pet-one", name: "Test pet" } });
+  await press("Write new tag");
+
+  expect(m.write).not.toHaveBeenCalled();
+  expect(m.discard).toHaveBeenCalledWith("local-tag");
+  expect(box.textContent).toContain("Not written");
+  expect(box.textContent).toContain("already has a tag waiting to link (CDO-000050)");
+  expect(box.textContent).toContain("The app did not write this tag.");
+  // Asking again would be refused the same way: no Retry.
+  expect([...box.querySelectorAll("button")].some((b) => b.textContent === "Retry")).toBe(false);
+});
+
+it("keeps reporting busy after a write that may have reached the chip, so the page keeps Retry", async () => {
+  // A page closes its writer when it reports the write over (RecordScreens
+  // `writerEvents`). After an interrupted write the chip may already hold the
+  // code, so the writer must stay "busy" until it is finished or closed.
+  const onBusyChange = vi.fn();
+  const lastBusy = () => onBusyChange.mock.calls.at(-1)?.[0];
+  m.write.mockResolvedValueOnce({
+    kind: "error",
+    writeStarted: true,
+    message: "Hold the same tag.",
+  });
+  await render({ target: { id: "pet-one", name: "Test pet" }, onBusyChange });
+  await press("Write new tag");
+  expect(onBusyChange).toHaveBeenCalledWith(true);
+  expect(lastBusy()).toBe(true);
+  expect(box.textContent).toContain("Hold the same tag.");
+  expect([...box.querySelectorAll("button")].some((b) => b.textContent === "Retry")).toBe(true);
+
+  // Written now, but activation fails: the chip holds the code, still busy.
+  m.write.mockResolvedValueOnce({ kind: "written", locked: false });
+  m.confirm.mockResolvedValueOnce({ kind: "refused", message: "Activation refused." });
+  m.resolve.mockResolvedValueOnce({ kind: "offline", message: "No signal." });
+  await press("Retry");
+  expect(box.textContent).toContain("Tag activation incomplete");
+  expect(lastBusy()).toBe(true);
+
+  // Retrying the activation and failing again keeps it busy (retryConfirmation).
+  m.confirm.mockResolvedValueOnce({ kind: "refused", message: "Activation refused." });
+  m.resolve.mockResolvedValueOnce({ kind: "offline", message: "No signal." });
+  await press("Retry");
+  expect(box.textContent).toContain("Tag activation incomplete");
+  expect(lastBusy()).toBe(true);
+
+  // Once activation goes through, the write is over.
+  m.confirm.mockResolvedValueOnce({
+    kind: "confirmed",
+    label,
+    linked: true,
+    message: "Confirmed.",
+  });
+  await press("Retry");
+  expect(box.textContent).toContain("Tag verified");
+  expect(lastBusy()).toBe(false);
 });

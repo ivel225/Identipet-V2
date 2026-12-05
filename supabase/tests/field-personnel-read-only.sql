@@ -55,13 +55,13 @@ select pg_temp.assert((select count(*) from public.get_household_location(
 
 select pg_temp.assert_refused($q$insert into public.owners (first_name, last_name)
   values ('Blocked', 'Household')$q$);
-select pg_temp.assert_refused($q$insert into public.pets (owner_id, name, species)
-  values ('f6300000-0000-4000-8000-000000000010', 'Blocked Pet', 'dog')$q$);
+select pg_temp.assert_refused($q$insert into public.pets (owner_id, name, species, sex)
+  values ('f6300000-0000-4000-8000-000000000010', 'Blocked Pet', 'dog', 'male')$q$);
 select pg_temp.assert_refused($q$select public.create_owner_audited(
   'Blocked', null, 'Household', null, null, null, null, 'verified',
   'owner.created', null, null, null)$q$, 'You do not have permission to register owners or pets.');
 select pg_temp.assert_refused($q$select public.create_pet_audited(
-  'f6300000-0000-4000-8000-000000000010', 'Blocked Pet', 'dog', null, 'unknown',
+  'f6300000-0000-4000-8000-000000000010', 'Blocked Pet', 'dog', null, 'male',
   null, null, null, 'verified', 'pet.created', null, null, null)$q$,
   'You do not have permission to register owners or pets.');
 select pg_temp.assert_refused($q$select public.register_offline_nfc_tag_audited(

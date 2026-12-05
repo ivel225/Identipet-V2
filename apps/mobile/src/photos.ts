@@ -51,7 +51,22 @@ export interface QueuedPhoto {
   status: "pending" | "failed" | "done";
   attempts: number;
   nextAttemptAt: number;
+  /**
+   * Why the last try is being retried later. A wait the server asked for
+   * (`rate_limited`) is never skipped; see `drainPhotos` `retryNow`.
+   */
+  retryReason?: "rate_limited" | "signed_out" | "server";
   lastError?: string;
+}
+
+const RATE_LIMITED_TEXT = "The office is busy. This will try again shortly.";
+
+/** A wait the server asked for. Photographs saved before `retryReason` say so in their text. */
+function isRateLimited(item: QueuedPhoto): boolean {
+  return (
+    item.retryReason === "rate_limited" ||
+    (item.retryReason === undefined && item.lastError === RATE_LIMITED_TEXT)
+  );
 }
 
 /*
@@ -269,12 +284,27 @@ export async function drainPhotos(options: {
   accessToken?: string | null;
   /** Who is signed in. Only their photographs, and ownerless ones, are sent. */
   profileId?: string | null;
+  /**
+   * Sync now, or the server just accepted something: photographs waiting after
+   * a lost connection or a server failure go now instead of at their retry
+   * time. A wait the server asked for (429) is kept, and while any photograph
+   * is under one, none skips its wait.
+   */
+  retryNow?: boolean;
 }): Promise<PhotoDrainResult> {
   const items = await read();
   const now = Date.now();
   const result: PhotoDrainResult = { uploaded: 0, waiting: 0, failed: 0 };
+  const toldToWait = items.some(
+    (item) => item.status === "pending" && isRateLimited(item) && item.nextAttemptAt > now,
+  );
+  let skipWaits = options.retryNow === true;
+  /** Waiting out a retry time that may be skipped once one upload goes through. */
+  const later: QueuedPhoto[] = [];
+  const order = [...items];
 
-  for (const item of items) {
+  for (let index = 0; index < order.length; index++) {
+    const item = order[index]!;
     if (item.status === "done") continue;
     if (!sendableBy(item.owner, options)) continue;
     /*
@@ -289,7 +319,13 @@ export async function drainPhotos(options: {
       code. The item is kept, so the queue screen can still show what happened.
     */
     if (item.status === "failed") continue;
-    if (item.nextAttemptAt > now) continue;
+    if (item.nextAttemptAt > now) {
+      if (toldToWait || isRateLimited(item)) continue;
+      if (!skipWaits) {
+        later.push(item);
+        continue;
+      }
+    }
 
     /*
       A photograph taken on an existing record already names its animal. One
@@ -334,6 +370,11 @@ export async function drainPhotos(options: {
       if (response.ok) {
         item.status = "done";
         result.uploaded += 1;
+        // One went through: the server is reachable, so the rest go now too.
+        if (!skipWaits) {
+          skipWaits = true;
+          order.push(...later.splice(0));
+        }
         // The bytes are on the server now. Keeping a second copy of someone's
         // household on the phone serves nothing.
         file.delete();
@@ -351,9 +392,10 @@ export async function drainPhotos(options: {
         */
         item.attempts += 1;
         item.nextAttemptAt = now + Math.min(2 ** item.attempts * 1000, 5 * 60_000);
+        item.retryReason = response.status === 429 ? "rate_limited" : "signed_out";
         item.lastError =
           response.status === 429
-            ? "The office is busy. This will try again shortly."
+            ? RATE_LIMITED_TEXT
             : "Signed out. Sign in again and this will send itself.";
       } else if (response.status >= 400 && response.status < 500) {
         // The server refused this FILE — too large, wrong type, or an animal
@@ -364,11 +406,13 @@ export async function drainPhotos(options: {
       } else {
         item.attempts += 1;
         item.nextAttemptAt = now + Math.min(2 ** item.attempts * 1000, 5 * 60_000);
+        item.retryReason = "server";
         item.lastError = `Server responded ${response.status}.`;
       }
     } catch {
       item.attempts += 1;
       item.nextAttemptAt = now + Math.min(2 ** item.attempts * 1000, 5 * 60_000);
+      item.retryReason = "server";
       item.lastError = "Could not reach the server.";
     } finally {
       clearTimeout(timeout);

@@ -261,3 +261,92 @@ describe("exposing waiting state and linked offline tag ids", () => {
     ).toBe("ready");
   });
 });
+
+describe("one waiting link per animal (queue guard)", () => {
+  it("refuses a second waiting link for the same animal, by capture or by register id", async () => {
+    const { TagLinkWaitingError } = await import("../src/tag-links");
+    await enqueueTagLink({ petClientOperationId: "op-pet", label: "CDO-000700" });
+    await expect(
+      enqueueTagLink({ petClientOperationId: "op-pet", label: "CDO-000701", tagId: "tag-701" }),
+    ).rejects.toBeInstanceOf(TagLinkWaitingError);
+
+    await enqueueTagLink({ petId: "pet-registered", label: "CDO-000702" });
+    await expect(
+      enqueueTagLink({ petId: "pet-registered", label: "CDO-000703", offlineTagId: "off-703" }),
+    ).rejects.toThrow("already has a tag waiting to link (CDO-000702)");
+
+    // Nothing was added for either animal.
+    expect((await tagLinks()).map((l) => l.label)).toEqual(["CDO-000700", "CDO-000702"]);
+  });
+
+  it("still accepts the same numbered tag again (a retried write) without a duplicate", async () => {
+    const link = { petClientOperationId: "op-pet", label: "CDO-000710", offlineTagId: "off-710" };
+    await enqueueTagLink(link);
+    await enqueueTagLink(link);
+    expect(await tagLinks()).toHaveLength(1);
+  });
+
+  it("lets another tag be queued once the waiting one was refused", async () => {
+    linkTagToPet.mockResolvedValue({ kind: "refused", status: 409, message: "Tag taken." });
+    await enqueueTagLink({ petId: "pet-refused", label: "CDO-000720" });
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined });
+    expect((await tagLinks())[0]?.status).toBe("failed");
+
+    await enqueueTagLink({ petId: "pet-refused", label: "CDO-000721" });
+    expect((await tagLinks()).map((l) => [l.label, l.status])).toEqual([
+      ["CDO-000720", "failed"],
+      ["CDO-000721", "pending"],
+    ]);
+  });
+});
+
+describe("Sync now and tag-link retry times", () => {
+  const linked = { kind: "linked", label: "", message: "Linked." } as const;
+
+  async function backOff(petId: string, status: number) {
+    await enqueueTagLink({ petId, label: `CDO-${petId}` });
+    linkTagToPet.mockResolvedValueOnce({ kind: "refused", status, message: `HTTP ${status}` });
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_000 });
+  }
+
+  it("retryNow sends a link waiting after a server failure before its retry time", async () => {
+    await backOff("p503", 503);
+    linkTagToPet.mockResolvedValue(linked);
+
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_500 });
+    expect(linkTagToPet).toHaveBeenCalledTimes(1); // without Sync now: still waiting
+
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_500, retryNow: true });
+    expect(linkTagToPet).toHaveBeenCalledTimes(2);
+    expect(await tagLinks()).toEqual([]);
+  });
+
+  it("keeps a wait the server asked for (429), and skips no other wait meanwhile", async () => {
+    await backOff("p429", 429);
+    await backOff("p500", 500);
+    linkTagToPet.mockResolvedValue(linked);
+
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_500, retryNow: true });
+    expect(linkTagToPet).toHaveBeenCalledTimes(2); // the two first tries only
+    expect((await tagLinks()).map((l) => l.retryReason)).toEqual(["rate_limited", "server"]);
+  });
+
+  it("after one link goes through, sends the rest at once", async () => {
+    await backOff("p-wait", 503);
+    await enqueueTagLink({ petId: "p-due", label: "CDO-due" });
+    linkTagToPet.mockResolvedValue(linked);
+
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_500 });
+    expect(linkTagToPet.mock.calls.map((c) => c[0])).toEqual(["p-wait", "p-due", "p-wait"]);
+    expect(await tagLinks()).toEqual([]);
+  });
+
+  it("does not skip waits when nothing went through and Sync now was not pressed", async () => {
+    await backOff("p-a", 503);
+    await enqueueTagLink({ petId: "p-b", label: "CDO-b" });
+    linkTagToPet.mockResolvedValue({ kind: "offline", message: "No signal." });
+
+    await drainTagLinks({ ...IDENTITY, resolvePetId: () => undefined, now: 1_500 });
+    expect(linkTagToPet.mock.calls.map((c) => c[0])).toEqual(["p-a", "p-b"]);
+  });
+});

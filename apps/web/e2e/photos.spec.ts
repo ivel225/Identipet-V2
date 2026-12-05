@@ -85,7 +85,7 @@ async function makePet(request: APIRequestContext, label: string): Promise<strin
             name: `${label}Dog`,
             species: "dog",
             breed: "",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",

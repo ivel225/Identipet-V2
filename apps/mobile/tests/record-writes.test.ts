@@ -30,7 +30,7 @@ const PET_EDIT = {
   name: "Bantay",
   species: "dog",
   breed: "",
-  sex: "unknown",
+  sex: "male",
   color: "",
   birthDate: "",
   distinguishingMarks: "",

@@ -58,7 +58,7 @@ export type MobileSyncLogRow = LogFields & { staff_name: string | null };
  *
  * Field Personnel are excluded by role as well as by capability, so a stray
  * `view_audit_log` grant to a field account still does not open the page.
- * Proposal 067 applies the same rule in the database.
+ * Migration 067 applies the same rule in the database.
  */
 export function canReadMobileSyncLogs(viewer: SessionViewer | null | undefined): boolean {
   if (!viewer?.active) return false;
@@ -203,7 +203,7 @@ export class SyncLogExportTooLarge extends Error {
   }
 }
 
-/** Proposal 067 is not applied, so staff names cannot be read yet. */
+/** Migration 067 is not applied, so staff names cannot be read yet. */
 export class SyncLogStaffUnavailable extends Error {
   constructor() {
     super(
@@ -217,7 +217,7 @@ const MISSING_FUNCTION = new Set(["PGRST202", "42883"]);
 interface ReadResult {
   total: number;
   rows: MobileSyncLogRow[];
-  /** False until proposal 067 is applied: rows then carry no staff name. */
+  /** False until migration 067 is applied: rows then carry no staff name. */
   staffNames: boolean;
 }
 
@@ -248,7 +248,7 @@ async function readFromDatabase(
   }
   if (!error || !MISSING_FUNCTION.has(error.code)) throw new Error("Sync logs are unavailable.");
 
-  // Proposal 067 is not applied: read the table directly under its existing
+  // Migration 067 is not applied: read the table directly under its existing
   // policy. The uploader is not a readable column, so no name and no staff filter.
   if (filters.staff) throw new SyncLogStaffUnavailable();
   return mode.kind === "export"

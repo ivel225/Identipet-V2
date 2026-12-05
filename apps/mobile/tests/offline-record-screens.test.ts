@@ -14,6 +14,10 @@ import { OWNER_PAYLOAD, petPayload, testCipher, uuid } from "./helpers/offline";
 
 const m = vi.hoisted(() => ({
   alert: vi.fn(),
+  tagAssign: null as {
+    onBusyChange?: (busy: boolean) => void;
+    onOfflineConfirmed?: () => void;
+  } | null,
   role: "veterinary_staff" as UserRole,
   capabilities: [
     "manage_tags",
@@ -287,9 +291,19 @@ vi.mock("../src/components/page-footer", () => ({
 
 vi.mock("../src/components/icons", () => ({ BrandMark: () => null, Icon: () => null }));
 vi.mock("../src/components/sparkline", () => ({ Sparkline: () => null }));
-vi.mock("../src/components/tag-assign", () => ({ TagAssign: () => null }));
+vi.mock("../src/components/tag-assign", () => ({
+  TagAssign: (props: {
+    onBusyChange?: (busy: boolean) => void;
+    onOfflineConfirmed?: () => void;
+  }) => {
+    m.tagAssign = props;
+    return React.createElement("div", { "data-testid": "tag-assign" });
+  },
+}));
 vi.mock("../src/components/pet-photo", () => ({ PetPhoto: () => null }));
-vi.mock("../src/components/offline-tag-link", () => ({ OfflineTagLink: () => null }));
+vi.mock("../src/components/offline-tag-link", () => ({
+  OfflineTagLink: () => React.createElement("div", { "data-testid": "offline-tag-link" }),
+}));
 vi.mock("../src/components/archive-card", () => ({ ArchiveCard: () => null }));
 vi.mock("../src/components/vaccination-form", () => ({ VaccinationForm: () => null }));
 vi.mock("../src/components/vaccination-detail", () => ({ VaccinationDetail: () => null }));
@@ -446,6 +460,311 @@ async function setSelect(label: string, value: string) {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+
+describe("collar tag choices on a pet waiting to sync", () => {
+  async function showPet(petLocalId: string) {
+    const ob = await import("../src/outbox");
+    const lr = await import("../src/local-records");
+    const { PetRecordScreen } = await import("../src/screens/RecordScreens");
+    const snap = await ob.snapshot(SCOPE);
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          lr.OutboxSnapshotProvider,
+          { value: snap },
+          React.createElement(PetRecordScreen, {
+            id: petLocalId,
+            baseUrl: BASE_URL,
+            role: "veterinary_staff",
+            onOpenOwner: vi.fn(),
+          }),
+        ),
+      );
+    });
+  }
+  const shown = (id: string) => box.querySelector(`[data-testid="${id}"]`) !== null;
+
+  it("offers both ways to add a tag until one is waiting, then neither", async () => {
+    const ob = await import("../src/outbox");
+    const tl = await import("../src/tag-links");
+    const petLocalId = await ob.enqueue({
+      entity: "pet_draft",
+      payload: { ...petPayload("Bantay"), ownerId: uuid(900) },
+    });
+
+    await showPet(petLocalId);
+    expect(shown("tag-assign")).toBe(true);
+    expect(shown("offline-tag-link")).toBe(true);
+
+    await tl.enqueueTagLink({ petClientOperationId: petLocalId, label: "CDO-000099" });
+    await showPet(petLocalId);
+    expect(box.textContent).toContain("CDO-000099");
+    expect(shown("tag-assign")).toBe(false);
+    expect(shown("offline-tag-link")).toBe(false);
+    expect(box.textContent).toContain("already has a tag waiting to link");
+  });
+
+  it("keeps the writer open through a write that queues its own link", async () => {
+    const ob = await import("../src/outbox");
+    const tl = await import("../src/tag-links");
+    const petLocalId = await ob.enqueue({
+      entity: "pet_draft",
+      payload: { ...petPayload("Muning"), ownerId: uuid(901) },
+    });
+
+    await showPet(petLocalId);
+    // The write starts, and queues its link before the chip is written.
+    await React.act(async () => m.tagAssign?.onBusyChange?.(true));
+    await tl.enqueueTagLink({
+      petClientOperationId: petLocalId,
+      label: "CDO-000100",
+      offlineTagId: "numbering-1",
+    });
+    await showPet(petLocalId);
+
+    expect(shown("tag-assign")).toBe(true);
+    expect(shown("offline-tag-link")).toBe(false);
+  });
+
+  it("closes the writer once the write is over, so a second tag cannot be queued", async () => {
+    const ob = await import("../src/outbox");
+    const tl = await import("../src/tag-links");
+    const petLocalId = await ob.enqueue({
+      entity: "pet_draft",
+      payload: { ...petPayload("Tagpi"), ownerId: uuid(902) },
+    });
+
+    await showPet(petLocalId);
+    await React.act(async () => m.tagAssign?.onBusyChange?.(true));
+    await tl.enqueueTagLink({
+      petClientOperationId: petLocalId,
+      label: "CDO-000101",
+      offlineTagId: "numbering-2",
+    });
+    // The chip is written and confirmed; the writer then reports the write over.
+    await React.act(async () => m.tagAssign?.onOfflineConfirmed?.());
+    expect(shown("tag-assign")).toBe(true); // still writing
+    await React.act(async () => m.tagAssign?.onBusyChange?.(false));
+    await settle();
+
+    expect(shown("tag-assign")).toBe(false);
+    expect(shown("offline-tag-link")).toBe(false);
+    expect(box.textContent).toContain("already has a tag waiting to link");
+    expect(box.textContent).toContain("Tag verified");
+    expect(box.textContent).toContain("This tag will link to Tagpi");
+  });
+
+  it("offers both again after a write that ended without queuing a link", async () => {
+    const ob = await import("../src/outbox");
+    const petLocalId = await ob.enqueue({
+      entity: "pet_draft",
+      payload: { ...petPayload("Puti"), ownerId: uuid(903) },
+    });
+
+    await showPet(petLocalId);
+    await React.act(async () => m.tagAssign?.onBusyChange?.(true));
+    expect(shown("offline-tag-link")).toBe(false);
+    // Cancelled, or the tag was left alone: its link was released.
+    await React.act(async () => m.tagAssign?.onBusyChange?.(false));
+    await settle();
+
+    expect(shown("tag-assign")).toBe(true);
+    expect(shown("offline-tag-link")).toBe(true);
+    expect(box.textContent).not.toContain("already has a tag waiting to link");
+  });
+
+  it("offers both again once the waiting link was refused", async () => {
+    const ob = await import("../src/outbox");
+    const tl = await import("../src/tag-links");
+    const petLocalId = await ob.enqueue({
+      entity: "pet_draft",
+      payload: { ...petPayload("Itim"), ownerId: uuid(904) },
+    });
+    await tl.enqueueTagLink({ petClientOperationId: petLocalId, label: "CDO-000102" });
+    await refuseLinks(() => "server-pet-904");
+
+    await showPet(petLocalId);
+    expect(box.textContent).toContain("Tag taken.");
+    expect(shown("tag-assign")).toBe(true);
+    expect(shown("offline-tag-link")).toBe(true);
+    expect(box.textContent).not.toContain("already has a tag waiting to link");
+  });
+});
+
+/** Let queued reads and the re-renders they cause finish. */
+async function settle() {
+  for (let i = 0; i < 10; i++) {
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
+/** Send the waiting links to an office that refuses them (409), then go offline again. */
+async function refuseLinks(resolvePetId: (op: string) => string | undefined) {
+  const tl = await import("../src/tag-links");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ message: "Tag taken." }, { status: 409 })),
+  );
+  await tl.drainTagLinks({
+    baseUrl: BASE_URL,
+    role: "veterinary_staff",
+    profileId: "staff-1",
+    resolvePetId,
+  });
+  expect((await tl.tagLinks()).map((l) => l.status)).toEqual(["failed"]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw new TypeError("Network request failed");
+    }),
+  );
+}
+
+describe("collar tag choices on a registered pet opened offline", () => {
+  const PET_ID = uuid(850);
+  const cachedPet: DevicePetDetail = {
+    id: PET_ID,
+    name: "Bantay",
+    species: "dog",
+    sex: "male",
+    breed: "Aspin",
+    color: "Black",
+    markings: null,
+    age: "3 years",
+    birthDate: null,
+    ownerId: uuid(851),
+    ownerName: "Pedro Reyes",
+    registrationStatus: "verified",
+    vaccination: "none",
+    missing: [],
+    version: 3,
+    archivedAt: null,
+    archiveReason: null,
+    photoId: null,
+    vaccinations: [],
+    tags: [],
+  };
+
+  async function showSavedCopy() {
+    const cache = await import("../src/record-cache");
+    const scopeMod = await import("../src/scope");
+    await cache.rememberRecord(SCOPE, "pet", cachedPet, {
+      generation: scopeMod.currentGeneration(),
+    });
+    const ob = await import("../src/outbox");
+    const lr = await import("../src/local-records");
+    const { PetRecordScreen } = await import("../src/screens/RecordScreens");
+    const snap = await ob.snapshot(SCOPE);
+    await React.act(async () => root.render(null));
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          lr.OutboxSnapshotProvider,
+          { value: snap },
+          React.createElement(PetRecordScreen, {
+            id: PET_ID,
+            baseUrl: BASE_URL,
+            role: "veterinary_staff",
+            onOpenOwner: vi.fn(),
+          }),
+        ),
+      );
+    });
+    await settle();
+    expect(box.textContent).toContain("Bantay");
+  }
+  const shown = (id: string) => box.querySelector(`[data-testid="${id}"]`) !== null;
+
+  it("hides Write new NFC tag and the link card once a tag is waiting to link", async () => {
+    const tl = await import("../src/tag-links");
+    await showSavedCopy();
+    expect(shown("tag-assign")).toBe(true);
+    expect(shown("offline-tag-link")).toBe(true);
+
+    await tl.enqueueTagLink({ petId: PET_ID, petName: "Bantay", label: "CDO-090104", tagId: "t" });
+    await showSavedCopy();
+    expect(box.textContent).toContain("CDO-090104");
+    expect(box.textContent).toContain("Saved on this phone — links when back online");
+    expect(shown("tag-assign")).toBe(false);
+    expect(shown("offline-tag-link")).toBe(false);
+    expect(box.textContent).toContain(
+      "This animal already has a tag waiting to link. To use a different tag, discard this one in the Queue first.",
+    );
+  });
+
+  it("keeps a running write open until it is over, then closes it", async () => {
+    const tl = await import("../src/tag-links");
+    await showSavedCopy();
+    await React.act(async () => m.tagAssign?.onBusyChange?.(true));
+    await tl.enqueueTagLink({ petId: PET_ID, label: "CDO-090206", offlineTagId: "numbering-3" });
+    await React.act(async () => m.tagAssign?.onOfflineConfirmed?.());
+    await settle();
+    expect(box.textContent).toContain("CDO-090206"); // its link is listed…
+    expect(shown("tag-assign")).toBe(true); // …and the writer stays while it writes
+
+    await React.act(async () => m.tagAssign?.onBusyChange?.(false));
+    await settle();
+    expect(shown("tag-assign")).toBe(false);
+    expect(shown("offline-tag-link")).toBe(false);
+    expect(box.textContent).toContain("already has a tag waiting to link");
+    expect(box.textContent).toContain("Tag verified");
+  });
+
+  it("offers both again once the waiting link was refused", async () => {
+    const tl = await import("../src/tag-links");
+    await tl.enqueueTagLink({ petId: PET_ID, label: "CDO-090105" });
+    await refuseLinks(() => undefined);
+
+    await showSavedCopy();
+    expect(box.textContent).toContain("Tag taken.");
+    expect(shown("tag-assign")).toBe(true);
+    expect(shown("offline-tag-link")).toBe(true);
+    expect(box.textContent).not.toContain("already has a tag waiting to link");
+  });
+});
+
+describe("the Queue's Sync now button", () => {
+  it("asks for a sync that skips retry waits", async () => {
+    const ob = await import("../src/outbox");
+    const lr = await import("../src/local-records");
+    const { QueueScreen } = await import("../src/screens/QueueScreen");
+    const snap = await ob.snapshot(SCOPE);
+    const syncNow = vi.fn(async () => snap);
+    await React.act(async () => {
+      root.render(
+        React.createElement(
+          lr.OutboxSnapshotProvider,
+          { value: snap },
+          React.createElement(QueueScreen, {
+            role: "veterinary_staff",
+            onOpenOwner: vi.fn(),
+            onOpenPet: vi.fn(),
+            outbox: {
+              status: "online",
+              online: true,
+              syncing: false,
+              snapshot: snap,
+              photosWaiting: 0,
+              totals: { locations: 0, photos: 0, tagLinks: 0, offlineTags: 0 },
+              runs: [],
+              lastSuccessAt: null,
+              register: null,
+              revision: 0,
+              scope: SCOPE,
+              syncNow,
+              refresh: async () => snap,
+            },
+          }),
+        ),
+      );
+    });
+    await clickButton("Sync now");
+    expect(syncNow).toHaveBeenCalledTimes(1);
+    expect(syncNow).toHaveBeenCalledWith({ retryNow: true });
+  });
+});
 
 describe("offline draft open and edit screens (Track A items 1 & 2)", () => {
   it("opens waiting owner and pet drafts by localId from Owners, Pets, Search, and Queue, and marks edited items in Queue", async () => {

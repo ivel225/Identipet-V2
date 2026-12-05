@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
+import { SUGGESTION_LIMIT } from "@identipet/domain";
 
 /**
  * The endpoints the field app needs and the browser does not.
@@ -54,7 +55,7 @@ async function freshPet(request: APIRequestContext, label: string): Promise<stri
             name: `Device${label}`,
             species: "dog",
             breed: "",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",
@@ -139,13 +140,18 @@ test.describe("GET /api/pets/search", () => {
   test("caps how much it will return", async ({ request }) => {
     const response = await request.get("/api/pets/search?q=e", { headers: STAFF });
     const body = await response.json();
-    expect(body.results.length).toBeLessThanOrEqual(8);
+    expect(body.results.length).toBeGreaterThan(0);
+    expect(body.results.length).toBeLessThanOrEqual(SUGGESTION_LIMIT);
   });
 
-  test("returns nothing for a query too short to mean anything", async ({ request }) => {
-    const response = await request.get("/api/pets/search?q=a", { headers: STAFF });
+  test("offers a bounded list of recent suggestions before typing", async ({ request }) => {
+    const response = await request.get("/api/pets/search", { headers: STAFF });
     expect(response.status()).toBe(200);
-    expect((await response.json()).results).toEqual([]);
+    const { results } = (await response.json()) as { results: { createdAt: string }[] };
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.length).toBeLessThanOrEqual(SUGGESTION_LIMIT);
+    const dates = results.map(({ createdAt }) => Date.parse(createdAt));
+    expect(dates).toEqual(dates.toSorted((a, b) => b - a));
   });
 });
 

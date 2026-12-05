@@ -253,7 +253,7 @@ insert into results (persona, what, expected, actual) values
      ' ', 1)),
   ('veterinary_staff', 'an animal naming an operation that never arrived', 'rejected', split_part(
      pg_temp.sync_apply(:vet, '0a000000-0000-4000-8000-0000000000ff', 'pet_draft',
-       '{"name":"Ghost","species":"cat","sex":"unknown"}'::jsonb,
+       '{"name":"Ghost","species":"cat","sex":"male"}'::jsonb,
        null, '0a000000-0000-4000-8000-0000000000fe'),
      ' ', 1));
 

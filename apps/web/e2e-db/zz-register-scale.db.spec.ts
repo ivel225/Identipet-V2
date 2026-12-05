@@ -29,7 +29,7 @@ test("downloads every record in a large register and reaches the advertised last
       from generate_series(1, 1001) n(i);
 
       insert into public.pets (owner_id, name, species, sex, registration_status)
-      select id, '${names.pet}', 'dog', 'unknown', 'verified'
+      select id, '${names.pet}', 'dog', 'male', 'verified'
       from public.owners where first_name = '${names.active}' order by id limit 5005;
 
       insert into public.nfc_tags (token_hash, label, status, verified_at)

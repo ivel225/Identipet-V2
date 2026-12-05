@@ -432,7 +432,7 @@ where last_name = 'ByTrigger';
 insert into public.pets (id, owner_id, name, species, sex, registration_status)
 values ('d0000000-0000-4000-8000-00000000beef',
         'c0000000-0000-4000-8000-000000000003',
-        'Probe', 'dog', 'unknown', 'verified');
+        'Probe', 'dog', 'male', 'verified');
 
 insert into results (persona, what, expected, actual) values
   ('veterinary_staff', 'issue a tag the ordinary way', 'ALLOWED', pg_temp.write_allowed(:vet,

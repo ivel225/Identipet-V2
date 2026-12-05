@@ -32,7 +32,7 @@ analyze owners; analyze pets;
 `;
 const migration =
   readFileSync(
-    new URL("../../supabase/proposals/20261204000065_picker_search_indexes.sql", import.meta.url),
+    new URL("../../supabase/proposals/20261204000068_picker_search_indexes.sql", import.meta.url),
     "utf8",
   ) + "\nanalyze owners; analyze pets;\n";
 function query(entity, term, count) {

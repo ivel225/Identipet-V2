@@ -728,7 +728,7 @@ insert into results (area, what, expected, actual) values
 */
 select public.create_pet_audited(
   (select id from public.owners where first_name = 'Atomic' and last_name = 'Household'),
-  'Atomic Pet', 'dog', null, 'unknown', null, null, null, 'verified',
+  'Atomic Pet', 'dog', null, 'male', null, null, null, 'verified',
   'pet.created', 'pet atomic create probe', null,
   '{"name":"Atomic Pet","species":"dog"}'::jsonb
 );
@@ -751,7 +751,7 @@ insert into results (area, what, expected, actual) values
             (select id from public.pets where name = 'Atomic Pet'),
             1,
             (select id from public.owners where first_name = 'Atomic' and last_name = 'Household'),
-            'Changed Atomic Pet', 'dog', null, 'unknown', null, null, null,
+            'Changed Atomic Pet', 'dog', null, 'male', null, null, null,
             repeat('x', 81), 'pet failed audit probe',
             '{"name":"Atomic Pet"}'::jsonb,
             '{"name":"Changed Atomic Pet"}'::jsonb)$q$)),

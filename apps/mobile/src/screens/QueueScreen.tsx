@@ -263,7 +263,7 @@ export function QueueScreen({
 
         <Button
           label={online ? "Sync now" : "Offline — cannot sync"}
-          onPress={() => void outbox.syncNow()}
+          onPress={() => void outbox.syncNow({ retryNow: true })}
           disabled={!online}
           busy={syncing}
         />

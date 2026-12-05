@@ -82,9 +82,19 @@ export interface OutboxState {
    */
   revision: number;
   scope: StaffScope;
-  /** Force a sync now, e.g. from a Retry button. Resolves to the queue as it stands after. */
-  syncNow: () => Promise<OutboxSnapshot>;
+  /**
+   * Force a sync now, e.g. from a Retry button. Resolves to the queue as it
+   * stands after. `retryNow` (the Queue's Sync now button) also sends items
+   * still waiting out a retry time after a lost connection or a server
+   * failure; a wait the server asked for (429) is kept.
+   */
+  syncNow: (options?: SyncNowOptions) => Promise<OutboxSnapshot>;
   refresh: () => Promise<OutboxSnapshot>;
+}
+
+export interface SyncNowOptions {
+  /** Skip retry waits after a lost connection or a server failure. See `drain`. */
+  retryNow?: boolean;
 }
 
 const EMPTY = summariseQueue([], null);
@@ -196,11 +206,16 @@ export function useOutbox(options: {
     return current;
   }, []);
 
-  const inFlight = useRef<{ promise: Promise<OutboxSnapshot>; again: boolean } | null>(null);
+  const inFlight = useRef<{
+    promise: Promise<OutboxSnapshot>;
+    again: boolean;
+    /** The pass asked for during this sync should skip retry waits. */
+    retryNow: boolean;
+  } | null>(null);
   /** Set when the phone comes back online: the next sync refreshes the register at once. */
   const reconnected = useRef(false);
 
-  const runSync = useCallback(async (): Promise<void> => {
+  const runSync = useCallback(async (retryNow: boolean): Promise<void> => {
     const identity = optionsRef.current;
     const forScope = scopeRef.current;
     const generation = currentGeneration();
@@ -240,6 +255,7 @@ export function useOutbox(options: {
         accessToken,
         requireCredential: signedIn,
         profileId: identity.profileId,
+        retryNow,
         timing: {
           start: () => {
             sync.attempt = beginAttempt("sync_batch");
@@ -300,12 +316,19 @@ export function useOutbox(options: {
     */
     if (!isCurrentGeneration(generation)) return;
     const applied = await appliedEntityIds(forScope);
+    /*
+      Sync now, or the server just took records: photographs and tag links
+      waiting out a retry time after a lost connection go now too. They still
+      go AFTER the records above, which they need the server ids of.
+    */
+    const reachable = retryNow || result.applied + result.duplicate > 0;
     const photos = await drainPhotos({
       baseUrl: identity.baseUrl,
       role: identity.role,
       accessToken,
       profileId: identity.profileId,
       resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+      retryNow: reachable,
     });
     if (photos.uploaded > 0 && isCurrentGeneration(generation)) setRevision((n) => n + 1);
 
@@ -320,6 +343,7 @@ export function useOutbox(options: {
       accessToken,
       profileId: identity.profileId,
       resolvePetId: (clientOperationId) => applied.get(clientOperationId),
+      retryNow: reachable || photos.uploaded > 0,
     });
 
     if (!isCurrentGeneration(generation)) return;
@@ -339,32 +363,43 @@ export function useOutbox(options: {
     );
   }, []);
 
-  const syncNow = useCallback(async (): Promise<OutboxSnapshot> => {
-    if (!onlineRef.current) return refresh();
-    if (inFlight.current) {
-      inFlight.current.again = true;
-      return inFlight.current.promise;
-    }
-    const entry = { promise: Promise.resolve(EMPTY), again: false };
-    entry.promise = (async () => {
-      setSyncing(true);
-      try {
-        for (let pass = 0; pass < 3; pass++) {
-          entry.again = false;
-          await runSync();
-          if (!entry.again) break;
-        }
-      } catch {
-        // The counts on screen are what is stored, whatever happened.
-      } finally {
-        inFlight.current = null;
-        setSyncing(false);
+  const syncNow = useCallback(
+    async (options: SyncNowOptions = {}): Promise<OutboxSnapshot> => {
+      if (!onlineRef.current) return refresh();
+      if (inFlight.current) {
+        // Joins the sync under way; the extra pass it asks for skips waits if asked to.
+        inFlight.current.again = true;
+        if (options.retryNow) inFlight.current.retryNow = true;
+        return inFlight.current.promise;
       }
-      return refresh();
-    })();
-    inFlight.current = entry;
-    return entry.promise;
-  }, [refresh, runSync]);
+      const entry = {
+        promise: Promise.resolve(EMPTY),
+        again: false,
+        retryNow: options.retryNow === true,
+      };
+      entry.promise = (async () => {
+        setSyncing(true);
+        try {
+          for (let pass = 0; pass < 3; pass++) {
+            entry.again = false;
+            const retryNow = entry.retryNow;
+            entry.retryNow = false;
+            await runSync(retryNow);
+            if (!entry.again) break;
+          }
+        } catch {
+          // The counts on screen are what is stored, whatever happened.
+        } finally {
+          inFlight.current = null;
+          setSyncing(false);
+        }
+        return refresh();
+      })();
+      inFlight.current = entry;
+      return entry.promise;
+    },
+    [refresh, runSync],
+  );
 
   // Recount as soon as anything is queued, wherever it was queued from.
   useEffect(() => onQueued(() => void refresh()), [refresh]);
@@ -392,7 +427,8 @@ export function useOutbox(options: {
         // Back online: the open lists re-read the register (records added elsewhere).
         reconnected.current = true;
         setRevision((n) => n + 1);
-        void syncNow();
+        // Retry times run up while the server could not be reached mean nothing now.
+        void syncNow({ retryNow: true });
       }
     })();
   }, [network.observation, scopeKey, refresh, syncNow]);

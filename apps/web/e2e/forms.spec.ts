@@ -158,10 +158,25 @@ test.describe("pet registration", () => {
     await page.getByLabel("Pet name").fill(name);
     await page.getByLabel("Species").selectOption("dog");
     await page.getByLabel("Breed").fill("Aspin");
+    await page.getByLabel("Sex").selectOption("female");
     await page.getByRole("button", { name: "Register pet" }).click();
 
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await expect(page).toHaveURL(/\/pets\/[0-9a-f-]{36}$/);
+  });
+
+  test("offers only Male or Female, with nothing chosen, and requires one", async ({ page }) => {
+    await page.goto("/pets/new");
+    const sex = page.getByLabel("Sex");
+    await expect(sex).toHaveValue("");
+    await expect(sex.getByRole("option")).toHaveText(["Choose…", "Male", "Female"]);
+
+    await chooseFromCombo(page, "Owner");
+    await page.getByLabel("Pet name").fill("Undecided");
+    await page.getByLabel("Species").selectOption("dog");
+    await page.getByRole("button", { name: "Register pet" }).click();
+
+    await expect(page.locator("#sex-error")).toHaveText("Choose Male or Female.");
   });
 
   test("refuses a future birth date", async ({ page }) => {
@@ -169,6 +184,7 @@ test.describe("pet registration", () => {
     await chooseFromCombo(page, "Owner");
     await page.getByLabel("Pet name").fill("Timelord");
     await page.getByLabel("Species").selectOption("cat");
+    await page.getByLabel("Sex").selectOption("male");
     await page.getByLabel("Birth date").fill("2099-01-01");
     await page.getByRole("button", { name: "Register pet" }).click();
 
@@ -415,9 +431,13 @@ test.describe("typing into the dropdown", () => {
     await page.goto("/pets/new");
     await page.getByLabel("Owner").fill("aquino");
 
-    const labels = await page.getByRole("listbox").getByRole("option").allTextContents();
-    expect(labels.length).toBeGreaterThan(0);
-    for (const label of labels) expect(label.toLowerCase()).toContain("aquino");
+    const options = page.getByRole("listbox").getByRole("option");
+    await expect
+      .poll(async () => {
+        const labels = await options.allTextContents();
+        return labels.length > 0 && labels.every((label) => /aquino/i.test(label));
+      })
+      .toBe(true);
   });
 });
 

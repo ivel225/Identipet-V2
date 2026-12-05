@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { View } from "react-native";
 import { Text } from "../components/text";
-import { fieldErrorsFrom, petInputSchema, type UserRole } from "@identipet/domain";
+import {
+  fieldErrorsFrom,
+  petInputSchema,
+  type PetSexChoice,
+  type UserRole,
+} from "@identipet/domain";
+import { PET_SEX_OPTIONS } from "../pet-sex";
 import { Banner, Button, Card, CardTitle, Chip, Field, Hint, useStyles } from "../components/ui";
 import { CaptureNotSaved, enqueue } from "../outbox";
 import { petOwnerFields, type OwnerRef } from "../owner-ref";
@@ -28,7 +34,8 @@ interface PetFields {
   name: string;
   species: "dog" | "cat" | "other";
   breed: string;
-  sex: "male" | "female" | "unknown";
+  /** Nothing is chosen in advance: saving needs Male or Female. */
+  sex: PetSexChoice | "";
   color: string;
   birthDate: string;
   distinguishingMarks: string;
@@ -38,7 +45,7 @@ const EMPTY: PetFields = {
   name: "",
   species: "dog",
   breed: "",
-  sex: "unknown",
+  sex: "",
   color: "",
   birthDate: "",
   distinguishingMarks: "",
@@ -48,12 +55,6 @@ const SPECIES = [
   { value: "dog", label: "Dog" },
   { value: "cat", label: "Cat" },
   { value: "other", label: "Other" },
-] as const;
-
-const SEX = [
-  { value: "male", label: "Male" },
-  { value: "female", label: "Female" },
-  { value: "unknown", label: "Unknown" },
 ] as const;
 
 /**
@@ -379,15 +380,16 @@ export function PetCaptureScreen({
           style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}
           accessibilityRole="radiogroup"
         >
-          {SEX.map((option) => (
+          {PET_SEX_OPTIONS.map((option) => (
             <Chip
-              key={option.value}
+              key={option.id}
               label={option.label}
-              active={form.sex === option.value}
-              onPress={() => set("sex")(option.value)}
+              active={form.sex === option.id}
+              onPress={() => set("sex")(option.id)}
             />
           ))}
         </View>
+        {errors.sex?.length ? <Text style={styles.error}>{errors.sex.join(" ")}</Text> : null}
 
         <Field
           label="Breed"

@@ -32,6 +32,15 @@ export const MAX_ROWS_PER_RESPONSE = 1000;
  */
 export const MAX_PAGES = 20;
 
+/**
+ * More rows match than the paging guard will read. Its own type, so a caller
+ * can tell a request that is too wide (answered with "narrow the filters")
+ * from a database that failed.
+ */
+export class TooManyRowsError extends Error {
+  readonly limit = MAX_PAGES * MAX_ROWS_PER_RESPONSE;
+}
+
 export interface PageResult {
   data: unknown[] | null;
   error: { message: string } | null;
@@ -105,7 +114,7 @@ export async function fetchEveryPage(
     if (total !== null && rows.length >= total) return rows;
   }
 
-  throw new Error(
+  throw new TooManyRowsError(
     `${what}: still not finished after ${maxPages} pages of ${MAX_ROWS_PER_RESPONSE}. ` +
       "Either the register is far larger than this pilot expects or the paging is looping; " +
       "either way, refusing rather than reading forever.",

@@ -38,9 +38,9 @@ const PET = "d0000000-0000-4000-8000-000000000001";
 
 const PAGES = [
   { what: "owner registration", path: "/owners/new", label: "Owners", lands: "/owners" },
-  { what: "owner record", path: `/owners/${OWNER}`, label: "Owners", lands: "/owners" },
+  { what: "owner record", path: `/owners/${OWNER}`, label: "Back to list", lands: "/owners" },
   { what: "pet registration", path: "/pets/new", label: "Pets", lands: "/pets" },
-  { what: "pet record", path: `/pets/${PET}`, label: "Pets", lands: "/pets" },
+  { what: "pet record", path: `/pets/${PET}`, label: "Back to list", lands: "/pets" },
   { what: "the account page", path: "/account", label: "Dashboard", lands: "/" },
 ] as const;
 

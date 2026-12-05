@@ -217,10 +217,14 @@ export function StockTagLink({
       } else {
         setNote({ ok: false, text: result.message });
       }
-    } catch {
+    } catch (error) {
       setNote({
         ok: false,
-        text: "This phone could not save the link. Nothing was queued; try again.",
+        // TagLinkWaitingError, by name (see tag-assign.tsx): the animal already has a link waiting.
+        text:
+          error instanceof Error && error.name === "TagLinkWaitingError"
+            ? error.message
+            : "This phone could not save the link. Nothing was queued; try again.",
       });
     } finally {
       setLinking(false);

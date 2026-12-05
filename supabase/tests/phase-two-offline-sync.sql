@@ -12,8 +12,8 @@ insert into public.profiles (id, display_name, role) values
 
 insert into public.owners (id, first_name, last_name, middle_name, contact_number)
 values ('fc000000-0000-4000-8000-000000000010', 'Phase', 'Household', 'Middle', '+63 917 123 0101');
-insert into public.pets (id, owner_id, name, species, breed)
-values ('fc000000-0000-4000-8000-000000000011', 'fc000000-0000-4000-8000-000000000010', 'Synthetic Animal', 'dog', 'Old Breed');
+insert into public.pets (id, owner_id, name, species, breed, sex)
+values ('fc000000-0000-4000-8000-000000000011', 'fc000000-0000-4000-8000-000000000010', 'Synthetic Animal', 'dog', 'Old Breed', 'male');
 
 insert into public.nfc_tags (pet_id, token_hash, status, verified_at)
 values ('fc000000-0000-4000-8000-000000000011', repeat('a1', 32), 'active', now());

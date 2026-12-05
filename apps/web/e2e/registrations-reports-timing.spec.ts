@@ -1,3 +1,4 @@
+import { inflateRawSync } from "node:zlib";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { PERFORMANCE_CSV_HEADERS } from "@identipet/domain";
 import { APP_ORIGIN } from "./support/origins";
@@ -17,6 +18,20 @@ const STAFF = { [ROLE]: "veterinary_staff" };
 const CARMEN = "b1000000-0000-4000-8000-000000000001";
 const LAPASAN = "b1000000-0000-4000-8000-000000000002";
 const KNOWN_TAG = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+/** Every part of a downloaded workbook (a ZIP of deflated XML), joined into one text. */
+function workbookText(bytes: Buffer): string {
+  const parts: string[] = [];
+  let at = 0;
+  while (bytes.readUInt32LE(at) === 0x04034b50) {
+    const size = bytes.readUInt32LE(at + 18);
+    const nameLength = bytes.readUInt16LE(at + 26);
+    const data = bytes.subarray(at + 30 + nameLength, at + 30 + nameLength + size);
+    parts.push(inflateRawSync(data).toString("utf8"));
+    at += 30 + nameLength + size;
+  }
+  return parts.join(" ");
+}
 
 function label(testInfo: { testId: string }) {
   return testInfo.testId.replace(/[^a-z0-9]/gi, "").slice(-8);
@@ -60,7 +75,7 @@ async function freshHousehold(
             name: `${lastName}Pet`,
             species: "dog",
             breed: "",
-            sex: "unknown",
+            sex: "male",
             color: "",
             birthDate: "",
             distinguishingMarks: "",
@@ -142,7 +157,7 @@ test.describe("registrations on the dashboard", () => {
 });
 
 test.describe("report filters", () => {
-  test("a barangay and month cut the owner register, archived households marked", async ({
+  test("a barangay and month cut the owner register, including archived households", async ({
     request,
   }, testInfo) => {
     const { year, month } = pilotYearMonth();
@@ -170,9 +185,7 @@ test.describe("report filters", () => {
       `identipet-owners-barangay-carmen-${year}-${String(month).padStart(2, "0")}-`,
     );
     const [headers, ...rows] = rowsOf(await response.text());
-    expect(headers).toEqual(
-      expect.arrayContaining(["barangay", "registered_on", "archived", "archived_on"]),
-    );
+    expect(headers).toEqual(expect.arrayContaining(["barangay", "registered_on"]));
     const at = (name: string) => headers!.indexOf(name);
 
     // Only Carmen, only this month.
@@ -183,7 +196,7 @@ test.describe("report filters", () => {
       );
     }
     const mine = rows.find((row) => row[at("full_name")]?.includes(last));
-    expect(mine?.[at("archived")]).toBe("yes");
+    expect(mine).toBeDefined();
     expect(rows.some((row) => row[at("full_name")]?.includes(`${last}L`))).toBe(false);
   });
 
@@ -272,8 +285,11 @@ test.describe("report filters", () => {
     await page.getByLabel("Barangay").selectOption(CARMEN);
     await page.getByLabel("Year").selectOption("2026");
     await page.getByLabel("Month").selectOption("3");
-    await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+    // Applied as each one is picked: there is no button to press.
+    const reportFilters = page.locator("form").filter({ has: page.locator("#report-barangay") });
+    await expect(reportFilters.getByRole("button")).toHaveCount(0);
 
+    await expect(page).toHaveURL(new RegExp(`barangay=${CARMEN}&year=2026&month=3`));
     await expect(page.getByTestId("report-scope")).toContainText("Barangay Carmen");
     await expect(page.getByTestId("report-scope")).toContainText("March 2026");
     for (const link of await page.locator('a[href^="/api/reports/"]').all()) {
@@ -282,6 +298,136 @@ test.describe("report filters", () => {
         new RegExp(`barangay=${CARMEN}&year=2026&month=3`),
       );
     }
+    await expect(
+      page.getByRole("link", { name: "Download PDF for Summary by species and sex" }),
+    ).toHaveAttribute(
+      "href",
+      `/api/reports/species-summary?barangay=${CARMEN}&year=2026&month=3&format=pdf`,
+    );
+    await expect(
+      page.getByRole("link", { name: "Download Excel for Pet owners and pets by barangay" }),
+    ).toHaveAttribute(
+      "href",
+      `/api/reports/barangay-summary?barangay=${CARMEN}&year=2026&month=3&format=xlsx`,
+    );
+    await expect(
+      page.getByRole("link", { name: "Download PDF for Owner register" }),
+    ).toHaveAttribute(
+      "href",
+      `/api/reports/owners?barangay=${CARMEN}&year=2026&month=3&format=pdf`,
+    );
+  });
+
+  test("a month waits for a year, and clearing the year clears the month", async ({ page }) => {
+    await viewAs(page, "administrator");
+    await page.goto("/reports");
+    await expect(page.getByLabel("Month")).toBeDisabled();
+    await page.getByLabel("Year").selectOption("2026");
+    await page.getByLabel("Month").selectOption("3");
+    await expect(page).toHaveURL(/year=2026&month=3/);
+    await page.getByLabel("Year").selectOption("");
+    await expect(page).not.toHaveURL(/month=/);
+    await expect(page.getByLabel("Month")).toBeDisabled();
+  });
+
+  test("the summaries download as CSV and as PDF, and are audited", async ({
+    page,
+    request,
+  }, testInfo) => {
+    // A period of this project's own, so the audit check below cannot match
+    // the identical download another browser profile made on the same server.
+    const period = testInfo.project.name === "chromium" ? "2031" : "2032";
+    const csv = await (
+      await request.get("/api/reports/barangay-summary", { headers: ADMIN })
+    ).text();
+    const lines = csv.replace(/^﻿/, "").trim().split("\r\n");
+    expect(lines[0]).toBe("Barangay,No. of Pet Owner Registered,No. of Dog,No. of Cat");
+    expect(lines.at(-1)).toMatch(/^TOTAL,\d+,\d+,\d+/);
+
+    const species = await (
+      await request.get(`/api/reports/species-summary?barangay=${CARMEN}`, { headers: ADMIN })
+    ).text();
+    expect(species).toContain("Species,FEMALE,MALE");
+    expect(species).toContain("GRAND TOTAL");
+
+    const pdf = await request.get(`/api/reports/species-summary?year=${period}&format=pdf`, {
+      headers: ADMIN,
+    });
+    expect(pdf.status()).toBe(200);
+    expect(pdf.headers()["content-type"]).toBe("application/pdf");
+    expect(pdf.headers()["content-disposition"]).toMatch(/\.pdf"$/);
+    expect(pdf.headers()["cache-control"]).toContain("no-store");
+    expect((await pdf.body()).subarray(0, 8).toString("latin1")).toBe("%PDF-1.4");
+
+    const staff = await request.get("/api/reports/owners?format=pdf", {
+      headers: { [ROLE]: "veterinary_staff" },
+    });
+    expect(staff.status()).toBe(403);
+
+    // The PDF download above left an entry saying what was taken, and in which format.
+    await viewAs(page, "administrator");
+    await page.goto("/audit");
+    const entry = page
+      .getByTestId("audit-entry")
+      .filter({ hasText: "Report exported" })
+      .filter({ hasText: /report:\s*species-summary/ })
+      .filter({ hasText: /format:\s*pdf/ })
+      .filter({ hasText: new RegExp(`period:\\s*${period}`) })
+      .first();
+    await expect(entry).toBeVisible();
+  });
+
+  test("every report downloads as Excel and PDF", async ({ request }) => {
+    for (const kind of [
+      "barangay-summary",
+      "species-summary",
+      "owners",
+      "pets",
+      "vaccinations-due",
+    ]) {
+      const response = await request.get(`/api/reports/${kind}?format=xlsx`, { headers: ADMIN });
+      expect(response.status(), kind).toBe(200);
+      expect(response.headers()["content-type"]).toBe(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      );
+      expect(response.headers()["content-disposition"]).toMatch(/\.xlsx"$/);
+      expect(response.headers()["cache-control"]).toContain("no-store");
+      // A ZIP holding a real Excel table and an About sheet.
+      const bytes = await response.body();
+      expect([...bytes.subarray(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04]);
+      const body = workbookText(bytes);
+      expect(body).toContain(
+        '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
+      );
+      expect(body).toContain('<sheet name="About"');
+
+      const pdf = await request.get(`/api/reports/${kind}?format=pdf`, { headers: ADMIN });
+      expect(pdf.status(), kind).toBe(200);
+      expect(pdf.headers()["content-type"]).toBe("application/pdf");
+      expect(pdf.headers()["content-disposition"]).toMatch(/\.pdf"$/);
+      expect(pdf.headers()["cache-control"]).toContain("no-store");
+      expect((await pdf.body()).subarray(0, 8).toString("latin1")).toBe("%PDF-1.4");
+
+      if (kind === "owners" || kind === "pets" || kind === "vaccinations-due") {
+        expect(body).not.toMatch(
+          /(?:name="|>)(?:Archived|Archived on|Registration status|Owner ID|Pet ID)(?:"|<)/,
+        );
+      }
+    }
+
+    const summary = workbookText(
+      await (
+        await request.get("/api/reports/barangay-summary?format=xlsx", { headers: ADMIN })
+      ).body(),
+    );
+    expect(summary).toContain("Pet owners and pets by barangay");
+    expect(summary).toContain("% of All Pets");
+
+    // The same gate as the CSV.
+    const staff = await request.get("/api/reports/owners?format=xlsx", {
+      headers: { [ROLE]: "veterinary_staff" },
+    });
+    expect(staff.status()).toBe(403);
   });
 });
 
@@ -351,7 +497,9 @@ test.describe("scan performance, collected automatically", () => {
       data: { attempts: [attempt(testLabel), attempt(testLabel, "failed_offline")] },
     });
 
-    expect((await request.get("/api/performance/export", { headers: STAFF })).status()).toBe(403);
+    expect(
+      (await request.get("/api/performance/export?format=pdf", { headers: STAFF })).status(),
+    ).toBe(403);
 
     const response = await exportFor(request, `days=1&label=${testLabel}`);
     expect(response.status()).toBe(200);
@@ -359,6 +507,11 @@ test.describe("scan performance, collected automatically", () => {
     expect(response.headers()["content-disposition"]).toContain(
       `identipet-scan-performance-1d-${testLabel.toLowerCase()}-`,
     );
+    const pdf = await exportFor(request, `days=1&label=${testLabel}&format=pdf`);
+    expect(pdf.status()).toBe(200);
+    expect(pdf.headers()["content-type"]).toBe("application/pdf");
+    expect(pdf.headers()["content-disposition"]).toMatch(/\.pdf"$/);
+    expect((await pdf.body()).subarray(0, 8).toString("latin1")).toBe("%PDF-1.4");
     const [headers, ...rows] = rowsOf(await response.text());
     expect(headers).toEqual(
       expect.arrayContaining([
@@ -393,7 +546,7 @@ test.describe("scan performance, collected automatically", () => {
 
     await viewAs(page, "veterinary_staff");
     await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
+    await page.getByLabel("Tag ID", { exact: true }).fill("00000000000000000000000000000000");
     await page.getByRole("button", { name: "Look up" }).click();
     await expect(page.getByText(/no tag has this id/i).first()).toBeVisible();
 
@@ -477,7 +630,7 @@ test.describe("scan performance, collected automatically", () => {
     });
 
     await viewAs(page, "administrator");
-    await page.goto(`/reports?days=7&label=${testLabel}`);
+    await page.goto(`/reports/system-performance?days=7&label=${testLabel}`);
     const section = page.getByTestId("scan-performance");
     await expect(
       section.getByRole("heading", { name: "System performance overview" }),
@@ -493,12 +646,21 @@ test.describe("scan performance, collected automatically", () => {
       "href",
       `/api/performance/export?days=7&label=${testLabel}`,
     );
+    await expect(
+      section.getByRole("link", { name: "Download PDF for scan performance timings" }),
+    ).toHaveAttribute("href", `/api/performance/export?days=7&label=${testLabel}&format=pdf`);
 
-    // The report filters and the overview's filters do not reset each other.
-    await page.getByLabel("Year").selectOption("2026");
-    await page.getByRole("button", { name: "Apply filters", exact: true }).click();
+    // The sync logs' filters and the overview's filters do not reset each other.
+    const syncLogs = page.getByTestId("mobile-sync-logs");
+    await syncLogs.getByLabel("Status", { exact: true }).selectOption("failed");
+    await syncLogs.getByRole("button", { name: "Apply filters for mobile sync logs" }).click();
+    await expect(page).toHaveURL(/syncStatus=failed/);
     await expect(page).toHaveURL(new RegExp(`label=${testLabel}`));
-    await expect(page).toHaveURL(/year=2026/);
+    await section.getByLabel("Period").selectOption("30");
+    await section.getByRole("button", { name: "Apply filters for scan performance" }).click();
+    await expect(page).toHaveURL(/days=30/);
+    await expect(page).toHaveURL(/syncStatus=failed/);
+    await expect(syncLogs.getByLabel("Status", { exact: true })).toHaveValue("failed");
   });
 
   test("the account page offers an optional test-run label, not a switch", async ({ page }) => {
@@ -592,7 +754,7 @@ test.describe("the timings table", () => {
     page,
   }) => {
     await viewAs(page, "administrator");
-    await page.goto("/reports");
+    await page.goto("/reports/system-performance");
     const timings = page.getByTestId("perf-timings");
     const toggle = timings.getByRole("button", {
       name: "Show network, server and database times for Pet record",

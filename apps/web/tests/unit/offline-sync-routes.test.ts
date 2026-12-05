@@ -62,7 +62,7 @@ function registrationOperations() {
       name: "Test pet",
       species: "dog",
       breed: "",
-      sex: "unknown",
+      sex: "male",
       color: "",
       birthDate: "",
       distinguishingMarks: "",
@@ -116,6 +116,42 @@ describe("offline sync routes", () => {
           status: "applied",
           profileId: FIELD.profile.id,
         },
+      ],
+    });
+  });
+
+  it("rejects a queued animal with an unknown or missing sex as one fixable item", async () => {
+    const unknown = registrationOperations().child;
+    unknown.payload.sex = "unknown";
+    const missing = registrationOperations().child;
+    const { sex: _dropped, ...withoutSex } = missing.payload;
+    const update = {
+      clientOperationId: crypto.randomUUID(),
+      entity: "pet_update",
+      capturedAt: Date.now(),
+      petId: crypto.randomUUID(),
+      baseVersion: 1,
+      payload: { sex: "unknown" },
+    };
+    const neighbour = scan();
+    const response = await sync(
+      request({
+        operations: [unknown, { ...missing, payload: withoutSex }, update, neighbour],
+      }),
+    );
+    expect(response.status).toBe(200);
+    const fix = {
+      status: "rejected",
+      reasonCode: "invalid_payload",
+      reason: "Choose Male or Female.",
+      fieldErrors: { sex: ["Choose Male or Female."] },
+    };
+    expect(await response.json()).toMatchObject({
+      outcomes: [
+        { index: 0, clientOperationId: unknown.clientOperationId, ...fix },
+        { index: 1, clientOperationId: missing.clientOperationId, ...fix },
+        { index: 2, clientOperationId: update.clientOperationId, ...fix },
+        { index: 3, clientOperationId: neighbour.clientOperationId, status: "applied" },
       ],
     });
   });

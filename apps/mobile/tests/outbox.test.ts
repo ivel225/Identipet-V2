@@ -424,6 +424,40 @@ describe("a malformed item next to valid ones", () => {
     expect((await ob.snapshot(ANA)).items[0]?.reason).toBe("invalid_payload");
   });
 
+  it("holds a waiting animal saved as Unknown for Fix and resend, with sex to choose", async () => {
+    const PET = "a1b2c3d4-0000-4000-8000-000000000001";
+    const HOUSEHOLD = "a1b2c3d4-0000-4000-8000-000000000002";
+    await writeQueue([
+      {
+        version: 2,
+        operation: {
+          clientOperationId: PET,
+          entity: "pet_draft",
+          capturedAt: 1,
+          ownerClientOperationId: HOUSEHOLD,
+          payload: { ...petPayload("Bantay"), sex: "unknown" },
+        },
+        state: "pending",
+        attempts: 0,
+        attemptLog: [],
+        nextAttemptAt: 0,
+        localSavedAt: null,
+        queuedAt: null,
+      },
+    ]);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const item = (await ob.snapshot(ANA)).items[0]!;
+    expect(item.state).toBe("failed");
+    expect(item.needsAttention).toBe(true);
+    expect(item.reason).toBe("invalid_payload");
+    expect(item.lastError).toContain("Choose Male or Female.");
+    const { canCorrect } = await import("../src/field-access-copy");
+    expect(canCorrect(item)).toBe(true);
+  });
+
   it("honours the server's rate limit", async () => {
     await ob.save(owner(), { scope: ANA });
     vi.stubGlobal(
@@ -1058,5 +1092,123 @@ describe("changes to one record, in order (review fix)", () => {
       reason: "parent_rejected",
       lastError: `${forbiddenMessage} Discard the household in the Queue, or ask Veterinary Staff to register it.`,
     });
+  });
+});
+
+describe("Sync now and retry times", () => {
+  const offline = () =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Network request failed");
+      }),
+    );
+
+  it("retryNow sends items waiting after a lost connection, household before its animal", async () => {
+    const household = await ob.save(owner(), { scope: ANA });
+    const pet = await ob.save(petOf(household.clientOperationId, "Bantay"), { scope: ANA });
+    offline();
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const waiting = (await ob.snapshot(ANA)).items;
+    expect(waiting.map((i) => i.reason)).toEqual(["uncertain", "uncertain"]);
+    expect(waiting.every((i) => i.nextAttemptAt > Date.now())).toBe(true);
+
+    const server = serve((op) => applied(`s-${op.clientOperationId.slice(-4)}`));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(server)).toEqual([]); // an ordinary sync still waits
+
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t", retryNow: true });
+    expect(sent(server)).toEqual([household.clientOperationId, pet.clientOperationId]);
+    expect((await ob.snapshot(ANA)).items.map((i) => i.state)).toEqual(["synced", "synced"]);
+  });
+
+  it("keeps a wait the server asked for (429), and skips no other wait while it runs", async () => {
+    const limited = await ob.save(owner(), { scope: ANA });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => plain(429, { "retry-after": "30" })),
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await ob.save(owner(), { scope: ANA });
+    offline();
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+
+    const server = serve((op) => applied(`s-${op.clientOperationId.slice(-4)}`));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t", retryNow: true });
+    expect(sent(server)).toEqual([]);
+    const items = (await ob.snapshot(ANA)).items;
+    expect(
+      items.find((i) => i.operation.clientOperationId === limited.clientOperationId)?.reason,
+    ).toBe("rate_limited");
+  });
+
+  it("asks a server that is still down once per Sync now, not in a loop", async () => {
+    await ob.save(owner(), { scope: ANA });
+    offline();
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const down = vi.fn(async () => plain(503));
+    vi.stubGlobal("fetch", down);
+
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t", retryNow: true });
+    expect(down).toHaveBeenCalledTimes(1);
+    expect((await ob.snapshot(ANA)).items[0]?.reason).toBe("server_error");
+  });
+
+  it("after one item goes through, sends the ones still waiting at once", async () => {
+    const earlier = await ob.save(owner(), { scope: ANA });
+    offline();
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    const later = await ob.save(owner(), { scope: ANA });
+
+    const server = serve((op) => applied(`s-${op.clientOperationId.slice(-4)}`));
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    expect(sent(server)).toEqual([later.clientOperationId, earlier.clientOperationId]);
+    expect((await ob.snapshot(ANA)).items.map((i) => i.state)).toEqual(["synced", "synced"]);
+  });
+});
+
+describe("Sync now pressed during a failing run", () => {
+  it("adds a pass that skips waits, but never sends an item twice in that run", async () => {
+    // A: waiting out a retry time after a lost connection.
+    const waiting = await ob.save(owner(), { scope: ANA });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Network request failed");
+      }),
+    );
+    await ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    // B: new, so due now.
+    const fresh = await ob.save(owner(), { scope: ANA });
+
+    // The server is down (503). The first request is held until Sync now is pressed.
+    const sentIds: string[][] = [];
+    const gate = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: { body: string }) => {
+        const ops = (JSON.parse(init.body) as { operations: { clientOperationId: string }[] })
+          .operations;
+        sentIds.push(ops.map((o) => o.clientOperationId));
+        if (sentIds.length === 1) {
+          reached.resolve();
+          await gate.promise;
+        }
+        return plain(503);
+      }),
+    );
+
+    const run = ob.drain({ ...BASE, scope: ANA, accessToken: "t" });
+    await reached.promise;
+    const pressed = ob.drain({ ...BASE, scope: ANA, accessToken: "t", retryNow: true });
+    gate.resolve();
+    await Promise.all([run, pressed]);
+
+    // Pass 1 sent B (A was waiting). The pass Sync now added skips A's wait,
+    // but not B's: B already failed in this run.
+    expect(sentIds).toEqual([[fresh.clientOperationId], [waiting.clientOperationId]]);
+    const attempts = (await ob.snapshot(ANA)).items.map((i) => i.attempts);
+    expect(attempts).toEqual([2, 1]);
   });
 });

@@ -212,7 +212,7 @@ test.describe("tag scanning", () => {
     await page.goto("/scan");
 
     // The code entry is the way through, and it is present.
-    await expect(page.getByLabel("Tag ID")).toBeVisible();
+    await expect(page.getByLabel("Tag ID", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Look up" })).toBeVisible();
 
     // A control that cannot work is not offered at all. Showing a disabled
@@ -222,7 +222,7 @@ test.describe("tag scanning", () => {
 
     // And the reason is stated, rather than the absence being left unexplained.
     await expect(page.getByText(/Web NFC/)).toBeVisible();
-    await expect(page.getByText(/Chrome on Android/)).toBeVisible();
+    await expect(page.getByText(/Tapping a tag needs Web NFC, in Chrome on Android/)).toBeVisible();
   });
 
   test("blames an insecure connection, not the browser, when that is the reason", async ({
@@ -321,7 +321,7 @@ test.describe("tag scanning", () => {
 
   test("resolves a known tag code to a pet", async ({ page }) => {
     await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("a1b2c3d4e5f60718293a4b5c6d7e8f90");
+    await page.getByLabel("Tag ID", { exact: true }).fill("a1b2c3d4e5f60718293a4b5c6d7e8f90");
     await page.getByRole("button", { name: "Look up" }).click();
 
     await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();
@@ -330,7 +330,7 @@ test.describe("tag scanning", () => {
 
   test("reports an unknown tag without leaking a hint", async ({ page }) => {
     await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("00000000000000000000000000000000");
+    await page.getByLabel("Tag ID", { exact: true }).fill("00000000000000000000000000000000");
     await page.getByRole("button", { name: "Look up" }).click();
 
     await expect(page.getByRole("heading", { name: "No tag has this ID" })).toBeVisible();
@@ -338,7 +338,7 @@ test.describe("tag scanning", () => {
 
   test("reports a replaced tag as inactive", async ({ page }) => {
     await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("11223344556677889900aabbccddeeff");
+    await page.getByLabel("Tag ID", { exact: true }).fill("11223344556677889900aabbccddeeff");
     await page.getByRole("button", { name: "Look up" }).click();
 
     await expect(page.getByRole("heading", { name: "Tag is no longer active" })).toBeVisible();
@@ -347,7 +347,7 @@ test.describe("tag scanning", () => {
 
   test("reports a malformed code with a specific reason", async ({ page }) => {
     await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("this-is-not-a-tag");
+    await page.getByLabel("Tag ID", { exact: true }).fill("this-is-not-a-tag");
     await page.getByRole("button", { name: "Look up" }).click();
 
     await expect(page.getByRole("heading", { name: "Not a tag ID" })).toBeVisible();
@@ -357,7 +357,7 @@ test.describe("tag scanning", () => {
   test("omits owner contact from the scan result for field personnel", async ({ page }) => {
     await viewAs(page, "field_personnel");
     await page.goto("/scan");
-    await page.getByLabel("Tag ID").fill("a1b2c3d4e5f60718293a4b5c6d7e8f90");
+    await page.getByLabel("Tag ID", { exact: true }).fill("a1b2c3d4e5f60718293a4b5c6d7e8f90");
     await page.getByRole("button", { name: "Look up" }).click();
 
     await expect(page.getByRole("heading", { name: "Bantay" })).toBeVisible();

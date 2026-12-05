@@ -43,7 +43,11 @@ test.describe("searching the whole register", () => {
     await expect(pets.getByRole("link").first()).toContainText("Bantay");
 
     await pets.getByRole("link").first().click();
-    await expect(page).toHaveURL(/\/pets\/[0-9a-f-]{36}$/);
+    await expect(page).toHaveURL(
+      (url) =>
+        /^\/pets\/[0-9a-f-]{36}$/.test(url.pathname) &&
+        url.searchParams.get("returnTo") === "/search?q=Bantay",
+    );
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Bantay");
   });
 

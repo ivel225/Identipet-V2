@@ -4,12 +4,15 @@ import { Text, TextInput } from "./text";
 import {
   CDO_BARANGAYS,
   fieldErrorsFrom,
+  isPetSexChoice,
   ownerUpdatePayloadSchema,
   petUpdatePayloadSchema,
   type DeviceOwnerDetail,
   type DevicePetDetail,
+  type PetSexChoice,
   type UserRole,
 } from "@identipet/domain";
+import { PET_SEX_OPTIONS } from "../pet-sex";
 import { Badge, Banner, Button, Card, CardTitle, Field, Hint, useStyles } from "./ui";
 import { Select } from "./select";
 import { SyncBadge } from "./sync-badge";
@@ -43,11 +46,6 @@ const SPECIES = [
   { id: "dog", label: "Dog" },
   { id: "cat", label: "Cat" },
   { id: "other", label: "Other" },
-] as const;
-const SEXES = [
-  { id: "male", label: "Male" },
-  { id: "female", label: "Female" },
-  { id: "unknown", label: "Unknown" },
 ] as const;
 
 type Props =
@@ -317,7 +315,12 @@ export function OfflineRecordChange(props: Props) {
             label={kind === "pet" ? "Edit this animal offline" : "Edit this household offline"}
             variant="secondary"
             onPress={() => {
-              setForm(effective);
+              // An old "Not recorded" sex starts blank: it must be chosen to save.
+              setForm(
+                kind === "pet" && !isPetSexChoice(effective.sex)
+                  ? { ...effective, sex: "" }
+                  : effective,
+              );
               setErrors({});
               setMode("edit");
             }}
@@ -335,12 +338,16 @@ export function OfflineRecordChange(props: Props) {
                 options={[...SPECIES]}
                 onChange={set("species")}
               />
-              <Select
-                label="Sex"
-                value={(form.sex ?? "unknown") as (typeof SEXES)[number]["id"]}
-                options={[...SEXES]}
-                onChange={set("sex")}
-              />
+              <View style={{ marginTop: 12, gap: 6 }}>
+                <Text style={styles.label}>Sex</Text>
+                <Select<PetSexChoice | "">
+                  label="Sex"
+                  value={(form.sex ?? "") as PetSexChoice | ""}
+                  options={[{ id: "", label: "Choose…" }, ...PET_SEX_OPTIONS]}
+                  onChange={set("sex")}
+                />
+                {errors.sex ? <Text style={styles.error}>{errors.sex.join(" ")}</Text> : null}
+              </View>
               {field("breed", "Breed")}
               {field("color", "Colour")}
               {field("distinguishingMarks", "Markings")}
