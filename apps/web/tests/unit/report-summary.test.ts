@@ -81,16 +81,21 @@ describe("pet owners and pets by barangay", () => {
     expect(table.total).toEqual(["TOTAL", 1, 1, 0]);
   });
 
-  it("adds an Other column and a no-barangay row only when they are needed", () => {
+  it("omits other animals and keeps a no-barangay row for registered owners", () => {
     const table = barangaySummary(
       barangays,
       [...owners, owner("nowhere", null)],
-      [...pets, pet("nowhere", "other", "unknown")],
+      [...pets, pet("nowhere", "other", "female")],
       NO_FILTERS,
     );
-    expect(table.headers.at(-1)).toBe("No. of Other Animals");
-    expect(table.rows.at(-1)).toEqual(["No barangay recorded", 1, 0, 0, 1]);
-    expect(table.total).toEqual(["TOTAL", 4, 4, 1, 1]);
+    expect(table.headers).toEqual([
+      "Barangay",
+      "No. of Pet Owner Registered",
+      "No. of Dog",
+      "No. of Cat",
+    ]);
+    expect(table.rows.at(-1)).toEqual(["No barangay recorded", 1, 0, 0]);
+    expect(table.total).toEqual(["TOTAL", 4, 4, 1]);
   });
 });
 
@@ -130,18 +135,23 @@ describe("summary by species and sex", () => {
     expect(table.total).toEqual(["GRAND TOTAL", 2, 1, 3]);
   });
 
-  it("shows a Not recorded column and an Other row only when some animal needs them", () => {
+  it("omits animals without recorded sex but keeps other species with recorded sex", () => {
     const table = speciesSummary(
       owners,
-      [...pets, pet("o1", "other", "unknown"), pet("o2", "cat", "unknown")],
+      [
+        ...pets,
+        pet("o1", "other", "female"),
+        pet("o2", "cat", "unknown"),
+        pet("o3", "other", "unknown"),
+      ],
       NO_FILTERS,
     );
-    expect(table.headers).toEqual(["Species", "FEMALE", "MALE", "NOT RECORDED", "SUB TOTAL"]);
+    expect(table.headers).toEqual(["Species", "FEMALE", "MALE", "SUB TOTAL"]);
     expect(table.rows).toEqual([
-      ["Dog", 2, 2, 0, 4],
-      ["Cat", 1, 0, 1, 2],
-      ["Other", 0, 0, 1, 1],
+      ["Dog", 2, 2, 4],
+      ["Cat", 1, 0, 1],
+      ["Other", 1, 0, 1],
     ]);
-    expect(table.total).toEqual(["GRAND TOTAL", 3, 2, 2, 7]);
+    expect(table.total).toEqual(["GRAND TOTAL", 4, 2, 6]);
   });
 });

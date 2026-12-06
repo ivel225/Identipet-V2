@@ -10,11 +10,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 import { resetStore, store } from "@/lib/data/store";
 import { GET as getReport } from "@/app/api/reports/[kind]/route";
 
-/*
-  Pets saved as "unknown" before sex became required are reported, not hidden
-  or guessed: the register prints "Not recorded" and the species summary gives
-  them a NOT RECORDED column so its totals still add up.
-*/
+/* Detailed pet exports preserve unknown sex; the species count summary omits it. */
 
 const ADMIN = {
   profile: { id: "a0000000-0000-4000-8000-000000000001", displayName: "Ana Reyes" },
@@ -49,10 +45,11 @@ describe("reports with a pet whose sex was not recorded", () => {
     expect(lines.join("\n")).not.toMatch(/,(male|female|unknown),/);
   });
 
-  it("adds a NOT RECORDED column to the species summary and keeps totals whole", async () => {
+  it("omits unrecorded sex from the species summary while keeping totals consistent", async () => {
     const lines = await csv("species-summary");
     const header = lines.find((line) => line.includes("SUB TOTAL"))!;
-    expect(header).toContain("NOT RECORDED");
+    expect(header).toBe("Species,FEMALE,MALE,SUB TOTAL");
+    expect(lines.join("\n")).not.toContain("NOT RECORDED");
     expect(header).not.toContain("UNKNOWN");
 
     const columns = header.split(",");
@@ -62,6 +59,5 @@ describe("reports with a pet whose sex was not recorded", () => {
       .map(Number);
     const sexColumns = columns.slice(1, -1).map((_, i) => total[i + 1]!);
     expect(sexColumns.reduce((a, b) => a + b, 0)).toBe(total.at(-1));
-    expect(total[columns.indexOf("NOT RECORDED")]).toBeGreaterThanOrEqual(1);
   });
 });

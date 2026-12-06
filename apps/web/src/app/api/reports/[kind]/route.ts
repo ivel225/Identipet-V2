@@ -516,6 +516,9 @@ async function summaryExport({
   const notes = [
     "IdentiPet · City Veterinary Office",
     `Covers ${barangayName ?? "every barangay"}, ${period}. Archived records are not counted.`,
+    ...(kind === "barangay-summary"
+      ? ["Only dogs and cats are included in animal counts."]
+      : ["Animals without a recorded sex are excluded from this report."]),
     generatedNote(now),
   ];
 

@@ -1,4 +1,4 @@
-import { petSexLabel, sortByBarangayName, type PetSex, type PetSpecies } from "@identipet/domain";
+import { sortByBarangayName, type PetSex, type PetSpecies } from "@identipet/domain";
 import { instantInPeriod, type ReportFilters } from "./filters";
 
 /**
@@ -6,7 +6,7 @@ import { instantInPeriod, type ReportFilters } from "./filters";
  * species and sex. Both are counts only — no names, no addresses — so they
  * are the reports that can be printed and handed round.
  *
- * Counted the same way in both, so their totals agree:
+ * The reports share the same record and date scope:
  *
  *   * Live records only. An archived household or animal has left the
  *     register; a table of "how many dogs in Carmen" that still counted it
@@ -28,7 +28,7 @@ export const SUMMARY_REPORTS = [
     kind: "species-summary",
     name: "Summary by species and sex",
     description:
-      "Dogs and cats by female and male, with sub-totals and a grand total. Archived records are not counted.",
+      "Animals by species and recorded sex, with sub-totals and a grand total. Animals without a recorded sex are excluded. Archived records are not counted.",
   },
 ] as const;
 
@@ -87,8 +87,8 @@ export function barangaySummary(
   pets: readonly SummaryPet[],
   filters: ReportFilters,
 ): SummaryTable {
-  type Tally = { owners: number; dog: number; cat: number; other: number };
-  const empty = (): Tally => ({ owners: 0, dog: 0, cat: 0, other: 0 });
+  type Tally = { owners: number; dog: number; cat: number };
+  const empty = (): Tally => ({ owners: 0, dog: 0, cat: 0 });
   const byBarangay = new Map<string, Tally>();
   const unplaced = empty();
   const tallyFor = (barangayId: string | null) => {
@@ -104,6 +104,7 @@ export function barangaySummary(
     tallyFor(owner.barangayId).owners += 1;
   }
   for (const { pet, owner } of petsInScope(owners, pets, filters)) {
+    if (pet.species === "other") continue;
     tallyFor(owner?.barangayId ?? null)[pet.species] += 1;
   }
 
@@ -119,9 +120,8 @@ export function barangaySummary(
   /*
     A barangay the office has since deactivated is not in `barangays` (the
     active list), but households registered there keep it — the migration
-    that deactivates one preserves those references on purpose. Their counts
-    get a row of their own, named from the household, so the table's total
-    always equals the species summary's.
+    that deactivates one preserves those references on purpose. Their dog and
+    cat counts get a row of their own, named from the household.
   */
   const active = new Set(barangays.map((b) => b.id));
   const names = new Map(owners.map((o) => [o.barangayId, o.barangayName]));
@@ -132,7 +132,7 @@ export function barangaySummary(
   );
   for (const b of retired) listed.push({ name: b.name, tally: byBarangay.get(b.id)! });
 
-  if (unplaced.owners + unplaced.dog + unplaced.cat + unplaced.other > 0) {
+  if (unplaced.owners + unplaced.dog + unplaced.cat > 0) {
     listed.push({ name: NO_BARANGAY, tally: unplaced });
   }
 
@@ -141,30 +141,13 @@ export function barangaySummary(
       owners: acc.owners + tally.owners,
       dog: acc.dog + tally.dog,
       cat: acc.cat + tally.cat,
-      other: acc.other + tally.other,
     }),
     empty(),
   );
-  // "Other" animals get a column only when there are any, so the usual table
-  // is exactly the office's three columns — and the totals still add up.
-  const withOther = sum.other > 0;
-
   return {
-    headers: [
-      "Barangay",
-      "No. of Pet Owner Registered",
-      "No. of Dog",
-      "No. of Cat",
-      ...(withOther ? ["No. of Other Animals"] : []),
-    ],
-    rows: listed.map(({ name, tally }) => [
-      name,
-      tally.owners,
-      tally.dog,
-      tally.cat,
-      ...(withOther ? [tally.other] : []),
-    ]),
-    total: ["TOTAL", sum.owners, sum.dog, sum.cat, ...(withOther ? [sum.other] : [])],
+    headers: ["Barangay", "No. of Pet Owner Registered", "No. of Dog", "No. of Cat"],
+    rows: listed.map(({ name, tally }) => [name, tally.owners, tally.dog, tally.cat]),
+    total: ["TOTAL", sum.owners, sum.dog, sum.cat],
   };
 }
 
@@ -173,25 +156,24 @@ export function speciesSummary(
   pets: readonly SummaryPet[],
   filters: ReportFilters,
 ): SummaryTable {
-  const counts: Record<PetSpecies, Record<PetSex, number>> = {
-    dog: { female: 0, male: 0, unknown: 0 },
-    cat: { female: 0, male: 0, unknown: 0 },
-    other: { female: 0, male: 0, unknown: 0 },
+  const counts: Record<PetSpecies, Record<"female" | "male", number>> = {
+    dog: { female: 0, male: 0 },
+    cat: { female: 0, male: 0 },
+    other: { female: 0, male: 0 },
   };
-  for (const { pet } of petsInScope(owners, pets, filters)) counts[pet.species][pet.sex] += 1;
+  for (const { pet } of petsInScope(owners, pets, filters)) {
+    if (pet.sex === "unknown") continue;
+    counts[pet.species][pet.sex] += 1;
+  }
 
   const species: { key: PetSpecies; label: string }[] = [
     { key: "dog", label: "Dog" },
     { key: "cat", label: "Cat" },
   ];
-  const otherTotal = counts.other.female + counts.other.male + counts.other.unknown;
+  const otherTotal = counts.other.female + counts.other.male;
   if (otherTotal > 0) species.push({ key: "other", label: "Other" });
 
-  // Pets saved as "unknown" before sex was required get a NOT RECORDED column
-  // only when some animal has one; it keeps the sub-totals equal to the sum of
-  // the columns. New records are always female or male.
-  const withUnknown = species.some(({ key }) => counts[key].unknown > 0);
-  const sexes: PetSex[] = withUnknown ? ["female", "male", "unknown"] : ["female", "male"];
+  const sexes = ["female", "male"] as const;
 
   const rows = species.map(({ key, label }) => {
     const cells = sexes.map((sex) => counts[key][sex]);
@@ -200,7 +182,7 @@ export function speciesSummary(
   const columnTotals = sexes.map((_, i) => rows.reduce((acc, row) => acc + Number(row[i + 1]), 0));
 
   return {
-    headers: ["Species", ...sexes.map((sex) => petSexLabel(sex).toUpperCase()), "SUB TOTAL"],
+    headers: ["Species", ...sexes.map((sex) => sex.toUpperCase()), "SUB TOTAL"],
     rows,
     total: ["GRAND TOTAL", ...columnTotals, columnTotals.reduce((a, b) => a + b, 0)],
   };

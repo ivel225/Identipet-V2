@@ -34,7 +34,7 @@ export function summaryWorkbook(
   ];
 
   if (kind === "barangay-summary") {
-    // Owners | Dog | Cat | (Other) — every count column after the name.
+    // Owners | Dog | Cat — every count column after the name.
     const countColumns = table.headers.length - 1;
     const petColumns = countColumns - 1; // all but the owners column
     const petsIn = (row: readonly (string | number)[]) =>
@@ -75,10 +75,10 @@ export function summaryWorkbook(
           label: "No. of Dog / No. of Cat",
           text: "Animals of that species registered to those households.",
         },
-        { label: "Total Pets", text: "All animals in the barangay, every species." },
+        { label: "Total Pets", text: "Dogs and cats registered to households in the barangay." },
         {
           label: "% of All Pets",
-          text: "The barangay's share of every animal in the report. The column adds up to 100%.",
+          text: "The barangay's share of every dog and cat in the report. The column adds up to 100%.",
         },
         {
           label: "Bars",
@@ -88,7 +88,7 @@ export function summaryWorkbook(
     };
   }
 
-  // Species | FEMALE | MALE | (NOT RECORDED) | SUB TOTAL
+  // Species | FEMALE | MALE | SUB TOTAL
   const subTotal = table.headers.length - 1;
   const grand = n(table.total[subTotal]);
   const bySex = (label: string) => {
@@ -117,9 +117,9 @@ export function summaryWorkbook(
       ...common,
       {
         label: "FEMALE / MALE",
-        text: "Animals of that sex. A NOT RECORDED column appears only when some animal was saved before sex was required.",
+        text: "Animals of that recorded sex. Animals without a recorded sex are excluded from this report.",
       },
-      { label: "SUB TOTAL", text: "Every animal of the species." },
+      { label: "SUB TOTAL", text: "Every animal of the species with a recorded sex." },
       { label: "% OF TOTAL", text: "The species' share of all animals in the report." },
     ],
   };
