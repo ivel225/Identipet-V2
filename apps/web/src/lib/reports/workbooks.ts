@@ -2,7 +2,7 @@ import { NO_BARANGAY, type SummaryReportKind, type SummaryTable } from "./summar
 import type { XlsxColumnType, XlsxSheet } from "./xlsx";
 
 /**
- * What each Excel export carries beyond its rows: key figures, shares, bars
+ * What each Excel export carries beyond its rows: key figures, bars
  * and the About sheet that says how to read it. Kept apart from the routes so
  * it can be checked without a server, and from the writer so the writer stays
  * about Excel, not about pets.
@@ -20,7 +20,6 @@ export function summaryWorkbook(
   generated: string,
 ): XlsxSheet {
   const n = (value: unknown) => (typeof value === "number" ? value : 0);
-  const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
 
   const common = [
     { label: "Report", text: title },
@@ -41,7 +40,7 @@ export function summaryWorkbook(
       Array.from({ length: petColumns }, (_, i) => n(row[i + 2])).reduce((a, b) => a + b, 0);
     const allPets = petsIn(table.total);
     // Real barangays only: the "No barangay recorded" row is not one, though
-    // its records still count in every total and share.
+    // its records still count in every total.
     const barangayRows = table.rows.filter((row) => row[0] !== NO_BARANGAY);
     const withRegistrations = barangayRows.filter((row) => n(row[1]) + petsIn(row) > 0).length;
 
@@ -49,10 +48,9 @@ export function summaryWorkbook(
       sheetName: "By barangay",
       title,
       notes,
-      headers: [...table.headers, "Total Pets", "% of All Pets"],
-      rows: table.rows.map((row) => [...row, petsIn(row), share(petsIn(row), allPets)]),
-      total: [...table.total, allPets, allPets > 0 ? 1 : 0],
-      percentColumns: [table.headers.length + 1],
+      headers: [...table.headers, "Total Pets"],
+      rows: table.rows.map((row) => [...row, petsIn(row)]),
+      total: [...table.total, allPets],
       dataBars: [1, table.headers.length],
       highlights: [
         { label: "Pet owners", value: n(table.total[1]) },
@@ -77,10 +75,6 @@ export function summaryWorkbook(
         },
         { label: "Total Pets", text: "Dogs and cats registered to households in the barangay." },
         {
-          label: "% of All Pets",
-          text: "The barangay's share of every dog and cat in the report. The column adds up to 100%.",
-        },
-        {
           label: "Bars",
           text: "The shaded bars compare barangays at a glance; the longest bar is the largest value.",
         },
@@ -101,10 +95,9 @@ export function summaryWorkbook(
     sheetName: "Summary",
     title,
     notes,
-    headers: [...table.headers, "% OF TOTAL"],
-    rows: table.rows.map((row) => [...row, share(n(row[subTotal]), grand)]),
-    total: [...table.total, grand > 0 ? 1 : 0],
-    percentColumns: [table.headers.length],
+    headers: table.headers,
+    rows: table.rows,
+    total: table.total,
     dataBars: [subTotal],
     highlights: [
       { label: "Total pets", value: grand },
@@ -120,7 +113,6 @@ export function summaryWorkbook(
         text: "Animals of that recorded sex. Animals without a recorded sex are excluded from this report.",
       },
       { label: "SUB TOTAL", text: "Every animal of the species with a recorded sex." },
-      { label: "% OF TOTAL", text: "The species' share of all animals in the report." },
     ],
   };
 }

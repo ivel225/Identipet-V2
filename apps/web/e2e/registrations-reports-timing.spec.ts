@@ -421,7 +421,7 @@ test.describe("report filters", () => {
       ).body(),
     );
     expect(summary).toContain("Pet owners and pets by barangay");
-    expect(summary).toContain("% of All Pets");
+    expect(summary).toContain("Total Pets");
 
     // The same gate as the CSV.
     const staff = await request.get("/api/reports/owners?format=xlsx", {

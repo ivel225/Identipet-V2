@@ -204,36 +204,38 @@ describe("the summary workbooks", () => {
       label: "Barangays with registrations",
       value: "0 of 1",
     });
-    // Its records still count in the totals and the shares.
-    expect(book.total).toEqual(["TOTAL", 1, 1, 0, 1, 1]);
+    // Its records still count in the totals.
+    expect(book.total).toEqual(["TOTAL", 1, 1, 0, 1]);
     expect(book.rows.at(-1)?.at(-1)).toBe(1);
   });
 
-  it("adds each barangay's pets and its share, adding up to the whole", () => {
+  it("adds each barangay's pets, with no percentage column", () => {
     const table = barangaySummary(barangays, owners, pets, NO_FILTERS);
     const book = summaryWorkbook("barangay-summary", table, "By barangay", [], "All", "Now");
-    expect(book.headers.slice(-2)).toEqual(["Total Pets", "% of All Pets"]);
+    expect(book.headers.slice(-2)).toEqual(["No. of Cat", "Total Pets"]);
     expect(book.rows).toEqual([
-      ["Barangay 1", 1, 2, 1, 3, 0.75],
-      ["Barangay 2", 1, 0, 1, 1, 0.25],
+      ["Barangay 1", 1, 2, 1, 3],
+      ["Barangay 2", 1, 0, 1, 1],
     ]);
-    expect(book.total).toEqual(["TOTAL", 2, 2, 2, 4, 1]);
-    expect(book.percentColumns).toEqual([5]);
+    expect(book.total).toEqual(["TOTAL", 2, 2, 2, 4]);
+    expect(book.percentColumns ?? []).toEqual([]);
     expect(book.highlights?.at(-1)).toEqual({
       label: "Barangays with registrations",
       value: "2 of 2",
     });
   });
 
-  it("gives each species its share of all pets", () => {
+  it("keeps the species table as the PDF has it, with no percentage column", () => {
     const table = speciesSummary(owners, pets, NO_FILTERS);
     const book = summaryWorkbook("species-summary", table, "Species", [], "All", "Now");
-    expect(book.headers.at(-1)).toBe("% OF TOTAL");
-    expect(book.rows.map((row) => row.at(-1))).toEqual([0.5, 0.5]);
+    expect(book.headers).toEqual(table.headers);
+    expect(book.headers.at(-1)).toBe("SUB TOTAL");
+    expect(book.rows).toEqual(table.rows);
+    expect(book.percentColumns ?? []).toEqual([]);
     expect(book.highlights?.map((h) => h.value)).toEqual([4, 2, 2, 2, 2]);
   });
 
-  it("shows no shares, not a division by zero, when nothing matches", () => {
+  it("shows zero pets, not a division by zero, when nothing matches", () => {
     const table = barangaySummary(barangays, [], [], NO_FILTERS);
     const book = summaryWorkbook("barangay-summary", table, "By barangay", [], "All", "Now");
     expect(book.rows.map((row) => row.at(-1))).toEqual([0, 0]);
