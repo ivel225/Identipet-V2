@@ -108,6 +108,7 @@ export function summaryWorkbook(
     ],
     about: [
       ...common,
+      { label: "Species", text: "Dogs and cats only. Other animals are not counted." },
       {
         label: "FEMALE / MALE",
         text: "Animals of that recorded sex. Animals without a recorded sex are excluded from this report.",

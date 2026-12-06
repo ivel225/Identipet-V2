@@ -182,7 +182,7 @@ test.describe("report filters", () => {
     );
     expect(response.status()).toBe(200);
     expect(response.headers()["content-disposition"]).toContain(
-      `identipet-owners-barangay-carmen-${year}-${String(month).padStart(2, "0")}-`,
+      `identipet-owners-carmen-${year}-${String(month).padStart(2, "0")}-`,
     );
     const [headers, ...rows] = rowsOf(await response.text());
     expect(headers).toEqual(expect.arrayContaining(["barangay", "registered_on"]));
@@ -190,7 +190,8 @@ test.describe("report filters", () => {
 
     // Only Carmen, only this month.
     for (const row of rows) {
-      expect(row[at("barangay")]).toBe("Barangay Carmen");
+      // Report files print the PSGC name, "Carmen", not the stored one.
+      expect(row[at("barangay")]).toBe("Carmen");
       expect(row[at("registered_on")]).toMatch(
         new RegExp(`^${year}-${String(month).padStart(2, "0")}-`),
       );

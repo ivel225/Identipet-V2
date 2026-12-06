@@ -154,4 +154,18 @@ describe("summary by species and sex", () => {
     ]);
     expect(table.total).toEqual(["GRAND TOTAL", 4, 2, 6]);
   });
+
+  it("leaves other species out entirely for the PDF and Excel copies", () => {
+    const table = speciesSummary(
+      owners,
+      [...pets, pet("o1", "other", "female"), pet("o2", "other", "male")],
+      NO_FILTERS,
+      { dogsAndCatsOnly: true },
+    );
+    expect(table.rows).toEqual([
+      ["Dog", 2, 2, 4],
+      ["Cat", 1, 0, 1],
+    ]);
+    expect(table.total).toEqual(["GRAND TOTAL", 3, 2, 5]);
+  });
 });

@@ -1,4 +1,5 @@
 import { sortByBarangayName, type PetSex, type PetSpecies } from "@identipet/domain";
+import { reportBarangayName } from "./barangay-name";
 import { instantInPeriod, type ReportFilters } from "./filters";
 
 /**
@@ -115,7 +116,7 @@ export function barangaySummary(
   */
   const listed = sortByBarangayName(
     barangays.filter((b) => filters.barangayId === null || b.id === filters.barangayId),
-  ).map((b) => ({ name: b.name, tally: byBarangay.get(b.id) ?? empty() }));
+  ).map((b) => ({ name: reportBarangayName(b.name), tally: byBarangay.get(b.id) ?? empty() }));
 
   /*
     A barangay the office has since deactivated is not in `barangays` (the
@@ -128,7 +129,13 @@ export function barangaySummary(
   const retired = sortByBarangayName(
     [...byBarangay.keys()]
       .filter((id) => !active.has(id))
-      .map((id) => ({ id, name: `${names.get(id) ?? "Unknown barangay"} (inactive)` })),
+      .map((id) => {
+        const stored = names.get(id);
+        return {
+          id,
+          name: `${stored ? reportBarangayName(stored) : "Unknown barangay"} (inactive)`,
+        };
+      }),
   );
   for (const b of retired) listed.push({ name: b.name, tally: byBarangay.get(b.id)! });
 
@@ -151,10 +158,15 @@ export function barangaySummary(
   };
 }
 
+/**
+ * `dogsAndCatsOnly` leaves out the "Other" row and its animals, as the PDF
+ * and Excel copies do; the CSV keeps every species with a recorded sex.
+ */
 export function speciesSummary(
   owners: readonly SummaryOwner[],
   pets: readonly SummaryPet[],
   filters: ReportFilters,
+  { dogsAndCatsOnly = false }: { dogsAndCatsOnly?: boolean } = {},
 ): SummaryTable {
   const counts: Record<PetSpecies, Record<"female" | "male", number>> = {
     dog: { female: 0, male: 0 },
@@ -171,7 +183,7 @@ export function speciesSummary(
     { key: "cat", label: "Cat" },
   ];
   const otherTotal = counts.other.female + counts.other.male;
-  if (otherTotal > 0) species.push({ key: "other", label: "Other" });
+  if (otherTotal > 0 && !dogsAndCatsOnly) species.push({ key: "other", label: "Other" });
 
   const sexes = ["female", "male"] as const;
 

@@ -31,6 +31,7 @@ import {
   xlsxTooLargeMessage,
 } from "@/lib/reports/xlsx";
 import { registerAbout, registerColumnTypes, summaryWorkbook } from "@/lib/reports/workbooks";
+import { reportBarangayName } from "@/lib/reports/barangay-name";
 import {
   barangaySummary,
   isSummaryReportKind,
@@ -181,6 +182,8 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
   if (filters.barangayId && !barangayName) {
     return Response.json({ error: "bad_filter", message: "Unknown barangay." }, { status: 400 });
   }
+  // The name the report files print: the PSGC name, not the stored one.
+  const place = barangayName ? reportBarangayName(barangayName) : null;
 
   const owners = [...liveOwners, ...archivedOwners];
   const pets = [...livePets, ...archivedPets];
@@ -192,7 +195,17 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
     return incompleteReport();
   }
   if (isSummaryReportKind(kind)) {
-    return summaryExport({ kind, format, viewer, filters, barangayName, barangays, owners, pets });
+    return summaryExport({
+      kind,
+      format,
+      viewer,
+      filters,
+      barangayName,
+      place,
+      barangays,
+      owners,
+      pets,
+    });
   }
 
   const activeTagPetIds = new Set(activeTags.map((t) => t.petId));
@@ -355,9 +368,17 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
   }
 
   // By barangay, in the register's order, then by name.
-  const rows = keyed.sort(compareReportRows).map((entry) => entry.row);
+  // Sorted on the stored name, so the order is unchanged; printed with the report name.
+  const placeColumn = headers.indexOf("barangay");
+  const rows = keyed
+    .sort(compareReportRows)
+    .map((entry) =>
+      entry.row.map((cell, i) =>
+        i === placeColumn && typeof cell === "string" ? reportBarangayName(cell) : cell,
+      ),
+    );
 
-  const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.${format}`;
+  const filename = `identipet-${kind}${filterSuffix(filters, place)}-${stampFor(now)}.${format}`;
   // Refuse downloads that are too large before recording an audit entry.
   let workbook: Uint8Array | null = null;
   let pdf: Response | null = null;
@@ -376,7 +397,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ kin
           : " Coordinates are restricted."
         : ""
     }`;
-    const scope = `${barangayName ?? "Every barangay"}, ${period}.${extras}`;
+    const scope = `${place ?? "Every barangay"}, ${period}.${extras}`;
     const notes = ["IdentiPet · City Veterinary Office", scope, generatedNote(now)];
     if (format === "pdf") {
       pdf = detailPdfDownload(filename, title, notes, headers, rows);
@@ -464,6 +485,7 @@ async function summaryExport({
   viewer,
   filters,
   barangayName,
+  place,
   barangays,
   owners,
   pets,
@@ -473,6 +495,7 @@ async function summaryExport({
   viewer: NonNullable<Awaited<ReturnType<typeof getApiViewer>>>;
   filters: ReportFilters;
   barangayName: string | null;
+  place: string | null;
   barangays: readonly { id: string; name: string }[];
   owners: readonly SummaryOwner[];
   pets: readonly SummaryPet[];
@@ -481,7 +504,7 @@ async function summaryExport({
   const table =
     kind === "barangay-summary"
       ? barangaySummary(barangays, owners, pets, filters)
-      : speciesSummary(owners, pets, filters);
+      : speciesSummary(owners, pets, filters, { dogsAndCatsOnly: format !== "csv" });
   const report = SUMMARY_REPORTS.find((r) => r.kind === kind)!;
 
   await record({
@@ -499,7 +522,7 @@ async function summaryExport({
     ],
   });
 
-  const filename = `identipet-${kind}${filterSuffix(filters, barangayName)}-${stampFor(now)}.${format}`;
+  const filename = `identipet-${kind}${filterSuffix(filters, place)}-${stampFor(now)}.${format}`;
   const headers = {
     "Content-Disposition": `attachment; filename="${filename}"`,
     "Cache-Control": "no-store, private",
@@ -515,10 +538,12 @@ async function summaryExport({
   const period = filters.year === null ? "all dates" : `registered in ${periodLabel(filters)}`;
   const notes = [
     "IdentiPet · City Veterinary Office",
-    `Covers ${barangayName ?? "every barangay"}, ${period}. Archived records are not counted.`,
+    `Covers ${place ?? "every barangay"}, ${period}. Archived records are not counted.`,
     ...(kind === "barangay-summary"
       ? ["Only dogs and cats are included in animal counts."]
-      : ["Animals without a recorded sex are excluded from this report."]),
+      : [
+          "Only dogs and cats are included. Animals without a recorded sex are excluded from this report.",
+        ]),
     generatedNote(now),
   ];
 
@@ -529,7 +554,7 @@ async function summaryExport({
         table,
         report.name,
         notes,
-        `${barangayName ?? "Every barangay"}, ${period}.`,
+        `${place ?? "Every barangay"}, ${period}.`,
         generatedNote(now),
       ),
     );
